@@ -148,7 +148,7 @@
               (insert encoded ":2")
               (niwa-view--decorate-markdown-in-range (point-min) (point-max))
               (button-activate (button-at (point-min)))
-              (setq shown (get-buffer (format "*%s*" encoded)))
+              (setq shown (get-buffer (format "*%s*" link)))
               (with-current-buffer shown (should (looking-at-p "Private progress")))
               (setq-local niwa--session (niwa-session-create "other" workspace))
               (should-error (button-activate (button-at (point-min))) :type 'user-error)

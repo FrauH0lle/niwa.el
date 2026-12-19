@@ -78,6 +78,7 @@ Data model
   niwa-pipeline.el         tool context, standard steps, sequencing, ordering
   niwa-resource.el         resource-address grammar and attempt lifecycle
   niwa-resource-capf.el    resource-address completion
+  niwa-find-file.el        scoped resource filename handler for Emacs Find File
   niwa-resource-info.el    installed Info manual and exact node lookup
   niwa-workspace-resource.el  project, worktree and session discovery
   niwa-workspace-inbox-resource.el  accepted connections, stored Inbox and on-demand views

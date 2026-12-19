@@ -327,6 +327,9 @@ See `niwa-library-provenance' for how installation methods are covered.")
 (declare-function niwa--compact-transform-auto
                   "niwa-compact" (continue fsm))
 
+;; `niwa-find-file'
+(declare-function niwa-find-file-around "niwa-find-file" (original filename &optional wildcards))
+
 ;; `niwa-gptel-bridge'
 (declare-function niwa-gptel-bridge-install "niwa-gptel-bridge" ())
 (declare-function niwa-gptel-bridge-uninstall "niwa-gptel-bridge" ())
@@ -547,6 +550,8 @@ target, so it stays off the startup path."
   (interactive)
 
   (niwa-transport-install)
+  (require 'niwa-find-file)
+  (advice-add 'find-file :around #'niwa-find-file-around)
   (add-function :after after-focus-change-function
                 #'niwa--resume-attended-views)
   (advice-add 'set-face-attribute :after
@@ -656,6 +661,7 @@ target, so it stays off the startup path."
   (interactive)
   (when (featurep 'niwa-transport)
     (niwa-transport-uninstall))
+  (advice-remove 'find-file #'niwa-find-file-around)
   (when (featurep 'niwa-execution)
     (niwa-execution-teardown-all))
   (remove-hook 'niwa-execution-state-change-hook #'niwa-sleep-update)

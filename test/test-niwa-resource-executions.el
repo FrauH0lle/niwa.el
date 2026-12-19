@@ -253,7 +253,7 @@
                       (save-window-excursion
                         (delete-other-windows)
                         (switch-to-buffer restored)
-                        (niwa-view--display-catalog base)
+                        (niwa-view--visit-resource base)
                         (let ((listing (window-buffer (next-window))) shown)
                           (unwind-protect
                               (progn
@@ -474,7 +474,7 @@
                   (let ((name (format "*%s*" turn)))
                     (unwind-protect
                         (progn
-                          (niwa-view--display-catalog turn)
+                          (niwa-view--visit-resource turn)
                           (should (get-buffer-window name))
                           (niwa-test--await 8 "Missing reopened turn"
                             (with-current-buffer name (string-search prose (buffer-string))))

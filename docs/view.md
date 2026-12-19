@@ -2526,10 +2526,11 @@ Markdown rendering adds small view-only affordances:
   cited line, leaving historical prose inert.
   `sessions://SID/plans/` shows a read-only preview;
   `workspace://work/`, `sessions://current/work/` and `memory://` files open for editing; and
-  `sessions://SID/executions/output/` and `skill://` files open read-only. `niwa://` discovery,
-  `niwa://docs/` directories, packaged Markdown and `info://` listings and
-  nodes open in a read-only preview
-  without selecting its window. grep citations open at the matching line.
+  `sessions://SID/executions/output/`, `skill://` and packaged `niwa://docs/`
+  files open read-only. Visits reuse existing file buffers without changing
+  their editability. `niwa://` discovery, documentation directories and `info://`
+  listings and nodes open in a read-only preview. Neither these previews nor
+  manual links select the other window. grep citations open at the matching line.
   `workspace://notes/UUID` links and rendered `@note:N` mentions jump to the
   open note in its source buffer. UUID links to retained closed notes and
   links from `workspace://notes/` preview the note document instead. Other

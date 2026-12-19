@@ -935,6 +935,14 @@ the patch before applying it.
 
 ### Navigation
 
+After `niwa-install`, use `C-x C-f` in any buffer to open a
+[resource address](docs/address-to-resource.md#completion-and-side-effects).
+Paste `niwa://docs/index.md` after the suggested directory, or type
+`workspace://work/` and press `TAB` to complete a working file. Append
+`:42` to jump to line 42. For `sessions://current/work/`, start from the
+owning conversation. Files open in their normal major mode; collections
+and other virtual results open as previews.
+
 | Command                               | Command Description                                         |
 |---------------------------------------|-------------------------------------------------------------|
 | `niwa-next-instruction`            | Cycle through notes in the forward direction.               |

@@ -270,6 +270,19 @@ cached one level lower.  Intended for testing and cleanup."
 ;;; Workspace management
 
 
+(defun niwa-workspace-detect (&optional activate)
+  "Describe the current buffer's workspace, registering it only if ACTIVATE."
+  (when-let* ((detected (cl-some #'funcall niwa-workspace-functions)))
+    (let* ((type (car detected))
+           (id (cdr detected))
+           (type-config (alist-get type niwa-workspace-types-alist))
+           (root-fn (plist-get type-config :get-root))
+           (root (and root-fn (funcall root-fn id))))
+      (if activate
+          (let ((name-fn (plist-get type-config :get-name)))
+            (niwa-workspace-get-or-create type id root (and name-fn (funcall name-fn id))))
+        (niwa-workspace--create :type type :id id :root (niwa-workspace--normalize-root root))))))
+
 (defun niwa-workspace (&optional buffer)
   "Get the workspace for BUFFER as a `niwa-workspace' struct.
 
@@ -292,16 +305,7 @@ registry, creating one lazily if needed."
      (niwa--workspace
       niwa--workspace)
      ;; Auto-detect from buffer context
-     (t
-      (when-let* ((detected (cl-some #'funcall niwa-workspace-functions)))
-        (let* ((type (car detected))
-               (id (cdr detected))
-               (type-config (alist-get type niwa-workspace-types-alist))
-               (root-fn (plist-get type-config :get-root))
-               (name-fn (plist-get type-config :get-name))
-               (root (when root-fn (funcall root-fn id)))
-               (name (when name-fn (funcall name-fn id))))
-          (niwa-workspace-get-or-create type id root name)))))))
+     (t (niwa-workspace-detect t)))))
 
 (defun niwa-workspace-for-directory (directory)
   "Return the workspace DIRECTORY belongs to, or signal `user-error'."

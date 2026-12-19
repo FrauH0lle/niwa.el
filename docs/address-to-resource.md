@@ -961,12 +961,21 @@ Missing suggestions do not rule out an explicit read.
 Remote backing roots are not enumerated during completion; their
 bare prefix remains usable until an explicit resource operation resolves it.
 
-Addresses in the transcript view are buttons (see [the view](view.md)).
-Rendering only recognizes their spelling; a click validates and normalizes
-the address before routing shared items or agent transcripts. File-backed
-addresses resolve through the same read preparation and containment, and
-`niwa-resource-visit-path` returns the backing file of a file-backed
-address. No attempt outlives the click.
+After `niwa-install`, Emacs Find File (`C-x C-f`) accepts addresses in any
+buffer, with or without the suggested directory. Type the scheme including
+`://` and press `TAB` to complete from the same metadata as the composer.
+`workspace://work/` uses the invoking buffer's workspace. Session-relative
+addresses require the owning chat; a catalog retains its originating buffer.
+The filename handler is active only in the Find File prompt, not while
+saving, deleting or performing arbitrary file operations. `niwa-uninstall`
+restores ordinary Find File behavior.
+
+Find File and [transcript buttons](view.md) use the same read resolution
+and containment checks. Rendering does not resolve addresses. Physical
+files open in normal visiting buffers; virtual results such as history,
+catalogs and published plans remain previews. A `:LINE` citation selects
+the matching line; encode literal colons as `%3A`. A missing resource never
+starts a new file. MCP content and subscription quotas require explicit Read.
 
 ## Execution target and Plan mode
 

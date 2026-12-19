@@ -42,13 +42,10 @@
 (declare-function niwa-resource-execute "niwa-resource" (attempt &optional executor options))
 (declare-function niwa-resource-parse-address "niwa-resource" (address))
 (declare-function niwa-resource-prepare "niwa-resource" (operation address context))
-(declare-function niwa-resource-visit-path "niwa-resource"
-                  (address &optional context))
 (autoload 'niwa-resource-execute "niwa-resource")
 (autoload 'niwa-resource-output-p "niwa-resource")
 (autoload 'niwa-resource-parse-address "niwa-resource")
 (autoload 'niwa-resource-prepare "niwa-resource")
-(autoload 'niwa-resource-visit-path "niwa-resource")
 
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-find-artifact-noselect
@@ -96,6 +93,9 @@
 (declare-function niwa-view--call-preserving-window-state
                   "niwa-view-viewport"
                   (thunk &optional positions-preserved region follow-output))
+
+;; `niwa-workspace'
+(autoload 'niwa-workspace "niwa-workspace")
 
 (require 'niwa-mention-bindings)
 (require 'niwa-view-path)
@@ -266,53 +266,67 @@ Both sources consulted here are already in memory."
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
 
-(defun niwa-view--visit-resource (address)
-  "Open resource ADDRESS from the transcript.
-A shared item opens in the local browser and a file-backed address
-opens the file.  A note address jumps to the note in its
-source buffer.  Resolution runs here, on click, never during a redraw."
-  ;; The catalog strips grep's :LINE before canonicalizing a file name.
-  (unless (string-match-p "\\`artifact://[^/]+/files/" address)
+(defvar-local niwa-view--catalog-origin nil
+  "Buffer whose caller context applies to nested discovery links.")
+
+(defun niwa-view--visit-resource (address &optional here)
+  "Open ADDRESS on demand, visiting files in the current window if HERE."
+  (let ((origin (or niwa-view--catalog-origin (bound-and-true-p niwa--data-buffer) (current-buffer)))
+        (catalog niwa-view--catalog-origin)
+        (scope (niwa-diagnostic-scope (current-buffer))) line)
+    (unless (buffer-live-p origin)
+      (niwa-diagnostic-user-error scope "The originating conversation is closed"))
+    ;; Strip grep's citation before decoding.  A literal colon is encoded as %3A.
+    (when (string-match "\\`\\([^:]+://[^:#]*\\):\\([1-9][0-9]*\\)\\(?::\\|\\'\\)" address)
+      (setq line (string-to-number (match-string 2 address))
+            address (match-string 1 address)))
     (setq address
           (condition-case err
               (plist-get (niwa-resource-parse-address address) :canonical)
-            (error (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "%s" (error-message-string err))))))
-  (cond
-   ((string-prefix-p "niwa://quotas/" address)
-    (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
-                                "Use read %s to fetch account-wide subscription quotas" address))
-   ((or (equal address "artifact://")
-        (string-match-p "\\`artifact://[^/]+/files\\(?:/\\|\\'\\)" address))
-    (niwa-view--display-catalog address))
-   ((string-match "\\`artifact://\\([a-zA-Z0-9_-]+\\)\\(?:/\\|\\'\\)" address)
-    (let* ((id (match-string 1 address))
-           (session (bound-and-true-p niwa--session))
-           (workspace (and session (niwa-session-workspace session))))
-      (niwa-browser-open-item
-       (bound-and-true-p niwa--data-buffer) id
-       (and workspace (eq (niwa-artifact-backend-kind workspace id) 'html) "artifact"))))
-   ((or (string-match-p "\\`memory://\\(?:[^/]+/\\)?\\'" address)
-        (string-prefix-p "memory://journal/" address))
-    (niwa-view--display-catalog address))
-   ((string-match "\\`workspace://notes/\\([^/]+\\)\\'" address)
-    (niwa-view--visit-note (match-string 1 address) address))
-   (t
-    (let ((path (condition-case err
-                    (niwa-resource-visit-path
-                     address (list :session (bound-and-true-p niwa--session)))
-                  (error (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "%s" (error-message-string err))))))
-      (unless (and path (file-exists-p path))
-        (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Nothing to open for %s" address))
-      ;; Only working files and memory are editable through their address.
-      (cond
-       ((string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\|memory://\\)" address)
-        (find-file-other-window path))
-       ((and (niwa-resource-output-p address) (file-remote-p (niwa-session-save-path niwa--session))
-             (not (string-suffix-p ".log.gz" path)))
-        (let ((handle (nthcdr 3 (plist-get (niwa-resource-parse-address address) :components))))
-          (pop-to-buffer (niwa-session-artifacts-find-artifact-noselect
-                          niwa--session (concat "tool-results/" (string-join handle "/")) t))))
-       (t (find-file-read-only-other-window path)))))))
+            (error (niwa-diagnostic-user-error scope "%s" (error-message-string err)))))
+    (cond
+     ((string-prefix-p "mcp://" address)
+      (niwa-diagnostic-user-error scope "Use read %s to inspect MCP resources" address))
+     ((string-prefix-p "niwa://quotas/" address)
+      (niwa-diagnostic-user-error scope "Use read %s to fetch account-wide subscription quotas" address))
+     ((and (not catalog) (not line) (string-match "\\`workspace://notes/\\([^/]+\\)\\'" address))
+      (niwa-view--visit-note (match-string 1 address) address))
+     ((and (string-match "\\`artifact://\\([a-zA-Z0-9_-]+\\)\\(?:/\\|\\'\\)" address)
+           (not (string-match-p "\\`artifact://[^/]+/files\\(?:/\\|\\'\\)" address)))
+      (with-current-buffer origin
+        (let* ((id (match-string 1 address))
+               (workspace (and niwa--session (niwa-session-workspace niwa--session))))
+          (niwa-browser-open-item
+           (or (bound-and-true-p niwa--data-buffer) origin) id
+           (and workspace (eq (niwa-artifact-backend-kind workspace id) 'html) "artifact")))))
+     (t
+      (when-let* ((buffer (with-current-buffer origin (niwa-view--display-resource address line))))
+        (let ((window (if here (selected-window)
+                        (display-buffer buffer '(nil (inhibit-same-window . t))))))
+          (cond (here (pop-to-buffer-same-window buffer))
+                ((and window (not (string-prefix-p "niwa://docs/" address))) (select-window window)))
+          (when line
+            (with-current-buffer buffer
+              (goto-char (point-min))
+              (forward-line (1- line))
+              (when window (set-window-point window (point)))))
+          buffer))))))
+
+(defun niwa-view--resource-file-buffer (path address)
+  "Return the file buffer for resolved PATH and canonical ADDRESS."
+  (unless (file-exists-p path)
+    (error "Nothing to open for %s" address))
+  (let ((editable (string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\|memory://\\)" address)))
+    (cond
+     ((and (niwa-resource-output-p address) (file-remote-p (niwa-session-save-path niwa--session))
+           (not (string-suffix-p ".log.gz" path)))
+      (let ((handle (nthcdr 3 (plist-get (niwa-resource-parse-address address) :components))))
+        (niwa-session-artifacts-find-artifact-noselect
+         niwa--session (concat "tool-results/" (string-join handle "/")) t)))
+     (t (let* ((read-only (not (or editable (find-buffer-visiting path))))
+               (buffer (find-file-noselect path)))
+          (when read-only (with-current-buffer buffer (read-only-mode 1)))
+          buffer)))))
 
 (defun niwa-view--visit-note (identity label)
   "Jump to open note IDENTITY, or preview a retained UUID document.
@@ -324,7 +338,7 @@ LABEL names a numeric reference when no such note is open."
      (note (pop-to-buffer (overlay-buffer note))
            (goto-char (overlay-start note)))
      ((stringp identity)
-      (niwa-view--display-catalog (concat "workspace://notes/" identity)))
+      (niwa-view--display-resource (concat "workspace://notes/" identity)))
      (t (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "No open note for %s" label)))))
 
 (defun niwa-view--note-mention-action (button)
@@ -354,25 +368,13 @@ Resolution waits for the click, so a redraw does no note lookup."
              'follow-link t
              'help-echo (format "Visit %s" label))))))))
 
-(defvar-local niwa-view--catalog-origin nil
-  "Buffer whose caller context applies to nested discovery links.")
-
-(defun niwa-view--display-catalog (address)
-  "Show discovery ADDRESS or a grep citation without visiting a backing file."
-  (let ((scope (niwa-diagnostic-scope (current-buffer)))
-        (origin (or niwa-view--catalog-origin (bound-and-true-p niwa--data-buffer) (current-buffer)))
-        (line 1) preview)
-    (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+"
-                                "\\|niwa://models/[^:/]+/[^:/]+"
-                                "\\|niwa://presets/"
-                                "\\|workspace://\\(?:worktrees/\\|notes/[^:]+\\|requests/[^:]+"
-                                "\\|outbox/[^:]+\\|inbox/[^:]*\\|connections/[^:]*\\|schedules/[^:]+\\)"
-                                "\\|artifact://[^/]+/files/[^:]+\\|sessions://[^:]+\\|tools://[^:]+\\)"
-                                ":\\([1-9][0-9]*\\)\\(?::\\|\\'\\)") address)
-      (setq line (string-to-number (match-string 2 address))
-            address (match-string 1 address)))
-    (unless (buffer-live-p origin)
-      (niwa-diagnostic-user-error scope "The originating conversation is closed"))
+(defun niwa-view--display-resource (address &optional line)
+  "Return a file buffer for ADDRESS, or preview a virtual result at LINE."
+  (let* ((origin (current-buffer))
+         (workspace (and (not niwa--session)
+                         (string-match-p "\\`\\(?:workspace\\|memory\\)://" address)
+                         (niwa-workspace)))
+         (scope (niwa-diagnostic-scope (or workspace origin))) preview)
     (cl-labels ((open-preview ()
                   (setq preview (generate-new-buffer (format "*%s*" address)))
                   (with-current-buffer preview
@@ -407,17 +409,17 @@ Resolution waits for the click, so a redraw does no note lookup."
                         (insert text)
                         (when canonical (decorate canonical))
                         (goto-char (point-min))
-                        (when canonical (forward-line (1- line)))
+                        (when (and line canonical) (forward-line (1- line)))
                         (set-buffer-modified-p nil)))))
                 (failed (reason) (show (niwa-diagnostic-format scope "%s" reason))))
       (condition-case err
-          (with-current-buffer origin
-            (niwa-resource-execute
-             (niwa-resource-prepare 'read address (list :session niwa--session :buffer origin))
-             (lambda (target canonical)
+          (niwa-resource-execute
+           (niwa-resource-prepare 'read address (list :session niwa--session :buffer origin :workspace workspace))
+           (lambda (target canonical)
+             (if (stringp target)
+                 (niwa-view--resource-file-buffer target canonical)
                (open-preview)
                (cond
-                ((stringp target) (show (with-temp-buffer (insert-file-contents target) (buffer-string)) canonical))
                 ((plist-get target :shared-view)
                  (niwa-tool-editing-view
                   (plist-get target :shared-view)
@@ -430,47 +432,20 @@ Resolution waits for the click, so a redraw does no note lookup."
                     (if (eq (plist-get result :status) 'error)
                         (failed (plist-get result :result))
                       (show (plist-get result :result) canonical))) nil target))
-                (t (show (plist-get target :result) canonical))))))
+                (t (show (plist-get target :result) canonical)))
+               nil)))
         (error (failed (error-message-string err))
                (niwa-diagnostic-user-error scope "%s" (error-message-string err)))))))
 
 (defun niwa-view--open-url-action (button)
   "Open BUTTON's URL with `browse-url', or its resource address."
   (when-let* ((url (button-get button 'niwa-view-url)))
-    (cond
-     ((string-prefix-p "artifact://" url)
-      (unless (buffer-live-p niwa-view--catalog-origin)
-        (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Artifact catalog origin is closed"))
-      (with-current-buffer niwa-view--catalog-origin (niwa-view--visit-resource url)))
-     ((and (not niwa-view--catalog-origin)
-           (string-match-p "\\`workspace://notes/[^:/]+\\'" url))
-      (niwa-view--visit-resource url))
-     ((string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\)." url)
-      (let ((origin (or niwa-view--catalog-origin (current-buffer))))
-        (unless (buffer-live-p origin)
-          (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
-                                      "Working file origin is no longer available"))
-        (with-current-buffer origin (niwa-view--visit-resource url))))
-     ((and (niwa-resource-output-p url) (not (string-suffix-p "/" url))
-           (not (string-match-p ":[1-9][0-9]*\\(?::\\|\\'\\)" url)))
-      (let ((origin (or niwa-view--catalog-origin (current-buffer))))
-        (unless (buffer-live-p origin)
-          (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Output origin is no longer available"))
-        (with-current-buffer origin (niwa-view--visit-resource url))))
-     ((or (member url '("niwa://" "niwa://docs" "niwa://models" "niwa://presets"))
-          (string-prefix-p "niwa://presets/" url)
-          (string-prefix-p "niwa://docs/" url) (string-prefix-p "niwa://models/" url)
-          (string-prefix-p "info://" url) (string-prefix-p "tools://" url)
-          (string-prefix-p "workspace://" url) (string-prefix-p "sessions://" url))
-      (niwa-view--display-catalog url))
-     ((and niwa-view--catalog-origin (string-prefix-p "memory://" url))
-      (unless (buffer-live-p niwa-view--catalog-origin)
-        (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
-                                    "Memory catalog origin is no longer available"))
-      (with-current-buffer niwa-view--catalog-origin (niwa-view--visit-resource url)))
-     ((string-match-p (concat "\\`" niwa-view--resource-address-regexp) url)
-      (niwa-view--visit-resource url))
-     (t (browse-url url)))))
+    (when (and (string-prefix-p "artifact://" url) (not niwa-view--catalog-origin))
+      (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Artifact catalog origin is closed"))
+    (if (or (string-prefix-p "artifact://" url)
+            (string-match-p (concat "\\`" niwa-view--resource-address-regexp) url))
+        (niwa-view--visit-resource url)
+      (browse-url url))))
 
 (defconst niwa-view--line-ref-atom-regexp
   "\\(?:#L\\|L\\)?[1-9][0-9]*"

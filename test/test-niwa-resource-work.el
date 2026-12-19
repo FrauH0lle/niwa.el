@@ -321,7 +321,7 @@
             (let ((candidates (nth 2 (niwa-resource-capf))))
               (should-not (member "workspace://work/" candidates))
               (should (member "sessions://current/work/sharedness.md" candidates))
-              (should (member "sessions://current/work/shared-notes" candidates)))))
+              (should (member "sessions://current/work/shared-notes/" candidates)))))
       (delete-directory root t))))
 
 (provide 'test-niwa-resource-work)

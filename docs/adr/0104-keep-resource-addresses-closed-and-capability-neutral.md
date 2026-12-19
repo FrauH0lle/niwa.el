@@ -14,6 +14,11 @@ paths. `read`, `glob`, `grep` and `apply-patch` retain operation-specific
 capabilities. The [resource manual](../address-to-resource.md) owns address
 syntax, supported operations, selectors, completion and failure behavior.
 
+Emacs Find File and transcript clicks use the same read resolver. A filename
+handler preserves `://` and completes addresses during the Find File prompt,
+not as a general filesystem mapping. This lets Emacs visit real files without
+giving save or delete commands a path to virtual or managed storage.
+
 The [Resources reminder](../address-to-resource.md#prompt-availability) names
 schemes, not records. Filter only on existing context and capability facts.
 Do not enumerate catalogs, duplicate access rules or require a discovery read.

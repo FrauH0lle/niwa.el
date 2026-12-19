@@ -95,7 +95,7 @@
                                (lambda (&rest _) (setq scanned t) nil)))
                       (niwa-resource-capf-test--candidates (niwa-resource-capf)))))
               (should-not scanned)
-              (should (equal '("sessions://current/work/nested"
+              (should (equal '("sessions://current/work/nested/"
                                "sessions://current/work/space%20name.md")
                              candidates))))
           (with-temp-buffer
@@ -114,7 +114,10 @@
                       (niwa-resource-capf))))
             (dotimes (i 100)
               (with-temp-file (file-name-concat local-root "nested" (number-to-string i))))
-            (should (length= (niwa-resource-capf-test--candidates (niwa-resource-capf)) 100)))
+            (should (length= (niwa-resource-capf-test--candidates (niwa-resource-capf)) 100))
+            (insert "no")
+            (should (equal (niwa-resource-capf-test--candidates (niwa-resource-capf))
+                           '("sessions://current/work/nested/note.md"))))
           (with-temp-buffer
             (setq niwa--session session)
             (insert "sessions://here/executions/output/batch/")
@@ -224,7 +227,7 @@
                     "\\[local-niwa\\].*Alpha skill"
                     (niwa-resource-capf-test--annotation
                      result (concat exact "/template.txt"))))
-                  (should (member (concat exact "/nested")
+                  (should (member (concat exact "/nested/")
                                   candidates))
                   (should-not
                    (member (concat exact "/nested/deep.txt")
@@ -402,7 +405,7 @@
                 (should (member (format "memory://%s/" key) candidates))
                 (should (member (format "memory://%s/topic.md" key)
                                 candidates))
-                (should (member (format "memory://%s/nested" key)
+                (should (member (format "memory://%s/nested/" key)
                                 candidates))
                 (should-not
                  (member (format "memory://%s/nested/deep.md" key)
