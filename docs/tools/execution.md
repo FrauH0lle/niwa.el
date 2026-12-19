@@ -192,7 +192,9 @@ delivery, execution ownership, or process lifecycle.
 
 Live eval runs one Emacs Lisp form in the editor process. With `preserve_ui`
 (default true), eval restores the window layout before waiting on a bridge
-call and on return. Calls through `niwa-call-tool` use Niwa's ordinary tool
+call and on return, unless the user gave input while the form waited; the
+user's point, windows and draft then stay as they left them. Calls through
+`niwa-call-tool` use Niwa's ordinary tool
 pipeline; arbitrary Lisp is not mediated by hooks.
 
 `(niwa-call-tool "NAME" :ARG VALUE ...)` reaches the session's native and

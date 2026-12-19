@@ -1155,6 +1155,9 @@ A synchronous result must come with exactly one matching acknowledgement."
       (with-timeout (5 (ert-fail "Live Eval did not settle"))
         (while (not done) (accept-process-output nil 0.01))))))
 
+(defvar niwa-tool-exec-test--yielded nil
+  "Set by a live Eval form when it starts waiting.")
+
 (niwa-deftest niwa-tool-exec--eval
   (:vars* ((eval-directory (make-temp-file "niwa-eval-test-" t))
            (default-directory (file-name-as-directory eval-directory))
@@ -1575,6 +1578,38 @@ A synchronous result must come with exactly one matching acknowledgement."
           (should (string-match-p "Result:" result))
           (should (= 1 (length (window-list)))))
       (set-window-configuration original)))
+  :doc "keeps what the user did while a live form waited"
+  (let ((original (current-window-configuration))
+        (buffer (generate-new-buffer " *niwa-eval-composer*"))
+        (chat (generate-new-buffer " *niwa-eval-chat*"))
+        done result)
+    (unwind-protect
+        (progn
+          (delete-other-windows)
+          (switch-to-buffer buffer)
+          (insert "draft")
+          (goto-char (point-min))
+          (setq niwa-tool-exec-test--yielded nil)
+          ;; The form runs in the session's buffer, not the displayed one.
+          (with-current-buffer chat
+            (niwa-tool-exec--eval
+             (lambda (r) (setq done t result (niwa-tool-exec-test--handler-result r)))
+             (list :expression
+                   "(progn (setq niwa-tool-exec-test--yielded t) (sleep-for 0.3) 1)")))
+          (with-timeout (5 (ert-fail "Live Eval did not settle"))
+            (while (not niwa-tool-exec-test--yielded) (accept-process-output nil 0.01))
+            ;; The user types into the draft while the form waits.
+            (setq unread-command-events (list ?x))
+            (read-event)
+            (goto-char (point-max))
+            (insert " typed")
+            (while (not done) (accept-process-output nil 0.01)))
+          (should (string-match-p "Result:" result))
+          (should (eq (window-buffer) buffer))
+          (should (= (point) (point-max))))
+      (set-window-configuration original)
+      (kill-buffer buffer)
+      (kill-buffer chat)))
   :doc "evaluates simple expressions in batch mode"
   (let ((original-start
          (symbol-function 'niwa-execution-start-bash))

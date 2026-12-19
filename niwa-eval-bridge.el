@@ -92,7 +92,8 @@ Pending calls are cancellable."
   "Run EVALUATE in this Emacs and deliver its result to CALLBACK.
 EVALUATE receives a predicate indicating whether any child was dispatched.
 When PRESERVE-UI is non-nil, restore the layout before each bridge wait
-and at the end of evaluation.  EXPRESSION, when given, lets the row render as
+and at the end of evaluation, unless the user gave input since it was
+captured.  EXPRESSION, when given, lets the row render as
 its tool when it is one direct call.  Return the pipeline cancellation
 registration."
   (let* ((buffer (current-buffer))
@@ -128,7 +129,10 @@ registration."
            (when layout
              (let ((restore layout))
                (setq layout nil)
-               (funcall restore))))
+              ;; Input read while the form waited moved the user's own point,
+              ;; window or draft; restoring the capture would undo it.
+              (when (eql (car restore) num-nonmacro-input-events)
+                (funcall (cdr restore))))))
          (dispatch (name args done)
            (let* ((id (format "%s/%d" parent (cl-incf order)))
                   (row (list :id id :order order :tool (copy-sequence name)
@@ -222,7 +226,9 @@ registration."
                                   (condition-notify ready)))))))
                (while (not (or outcome cancelled)) (condition-wait ready)))
              (when cancelled (signal 'quit nil))
-             (when preserve-ui (setq layout (niwa-view-capture-window-configuration)))
+             (when preserve-ui
+               (setq layout (cons num-nonmacro-input-events
+                                  (niwa-view-capture-window-configuration))))
              (let ((value (plist-get outcome :result)))
                (if (eq (plist-get outcome :status) 'success)
                    value
@@ -251,7 +257,8 @@ registration."
                                           (niwa-transport-relay-to-main-thread t)
                                           (niwa-eval-bridge--call #'call))
                                       (when preserve-ui
-                                        (setq layout (niwa-view-capture-window-configuration)))
+                                        (setq layout (cons num-nonmacro-input-events
+                                                           (niwa-view-capture-window-configuration))))
                                       (niwa-working-context-evaluate
                                        engine request invocation
                                        (lambda () (funcall evaluate (lambda () calls)))))))
