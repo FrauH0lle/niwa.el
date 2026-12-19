@@ -420,8 +420,11 @@ KEYS is a plist with the following recognized keys:
                                `SubagentStop'
 
 Creates a `niwa-agent' struct and registers it in
-`niwa-agent--registry'."
+`niwa-agent--registry'.  The name `default' is reserved for the
+general-purpose agent, which is identified by that name."
   (declare (indent 1))
+  (when (eq name 'default)
+    (user-error "Agent role name `default' is reserved for the general-purpose agent"))
   (unless (zerop (% (length keys) 2))
     (error "Agent definition keys must form a plist: %s" name))
   (let ((remaining keys))

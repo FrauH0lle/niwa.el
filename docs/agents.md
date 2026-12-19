@@ -85,7 +85,10 @@ context updates rather than system text.
 The inherited default is the **general-purpose agent** for ordinary delegation:
 research, implementation, debugging, or mixed tasks. Callers select it by omitting
 `role`, not by passing a named `general-purpose` role. Named roles are
-specializations. Copying parent dialogue is a separate `context` choice and is
+specializations. Its internal role name `default` is reserved:
+`niwa-define-agent` rejects a role named `default`, so that name always
+identifies the general-purpose agent, also after a retained agent resumes.
+Copying parent dialogue is a separate `context` choice and is
 not required to inherit capabilities. Copying recent turns or all dialogue
 keeps user messages and tool evidence but does not replay the parent's injected
 reminders. The child receives its own current guidance, including any applicable

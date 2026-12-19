@@ -501,6 +501,26 @@
   niwa-standard "bridge-tools: []" ("apply-patch" "bash" "eval" "read")
   niwa-standard "tools: [read, unknown]" ("read"))
 
+(niwa-deftest niwa-presets-roster-fork-no-tools (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-skills-test--write-skill
+     (file-name-concat root ".niwa/skills") "probe"
+     "name: probe\ndescription: Check\ncontext: fork\ntools: []" "Check no tools")
+    (niwa-skills-install session buffer)
+    (pcase-let ((`(,names ,input . ,_) (niwa-roster-test--turn "$probe" nil)))
+      (should (string-search "Check no tools" input))
+      (should-not names))))
+
+(niwa-deftest niwa-presets-roster-default-name-reserved ()
+  (let ((niwa-agent--registry (copy-tree niwa-agent--registry)))
+    (should (string-search
+             "reserved"
+             (cadr (should-error
+                    (eval '(niwa-define-agent default :description "Role named default") t)
+                    :type 'user-error))))
+    (should-not (niwa-agent-get "default"))))
+
 (niwa-deftest niwa-presets-roster-nested-fork (:quiet t)
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-standard)
