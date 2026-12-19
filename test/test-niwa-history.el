@@ -469,13 +469,18 @@
                  'gptel (cons 'tool id)) "\n"))
       (niwa-transcript-normalize-properties)
       (add-hook 'after-change-functions #'gptel--inherit-stickiness nil t)
-      (let* ((position (copy-marker
-                        (car (niwa-tool-render-data-segment-bounds "current"))))
+      (let* ((opener (save-excursion
+                       (goto-char (point-min))
+                       (search-forward "#+begin_tool")
+                       (line-beginning-position)))
+             (position (copy-marker
+                        (save-excursion (search-backward "#+begin_tool"))))
              (info (list :buffer (current-buffer) :position position
                          :backend (gptel--make-openai) :model 'fixture
                          :data (list :messages []) :tool-use '((:id "current")))))
         (when silent-edit
-          (with-silent-modifications (put-text-property 1 2 'gptel 'response)))
+          (with-silent-modifications
+            (put-text-property opener (1+ opener) 'gptel 'response)))
         (niwa-reminders--write-injection-record
          info (current-buffer) '((:type fixture :body "Guidance")) 'mid-turn)
         (should (eq 'niwa-hook-audit (get-text-property (1- position) 'gptel)))
@@ -490,7 +495,21 @@
                         niwa-transcript--normalization-cache)))
           (if silent-edit
               (should (= restart (point-min)))
-            (should (> restart (point-min)))))))))
+            (should (> restart (point-min)))))
+        (let* ((text (buffer-string))
+               (roles (gptel--get-buffer-bounds))
+               (backend (plist-get info :backend))
+               (messages (niwa-history-test--parse backend)))
+          (with-temp-buffer
+            (niwa--transcript-org-mode)
+            (setq-local niwa--session (niwa-session--create) niwa-compaction t)
+            (insert text)
+            (when silent-edit
+              (put-text-property opener (1+ opener) 'gptel 'response))
+            (niwa-transcript-normalize-properties)
+            (should (eq (get-text-property opener 'gptel) 'ignore))
+            (should (equal roles (gptel--get-buffer-bounds)))
+            (should (equal messages (niwa-history-test--parse backend)))))))))
 
 (niwa-deftest niwa-history--provider
   ()
