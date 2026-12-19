@@ -66,6 +66,8 @@
 
 ;; `niwa-compact-estimation'
 (defvar niwa-compact-estimation--usage-totals)
+(declare-function niwa-compact-estimation-meter-window
+                  "niwa-compact-estimation" (&optional backend model))
 (declare-function niwa-compact-estimation-estimate-tokens
                   "niwa-compact-estimation" ())
 (declare-function niwa-compact-estimation-usable-tokens
@@ -651,7 +653,7 @@ INFO describes the request.  NATIVE means Claude already checked eligibility."
                             (concat "After a confirmed stop, edits start a fresh Claude conversation with selected text evidence, not native history or prior tool images. "
                                     "Native auto-compaction can still occur.")
                           (concat "Edits take effect on the next request. The meter shows the previous input size and cumulative usage. "
-                                  "There are no automatic summaries; oversized requests stop before sending."))))))
+                                  "A request over the limit gets one automatic summary as a last resort and stops before sending if it still does not fit."))))))
 
 (defun niwa-reminders--handle-inject (fsm &optional validate)
   "Inject staged and same-turn reminders into FSM's request payload.
@@ -1115,7 +1117,9 @@ Normalized input includes cache writes but excludes cached reads."
     (with-current-buffer buf
       (when-let* ((sum (bound-and-true-p niwa-compact-estimation--usage-totals))
                   ((not (niwa-engine-external-p gptel-backend))))
-        (niwa-reminders-context-meter-format sum)))))
+        ;; Measure against the current model, also right after a model switch.
+        (niwa-reminders-context-meter-format
+         (append (list :window (niwa-compact-estimation-meter-window)) sum))))))
 
 (defun niwa-reminders--group (n)
   "Format N with thousands separators."

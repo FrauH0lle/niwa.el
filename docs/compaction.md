@@ -159,11 +159,28 @@ context, parent or sibling history. Claude's automatic compaction stays on.
 
 In both strategies the root and agent chat dispatchers check the realized
 request, including staged reminders and tool results, against usable input.
-An over-budget estimate ends the request before transport, without consuming
-those reminders or undoing completed tools. Telemetry records `context-refused`
-with the estimated and usable tokens, not a dispatch or a new usage baseline.
-The estimate is not a provider token count. Compact manually or use a larger
-window; the summary request must also fit its own budget.
+Replayed Responses reasoning ciphertext (`encrypted_content`) counts only after
+the last user item, in the current tool chain; the provider drops reasoning of
+earlier turns. An over-budget estimate
+records `context-refused` with the estimated and usable tokens, not a dispatch
+or a new usage baseline. That conversation then gets one automatic summary at
+target pressure, even with model-directed context, because the model cannot
+edit before its request is sent. This covers a switch to a model with a smaller
+window. The summary needs `niwa-compact-auto` and compactable history; a legacy
+gate summary that just ran for the same dispatch counts as that attempt. Once
+a request is sent, a later overflow in the same tool loop gets its own. The
+rebuilt request is checked again. If it still does not fit, or no summary can
+run, the request ends before transport with a visible reason that says whether
+the summary ran, was skipped or did not start, without consuming
+its reminders or undoing completed tools. The estimate is not a provider token
+count. Compact manually or use a larger window; the summary request must also
+fit its own budget.
+
+A retained agent whose turn ended this way is held: mail stays queued but
+neither `send-message` nor a wake starts it, so it cannot resend the same
+oversized request. `send-message` reports the delivery as held. The hold lifts
+once its transcript is smaller, for example after manual compaction or
+trimming, or once its configured model allows more input.
 
 Manual `/compact` keeps an unanswered submission after the last completed
 boundary verbatim in the saved successor, even with aggressive compaction.
@@ -354,6 +371,11 @@ undercounts from 7 to 1,580 and the worst shortfall from 2,962 to 3,684
 tokens. The historical median excess of 51,626.5 tokens reproduces on the
 118 GPT-6.3 Astra root calls immediately before compaction on Dec 10–16,
 2026. That selected sample does not measure overflow risk.
+
+The Codex numbers below predate excluding earlier turns' reasoning
+`encrypted_content` from the estimate (2026-12-19). That ciphertext added about
+140k phantom tokens to one sweep agent, so part of the Codex excess may be
+gone; rerun the replay before relying on them.
 
 **What was replayed.** In 75 session logs (excluding backups), the shipped
 admission predicate reproduced all 15,369 root continuation decisions from

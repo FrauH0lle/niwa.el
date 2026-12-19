@@ -167,6 +167,16 @@
                                   :content "abcdefgh"))))
              3))
 
+  :doc "charges Responses reasoning ciphertext only in the current tool chain"
+  (should (= (niwa-compact-estimation-estimate-data-tokens
+              (list :input
+                    (vector (list :type "reasoning" :summary []
+                                  :encrypted_content (make-string 40000 ?A))
+                            (list :role "user" :content "abcdefgh")
+                            (list :type "reasoning" :summary []
+                                  :encrypted_content (make-string 400 ?B)))))
+             (/ (+ (length "reasoninguserabcdefghreasoning") 400) 4)))
+
   :doc "counts OpenAI Responses input_image data URLs as image tokens"
   (let* ((niwa-compact-estimation-image-token-estimate 123)
          (prefix "data:image/png;base64,")

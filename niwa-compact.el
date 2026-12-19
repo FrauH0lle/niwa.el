@@ -183,20 +183,29 @@
                   (signal 'niwa-context-too-large (list estimate usable))))))))
     (condition-case err
         (niwa-reminders--handle-inject fsm validate)
-      (:success (niwa--compact-provider-send fsm))
+      (:success
+       ;; A later overflow in this tool loop gets its own summary attempt.
+       (plist-put info :niwa-overflow-summary nil)
+       (niwa--compact-provider-send fsm))
       (niwa-context-too-large
        (with-current-buffer buffer
-         (plist-put info :niwa-context-refused t)
          (when (bound-and-true-p niwa--session)
            (niwa-telemetry-record niwa--session 'context-refused
                                   :request-id (plist-get info :niwa-request-id)
                                   :estimate (cadr err) :target-usable-tokens (caddr err)))
-         (let ((reason (format (concat "Request not sent: estimated %d tokens exceed %d usable. "
-                                       "Compact manually or use a larger context window.")
-                               (cadr err) (caddr err))))
-           (unless (plist-get info :niwa-agent-invocation)
-             (niwa-goal-pause-runtime-failure buffer reason))
-           (niwa--compact-terminate-request fsm " Context full" reason 'size)))))))
+         (unless (niwa--compact-overflow-retry fsm)
+           (plist-put info :niwa-context-refused t)
+           (let ((reason (format (concat "Request not sent: estimated %d tokens exceed %d usable%s. "
+                                         "Compact manually or use a larger context window.")
+                                 (cadr err) (caddr err)
+                                 (pcase (plist-get info :niwa-overflow-summary)
+                                   ('done " after automatic compaction")
+                                   ((and (pred stringp) why)
+                                    (format " (automatic compaction %s)" why))
+                                   (_ "")))))
+             (unless (plist-get info :niwa-agent-invocation)
+               (niwa-goal-pause-runtime-failure buffer reason))
+             (niwa--compact-terminate-request fsm " Context full" reason 'size))))))))
 
 (defcustom niwa-compact-auto t
   "Whether to automatically summarize persisted agents and legacy chats."
@@ -205,6 +214,42 @@
 
 (defvar-local niwa--compact-auto-disabled nil
   "Non-nil when auto-compaction is disabled for this session.")
+
+(defun niwa--compact-overflow-retry (fsm)
+  "Summarize FSM's conversation once after its request was refused for size.
+This runs even when the model curates its own context: it cannot edit before
+the request is sent.  A summary that just ran for this dispatch counts as the
+attempt.  Return non-nil when the summary started; it re-enters dispatch when
+it finishes."
+  (let* ((info (gptel-fsm-info fsm))
+         (invocation (plist-get info :niwa-agent-invocation)))
+    (when (and niwa-compact-auto (not niwa--compact-auto-disabled)
+               (not niwa-compact-run-in-flight)
+               (not (plist-get info :niwa-overflow-summary)))
+      (when-let* ((target (if invocation (niwa-compact-target-agent-target invocation)
+                            (niwa-compact-target-main-target)))
+                  ;; Without compactable history the size refusal is the clearer failure.
+                  (pending-start (or (and invocation
+                                          (niwa-compact-evidence-current-tool-batch-start
+                                           info (plist-get target :body-start)))
+                                     (niwa-compact-evidence-find-boundary))))
+        (plist-put info :niwa-overflow-summary 'running)
+        (condition-case err
+            (let* ((policy (niwa-compact-estimation-target-policy info))
+                   (gptel-backend (plist-get policy :backend))
+                   (gptel-model (plist-get policy :model))
+                   (gptel-max-tokens (plist-get policy :max-tokens))
+                   (gptel--request-params (plist-get policy :request-params)))
+              (niwa--compact-handle-target-wait
+               fsm target
+               (list :summary-policy (niwa-compact-estimation-workload-policy)
+                     :target-pressure t)
+               pending-start)
+              t)
+          (error
+           (plist-put info :niwa-overflow-summary
+                      (concat "did not start: " (error-message-string err)))
+           nil))))))
 
 
 (defun niwa--compact-auto-eligible-p ()
@@ -437,7 +482,10 @@ set already stored on FSM's info plist."
     (when (niwa-agent-invocation-p invocation)
       (niwa-agent-conversation-record-activity
        invocation '(:type status :summary "error")))
-    (niwa--compact-terminate-request fsm " Agent failed" err)))
+    ;; A failed overflow summary still leaves a request that cannot fit.
+    (niwa--compact-terminate-request
+     fsm " Agent failed" err
+     (and (eq (plist-get info :niwa-overflow-summary) 'running) 'size))))
 
 (defun niwa--compact-main-failure (target fsm err)
   "Surface automatic main TARGET compaction failure ERR and end FSM."
@@ -467,18 +515,22 @@ PENDING-START, when non-nil, begins the continuation batch that must survive."
          :target target
          :callback
          (lambda (err)
-           (cond
-            ((eq err :skip)
-             (niwa--compact-target-provider-wait target fsm))
-            (err
-             (niwa-compact-target-call target :fail fsm err))
-            (t
-             (condition-case rebuild-err
-                 (niwa-compact-target-call target :resume fsm)
-               (error
-                (niwa-compact-target-call
-                 target :fail fsm
-                 (error-message-string rebuild-err))))))))))))
+           (let ((info (gptel-fsm-info fsm)))
+             (cond
+              ((eq err :skip)
+               (when (eq (plist-get info :niwa-overflow-summary) 'running)
+                 (plist-put info :niwa-overflow-summary "was skipped"))
+               (niwa--compact-target-provider-wait target fsm))
+              (err
+               (niwa-compact-target-call target :fail fsm err))
+              (t
+               (plist-put info :niwa-overflow-summary 'done)
+               (condition-case rebuild-err
+                   (niwa-compact-target-call target :resume fsm)
+                 (error
+                  (niwa-compact-target-call
+                   target :fail fsm
+                   (error-message-string rebuild-err)))))))))))))
 
 (defun niwa--compact-handle-agent-wait (fsm)
   "Run persisted-agent compaction before a continuation request in FSM."
@@ -689,6 +741,8 @@ state machine."
                              (niwa--compact-auto-failure
                               fsm source-buffer err))
                             (t
+                             ;; This summary is the dispatch's one attempt.
+                             (plist-put info :niwa-overflow-summary 'done)
                              (let (context-tail-end)
                                (when (and (buffer-live-p prompt-buffer)
                                           (buffer-live-p source-buffer))

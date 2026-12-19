@@ -350,6 +350,46 @@
             (should (string-search "(niwa-context-buffer)" input))
             (should-not (niwa-session-hook-context-pending session))))))))
 
+(niwa-deftest niwa-presets-roster-overflow-compaction (:quiet t)
+  ;; Switching to a model with a smaller window: its first request cannot
+  ;; wait for the model to edit, so one automatic summary makes it fit.
+  (let ((niwa-compaction t))
+    (niwa-roster-test--with-engines
+      (when (eq engine 'gptel)
+        (niwa-preset-apply 'niwa-standard)
+        (let ((niwa-compact-auto t)
+              (niwa-model-context-limit 100000)
+              (niwa-compact-run-warn-on-completion nil)
+              (body (make-string 30000 ?H))
+              (summary (make-symbol "summary"))
+              (backend gptel-backend) seen)
+          (put summary :context-window 100)
+          (niwa-roster-test--turn (concat "Record this: " body) nil)
+          (niwa-roster-test--turn "Recent marker." nil)
+          ;; The new model's declared window overrides the configured fallback.
+          (gptel-make-openai "Small" :key "fixture"
+                             :models '((small :capabilities (tool-use) :context-window 12)))
+          (niwa-model-set-session-provider
+           session (niwa-model-resolve-provider "Small:small") (current-buffer))
+          (should (eq 'small gptel-model))
+          (let ((request (symbol-function 'gptel-request)) input)
+            (cl-letf (((symbol-function 'niwa-compact-estimation-workload-policy)
+                       (lambda () (list :backend backend :model summary)))
+                      ((symbol-function 'gptel-request)
+                       (lambda (prompt &rest args)
+                         ;; Only the summary passes a callback; the turn itself is sent.
+                         (if-let* ((callback (plist-get args :callback)))
+                             (progn (setq seen (format "%s" prompt))
+                                    (funcall callback test-niwa-compact--valid-summary nil))
+                           (apply request prompt args)))))
+              (setq input (nth 1 (niwa-roster-test--turn "Pending question." nil))))
+            (should (string-search body seen))
+            (should (= 2 (niwa-session-current-segment session)))
+            (should (string-search "Pending question." input))
+            (should-not (string-search body input))
+            ;; The first reading after the switch reports the new usable limit.
+            (should (string-search " / 6,000 tokens" input))))))))
+
 (niwa-deftest niwa-presets-roster-manual-recovery (:quiet t)
   (dolist (niwa-compaction '(t legacy))
     (niwa-roster-test--with-engines
@@ -576,7 +616,7 @@
                (system (substring input 0 user)))
           (should (string-search "(niwa-context-buffer)" system))
           (if (eq engine 'gptel)
-              (should (string-search "There are no automatic summaries; oversized requests stop before sending." system))
+              (should (string-search "A request over the limit gets one automatic summary as a last resort and stops before sending if it still does not fit." system))
             (should-not (string-search "automatic summaries" system)))
           (should-not (string-search "niwa-context-buffer" input user)))
         (should-not (member "eval" names))
@@ -876,7 +916,7 @@ hooks:
               (let ((pos (should (string-search editor input))))
                 (should (< pos task))
                 (if (eq engine 'gptel)
-                    (should (string-search "There are no automatic summaries; oversized requests stop before sending."
+                    (should (string-search "A request over the limit gets one automatic summary as a last resort and stops before sending if it still does not fit."
                                            (substring input 0 task)))
                   (should-not (string-search "automatic summaries" input)))
                 (should-not (string-search editor input (1+ pos))))

@@ -112,12 +112,17 @@ TPRE and DONE can observe the same usage object; count it once."
         (niwa-compact-estimation--add-usage (plist-get info :backend) model usage)
         (cl-incf (plist-get niwa-compact-estimation--usage-totals :turn))
         (setf (plist-get niwa-compact-estimation--usage-totals :context) (or input 0)
-              ;; The limit the request size check enforces, not the raw window.
               (plist-get niwa-compact-estimation--usage-totals :window)
-              (and (or (niwa-model-context-window model) niwa-model-context-limit)
-                   (niwa-model-usable-input-tokens
-                    (list :backend (plist-get info :backend) :model model
-                          :max-tokens gptel-max-tokens :request-params gptel--request-params))))))))
+              (niwa-compact-estimation-meter-window (plist-get info :backend) model))))))
+
+(defun niwa-compact-estimation-meter-window (&optional backend model)
+  "Return the usable limit the request size check enforces for MODEL, or nil.
+BACKEND and MODEL default to the current ones.  Nil means the window is unknown."
+  (let ((model (or model gptel-model)))
+    (and (or (niwa-model-context-window model) niwa-model-context-limit)
+         (niwa-model-usable-input-tokens
+          (list :backend (or backend gptel-backend) :model model
+                :max-tokens gptel-max-tokens :request-params gptel--request-params)))))
 
 (defun niwa-compact-estimation--file-local-variables-start ()
   "Return position where file-local variables block begins, or nil.
@@ -530,7 +535,9 @@ run."
 (defun niwa-compact-estimation-estimate-data-tokens (data)
   "Return a token estimate for realized request DATA.
 Text is still estimated with chars/4.  Native image payloads are counted
-as model-visible images instead of raw base64 text."
+as model-visible images instead of raw base64 text.  Replayed Responses
+reasoning `:encrypted_content' counts only after the last user item: the
+provider drops reasoning of earlier turns."
   (let ((chars 0)
         (media-tokens 0))
     (cl-labels
@@ -541,14 +548,26 @@ as model-visible images instead of raw base64 text."
             ((vectorp value)
              (mapc #'walk value))
             ((consp value)
-             (if-let* ((estimate
-                        (niwa-compact-estimation--media-block-estimate value)))
-                 (progn
-                   (cl-incf chars (car estimate))
-                   (cl-incf media-tokens (cdr estimate)))
-               (walk (car value))
-               (walk (cdr value)))))))
-      (walk data))
+             (if (eq (car value) :encrypted_content)
+                 (walk (cddr value))
+               (if-let* ((estimate
+                          (niwa-compact-estimation--media-block-estimate value)))
+                   (progn
+                     (cl-incf chars (car estimate))
+                     (cl-incf media-tokens (cdr estimate)))
+                 (walk (car value))
+                 (walk (cdr value))))))))
+      (walk data)
+      (when-let* ((input (and (consp data) (plist-get data :input)))
+                  ((or (vectorp input) (consp input))))
+        (let ((last-user (cl-position "user" input :from-end t :test #'equal
+                                      :key (lambda (item)
+                                             (and (consp item) (plist-get item :role))))))
+          (seq-doseq (item (seq-drop input (1+ (or last-user -1))))
+            (when-let* (((consp item))
+                        (cipher (plist-get item :encrypted_content))
+                        ((stringp cipher)))
+              (cl-incf chars (length cipher)))))))
     (+ (/ chars 4) media-tokens)))
 
 

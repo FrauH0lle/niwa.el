@@ -280,6 +280,8 @@ OBSERVE-SIDECAR receives catalog data before admission, never proof of access."
                                 ('started "Delivered to %s; its turn started.")
                                 ('queued "Queued for %s.")
                                 ('waiting "Queued for %s; it starts when a slot frees.")
+                                ('held (concat "Queued for %s; its last turn exceeded the usable context, "
+                                               "so it starts only after its transcript is compacted or trimmed."))
                                 ('lag "Queued for %s; it starts when editor lag eases."))
                               path)
               :render-data

@@ -285,12 +285,17 @@ editable exchanges before and after. An edit that does not apply shows
 `✂ context edit not applied: <reason>`. The row is a hidden `working-context-edit`
 audit record: it survives save and reload and is never sent to a provider.
 
+The gptel prompt says a request over the limit gets one automatic summary as
+a last resort. The [dispatcher](compaction.md#user-model) runs it once before
+refusing, because the model cannot edit a request that has not been sent.
+
 ### Context meter (opt-in)
 
 Set `niwa-compaction` to `t` before opening a chat to enable the meter.
 Its denominator is the usable input limit the request size check enforces
 (window minus response reserve), shown when the model declares a window or
-`niwa-model-context-limit` is set.
+`niwa-model-context-limit` is set. On gptel it follows the current model, so
+the first reading after a model switch is measured against the new limit.
 The first request has no reading. Subsequent gptel requests, including tool
 continuations, end with [Freehand's status line](https://github.com/microsoft/FreeHand/blob/f0e2395f46d07c3b55b51c285fd200db9df9979c/src/freehand/runtime/agent.py#L1703-L1712):
 

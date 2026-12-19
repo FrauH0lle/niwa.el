@@ -1971,7 +1971,26 @@
                   :parent-session other-session))))
       (should (niwa-agent-control--startable-p session idle)))
     (setf (niwa-agent-record-activity idle) 'running)
-    (should-not (niwa-agent-control--startable-p session idle))))
+    (should-not (niwa-agent-control--startable-p session idle)))
+  :doc "mail cannot restart a context overflow until the transcript shrinks or the limit grows"
+  (with-temp-buffer
+    (insert (make-string 100 ?x))
+    (let ((session (niwa-agent-control-test--session))
+          (record (niwa-agent-record--create :path "/root/full" :activity 'idle
+                                             :conversation-buffer (current-buffer)))
+          (niwa-model-context-limit 12000))
+      (niwa-agent-control--record-settled-result
+       record 'errored '(:type "context_length_exceeded" :message "Request not sent"))
+      (should-not (niwa-agent-control--startable-p session record))
+      (insert "late status")
+      (should-not (niwa-agent-control--startable-p session record))
+      (let ((niwa-model-context-limit 100000))
+        (should (niwa-agent-control--startable-p session record)))
+      (delete-region (point-min) (+ (point-min) 50))
+      (should (niwa-agent-control--startable-p session record))
+      (niwa-agent-control--record-settled-result
+       record 'errored '(:type "server_error" :message "Busy"))
+      (should-not (niwa-agent-record-overflow record)))))
 
 (niwa-deftest niwa-agent-control--capacity-p ()
   ,test

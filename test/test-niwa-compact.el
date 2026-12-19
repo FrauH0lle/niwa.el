@@ -15,7 +15,9 @@
 (require 'niwa-compact-evidence)
 (require 'niwa-compact-run)
 (require 'niwa-compact-target)
+(require 'niwa-context-delivery)
 (require 'niwa-execution-transcript)
+(require 'niwa-goal)
 (require 'niwa-models)
 (require 'niwa-reminders)
 (require 'niwa-hooks)
@@ -153,6 +155,51 @@
           (should (eq 'provider-dispatch (car captured)))
           (should (equal "request-1"
                          (plist-get (cdr captured) :request-id))))
+      (kill-buffer buffer))))
+
+(niwa-deftest niwa--compact-provider-dispatch/overflow-summary
+  (:doc "a size refusal summarizes once and reports what that summary did")
+  (let ((buffer (generate-new-buffer " *compact-overflow*")))
+    (unwind-protect
+        (pcase-dolist (`(,before ,run-result ,runs ,wording)
+                       '((nil :skip 1 "(automatic compaction was skipped)")
+                         ;; A gate summary just ran for this dispatch.
+                         (done nil 0 "after automatic compaction")))
+          (let ((fsm (gptel-make-fsm
+                      :info (list :buffer buffer :niwa-overflow-summary before)))
+                (niwa-compact-auto t) (started 0) reason)
+            (cl-letf (((symbol-function 'niwa-context-delivery-stage) #'ignore)
+                      ((symbol-function 'niwa-reminders--handle-inject)
+                       (lambda (&rest _) (signal 'niwa-context-too-large '(300 200))))
+                      ((symbol-function 'niwa-goal-pause-runtime-failure) #'ignore)
+                      ((symbol-function 'niwa-compact-target-main-target)
+                       (lambda () (list :buffer buffer)))
+                      ((symbol-function 'niwa-compact-evidence-find-boundary) (lambda () 1))
+                      ((symbol-function 'niwa-compact-estimation-target-policy) #'ignore)
+                      ((symbol-function 'niwa-compact-estimation-workload-policy) #'ignore)
+                      ((symbol-function 'niwa-compact-run-start)
+                       (lambda (&rest args)
+                         (cl-incf started)
+                         (funcall (plist-get args :callback) run-result)))
+                      ((symbol-function 'niwa--compact-target-provider-wait)
+                       (lambda (_target fsm) (niwa--compact-provider-dispatch fsm)))
+                      ((symbol-function 'niwa--compact-terminate-request)
+                       (lambda (_fsm _status why &rest _) (setq reason why))))
+              (niwa--compact-provider-dispatch fsm))
+            (should (= runs started))
+            (should (string-search wording reason))))
+      (kill-buffer buffer))))
+
+(niwa-deftest niwa--compact-provider-dispatch/overflow-summary-scope
+  (:doc "a sent request ends the attempt, so a later overflow gets its own")
+  (let* ((buffer (generate-new-buffer " *compact-overflow-sent*"))
+         (fsm (gptel-make-fsm :info (list :buffer buffer :niwa-overflow-summary 'done))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa-context-delivery-stage) #'ignore)
+                  ((symbol-function 'niwa-reminders--handle-inject) #'ignore)
+                  ((symbol-function 'niwa--compact-provider-send) #'ignore))
+          (niwa--compact-provider-dispatch fsm)
+          (should-not (plist-get (gptel-fsm-info fsm) :niwa-overflow-summary)))
       (kill-buffer buffer))))
 
 

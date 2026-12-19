@@ -19,6 +19,9 @@
 (require 'niwa-admission)
 (require 'niwa-utilities)
 
+;; `niwa-models'
+(declare-function niwa-model-usable-input-tokens "niwa-models" (policy))
+
 (eval-when-compile
   (require 'cl-lib)
   (require 'subr-x)
@@ -308,7 +311,11 @@ Code nested inside a settlement, timers included, sees the binding.")
   ended-by
   ;; Transient: the message id of this agent's latest settlement RESULT.
   ;; Descendant cleanup acts only for that RESULT, never a stale one.
-  result-id)
+  result-id
+  ;; Transient: (SIZE . USABLE), the transcript size and usable limit when the
+  ;; latest turn exceeded its context.  Mail does not start the agent until
+  ;; the transcript shrinks or its model allows more.
+  overflow)
 
 (defun niwa-agent-control--capture-model-metadata (record)
   "Retain the provider metadata of RECORD's current invocation, if any."
@@ -382,12 +389,37 @@ unbounded `:payload'.  Active turns deliberately expose no previous result."
     (record outcome payload)
   "Store complete PAYLOAD and OUTCOME as RECORD's settled result.
 Return the normalized payload stored in the record."
+  (setf (niwa-agent-record-overflow record)
+        (when-let* (((eq outcome 'errored))
+                    ((equal (plist-get (ensure-list payload) :type) "context_length_exceeded"))
+                    (buffer (niwa-agent-record-conversation-buffer record))
+                    ((buffer-live-p buffer)))
+          (cons (buffer-size buffer) (niwa-agent-control--usable-tokens record))))
   (let ((payload (if (stringp payload) payload (format "%S" payload))))
     (unless (memq outcome '(completed errored interrupted))
       (error "Invalid agent result outcome: %s" outcome))
     (setf (niwa-agent-record-settled-result record) payload
           (niwa-agent-record-settled-outcome record) outcome)
     payload))
+
+(defun niwa-agent-control--usable-tokens (record)
+  "Return the usable input limit of RECORD's configured model."
+  (let* ((configuration (niwa-agent-record-configuration record))
+         (locals (and (niwa-agent-configuration-p configuration)
+                      (niwa-agent-configuration-request-locals configuration))))
+    (niwa-model-usable-input-tokens
+     (list :backend (alist-get 'gptel-backend locals) :model (alist-get 'gptel-model locals)
+           :max-tokens (alist-get 'gptel-max-tokens locals)
+           :request-params (alist-get 'gptel--request-params locals)))))
+
+(defun niwa-agent-control--overflowed-p (record)
+  "Return non-nil while RECORD would resend the request that overflowed.
+That holds until its transcript shrinks or its model allows more."
+  (pcase-let ((`(,size . ,usable) (niwa-agent-record-overflow record))
+              (buffer (niwa-agent-record-conversation-buffer record)))
+    (and size (buffer-live-p buffer)
+         (>= (buffer-size buffer) size)
+         (<= (niwa-agent-control--usable-tokens record) usable))))
 
 (defun niwa-agent-control-commit-session (session &optional token)
   "Commit SESSION's materialized agent state or signal an error."
@@ -1208,7 +1240,8 @@ starts once a slot frees.  PARENT-TOOL-USE-ID identifies the calling tool
 row of a started turn.  WORKING-DIRECTORY moves the retained agent's later
 turns to another existing directory, validated as for `agent-start'; a running
 turn keeps its directory.  Return (:path PATH :delivery DELIVERY), DELIVERY
-being `started', `queued', or `waiting' for a slot."
+being `started', `queued', `waiting' for a slot, `lag', or `held' until an
+agent whose last turn overflowed its context has a smaller transcript."
   (unless (and (stringp message) (not (string-empty-p message)))
     (user-error "Tool send-message message must be non-empty plain text"))
   (let* ((sender (niwa-agent-control-current-path session))
@@ -1232,6 +1265,8 @@ being `started', `queued', or `waiting' for a slot."
             (niwa-agent-directory-resolve session working-directory)))
     (condition-case err
         (if (and idle
+                 (or (not (niwa-agent-control--overflowed-p record))
+                     (progn (setq idle 'held) nil))
                  (niwa-agent-control--startable-p session record)
                  (niwa-agent-control--capacity-p session)
                  (or (niwa-agent-control--lag-admit-p session)
@@ -1252,7 +1287,7 @@ being `started', `queued', or `waiting' for a slot."
                         (niwa-plan-read-only-p session)
                         (list :plan-read-only t))))
           (list :path recipient
-                :delivery (pcase idle ('lag 'lag) ('nil 'queued) (_ 'waiting))))
+                :delivery (pcase idle ('lag 'lag) ('held 'held) ('nil 'queued) (_ 'waiting))))
       ((error quit)
        ;; A failed delivery does not move the agent either.
        (when working-directory
@@ -2348,6 +2383,7 @@ starts while a settlement in SESSION runs.  Another session's settlement
 re-offers only its own session, so it does not hold this one.
 Waiting mail gets the offer each settlement makes when it ends."
   (and (eq (niwa-agent-record-activity record) 'idle)
+       (not (niwa-agent-control--overflowed-p record))
        (not (memq session (bound-and-true-p niwa-claude-code-fork--sessions)))
        (not (cl-some (lambda (invocation)
                        (eq session (niwa-agent-invocation-parent-session
