@@ -508,7 +508,11 @@ Current fields include:
 - `hooks` (skill-scoped hooks active during invocation)
 
 `user-invocable` defaults to true; `disable-model-invocation` defaults to
-false.
+false. `niwa-skills-model-invocable` lists canonical names, including any
+plugin namespace, that the model may invoke despite
+`disable-model-invocation`, with arguments, preparation and forks as usual.
+Required skills keep their own gates. A change applies at each conversation's
+next skills refresh. SKILL.md files stay unchanged.
 
 Command hooks retain their skill resource origin. By default project skill
 hooks are withheld until `niwa-hooks-trust-project` records the exact workspace,
@@ -536,13 +540,18 @@ guidance must be retrieved before relying on its omitted details. This policy
 does not rewrite skill authors' instructions or grant additional authority.
 
 Standard selects the retained `skills` observation; Minimal uses on-demand
-discovery. Both the catalog and the on-demand `skill` tool explain how to
-honor explicit requests: use a supplied prepared body or invoke by canonical
-name. Only users can start user-only skills. Reading guidance is not invocation.
+discovery. The catalog invites using skills that fit the task; the on-demand
+`skill` tool explains how to honor explicit requests: use a supplied prepared
+body or invoke by canonical name. Only users can start user-only skills.
+Reading guidance is not invocation.
 
 The compact catalog lists each enabled file-backed skill by
 canonical name and one-line description (up to 160 characters), not body.
-It includes dormant path-scoped skills and labels invocation restrictions.
+It includes dormant path-scoped skills. Entries the model cannot start, because
+of `disable-model-invocation` or a required skill, carry `[read to use]` in
+both the catalog and `skill://`: the model may read `skill://NAME` and follow
+it when it fits. Skills that neither user nor model can start get the same
+label, since they remain readable and can arrive as dependencies.
 Use `skill://` for full descriptions and exact addresses. A catalog match
 does not require invocation or change explicit user requests.
 `disable-model-invocation` blocks model preparation, not discovery or reading.
@@ -748,7 +757,7 @@ preparation outcomes. Model failures remain ordinary tool errors, and fork
 dispatch uses the shared agent runtime rather than a skill-specific recursion
 or scheduling limit. Model-side inline Skill invocation does not change the
 root request model policy; forked skills and retained agents resolve their own
-workloads. For a user-only catalog entry, point the user to `$NAME`;
+workloads. For a `[read to use]` entry, read and follow it or point the user to `$NAME`;
 `skill` rejects model invocation.
 
 ## Review and Verify Commands

@@ -179,7 +179,6 @@
 (declare-function niwa-skill-source-dir "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source-family "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source-file "niwa-skills-core" (skill) t)
-(declare-function niwa-skill-user-invocable-p "niwa-skills-core" (skill) t)
 (declare-function niwa-skills-ensure-fresh "niwa-skills-core" (buffer session))
 (declare-function niwa-skills-skill-enabled-p "niwa-skills-core" (skill))
 (declare-function niwa-skills-source-key "niwa-skills-core" (source-file))
@@ -1803,8 +1802,7 @@ context.  Other retained agents and their activity remain untouched."
                 (if (niwa-skill-active-p skill) "[path-scoped]" "[dormant path-scoped]"))
               (unless (and (niwa-skill-model-invocable-p skill)
                            (niwa-skill-effective-model-invocable-p skill))
-                (if (niwa-skill-user-invocable-p skill)
-                    "[guidance available; user-only invocation]" "[no model invocation]"))
+                "[read to use]")
               (niwa-skill-description skill))))
 
 (defun niwa-resource--skill-list-result (session operation)

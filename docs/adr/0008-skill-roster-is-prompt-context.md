@@ -6,14 +6,17 @@ Status: accepted. Catalog transport follows [ADR 0115](0115-retain-delivered-con
 
 Skills are discoverable capabilities, with explicit invocation and preparation
 boundaries. Standard’s optional retained Skills observation lists names and
-short descriptions. It and the on-demand `skill` tool explain explicit invocation
-and optional selection. Minimal relies on the tool. Worker and explorer retain
+short descriptions and explains fit-based selection; the on-demand `skill` tool
+explains explicit invocation. Minimal relies on the tool. Worker and explorer retain
 their static skill policy (see [ADR 0070](0070-compose-system-prompts-from-ordered-profiles.md)).
 The searchable `skill://` catalog
 includes each enabled source once, with
 its canonical name, description and exact address. Disabled model invocation
-limits preparation, not discovery. read inspects source; skill prepares and
-invokes it. Neither discovery nor inspection proves invocation.
+limits preparation, not discovery: both catalogs mark such entries
+`[read to use]`, and the model may read and follow them when they fit.
+`niwa-skills-model-invocable` lets the user lift an author's
+`disable-model-invocation`. read inspects source; skill prepares and invokes it.
+Neither discovery nor inspection proves invocation.
 
 Path-scoped skills use optional recipient-local notices. Matching file activity
 can trigger a notice when the recipient can invoke `skill` natively or
@@ -62,6 +65,13 @@ recursive interpretation. Structured render metadata keeps the user-facing
 prepared body and dependency names independent of provider reminder wrappers.
 
 ## Decision history
+
+- **One `[read to use]` label replaces user-only wording.**
+  "User-only" said who may start a skill, not whether the model may use its
+  guidance. The label states what the model can do. Skills that neither
+  user nor model can start share it: they remain readable and can still arrive
+  as dependencies. Invocation mechanics moved from the catalog to the `skill`
+  tool description.
 
 - **Compact descriptions replace the pointer in selected observations.**
   A pointer alone required a lookup before the model could recognize a fit.

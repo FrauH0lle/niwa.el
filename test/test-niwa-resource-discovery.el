@@ -85,7 +85,7 @@
              (context (list :session session :limited-read limit))
              (text (niwa-resource-discovery-test--read "skill://" context)))
         (should (string-search "opening skill sources requires ordinary read" text))
-        (should (string-search "[guidance available; user-only invocation]" text))
+        (should (string-search "[read to use]" text))
         (should (string-match "skill://implement@[0-9a-f]\\{64\\}" text))
         (should-not (string-search "Fixture guidance body" text))
         (let ((address (match-string 0 text)))

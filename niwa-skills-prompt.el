@@ -43,16 +43,13 @@
                                          (niwa-skills-skill-enabled-p skill)))
                                   (niwa-session-skills session))))
     (concat
-     "## Skills\nAvailable skills are optional unless requested. Details: `skill://`.\n"
-     "Follow prepared `$SkillName` instructions. Unknown, quoted, escaped or code mentions are literal.\n"
-     "To invoke by name see `tools://skill`. Only users can start user-only skills.\n"
+     "## Skills\nAvailable skills; use one when it fits the task. Details: `skill://`.\n"
+     "Skills marked [read to use] cannot be started with `skill`, but you may read them at `skill://NAME` and follow them when they fit.\n"
      (mapconcat
       (lambda (skill)
         (format "- %s%s: %s"
                 (niwa-skill-name skill)
-                (cond ((niwa-skills--model-visible-p skill) "")
-                      ((niwa-skill-user-invocable-p skill) " [user-only]")
-                      (t " [no model invocation]"))
+                (if (niwa-skills--model-visible-p skill) "" " [read to use]")
                 (niwa-skills--truncate-text
                  (string-join (split-string (or (niwa-skill-description skill) "")) " ") 160)))
       skills "\n"))))

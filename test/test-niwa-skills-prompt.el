@@ -35,15 +35,24 @@
 (niwa-deftest niwa-skills-prompt-section ()
   ,test
   (test)
-  :doc "list dormant and user-only sources without paths or activation churn"
+  :doc "list dormant and read-to-use sources without paths or activation churn"
   (let* ((session (niwa-skills-test--make-session))
          (skill (niwa-skill--create :name "helper" :description "Short\n description"
                                     :source-file "/tmp/helper/SKILL.md"
-                                    :model-invocable-p nil :path-patterns '("*.el"))))
+                                    :model-invocable-p nil :path-patterns '("*.el")))
+         (internal (niwa-skill--create :name "internal" :description "Child"
+                                       :source-file "/tmp/internal/SKILL.md"
+                                       :model-invocable-p nil :user-invocable-p nil)))
+    (setf (niwa-session-skills session) (list internal))
+    (should (equal (concat "## Skills\n"
+                           "Available skills; use one when it fits the task. Details: `skill://`.\n"
+                           "Skills marked [read to use] cannot be started with `skill`, "
+                           "but you may read them at `skill://NAME` and follow them when they fit.\n"
+                           "- internal [read to use]: Child")
+                   (niwa-skills-prompt-section session)))
     (setf (niwa-session-skills session) (list skill))
     (let ((section (niwa-skills-prompt-section session)))
-      (should (string-search "Available skills" section))
-      (should (string-suffix-p "- helper [user-only]: Short description" section))
+      (should (string-suffix-p "- helper [read to use]: Short description" section))
       (should-not (string-search "/tmp" section))
       (niwa-skills-maybe-activate session "sample.el")
       (should (niwa-skill-active-p skill))

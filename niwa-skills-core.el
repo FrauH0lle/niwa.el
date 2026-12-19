@@ -105,6 +105,21 @@ on exact user-skill contents without bundled skills leaking in."
   :type 'boolean
   :group 'niwa)
 
+(defcustom niwa-skills-model-invocable nil
+  "Skill names the model may invoke despite `disable-model-invocation'.
+Use canonical names, including any plugin namespace such as
+\"plugin:skill\".  Listed skills get full `skill' tool invocation and no
+catalog restriction label; required skills keep their own gates.  Changes
+apply at each consuming conversation's next skills refresh."
+  :type '(repeat string)
+  :set (lambda (symbol value)
+         (set-default symbol value)
+         (when (boundp 'niwa-skills--dir-buffers)
+           (maphash (lambda (_dir buffers)
+                      (mapc #'niwa-skills--mark-buffer-dirty buffers))
+                    niwa-skills--dir-buffers)))
+  :group 'niwa)
+
 (defconst niwa-skills--bundled-dir
   (expand-file-name "skills/" niwa-tool-registry--source-dir)
   "Absolute path to niwa's bundled skills directory.
@@ -1118,10 +1133,13 @@ explicit scans for tests and internal callers."
                           (car resolved) (cdr resolved) workspace
                           (or workspace workspace-root)))
             (push skill result)))))
-    (niwa-skills--resolve-dependencies
-     (niwa-skills--apply-enable-state
-      (niwa-skills--qualify-conflicting-names (nreverse result))
-      workspace))))
+    (let ((skills (niwa-skills--qualify-conflicting-names (nreverse result))))
+      ;; Visible names are final only after qualification.
+      (dolist (skill skills)
+        (when (member (niwa-skill-name skill) niwa-skills-model-invocable)
+          (setf (niwa-skill-model-invocable-p skill) t)))
+      (niwa-skills--resolve-dependencies
+       (niwa-skills--apply-enable-state skills workspace)))))
 
 
 ;;

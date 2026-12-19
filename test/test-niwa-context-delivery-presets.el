@@ -38,8 +38,8 @@
                 (should (= 1 (count text first))))
               (should (= 1 (count "PREF-MARK" first)))
               (should-not (string-search "PREF-BODY" first))
-              (dolist (text '("## Skills" "fixture: SKILL-DESC" "optional unless requested"
-                              "Unknown, quoted, escaped or code mentions are literal" "tools://skill"))
+              (dolist (text '("## Skills" "fixture: SKILL-DESC" "use one when it fits the task"
+                              "Skills marked [read to use]"))
                 (should (= (if (eq ',preset 'niwa-standard) 1 0) (count text first))))
               (dolist (text '("## Persistent memory" "## How to save memories" "### How to use skills"
                               "Fixture body" "## Tools"
