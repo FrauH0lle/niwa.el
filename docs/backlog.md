@@ -259,23 +259,20 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Defects
 
-- **Agents overflow the request limit in a single turn.** In the 2026-12-19
-  sweep, eight retained gptel agents (Astra) hit 15 context-limit rejections
-  (252k usable). `perf-harness-3` read 145,786 tokens on its last meter line,
-  then estimated 252,048 on the next request, one turn later, without ever
-  editing; another attempt was 479,789. Guidance alone cannot help when one
-  turn adds over 100k tokens. Bound or spill large tool results before they
-  enter a request, and stop mail from re-waking an agent whose last request
-  overflowed (the failed `perf-harness` was woken repeatedly).
+- **Agent request estimates jump far above the last meter reading.** In the
+  2026-12-19 sweep, eight retained gptel agents (Astra) hit 15 context-limit
+  rejections (252k usable). None followed a huge tool result (final batches
+  1-8k chars). Their last meter lines were only 42-68% of the limit, yet the
+  next estimate was far higher: lease-tramp 107k -> 386k and view-scaling
+  132k -> 426k on a short new task message, control-programs 152k -> 479k
+  after two successful trims. Find whether a new agent turn rebuilds the
+  request from untrimmed history, or the meter and estimator measure
+  different things. Mail also kept re-waking failed agents into the same
+  rejection (`perf-harness` five times).
 - **Working-context edit fails with "no longer matches request".** A sweep
   agent (`control-programs`) trimmed twice, then its third edit failed with
   this error although it fetched and edited in one form. Reproduce from its
   transcript before assuming a stale cross-call buffer.
-- **Pre-upgrade agents miss engine-specific context guidance.** The
-  fallback reminder in `niwa-reminders.el` checks only the opening sentence,
-  so agents frozen before 187141d3 never learn that oversized gptel requests
-  stop before sending, or Claude's confirmed-stop mechanics. Check for the
-  engine-specific sentence instead.
 - **First Claude request after a `$skill` start can fail its context receipt.**
   On 2026-12-19 a fresh Claude Code root (Opus, `niwa-compaction` t) started
   with `$weekly-sweep` stopped at its first tool batch with "Claude did not
