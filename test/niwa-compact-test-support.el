@@ -130,6 +130,7 @@
                  niwa-agent-task-path-property
                  (niwa-agent-invocation-require-path invocation)
                  prompt)))
+    (put-text-property 0 1 'niwa-agent-task (niwa-agent-invocation-require-path invocation) text)
     (insert text)
     text))
 

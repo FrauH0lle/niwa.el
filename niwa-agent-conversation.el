@@ -38,8 +38,14 @@
 (defvar gptel-confirm-tool-calls)
 (defvar gptel-org-convert-response)
 
+;; `niwa-compact-evidence'
+(autoload 'niwa-compact-evidence-agent-task-heading "niwa-compact-evidence")
+
 ;; `niwa-engine'
 (autoload 'niwa-engine-record-history-edit "niwa-engine")
+
+;; `niwa-prompt-index'
+(autoload 'niwa-session-artifacts-content-start "niwa-prompt-index")
 
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts--sidecar-artifact
@@ -350,6 +356,15 @@ Use EXISTING-BUFFER when hydrating a persisted logical artifact."
       (niwa-agent-conversation--install-kill-guards))
     buffer))
 
+(defun niwa-agent-conversation--restore-task (invocation entry)
+  "Restore INVOCATION's heading mark from its host-owned transcript ENTRY."
+  (when-let* ((offset (plist-get entry :task-offset))
+              ((natnump offset))
+              (start (+ (niwa-session-artifacts-content-start (current-buffer)) offset))
+              ((< start (point-max))))
+    (put-text-property start (1+ start) 'niwa-agent-task
+                       (niwa-agent-invocation-require-path invocation))))
+
 (defun niwa-agent-conversation-hydrate
     (invocation parent-data-buffer logical-path &optional inspection)
   "Restore INVOCATION below PARENT-DATA-BUFFER from LOGICAL-PATH.
@@ -375,6 +390,9 @@ Return the hydrated conversation buffer."
                 (niwa-agent-conversation-configure invocation)
                 (niwa-session-artifacts-strip-gptel-config-properties)
                 (niwa-session-artifacts-stabilize-gptel-bounds)
+                (niwa-agent-conversation--restore-task
+                 invocation (cdr (assoc (niwa-agent-invocation-agent-id invocation)
+                                        (niwa-session-agent-transcripts session))))
                 ;; Entering the conversation's major mode clears the resolver's
                 ;; buffer locals.  Restore its inspection/no-save contract.
                 (setq-local niwa-session--inspection-buffer-p inspection
@@ -779,6 +797,13 @@ save, mark its transcript aborted, and end the request it still owns."
                  buffer-file-name
                  (expand-file-name relative (niwa-session-save-path session))))))))
 
+(defun niwa-agent-conversation-task-offset (invocation)
+  "Return INVOCATION's task mark offset in the frozen transcript, or nil.
+Offsets exclude the leading gptel drawer, which changes size on save."
+  (when-let* (((niwa-agent-invocation-path invocation))
+              (heading (niwa-compact-evidence-agent-task-heading invocation)))
+    (- heading (niwa-session-artifacts-content-start (current-buffer)))))
+
 (defun niwa-agent-conversation--freeze-preamble (invocation session)
   "Settle INVOCATION's tentative state and return its first checkpoint.
 Call with the transcript buffer current and SESSION's mutation gate held."
@@ -797,6 +822,9 @@ Return (:content STRING :frozen-tick TICK :checkpoint CHECKPOINT)."
         (message-log-max nil)
         (before-save-hook (remq 'gptel--save-state before-save-hook)))
     (run-hooks 'before-save-hook)
+    (niwa-session-persistence-update-transcript-entry
+     session (niwa-agent-invocation-agent-id invocation)
+     (list :task-offset (niwa-agent-conversation-task-offset invocation)))
     ;; The full modification tick: a property-only edit after the freeze
     ;; changes `gptel' bounds the frozen content does not carry.
     (list :frozen-tick (buffer-modified-tick)

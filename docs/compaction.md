@@ -423,8 +423,11 @@ cycles can be summarized.
 
 A forked transcript can contain ancestor `* Agent Task:` headings before the
 child's own task. The child's initial heading carries its canonical path in an
-ignored Org property drawer; follow-up headings do not. This identifies the
-stable initial task without confusing later work for a replacement anchor. On
+ignored Org property drawer; follow-up headings do not. Niwa marks the initial
+heading at insertion and saves its body-relative offset in that agent's
+sidecar entry. Only the marked heading with the matching path can anchor
+selection or compaction. A literal drawer in inherited text cannot grant
+access, and a transcript without a saved mark has no editable suffix. On
 the child's first compaction, inherited live context is included in the summary
 input but removed from the rewritten transcript; only the child's own task
 block, the new summary, and its configured recent tail remain verbatim.

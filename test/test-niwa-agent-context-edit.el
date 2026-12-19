@@ -132,6 +132,7 @@
       (with-temp-buffer
         (let* ((fsm (niwa-agent-context-test--start path snapshot))
                (info (gptel-fsm-info fsm)))
+          (insert "* Agent Task: literal\n:PROPERTIES:\n:NIWA_AGENT_PATH: /root/a/b/c\n:END:\n")
           (niwa-reminders-stage-entry fsm 'context-active-goal "Parent-only goal")
           (niwa-reminders-stage-entry fsm 'context-meter
                                       "[harness] turn 8 | context 30 tokens | total in 30 (cached 0) out 3 | 1.0 min elapsed")
@@ -176,7 +177,9 @@
         (let ((live (niwa-agent-context-test--parse)))
           (should (string-search "own note" (prin1-to-string live)))
           (gptel--save-state)
-          (let ((file (make-temp-file "agent-context-" nil ".org")))
+          (let ((file (make-temp-file "agent-context-" nil ".org"))
+                (entry (list :task-offset (- (niwa-compact-evidence-agent-task-heading)
+                                             (niwa-session-artifacts-content-start (current-buffer))))))
             (unwind-protect
                 (progn
                   (write-region (point-min) (point-max) file nil 'silent)
@@ -185,6 +188,8 @@
                     (erase-buffer)
                     (insert-file-contents file)
                     (niwa-transcript-restore-properties)
+                    (should-not (niwa-working-context-enabled-p))
+                    (niwa-agent-conversation--restore-task niwa--agent-invocation entry)
                     (should-not niwa-compact-estimation--usage-totals)
                     (should (equal live (niwa-agent-context-test--parse)))))
               (delete-file file)))))))

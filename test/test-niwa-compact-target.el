@@ -290,6 +290,8 @@
                      (list :type 'MAIL :sender parent :recipient path
                            :payload payload)) "\n")))
         (setf (niwa-agent-invocation-path invocation) path)
+        (setf (niwa-session-agent-transcripts session)
+              (list (list (niwa-agent-invocation-agent-id invocation) :status 'running)))
         (setf (niwa-session-agent-registry session)
               (list (cons path (niwa-agent-record--create
                                 :path path :parent-path parent))))
@@ -346,6 +348,8 @@
               (erase-buffer)
               (insert (decode-coding-string saved 'utf-8-unix))
               (niwa-transcript-restore-gptel-state)
+              (niwa-agent-conversation--restore-task
+               invocation (cdar (niwa-session-agent-transcripts session)))
               (niwa-session-artifacts-strip-gptel-config-properties)))
           ;; A next turn must still retain the unsummarized assignment.
           (goto-char (point-max))

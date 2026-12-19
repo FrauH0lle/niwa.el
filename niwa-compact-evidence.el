@@ -568,37 +568,21 @@ compaction was in flight remain in place."
 (defun niwa-compact-evidence-agent-task-heading (&optional invocation)
   "Return INVOCATION's own persisted task-heading position, or nil.
 
-The path property distinguishes the current task from ancestor task headings
-copied into the transcript by a context fork.  INVOCATION defaults to the
-current agent buffer's invocation.
-
-Every continuation request asks, so this matches the drawer the agent
-runtime writes directly under the heading instead of parsing Org elements.
-A heading quoted inside a block is comma-escaped and cannot match."
+Only the runtime marks the initial heading.  A matching Org example in
+inherited context is not authority.  Check the drawer as well, so a stale
+or edited mark cannot silently move the boundary."
   (when-let* ((invocation (or invocation
                               niwa--agent-invocation))
               (path (niwa-agent-invocation-require-path invocation)))
     (save-excursion
       (save-match-data
         (goto-char (point-min))
-        (let ((case-fold-search t)
-              (line (format "^[ \t]*:%s:[ \t]+%s[ \t]*$"
-                            (regexp-quote niwa-agent-task-path-property)
-                            (regexp-quote path)))
-              found)
-          (while (and (not found) (re-search-forward line nil t))
-            (save-excursion
-              (forward-line -1)
-              (while (and (not (bobp))
-                          (looking-at-p "^[ \t]*:[^ \t\n:]+:")
-                          (not (looking-at-p "^[ \t]*:PROPERTIES:[ \t]*$")))
-                (forward-line -1))
-              (when (and (looking-at-p "^[ \t]*:PROPERTIES:[ \t]*$")
-                         (not (bobp)))
-                (forward-line -1)
-                (when (looking-at-p "^\\*+[ \t]")
-                  (setq found (point))))))
-          found)))))
+        (when-let* ((mark (text-property-search-forward 'niwa-agent-task path t)))
+          (goto-char (prop-match-beginning mark))
+          (when (looking-at-p (format "^\\* Agent Task: .*\n:PROPERTIES:\n:%s: %s\n:END:$"
+                                      (regexp-quote niwa-agent-task-path-property)
+                                      (regexp-quote path)))
+            (point)))))))
 
 (defun niwa-compact-evidence-agent-summary-bounds (&optional invocation)
   "Return INVOCATION's anchored agent-summary bounds, or nil."

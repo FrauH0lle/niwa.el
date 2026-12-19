@@ -56,6 +56,7 @@
 (declare-function niwa-agent-control-settle
                   "niwa-agent-control"
                   (invocation response &optional event token acknowledgement))
+(declare-function niwa-agent-record-invocation "niwa-agent-control" (cl-x) t)
 (autoload 'niwa-agent-control-clear-agent-wakes "niwa-agent-control")
 (autoload 'niwa-agent-control-defer-until-gate "niwa-agent-control")
 (autoload 'niwa-agent-control-enqueue-execution-result "niwa-agent-control")
@@ -628,9 +629,7 @@ unwinds, so a transient write failure does not hold the turn's slot."
            (niwa-agent-runtime--retry-settlement invocation response event)))))))
 
 (defun niwa-agent-runtime--retry-settlement (invocation response event)
-  "Retry INVOCATION's failed settlement with RESPONSE and EVENT once, later.
-shortcut: one retry after the failing callback unwinds; an outage that
-outlasts it still holds the slot until interrupted, add backoff if seen."
+  "Retry INVOCATION's failed settlement with RESPONSE and EVENT once, later."
   (let* ((session (niwa-agent-invocation-parent-session invocation))
          (root (and session (niwa-session-root-buffer session))))
     (niwa-transport-run-when-idle
@@ -652,6 +651,17 @@ outlasts it still holds the slot until interrupted, add backoff if seen."
                        (error-message-string err))
                :warning))))))
      nil 0)))
+
+(defun niwa-agent-runtime-retry-settlements (session)
+  "Re-arm terminal deliveries held by SESSION's recovered publication.
+Only a staged terminal response needs settlement.  A string still waits
+for yielded execution, and a committed transaction already owns delivery."
+  (dolist (entry (niwa-session-agent-registry session))
+    (when-let* ((invocation (niwa-agent-record-invocation (cdr entry)))
+                (pending (niwa-agent-invocation-runtime-pending-response invocation))
+                ((and (listp pending) (plist-member pending :response))))
+      (niwa-agent-runtime--retry-settlement
+       invocation (plist-get pending :response) (plist-get pending :event)))))
 
 (defun niwa-agent-runtime-queue-execution-completion
     (context owner body &optional meta acknowledgement)
@@ -1008,14 +1018,15 @@ Return a marker at the start of the turn's Agent Task heading."
                  (stringp context-snapshot)
                  (not (string-empty-p context-snapshot)))
         (insert context-snapshot)
+        (remove-text-properties start (point) '(niwa-agent-task nil))
         (unless (bolp) (insert "\n")))
       (unless (bobp) (insert "\n"))
       (setq heading (point-marker))
       (insert (format "* Agent Task: %s\n" (or description "")))
       (unless retained-p
-        (insert (format ":PROPERTIES:\n:%s: %s\n:END:\n"
-                        niwa-agent-task-path-property
-                        (niwa-agent-invocation-require-path invocation))))
+        (let ((path (niwa-agent-invocation-require-path invocation)))
+          (put-text-property heading (1+ heading) 'niwa-agent-task path)
+          (insert (format ":PROPERTIES:\n:%s: %s\n:END:\n" niwa-agent-task-path-property path))))
       (insert "\n" (or prompt "") "\n")
       (when hook-audits
         (dolist (audit hook-audits)

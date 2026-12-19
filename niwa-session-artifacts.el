@@ -36,6 +36,7 @@
 (declare-function niwa-agent-conversation-fenced-p
                   "niwa-agent-conversation" (invocation))
 (autoload 'niwa-agent-conversation-fenced-p "niwa-agent-conversation")
+(autoload 'niwa-agent-conversation-task-offset "niwa-agent-conversation")
 
 ;; `niwa-agent-persistence'
 (declare-function niwa-agent-persistence-transcript-path-p "niwa-agent-persistence" (path save-path))
@@ -1867,7 +1868,8 @@ Return nil if INVOCATION's epoch is superseded during the authority check."
                   'before-save-hook)))
              (niwa-session-persistence-update-transcript-entry
               session (niwa-agent-invocation-agent-id invocation)
-              (list :updated-at (format-time-string "%FT%H-%M-%S")))
+              (list :updated-at (format-time-string "%FT%H-%M-%S")
+                    :task-offset (niwa-agent-conversation-task-offset invocation)))
              (setq frozen-tick (buffer-chars-modified-tick))
              (let ((content (buffer-substring-no-properties
                              (point-min) (point-max)))

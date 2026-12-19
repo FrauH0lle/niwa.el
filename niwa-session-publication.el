@@ -27,6 +27,9 @@
 ;; `files'
 (defvar remote-file-name-inhibit-cache)
 
+;; `niwa-agent-runtime'
+(autoload 'niwa-agent-runtime-retry-settlements "niwa-agent-runtime")
+
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-recover-working-directory "niwa-session-artifacts" (session))
 (declare-function niwa-session-artifacts--sidecar-artifact "niwa-session-artifacts" (session buffer &optional checkpoint))
@@ -2853,7 +2856,9 @@ it held refuses."
         (puthash session (cons (car claim) t)
                  niwa-session-publication--auto-retries)))
     (unwind-protect
-        (niwa-session-publication--recover session onto-replacement scope)
+        (prog1 (niwa-session-publication--recover session onto-replacement scope)
+          (when (niwa-session-agent-registry session)
+            (niwa-agent-runtime-retry-settlements session)))
       (unless inherited
         (puthash session
                  (cons (car (gethash session niwa-session-publication--auto-retries))

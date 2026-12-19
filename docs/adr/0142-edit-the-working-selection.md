@@ -48,10 +48,15 @@ rather than quoting old readings. The transcript and native files are not
 rewritten to match the selection. This is not a segment rotation.
 
 A retained agent edits only exchanges after its persisted task heading.
+For both engines the host marks that heading and checkpoints its position;
+text alone, including the correct path in an inherited example, is not proof.
 Publish its private transcript and scoped detachment together. The same
 invocation owns the sample limit, pending mail, cancellation and final RESULT
 across both conversations. An interrupted handoff can resume from the saved
 selection on the next follow-up without resending the original task as new work.
+After a blocked publication recovers, retry pending terminal settlement,
+not the replacement prompt. The terminal checkpoint publishes the restored
+native reference and the single parent RESULT together.
 
 ### gptel
 
