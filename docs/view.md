@@ -2331,8 +2331,9 @@ raise it again, and scrolling during a request stalled for 130 ms every few
 seconds. niwa brackets the reset with two `pre-command-hook` functions:
 at depth −90 it guards the byte floor `F` with a percentage of
 `F / (live + F/2)` (at most 1.99); at +90 it restores the byte floor
-before dropping the guard. Recursive commands leave the outer guard in
-place. If a hook exits early, post-command, the next input or maintenance
+before dropping the guard. A recursive command drops the guard before its
+body runs, so the remaining outer hooks rely on the byte floor alone.
+If a hook exits early, post-command, the next input or maintenance
 clears the guard, whichever runs first. The last release always clears it.
 For both settings, an external change becomes the new value to restore,
 even if niwa temporarily raises it again.

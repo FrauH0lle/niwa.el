@@ -1987,7 +1987,7 @@ threshold throughout."
   "(PREVIOUS . APPLIED) once niwa raised `gc-cons-percentage'.")
 
 (defvar niwa--gc-guard-depth nil
-  "Recursion depth of the outermost guarded pre-command hook, or nil.")
+  "Recursion depth of the latest guarded pre-command hook, or nil.")
 
 (defun niwa--gc-live-bytes ()
   "Return the bytes live after the last collection, without collecting.
@@ -2021,13 +2021,12 @@ An external change becomes the new PREVIOUS, even below FLOOR."
   "Restore the byte floor before dropping the pre-command percentage guard."
   (when niwa--gc-floor-applied
     (niwa--gc-raise 'gc-cons-threshold 'niwa--gc-restore niwa--gc-floor-applied))
-  (when (and niwa--gc-guard-depth (<= (recursion-depth) niwa--gc-guard-depth))
-    (setq niwa--gc-guard-depth nil)
-    (niwa--gc-unraise 'gc-cons-percentage 'niwa--gc-percentage-restore)))
+  (setq niwa--gc-guard-depth nil)
+  (niwa--gc-unraise 'gc-cons-percentage 'niwa--gc-percentage-restore))
 
 (defun niwa--gc-recover-guard ()
   "Recover if a pre-command hook exited before the late restore hook."
-  (when niwa--gc-guard-depth
+  (when (and niwa--gc-guard-depth (<= (recursion-depth) niwa--gc-guard-depth))
     (niwa--gc-restore-floor)))
 
 (defun niwa--gc-maintain ()
@@ -2092,10 +2091,10 @@ reset that before every command, and the percentage keeps the floor."
     (niwa--gc-maintain))
   (when-let* ((floor niwa--gc-floor-applied)
               (live (niwa--gc-live-bytes)))
-    ;; shortcut: yielding hooks expose the guard to timers and filters;
-    ;; narrow the bracket if they start doing heavy work here.
-    (unless niwa--gc-guard-depth
-      (setq niwa--gc-guard-depth (recursion-depth)))
+    ;; shortcut: timers and filters can see the guard during a yield.
+    ;; A recursive command drops it even for the outer hook tail; narrow
+    ;; the bracket if these paths cause stalls.
+    (setq niwa--gc-guard-depth (recursion-depth))
     ;; Emacs 31 alloc.c (bump_consing_until_gc) counts half of new
     ;; allocation as live.  At 2 or above the trigger can recede forever.
     (niwa--gc-raise 'gc-cons-percentage 'niwa--gc-percentage-restore

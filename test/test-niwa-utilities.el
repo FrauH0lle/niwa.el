@@ -2003,20 +2003,43 @@ rejects trailing binary operators"
   (niwa--with-gc-busy
     (niwa--gc-note-input)
     (setq gc-cons-percentage 0.2)
-    (niwa--gc-note-input)
-    (should (> gc-cons-percentage 0.2))
+    ;; Re-enter before same-depth stale-guard cleanup can mask lost ownership.
+    (let ((inner (1+ (recursion-depth))))
+      (cl-letf (((symbol-function 'recursion-depth) (lambda () inner)))
+        (niwa--gc-note-input)
+        (should (> gc-cons-percentage 0.2))
+        (niwa--gc-restore-floor)))
     (niwa--gc-restore-floor)
     (should (= gc-cons-percentage 0.2)))
 
-  :doc "a recursive command leaves the outer pre-command reset guarded"
-  (niwa--with-gc-busy
-    (niwa--gc-note-input)
-    (let ((inner (1+ (recursion-depth))))
-      (cl-letf (((symbol-function 'recursion-depth) (lambda () inner)))
-        (run-hooks 'pre-command-hook 'post-command-hook)))
-    (should (= gc-cons-percentage 1.0))
-    (niwa--gc-restore-floor)
-    (should (= gc-cons-percentage 0.1)))
+  :doc "a recursive command collects throughout its body without the outer guard"
+  (let ((niwa-gc-cons-threshold-while-busy (* 2 1024 1024))
+        (gc-cons-percentage 0.0)
+        (overriding-terminal-local-map (make-sparse-keymap))
+        (depth (recursion-depth))
+        outer inner collections)
+    (setq live 1)
+    (define-key overriding-terminal-local-map [f12] #'ignore)
+    (define-key overriding-terminal-local-map [f11]
+                (lambda ()
+                  (interactive)
+                  (when (> (recursion-depth) depth)
+                    (setq inner gc-cons-percentage)
+                    (niwa--gc-maintain)
+                    (let ((start gcs-done))
+                      (dotimes (_ 128) (make-string 65536 ?x))
+                      (setq collections (- gcs-done start)))
+                    (exit-recursive-edit))))
+    (add-hook 'pre-command-hook
+              (lambda ()
+                (when (and (not outer) (= (recursion-depth) depth))
+                  (setq outer gc-cons-percentage)
+                  (recursive-edit))))
+    (niwa--with-gc-busy
+      (let ((noninteractive t)) (execute-kbd-macro [f12 f11]))
+      (should (> outer 0.0))
+      (should (= inner 0.0))
+      (should (>= collections 3))))
 
   :doc "recovers an interrupted guard at post-command, next input or release"
   (progn
