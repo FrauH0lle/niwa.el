@@ -590,9 +590,15 @@ Every operation observes current session authority. Portable discovery follows
 only a committed, validated publication and verifies artifact bytes before
 projection reuse. PID sidecars are also read in a fresh pinned batch and passed
 through the native schema classification; previous summary fingerprints do not
-stand in for those reads. A disposable 64 MiB cache holds only non-owner projections,
-keyed by source identity, publication head and freshly read SHA-256. It is neither an authority cache nor
-a second permanent transcript store. Reuse cannot substitute for validation.
+stand in for those reads. Disposable projections share a 64 MiB payload budget
+across workspace searches and all live roots. The workspace cache holds only
+non-owner projections, keyed by source identity, publication head and freshly
+read SHA-256. Current-root grep can retain one archived prefix in its owning
+live root buffer only. It always rebuilds the live segment. Rotation, changed
+archive digests, archived exchange metadata or fork boundaries invalidate the
+prefix. References to mutable media files preclude reuse. Neither cache
+substitutes for checking authority or verifying the published bytes on every
+search.
 Canonical filtering excludes hidden notes, reasoning and provider/bounds
 metadata while preserving ordinary user examples and useful tool evidence.
 Tool calls and results remain separate evidence items. The tool decoder accepts

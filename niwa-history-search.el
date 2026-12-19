@@ -12,6 +12,7 @@
 (require 'niwa-agent-conversation)
 (require 'niwa-attachment)
 (require 'niwa-session-persistence)
+(require 'niwa-tool-media)
 (require 'niwa-transport)
 (require 'niwa-turn)
 
@@ -70,21 +71,39 @@
 (defvar niwa-history-search--cache-bytes 0
   "Payload bytes retained in `niwa-history-search--cache'.")
 
+(defvar-local niwa-history-search--archive nil
+  "One (OWNER PROOF PARTS SIZE) prefix for grep in the live root only.
+Never put these private projections in the workspace search cache.")
+
 (defun niwa-history-search--forget (key)
   "Discard the cached projection for KEY and its payload charge."
   (when-let* ((old (gethash key niwa-history-search--cache)))
     (cl-decf niwa-history-search--cache-bytes (cadr old))
     (remhash key niwa-history-search--cache)))
 
+(defun niwa-history-search--payload-size (parts)
+  "Count the retained string bytes in projected PARTS."
+  (cl-loop for part in parts sum
+           (cl-loop for value in part when (stringp value) sum (string-bytes value))))
+
+(defun niwa-history-search--make-room (size)
+  "Return non-nil if SIZE fits, evicting public entries as necessary.
+Count live charges only on admission.  No registry keeps private data or
+needs cleanup when a root dies or loses its buffer-local state."
+  (let ((available niwa-history-search--cache-limit))
+    (dolist (buffer (buffer-list))
+      (when-let* ((archive (buffer-local-value 'niwa-history-search--archive buffer)))
+        (cl-decf available (nth 3 archive))))
+    (when (> (+ niwa-history-search--cache-bytes size) available)
+      (clrhash niwa-history-search--cache)
+      (setq niwa-history-search--cache-bytes 0))
+    (<= size available)))
+
 (defun niwa-history-search--remember (key proof parts)
   "Remember public PARTS for KEY and PROOF within the payload bound."
   (niwa-history-search--forget key)
-  (let ((size (cl-loop for part in parts sum
-                       (cl-loop for value in part when (stringp value) sum (string-bytes value)))))
-    (when (> (+ niwa-history-search--cache-bytes size) niwa-history-search--cache-limit)
-      (clrhash niwa-history-search--cache)
-      (setq niwa-history-search--cache-bytes 0))
-    (when (<= size niwa-history-search--cache-limit)
+  (let ((size (niwa-history-search--payload-size parts)))
+    (when (niwa-history-search--make-room size)
       (puthash key (list proof size parts) niwa-history-search--cache)
       (cl-incf niwa-history-search--cache-bytes size))))
 
@@ -156,13 +175,15 @@ Only compare recorded provenance; never open a path taken from PROOF."
   (insert (decode-coding-string bytes 'utf-8-unix))
   (niwa-transcript-restore-properties))
 
+(defun niwa-history-search--bytes (publication logical)
+  "Return verified LOGICAL bytes from PUBLICATION without exposing paths."
+  (condition-case nil
+      (niwa-session-artifacts--read-published-artifact publication logical)
+    (error (error "Published conversation unavailable or failed verification"))))
+
 (defun niwa-history-search-restore-artifact (publication logical)
   "Restore verified LOGICAL from PUBLICATION into the empty current buffer."
-  (niwa-history-search--restore
-   (condition-case nil
-       (niwa-session-artifacts--read-published-artifact publication logical)
-     ;; Storage errors can name both the generation and the segment.
-     (error (error "Published conversation unavailable or failed verification")))))
+  (niwa-history-search--restore (niwa-history-search--bytes publication logical)))
 
 (defun niwa-history-search--private-start (data number)
   "Find the first position in segment NUMBER owned by the session in DATA.
@@ -533,6 +554,49 @@ the same ID in PUBLICATION's LOGICAL segment, never search by text."
         ('grep (list :address base :resource-search-documents docs :resource-search-maps maps
                      :resource-search-warning warning))))))
 
+(iter-defun niwa-history-search--archive-parts (caller publication data segments)
+  "Yield reversed root grep parts for CALLER's archived SEGMENTS.
+Verify every read against PUBLICATION, even on a hit.  Only the live
+segment's index may change in DATA without invalidating the prefix."
+  (let* ((live (niwa-session-root-buffer caller))
+         (last (plist-get data :current-segment))
+         (digests (mapcar (lambda (name)
+                            (plist-get (cdr (assoc name (plist-get publication :artifacts))) :sha256))
+                          segments))
+         (proof (and (not (memq nil digests))
+                     (list (plist-get data :session-id) digests
+                           (plist-get data :forked-from-session-id)
+                           (plist-get data :history-copy-boundary)
+                           (assq-delete-all last (copy-sequence (plist-get data :prompt-index))))))
+         (cache (and proof (buffer-live-p live) (eq caller (buffer-local-value 'niwa--session live))
+                     (buffer-local-value 'niwa-history-search--archive live)))
+         (hit (and (eq caller (car cache)) (equal proof (cadr cache))))
+         (size 0) parts)
+    (dolist (logical segments)
+      (iter-yield 'restoration)
+      (let ((bytes (niwa-history-search--bytes publication logical)))
+        (unless hit
+          ;; Media references resolve against a separate, mutable store.
+          (when (and proof (string-search niwa-tool-media--data-open bytes)) (setq proof nil))
+          (with-temp-buffer
+            (niwa-history-search--restore bytes)
+            (push (niwa-history-search--turn-parts
+                   (niwa-session-artifacts-segment-number logical) data caller t t) parts))
+          (cl-incf size (niwa-history-search--payload-size (car parts))))))
+    (unless (and (buffer-live-p live) (eq live (niwa-session-root-buffer caller))
+                 (or (not hit) (eq caller (buffer-local-value 'niwa--session live)))
+                 (eql last (niwa-session-current-segment caller)))
+      (error "Live root conversation changed or unavailable"))
+    (if hit (copy-sequence (nth 2 cache))
+      (with-current-buffer live
+        (when (eq niwa--session caller)
+          (let ((print-level nil) (print-length nil))
+            (cl-incf size (string-bytes (prin1-to-string proof))))
+          (setq niwa-history-search--archive nil)
+          (when (and proof (niwa-history-search--make-room size))
+            (setq niwa-history-search--archive (list caller proof (copy-sequence parts) size)))))
+      parts)))
+
 (iter-defun niwa-history-search--conversation (caller components root operation &optional links)
   "Yield CALLER's conversation for COMPONENTS at ROOT for OPERATION and LINKS."
   (pcase-let* ((`(,publication ,data) (niwa-history-search--observed-root caller (car components)))
@@ -547,6 +611,10 @@ the same ID in PUBLICATION's LOGICAL segment, never search by text."
      ((and turns (nth 3 components))
       (push (niwa-history-search--exchange publication data (nth 3 components) caller links) parts))
      ((not listing)
+      (when (and own (not turns) (not attachments) (eq operation 'grep) (> last 1))
+        (setq parts (iter-yield-from
+                     (niwa-history-search--archive-parts caller publication data (butlast segments)))
+              segments (last segments)))
       (dolist (logical segments)
         (iter-yield 'restoration)
         (let* ((number (niwa-session-artifacts-segment-number logical))
