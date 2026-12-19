@@ -12,7 +12,9 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'gptel)
+(require 'gptel-openai)
 (require 'niwa-agent-control)
+(require 'niwa-agents)
 (require 'niwa-compact-estimation)
 (require 'niwa-file-state)
 (require 'niwa-mention-bindings)
@@ -28,6 +30,7 @@
 (require 'niwa-structs)
 (require 'niwa-transcript)
 (require 'niwa-tool-render-data)
+(require 'niwa-turn)
 (require 'niwa-workspace)
 
 (niwa-deftest niwa-skills-input-current-prompt-region ()
@@ -816,6 +819,23 @@ spanning lines")))
                          (plist-get data :prompt)))
           (should-not (plist-get data :attachments))))))
 
+
+  :doc "raw gptel command expands bundled pair with the default effort"
+  (niwa-skills-test--with-model-backends
+    (let ((session (niwa-skills-test--make-session))
+          (niwa-skills-include-bundled t)
+          (niwa-skills-check-for-modifications nil)
+          (answers '("Fast:fast-model" "default"))
+          sent)
+      (setf (niwa-session-skills session) (niwa-skills-scan nil nil))
+      (niwa-skills-test--with-chat-buffer session
+        (insert "$pair inspect")
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (&rest _) (pop answers))))
+          (niwa-skills-input-dispatch-command
+           (lambda () (setq sent (niwa-tool-render-data-strip (buffer-string))))))
+        (should (string-search "(:model \"Fast:fast-model\" :effort nil)" sent))
+        (should-not answers))))
 
   :doc "a draft shortened during preparation does not break the dispatch"
   ;; Preparation is asynchronous whenever the body injects, and the range to

@@ -89,6 +89,53 @@
                (should (= 4321 niwa-goal-token-budget)))
            (when (buffer-live-p view) (kill-buffer view)))))))
 
+(niwa-deftest niwa-view--submit-planned-input/pair
+  (:doc "Claude composer quits either picker without losing the draft, then retries")
+  (niwa-engine-test--with-claude-session
+    (niwa-request-end)
+    (let ((view (generate-new-buffer " *pair-view*"))
+          (niwa-skill-dirs nil)
+          (niwa-skills-include-bundled t)
+          (niwa-skills-check-for-modifications nil)
+          (input "$pair inspect ${NIWA_PARTNER}")
+          answers prompts sent blocked)
+      (unwind-protect
+          (progn
+            (niwa-skills-install session buffer)
+            (niwa-view--setup view buffer)
+            (with-current-buffer view
+              (niwa-view-composer-insert input)
+              (cl-letf (((symbol-function 'completing-read)
+                         (lambda (prompt collection &rest _)
+                           (push prompt prompts)
+                           (let ((answer (pop answers)))
+                             (unless answer (signal 'quit nil))
+                             (should (test-completion answer collection))
+                             answer))))
+                (dolist (choices '(nil ("Claude Code:sonnet") ("Claude Code:sonnet" "high")))
+                  (setq answers choices blocked nil)
+                  (niwa-view--submit-planned-input
+                   input nil (lambda () (setq blocked t))
+                   (lambda (submission)
+                     (setq sent (plist-get (niwa-prompt-submission-outcome submission)
+                                           :model-input))))
+                  (should-not niwa-view--pending-skill-submission)
+                  (when (< (length choices) 2)
+                    (should blocked)
+                    (should-not sent)
+                    (should (equal input (niwa-view-composer-draft-text)))
+                    (should-not (niwa-session-invoked-skills session))
+                    (with-current-buffer buffer
+                      (should-not niwa--current-request)
+                      (should-not niwa-skills--pending-request-context))))))
+            (should-not blocked)
+            (should (equal (nreverse prompts)
+                           '("Partner model: " "Partner model: " "Partner effort: "
+                             "Partner model: " "Partner effort: ")))
+            (should (string-search "(:model \"Claude Code:sonnet\" :effort high)" sent))
+            (should (string-search "inspect ${NIWA_PARTNER}" sent)))
+        (kill-buffer view)))))
+
 (niwa-deftest niwa-view--dispatch-prepared-outcome/preparation-owner
   (:quiet t)
   ,test

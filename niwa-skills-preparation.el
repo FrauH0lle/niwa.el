@@ -159,7 +159,8 @@ argumentSubstitution.ts."
     "${CLAUDE_EFFORT}"
     "${NIWA_SESSION_ID}"
     "${NIWA_SKILL_DIR}"
-    "${NIWA_EFFORT}")
+    "${NIWA_EFFORT}"
+    "${NIWA_PARTNER}")
   "Literal skill variable placeholders supported by substitution.")
 
 (defun niwa-skills-preparation--placeholder-end-at-point (argument-names)
@@ -263,14 +264,28 @@ When AUTHOR-ONLY-P is non-nil, skip matches that overlap non-author text."
     (insert text)
     (goto-char (point-min))
     (while (re-search-forward regexp nil t)
-      (unless (or (niwa-skills-preparation--literal-placeholder-range-p
-                   (buffer-string) (match-beginning 0) (match-end 0))
+      (unless (or (text-property-not-all
+                   (match-beginning 0) (match-end 0)
+                   niwa-skills-preparation--literal-placeholder-property nil)
                   (and author-only-p
-                       (niwa-skills-preparation--non-author-range-p
-                        (buffer-string) (match-beginning 0) (match-end 0))))
+                       (text-property-not-all
+                        (match-beginning 0) (match-end 0)
+                        niwa-skills-preparation--non-author-text-property nil)))
         (niwa-skills-preparation--replace-match-with-non-author
          (funcall replacement-fn))))
     (buffer-string)))
+
+(defun niwa-skills-preparation-fill-partner (text reader)
+  "Fill authored partner placeholders in TEXT with one selection from READER."
+  (if (not (string-search "${NIWA_PARTNER}" text)) text
+    (let ((niwa-skills-preparation--substitution-made-p nil)
+          (case-fold-search nil)
+          selection)
+      (niwa-skills-preparation--substitute-regexp
+       text (regexp-quote "${NIWA_PARTNER}")
+       (lambda ()
+         (or selection (setq selection (save-match-data (funcall reader)))))
+       t))))
 
 (defun niwa-skills-preparation--target-native-source-dir (skill session)
   "Return SKILL's source directory in SESSION's model-facing path domain."

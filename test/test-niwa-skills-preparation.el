@@ -54,6 +54,17 @@
   (should (null (niwa-skills-preparation-parse-arguments "   "))))
 
 
+(niwa-deftest niwa-skills-preparation-fill-partner
+  (:doc "only authored placeholders share one selection, even beside arguments")
+  (let ((text (niwa-skills-preparation-substitute
+               "\\${NIWA_PARTNER} $ARGUMENTS{NIWA_PARTNER} ${NIWA_PARTNER}$ARGUMENTS ${NIWA_PARTNER}"
+               "$" nil nil))
+        (calls 0))
+    (should (equal "${NIWA_PARTNER} ${NIWA_PARTNER} choice$ choice"
+                   (niwa-skills-preparation-fill-partner
+                    text (lambda () (cl-incf calls) "choice"))))
+    (should (= calls 1))))
+
 (niwa-deftest niwa-skills-preparation-substitute ()
   ,test
   (test)

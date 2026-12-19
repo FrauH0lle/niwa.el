@@ -273,7 +273,37 @@ allowed-tools:
             (should (eq 'ok (plist-get outcome :status)))
             (should (equal "result=6" (plist-get outcome :body)))))
       (delete-directory root t)
-      (niwa-workspace-clear-registry))))
+      (niwa-workspace-clear-registry)))
+
+  :doc "model preparation cannot open the partner picker or ask from live eval"
+  (niwa-tool-exec--register)
+  (let* ((session (niwa-skills-test--make-session))
+         (turn (niwa-request--create :session session))
+         (niwa-skills-check-for-modifications nil)
+         prompted)
+    (niwa-skills-test--with-chat-buffer session
+      (setq-local niwa--current-request turn)
+      ;; Batch Emacs skips minibuffer setup on stdin.  Run the registered
+      ;; hooks before simulating a read in the ordinary injection worker.
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (&rest _)
+                   (run-hooks 'minibuffer-setup-hook)
+                   (setq prompted t)
+                   (error "Unexpected prompt"))))
+        (dolist (case '(("${NIWA_PARTNER}" partner-selection "direct, trusted")
+                        ("!el`(completing-read \"Model: \" nil)`" elisp-failure
+                         "live eval cannot prompt")))
+          (let ((skill (niwa-skill--create :name "interactive" :body (car case)
+                                           :context 'inline :model-invocable-p t))
+                outcome)
+            (niwa-skills-invoke skill nil (lambda (o) (setq outcome o)) :origin 'model)
+            (with-timeout (5 (ert-fail "Skill did not settle"))
+              (while (null outcome) (accept-process-output nil 0.01)))
+            (should (eq 'error (plist-get outcome :status)))
+            (should (eq (cadr case) (plist-get outcome :reason)))
+            (should (string-search (caddr case) (plist-get outcome :message)))
+            (should (eq niwa--current-request turn))
+            (should-not prompted)))))))
 
 (defvar niwa-skills-test--scope-hook-calls nil
   "Tool inputs seen by `niwa-skills-test--scope-hook'.")

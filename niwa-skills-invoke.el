@@ -101,11 +101,14 @@
 (declare-function niwa-skills-preparation-expand-body
                   "niwa-skills-preparation"
                   (text callback &optional skill session live-p hooks))
+(declare-function niwa-skills-preparation-fill-partner
+                  "niwa-skills-preparation" (text reader))
 (declare-function niwa-skills-preparation-substitute
                   "niwa-skills-preparation"
                   (text arguments session skill &optional command-only))
 (autoload 'niwa-skills-preparation-expand-body
   "niwa-skills-preparation")
+(autoload 'niwa-skills-preparation-fill-partner "niwa-skills-preparation")
 (autoload 'niwa-skills-preparation-substitute
   "niwa-skills-preparation")
 
@@ -524,11 +527,35 @@ inline command that does not own policy records only the ignored field names."
                    (niwa-skill-source-file skill)))
            :test #'equal))
 
+(defun niwa-skills--read-partner (node origin)
+  "Read a partner model and effort for a directly selected NODE from ORIGIN."
+  (let ((skill (plist-get node :skill)))
+    (unless (and (eq origin 'user) (plist-get node :root)
+                 (not inhibit-interaction) (eq (current-thread) main-thread)
+                 (or (not (eq (niwa-skill-source skill) 'project))
+                     (niwa-skill-project-trusted-p skill)))
+      (user-error "Partner selection requires a direct, trusted skill invocation in Emacs")))
+  (let* ((candidates (or (niwa-model-candidates)
+                         (user-error "No registered gptel models")))
+         (label (completing-read "Partner model: " candidates nil t))
+         (model (or (plist-get (cdr (assoc label candidates)) :model)
+                    (user-error "No partner model selected")))
+         (efforts (niwa-model-supported-efforts model))
+         (effort (and efforts
+                      (completing-read "Partner effort: "
+                                       (cons "default" (mapcar #'symbol-name efforts))
+                                       nil t nil nil "default"))))
+    (prin1-to-string
+     (list :model (substring-no-properties label)
+           :effort (unless (equal effort "default")
+                     (cl-find effort efforts :key #'symbol-name :test #'equal))))))
+
 (cl-defun niwa-skills--preparation-plan
     (roots origin &key skip-gates)
   "Return a fully validated dependency preparation plan for ROOTS.
 ROOTS is a list of plists containing :skill, :arguments, :role, and
-:policy-owner-p.  No body injection or hook runs during this function."
+:policy-owner-p.  Resolve partner selections after validation, before any
+body injection or hook runs."
   (let* ((roots (mapcar (lambda (root)
                           (append root (list :node nil :policy nil)))
                         roots))
@@ -714,7 +741,17 @@ ROOTS is a list of plists containing :skill, :arguments, :role, and
                 (when (or (eq role 'command)
                           (null (plist-get node :root)))
                   (setf (plist-get node :root) root))))))
-        (list :status 'ok :roots roots :nodes (nreverse order))))))
+        ;; Ask after graph validation, before any async injection or temporary request.
+        (setq order (nreverse order))
+        (dolist (node order)
+          (condition-case err
+              (setf (plist-get node :body)
+                    (niwa-skills-preparation-fill-partner
+                     (plist-get node :body)
+                     (lambda () (niwa-skills--read-partner node origin))))
+            (quit (reject 'cancelled "Partner selection cancelled"))
+            (error (reject 'partner-selection "%s" (error-message-string err)))))
+        (list :status 'ok :roots roots :nodes order)))))
 
 (defmacro niwa-skills--in-buffer (buffer &rest body)
   "Run BODY in BUFFER while it is live, else in the current buffer."

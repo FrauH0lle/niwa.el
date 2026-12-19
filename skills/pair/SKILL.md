@@ -3,8 +3,6 @@ name: pair
 description: "Pair with a partner agent on a model you choose to carry out the given instructions as equals."
 argument-hint: "[instructions]"
 disable-model-invocation: true
-allowed-tools:
-  - eval
 ---
 
 # Pair
@@ -13,25 +11,7 @@ allowed-tools:
 
 The user selected the partner's model and reasoning effort:
 
-```!el
-(progn
-  (require 'niwa-models)
-  (condition-case nil
-      (let* ((candidates (or (niwa-model-candidates)
-                             (user-error "No registered gptel models")))
-             (label (completing-read "Partner model: " candidates nil t))
-             (model (plist-get (cdr (assoc label candidates)) :model))
-             (efforts (mapcar #'symbol-name
-                              (niwa-model-supported-efforts model)))
-             (effort (and efforts
-                          (completing-read "Partner effort: "
-                                           (cons "default" efforts)
-                                           nil t nil nil "default"))))
-        (list :model label
-              :effort (and effort (not (equal effort "default"))
-                           (intern effort))))
-    (quit (user-error "Partner selection cancelled"))))
-```
+${NIWA_PARTNER}
 
 Launch the partner with the `agent-start` tool: omit `role`, pass the selected
 `:model` as `model`, and pass `:effort` as `effort` unless it is `nil`, in

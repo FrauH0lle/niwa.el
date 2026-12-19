@@ -211,9 +211,10 @@ Bundled skills currently include:
   schedule, and to chain one-shot wake-ups when there is no fixed interval.
   It adds no command or behaviour beyond the tool;
   see [schedule](tools.md#schedule).
-- `pair` — user-only pairing workflow: prompts for a partner model and
-  effort, then starts a general-purpose partner agent that works as an equal
-  on the given instructions.
+- `pair` — user-only pairing workflow. In Emacs, `$pair [instructions]` asks
+  for the partner model and, when supported, reasoning effort. `C-g` at
+  either prompt cancels the submission and leaves the draft editable. The
+  partner is a general-purpose agent that works as an equal on the task.
 - `learn` — user-invocable durable write-back helper. Repository-derived
   contributor facts go to the nearest applicable `AGENTS.md`; reusable user,
   feedback, enduring project, and reference knowledge follows the memory save
@@ -922,6 +923,15 @@ and `${NIWA_EFFORT}`. Effort substitutions reflect the parsed skill
 automatic `ARGUMENTS: ...` fallback when invocation arguments are supplied
 but no argument placeholder is present.
 
+`${NIWA_PARTNER}` supplies the model and effort chosen in the minibuffer,
+for example `(:model "Claude Code:sonnet" :effort high)`. Default or
+unsupported effort is `nil`. Niwa asks once per directly selected skill,
+after validating the dependency graph and before running any injections.
+Only user invocations with interaction enabled can ask; project skills also
+require trust. A dependency alone, a model or an internal caller cannot
+open the picker. As with other placeholders, escaped or argument-supplied
+text stays literal.
+
 In a remote session, project skills and same-target remote project-plugin
 skills substitute both skill-directory aliases with the target-native path.
 Their shell body injections use the ordinary session bash pipeline.  Shell
@@ -944,7 +954,10 @@ expressions; fenced elisp is the supported form for longer expressions.
 
 Shell injections substitute trimmed stdout. Elisp injections substitute
 the printed return value, with captured stdout appended in a compact
-`STDOUT:` section when present.
+`STDOUT:` section when present. They run through [live eval](tools/eval.md)
+and cannot ask minibuffer questions, even in user-invoked skills. For a
+model-invocable workflow, pass choices as arguments or have the model use
+`ask`.
 
 bash and eval body injections use the normal tool pipeline, including hooks.
 `allowed-tools` frontmatter neither grants nor restricts execution. Applicable
