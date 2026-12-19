@@ -120,10 +120,13 @@ submitted image; only its presence does."
 
 (defun niwa-claude-code-context--input-received-p (content message)
   "Return non-nil when native user MESSAGE echoes all required CONTENT.
-Every text part must be echoed exactly and the echo must carry one image
-per submitted image; tool-result messages cannot acknowledge a submitted
-user attachment."
+Every text part must be echoed exactly, possibly split across consecutive
+echoed text parts, and the echo must carry one image per submitted image;
+tool-result messages cannot acknowledge a submitted user attachment."
   (let* ((parts (niwa-claude-code-context--user-parts message))
+         (texts (mapcar (lambda (part)
+                          (and (equal "text" (alist-get 'type part)) (alist-get 'text part)))
+                        parts))
          (images (seq-filter (lambda (part) (equal "image" (alist-get 'type part))) content)))
     (and parts
          (= (length images)
@@ -131,10 +134,13 @@ user attachment."
          (seq-every-p
           (lambda (part)
             (or (equal "image" (alist-get 'type part))
-                (seq-some (lambda (actual)
-                            (and (equal "text" (alist-get 'type actual))
-                                 (equal (alist-get 'text part) (alist-get 'text actual))))
-                          parts)))
+                (let ((sent (alist-get 'text part)))
+                  ;; Claude Code splits leading <system-reminder> blocks into their own parts.
+                  (cl-loop for tail on texts
+                           thereis (cl-loop for text in tail
+                                            for echoed = text then (concat echoed text)
+                                            while (and text (string-prefix-p echoed sent))
+                                            thereis (equal echoed sent))))))
           content))))
 
 (defun niwa-claude-code-context--observations (owner)

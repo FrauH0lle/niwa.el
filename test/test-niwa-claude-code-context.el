@@ -778,7 +778,24 @@
       ;; Text alone does not establish image delivery.
       (should-not (received (list text)))
       (should-not (received (list text sent resized)))
-      (should-not (received (list '((type . "text") (text . "loo")) sent))))))
+      (should-not (received (list '((type . "text") (text . "loo")) sent)))))
+
+  :doc "accepts text Claude Code split at a leading reminder, as for an inline skill"
+  (let* ((reminder "<system-reminder>\nattached skill\n</system-reminder>\n\n")
+         (content (vector `((type . "text") (text . ,(concat reminder "Skill body")))
+                          '((type . "text") (text . "BATCH")))))
+    (cl-flet ((received (&rest texts)
+                (niwa-claude-code-context--input-received-p
+                 content `((type . "user")
+                           (message (role . "user")
+                                    (content . ,(mapcar (lambda (text) `((type . "text") (text . ,text)))
+                                                        texts)))))))
+      (should (received (concat reminder "Skill body") "BATCH"))
+      (should (received reminder "Skill body" "BATCH"))
+      ;; Parts must be consecutive, complete and in order.
+      (should-not (received reminder "BATCH" "Skill body"))
+      (should-not (received reminder "Skill bod" "BATCH"))
+      (should-not (received "Skill body" reminder "BATCH")))))
 
 (niwa-deftest niwa-claude-code-context-prompt (:quiet t)
   ,test
