@@ -509,7 +509,37 @@
             (niwa-transcript-normalize-properties)
             (should (eq (get-text-property opener 'gptel) 'ignore))
             (should (equal roles (gptel--get-buffer-bounds)))
-            (should (equal messages (niwa-history-test--parse backend)))))))))
+            (should (equal messages (niwa-history-test--parse backend))))))))
+  :doc "replays a batch after its yielded execution rewrites render data"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local niwa--session (niwa-session--create) gptel-model 'fixture)
+    (insert "Task.\n")
+    (let* ((backend (gptel--make-openai))
+           (info (list :buffer (current-buffer) :position (point-marker)
+                       :backend backend :model 'fixture
+                       :data (list :messages [(:role "user" :content "Task.")])
+                       :tool-use '((:id "call_a")))))
+      (plist-put info :niwa-history-start (copy-marker (point)))
+      (plist-put info :niwa-history-count 1)
+      (insert (propertize
+               (concat "#+begin_tool bash\n(:name \"bash\" :args (:command \"make\"))\n\nrunning\n"
+                       (niwa-tool-render-data-format '(:status running) "call_a")
+                       "#+end_tool\n")
+               'gptel '(tool . "call_a")))
+      (niwa-transcript-normalize-properties)
+      (set-marker (plist-get info :position) (point-max))
+      (plist-put (plist-get info :data) :messages
+                 [(:role "user" :content "Task.") (:role "tool" :content "running")])
+      (niwa-history-record-tool-batch info)
+      (let ((inhibit-modification-hooks t))
+        (should (niwa-tool-render-data-update
+                 (current-buffer) "call_a"
+                 '(:status success :output "completed terminal output"))))
+      (let* ((text (buffer-string))
+             (span (car (niwa-transcript-audit-spans text 'provider-tool-batch))))
+        (should (equal '((:role "tool" :content "running"))
+                       (nth 2 (niwa-history--replay-span span text backend))))))))
 
 (niwa-deftest niwa-history--provider
   ()

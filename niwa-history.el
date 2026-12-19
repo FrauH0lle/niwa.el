@@ -39,6 +39,10 @@
 ;; `niwa-transcript'
 (autoload 'niwa-transcript-normalize-properties "niwa-transcript")
 
+;; `niwa-tool-render-data'
+(declare-function niwa-tool-render-data-blocks "niwa-tool-render-data" (string))
+(autoload 'niwa-tool-render-data-blocks "niwa-tool-render-data")
+
 (defvar-local niwa-history--origin nil
   "Non-nil in a niwa prompt copy; the owning FSM for a retained agent.")
 
@@ -64,6 +68,36 @@ Audit insertion can reclassify adjacent blank separators without changing text."
                 (list (type-of backend) (gptel-backend-name backend)
                       (gptel-backend-protocol backend) (gptel-backend-host backend)
                       (gptel-backend-endpoint backend)))))
+
+(defun niwa-history-source (text)
+  "Return TEXT without render data, which completing executions rewrite.
+The prompt copy drops render data, so it is never provider-visible.  Block
+bounds come from text: restore does not reproduce the property's framing."
+  (let ((position 0) parts)
+    (pcase-dolist (`(,begin ,end . ,_) (niwa-tool-render-data-blocks text))
+      (when (text-property-any begin end 'niwa-render-data t text)
+        (push (substring text position begin) parts)
+        (setq position end)))
+    (apply #'concat (nreverse (cons (substring text position) parts)))))
+
+(defun niwa-history--source-start (text end length)
+  "Return where `niwa-history-source' of LENGTH characters starts before END.
+TEXT holds the source.  Return nil when no such start exists."
+  (let ((start (- end length)) (size 0))
+    ;; Widening adds at most the missing characters, so SIZE never overshoots.
+    (while (and (>= start 0)
+                (progn
+                  ;; Only whole blocks are recognized; never start inside one.
+                  (when (and (> start 0)
+                             (get-text-property (1- start) 'niwa-render-data text))
+                    (setq start (or (previous-single-property-change
+                                     start 'niwa-render-data text)
+                                    0)))
+                  (< (setq size (length (niwa-history-source
+                                          (substring text start end))))
+                     length)))
+      (setq start (- start (- length size))))
+    (and (>= start 0) start)))
 
 (defun niwa-history--message-key (data)
   "Return the conversation-array key in provider DATA, or nil."
@@ -111,18 +145,18 @@ The source digest prevents replay after edits or partial context selection."
              (id (plist-get (car (plist-get info :tool-use)) :id))
              (opening (niwa--format-hook-audit-record
                        (list :type 'provider-tool-batch-start :id id)))
+             (source (with-temp-buffer
+                       (delay-mode-hooks (funcall mode))
+                       (insert text)
+                       (niwa-transcript-normalize-properties)
+                       (niwa-history-source (buffer-string))))
              (record (list :type 'provider-tool-batch :id id
                            :backend (niwa-history--provider (plist-get info :backend))
                            :model (plist-get info :model)
                            :cache gptel-cache
-                           :source-length (length text)
+                           :source-length (length source)
                            :opening-length (length opening)
-                           :source-hash
-                           (with-temp-buffer
-                             (delay-mode-hooks (funcall mode))
-                             (insert text)
-                             (niwa-transcript-normalize-properties)
-                             (niwa-history--prepared-hash (buffer-string)))
+                           :source-hash (niwa-history--prepared-hash source)
                            :messages (cl-subseq messages count)))
              (closing (niwa--format-hook-audit-record record)))
         ;; gptel displays results with modification hooks inhibited.
@@ -195,10 +229,12 @@ Offsets are relative to TEXT.  Reject modified or incomplete source spans."
                    (niwa-history-reminder-messages backend (plist-get record :items))))))
 	('provider-tool-batch
 	 (let* ((length (plist-get record :source-length))
-		(start (and (natnump length) (- begin length))))
-           (when (and start (>= start 0)
+		(start (and (natnump length)
+                            (niwa-history--source-start text begin length))))
+           (when (and start
                       (equal (plist-get record :source-hash)
-                             (niwa-history--prepared-hash (substring text start begin)))
+                             (niwa-history--prepared-hash
+                              (niwa-history-source (substring text start begin))))
                       (or source-only
                           (and (equal (plist-get record :backend) (niwa-history--provider backend))
                                (equal (plist-get record :model) gptel-model)

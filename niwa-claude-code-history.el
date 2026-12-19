@@ -10,6 +10,7 @@
 
 (require 'niwa-claude-code-backend)
 (require 'niwa-engine)
+(require 'niwa-history)
 (require 'niwa-session-artifacts)
 (require 'niwa-transcript)
 (require 'niwa-compact-evidence)
@@ -146,17 +147,24 @@ If prompt preparation failed after opening RECORD, restore the prior history."
   "Return exchanges in SEGMENTS as offsets from the owned transcript start.
 LIMIT excludes siblings in the current, still incomplete batch."
   (let* ((begin (niwa-working-context--begin))
-         (batches (niwa-transcript-audit-buffer-spans 'provider-tool-batch begin)))
+         (batches (niwa-transcript-audit-buffer-spans 'provider-tool-batch begin))
+         (openings (mapcar (lambda (span) (cons (plist-get (plist-get span :record) :id)
+                                                (plist-get span :start)))
+                           (niwa-transcript-audit-buffer-spans 'provider-tool-batch-start begin))))
     (cl-loop for (kind start end) in (or segments (niwa-transcript-segments begin (or limit (point-max))))
              for id = (and (eq kind 'tool) (>= start begin) (niwa-transcript--tool-id-in-range start end))
              ;; A gptel batch owns its parallel results as a single provider group.
              when (and id (not (cl-some
                                 (lambda (span)
                                   (let ((at (niwa-transcript--audit-block-start (current-buffer) (plist-get span :start)))
-                                        (size (plist-get (plist-get span :record) :source-length)))
-                                    (and (natnump size) (< start at) (> end (- at size)))))
+                                        (from (alist-get (plist-get (plist-get span :record) :id)
+                                                         openings nil nil #'equal)))
+                                    (and from (< start at) (> end from))))
                                 batches)))
-             collect (list (list :id id :source-hash (secure-hash 'sha256 (current-buffer) start end))
+             ;; Completing executions rewrite render data after the exchange.
+             collect (list (list :id id :source-hash
+                                 (secure-hash 'sha256 (niwa-history-source
+                                                       (buffer-substring start end))))
                            (- start begin) (- end begin)))))
 
 (defun niwa-claude-code-history-selection (groups)

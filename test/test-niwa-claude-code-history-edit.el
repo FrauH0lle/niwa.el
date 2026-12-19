@@ -12,6 +12,27 @@
 (require 'niwa-transcript-restore)
 (require 'niwa-working-context)
 
+(niwa-deftest niwa-claude-code-history-groups ()
+  ,test
+  (test)
+  :doc "keeps native keys when a completing execution rewrites render data"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local niwa--session (niwa-session--create))
+    (insert "Task.\n"
+            (propertize
+             (concat "#+begin_tool bash\n(:name \"bash\" :args (:command \"make\"))\n\nrunning\n"
+                     (niwa-tool-render-data-format '(:status running) "native")
+                     "#+end_tool\n")
+             'gptel '(tool . "native")))
+    (niwa-transcript-normalize-properties)
+    (let ((keys (mapcar #'car (niwa-claude-code-history-groups))))
+      (should (= 1 (length keys)))
+      (let ((inhibit-modification-hooks t))
+        (should (niwa-tool-render-data-update
+                 (current-buffer) "native" '(:status success :output "done"))))
+      (should (equal keys (mapcar #'car (niwa-claude-code-history-groups)))))))
+
 (niwa-deftest niwa-claude-code-history-commit-edit (:quiet t)
   (niwa-engine-test--with-claude-session
     (setq-local niwa-compaction t)
