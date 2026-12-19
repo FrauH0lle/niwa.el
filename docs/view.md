@@ -2288,9 +2288,9 @@ long collections inside a single redraw or settlement. Both GC criteria must
 be satisfied: on a large heap the percentage term can exceed the batched
 absolute threshold, so raising that threshold alone may leave collection
 frequency unchanged. Batches raise the byte threshold to at least 64 MiB
-and the percentage to at least 0.5. When a hold already manages the
-percentage, batches leave it alone so an adjustment made during collection
-survives the batch.
+and, outside a hold, the percentage to at least 0.5. During a hold the
+byte floor already covers the batch; raising the percentage could move
+collection far beyond it.
 Direct full projection does not add that binding; its collection cadence
 depends on the caller's GC settings.
 
@@ -2318,18 +2318,21 @@ collection takes about 200 ms. While any hold exists and input arrived within
 the last second, `niwa-gc-cons-threshold-while-typing` (256 MB by default,
 nil to disable) raises the floor further; the first command after a pause
 raises it at once. A collection waits until allocation exceeds both
-`gc-cons-threshold` and `gc-cons-percentage` of the live heap, so each floor is
-applied to both. Emacs 31 estimates the live heap as the last collection's
-live bytes plus half the allocation since then. At a percentage of 2 or
-more, this moving target can prevent collection indefinitely. To meet the
-byte floor `F`, niwa uses `F / (live + F/2)` (at most 1.99), refreshed after
-each collection as well as on maintenance. This targets allocation, not
-RSS; the heap breakdown is approximate and higher user settings still win.
-The threshold alone did not hold. gcmh resets it to its own
+`gc-cons-threshold` and `gc-cons-percentage` of the live heap. Emacs 31
+estimates that heap as the last collection's live bytes plus half the
+allocation since then. A percentage of 2 or more can therefore prevent
+automatic collection indefinitely. Holds normally raise only the byte
+threshold; higher user settings still win.
+
+The threshold alone did not hold across commands. gcmh resets it to its own
 value in `pre-command-hook` before every command; once deferred allocation had
 passed that value, the next allocation collected before any later hook could
 raise it again, and scrolling during a request stalled for 130 ms every few
-seconds. When input pauses, the busy floor returns and the pending
+seconds. niwa brackets the reset with two `pre-command-hook` functions:
+at depth −90 it guards the byte floor `F` with a percentage of
+`F / (live + F/2)` (at most 1.99); at +90 it restores the byte floor
+before dropping the guard. Maintenance also clears a guard left by an
+interrupted hook. When input pauses, the busy floor returns and the pending
 collection runs while nobody types. Scheduled history rebuilds hold the
 threshold for their whole job and five seconds after it. In the compiled
 replay, with a key every 10 ms, this removed the one 57-72 ms collection every

@@ -1912,8 +1912,8 @@ Signals an error when the query is malformed."
 
 
 
-(defvar niwa--gc-percentage-restore nil
-  "(PREVIOUS . APPLIED) once niwa raised `gc-cons-percentage'.")
+(defvar niwa--gc-floor-applied nil
+  "The collection floor in bytes the last maintenance applied, or nil.")
 
 (defmacro niwa--with-gc-batched (&rest body)
   "Run BODY with garbage collection deferred until after it returns.
@@ -1930,15 +1930,13 @@ A collection triggers at whichever of `gc-cons-threshold' and
 `gc-cons-percentage' times the live heap is larger.  On a multi-hour
 session heap the percentage term wins by a wide margin, so raising only
 the threshold left a profiled stream-cleanup path collecting inside its
-batched section.  An active hold manages the percentage itself; a local
-binding would lose its post-collection adjustment on exit."
+batched section.  During holds the byte floor already covers the batch;
+a higher percentage could defer collection far beyond that floor."
   (declare (indent 0) (debug t))
   `(let ((gc-cons-threshold (max gc-cons-threshold (* 64 1024 1024)))
-         (run (lambda () ,@body)))
-     (if niwa--gc-percentage-restore
-         (funcall run)
-       (let ((gc-cons-percentage (max gc-cons-percentage 0.5)))
-         (funcall run)))))
+         (gc-cons-percentage (if niwa--gc-floor-applied gc-cons-percentage
+                               (max gc-cons-percentage 0.5))))
+     ,@body))
 
 (defcustom niwa-gc-cons-threshold-while-busy (* 64 1024 1024)
   "Lowest `gc-cons-threshold', in bytes, while a niwa request runs.
@@ -1983,8 +1981,8 @@ threshold throughout."
 (defvar niwa--gc-restore nil
   "(PREVIOUS . APPLIED) once niwa raised `gc-cons-threshold'.")
 
-(defvar niwa--gc-floor-applied nil
-  "The collection floor in bytes the last maintenance applied, or nil.")
+(defvar niwa--gc-percentage-restore nil
+  "(PREVIOUS . APPLIED) once niwa raised `gc-cons-percentage'.")
 
 (defun niwa--gc-live-bytes ()
   "Return the bytes live after the last collection, without collecting.
@@ -2017,14 +2015,11 @@ meanwhile is only raised."
       (set variable (car cell)))
     (set record nil)))
 
-(defun niwa--gc-refresh-percentage ()
-  "Match the held byte floor to the heap after the last collection."
-  (when-let* ((floor niwa--gc-floor-applied)
-              (live (niwa--gc-live-bytes)))
-    ;; Emacs 31 alloc.c (bump_consing_until_gc) counts half of new
-    ;; allocation as live.  At 2 or above the trigger can recede forever.
-    (niwa--gc-raise 'gc-cons-percentage 'niwa--gc-percentage-restore
-                    (min 1.99 (/ (float floor) (+ (max 1 live) (/ floor 2.0)))))))
+(defun niwa--gc-restore-floor ()
+  "Restore the byte floor before dropping the pre-command percentage guard."
+  (when niwa--gc-floor-applied
+    (niwa--gc-raise 'gc-cons-threshold 'niwa--gc-restore niwa--gc-floor-applied))
+  (niwa--gc-unraise 'gc-cons-percentage 'niwa--gc-percentage-restore))
 
 (defun niwa--gc-maintain ()
   "Apply or release the busy collection threshold for the current holds.
@@ -2033,8 +2028,8 @@ its release cannot keep the threshold raised.  Re-applying every second
 also outlasts tuning that lowers the threshold after an idle collection.
 
 A collection waits until allocation exceeds both `gc-cons-threshold' and
-`gc-cons-percentage' of the live heap, so the floor is applied to both.
-The percentage keeps it when other tuning resets the threshold: gcmh sets
+`gc-cons-percentage' of the live heap.  Guard only the pre-command hooks
+with the percentage, so heap growth cannot move the trigger.  gcmh sets
 its own value before every command, and once allocation had passed it, the
 next allocation collected before any later hook could raise it again --
 while scrolling, a 130 ms stall every few seconds."
@@ -2045,20 +2040,18 @@ while scrolling, a 130 ms stall every few seconds."
   (let ((floor (niwa--gc-floor)))
     (if (and floor (> (hash-table-count niwa--gc-holds) 0))
         (progn
-          ;; Following the floor down lets a pause in typing run the
-          ;; deferred collection.
-          (niwa--gc-raise 'gc-cons-threshold 'niwa--gc-restore floor)
           (setq niwa--gc-floor-applied floor)
-          (niwa--gc-refresh-percentage)
-          (add-hook 'post-gc-hook #'niwa--gc-refresh-percentage)
-          (add-hook 'pre-command-hook #'niwa--gc-note-input)
+          ;; Also clear a guard left by an interrupted pre-command hook.
+          (niwa--gc-restore-floor)
+          (add-hook 'pre-command-hook #'niwa--gc-note-input -90)
+          (add-hook 'pre-command-hook #'niwa--gc-restore-floor 90)
           (unless (timerp niwa--gc-timer)
             (setq niwa--gc-timer (niwa--run-periodic-timer 'global 1 #'niwa--gc-maintain))))
       (when (timerp niwa--gc-timer)
         (niwa--ui-timer-cancel niwa--gc-timer))
       (setq niwa--gc-timer nil)
       (setq niwa--gc-floor-applied nil)
-      (remove-hook 'post-gc-hook #'niwa--gc-refresh-percentage)
+      (remove-hook 'pre-command-hook #'niwa--gc-restore-floor)
       (remove-hook 'pre-command-hook #'niwa--gc-note-input)
       (niwa--gc-unraise 'gc-cons-threshold 'niwa--gc-restore)
       (niwa--gc-unraise 'gc-cons-percentage 'niwa--gc-percentage-restore))))
@@ -2083,7 +2076,13 @@ reset that before every command, and the percentage keeps the floor."
              (< (or niwa--gc-floor-applied 0)
                 (max (or niwa-gc-cons-threshold-while-busy 0)
                      niwa-gc-cons-threshold-while-typing)))
-    (niwa--gc-maintain)))
+    (niwa--gc-maintain))
+  (when-let* ((floor niwa--gc-floor-applied)
+              (live (niwa--gc-live-bytes)))
+    ;; Emacs 31 alloc.c (bump_consing_until_gc) counts half of new
+    ;; allocation as live.  At 2 or above the trigger can recede forever.
+    (niwa--gc-raise 'gc-cons-percentage 'niwa--gc-percentage-restore
+                    (min 1.99 (/ (float floor) (+ (max 1 live) (/ floor 2.0)))))))
 
 (defun niwa--gc-hold (key live-p)
   "Keep the busy collection threshold while KEY holds and LIVE-P is non-nil.

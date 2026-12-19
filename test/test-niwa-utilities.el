@@ -1874,10 +1874,13 @@ rejects trailing binary operators"
         (niwa--gc-floor-applied nil)
         (gc-cons-percentage 0.1)
         (niwa--gc-timer nil)
-        ;; Like `gcmh-set-high-threshold', installed at the default depth.
-        (pre-command-hook (list (lambda () (setq gc-cons-threshold (* 64 1024 1024)))))
-        (post-gc-hook nil)
-        live)
+        (pre-command-hook nil)
+        live guard)
+    ;; Like `gcmh-set-high-threshold', installed at the default depth.
+    (add-hook 'pre-command-hook
+              (lambda ()
+                (setq gc-cons-threshold (* 64 1024 1024)
+                      guard gc-cons-percentage)))
     (unwind-protect
         (cl-letf (((symbol-function 'current-idle-time) (lambda () nil))
                   ((symbol-function 'niwa--gc-live-bytes) (lambda () live)))
@@ -1888,20 +1891,46 @@ rejects trailing binary operators"
             (cl-letf (((symbol-function 'niwa--gc-maintain)
                        (lambda () (ert-fail "Unexpected maintenance"))))
               (dolist (mib '(32 128 384))
-                (unless (= mib 32)
-                  (setq live (* mib 1024 1024))
-                  ;; A collection inside a batch must update the outer hold.
-                  (niwa--with-gc-batched (run-hooks 'post-gc-hook)))
+                (setq live (* mib 1024 1024))
                 (run-hooks 'pre-command-hook)
-                ;; Emacs counts half of new allocation as live.  At the
-                ;; floor, the percentage must meet it but not exceed it.
-                (should (= (* 64 1024 1024) gc-cons-threshold))
-                (should (= (* gc-cons-percentage (+ mib (/ floor 2))) floor))))
-            (niwa--gc-release 'work)
+                ;; Emacs counts half of new allocation as live.  During
+                ;; the reset the guard must meet the floor without overshoot.
+                (should (= (* guard (+ mib (/ floor 2))) floor))
+                (should (= (* floor 1024 1024) gc-cons-threshold))
+                (should (= 0.1 gc-cons-percentage))))
+            ;; An interrupted hook chain leaves no lasting guard.
+            (niwa--gc-note-input)
+            (should (> gc-cons-percentage 0.1))
+            (niwa--gc-maintain)
             (should (= 0.1 gc-cons-percentage))
-            (should-not post-gc-hook)
+            (niwa--gc-release 'work)
+            (should-not (memq #'niwa--gc-restore-floor pre-command-hook))
             (should-not (memq #'niwa--gc-note-input pre-command-hook))))
       (when (timerp niwa--gc-timer) (niwa--ui-timer-cancel niwa--gc-timer))))
+
+  :doc "collects repeatedly in a burst without commands or timer ticks"
+  (let ((gc-cons-threshold 800000)
+        (gc-cons-percentage 0.0)
+        (niwa-gc-cons-threshold-while-busy (* 2 1024 1024))
+        (niwa-gc-cons-threshold-while-typing nil)
+        (noninteractive nil)
+        (niwa--gc-holds (make-hash-table :test #'eq))
+        (niwa--gc-restore nil)
+        (niwa--gc-percentage-restore nil)
+        (niwa--gc-floor-applied nil)
+        (niwa--gc-timer nil)
+        (pre-command-hook nil)
+        (post-gc-hook nil)
+        retained)
+    (niwa--with-gc-busy
+      (let ((start gcs-done))
+        ;; Allocate 8 MiB, keeping every eighth chunk live across GCs.
+        (dotimes (i 128)
+          (let ((chunk (make-string 65536 ?x)))
+            (when (zerop (% i 8)) (push chunk retained))))
+        (should (>= (- gcs-done start) 3))
+        (should (= 16 (length retained))))
+      (niwa--with-gc-batched (should (= 0.0 gc-cons-percentage)))))
 
   :doc "raises only the threshold when the runtime reports no heap breakdown"
   (let ((gc-cons-threshold 800000)
