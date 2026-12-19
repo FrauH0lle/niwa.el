@@ -1933,10 +1933,12 @@ the threshold left a profiled stream-cleanup path collecting inside its
 batched section.  During holds the byte floor already covers the batch;
 a higher percentage could defer collection far beyond that floor."
   (declare (indent 0) (debug t))
-  `(let ((gc-cons-threshold (max gc-cons-threshold (* 64 1024 1024)))
-         (gc-cons-percentage (if niwa--gc-floor-applied gc-cons-percentage
-                               (max gc-cons-percentage 0.5))))
-     ,@body))
+  (let ((run (make-symbol "run")))
+    `(let ((gc-cons-threshold (max gc-cons-threshold (* 64 1024 1024)))
+           (,run (lambda () ,@body)))
+       (if (or niwa--gc-floor-applied (>= gc-cons-percentage 0.5))
+           (funcall ,run)
+         (let ((gc-cons-percentage 0.5)) (funcall ,run))))))
 
 (defcustom niwa-gc-cons-threshold-while-busy (* 64 1024 1024)
   "Lowest `gc-cons-threshold', in bytes, while a niwa request runs.
@@ -1984,6 +1986,9 @@ threshold throughout."
 (defvar niwa--gc-percentage-restore nil
   "(PREVIOUS . APPLIED) once niwa raised `gc-cons-percentage'.")
 
+(defvar niwa--gc-guard-depth nil
+  "Recursion depth of the outermost guarded pre-command hook, or nil.")
+
 (defun niwa--gc-live-bytes ()
   "Return the bytes live after the last collection, without collecting.
 Return nil when the runtime reports no heap breakdown, as Neomacs does."
@@ -1996,17 +2001,14 @@ Return nil when the runtime reports no heap breakdown, as Neomacs does."
 
 (defun niwa--gc-raise (variable record floor)
   "Keep VARIABLE at least FLOOR, tracking (PREVIOUS . APPLIED) in RECORD.
-While VARIABLE still holds the value applied last time, it follows FLOOR
-down as well as up, never below PREVIOUS; a value someone else set
-meanwhile is only raised."
-  (let ((cell (symbol-value record)))
-    (if (not cell)
-        (set record (setq cell (cons (symbol-value variable) nil)))
-      (when (eql (symbol-value variable) (cdr cell))
-        (set variable (max floor (car cell)))))
-    (when (< (symbol-value variable) floor)
-      (set variable floor))
-    (setcdr cell (symbol-value variable))))
+An external change becomes the new PREVIOUS, even below FLOOR."
+  (let* ((cell (symbol-value record))
+         (current (symbol-value variable))
+         (previous (if (and cell (eql current (cdr cell))) (car cell) current))
+         (target (max previous floor)))
+    (unless (eql current target)
+      (set variable target))
+    (set record (and (< previous floor) (cons previous floor)))))
 
 (defun niwa--gc-unraise (variable record)
   "Restore VARIABLE from RECORD unless someone else set it meanwhile."
@@ -2019,7 +2021,14 @@ meanwhile is only raised."
   "Restore the byte floor before dropping the pre-command percentage guard."
   (when niwa--gc-floor-applied
     (niwa--gc-raise 'gc-cons-threshold 'niwa--gc-restore niwa--gc-floor-applied))
-  (niwa--gc-unraise 'gc-cons-percentage 'niwa--gc-percentage-restore))
+  (when (and niwa--gc-guard-depth (<= (recursion-depth) niwa--gc-guard-depth))
+    (setq niwa--gc-guard-depth nil)
+    (niwa--gc-unraise 'gc-cons-percentage 'niwa--gc-percentage-restore)))
+
+(defun niwa--gc-recover-guard ()
+  "Recover if a pre-command hook exited before the late restore hook."
+  (when niwa--gc-guard-depth
+    (niwa--gc-restore-floor)))
 
 (defun niwa--gc-maintain ()
   "Apply or release the busy collection threshold for the current holds.
@@ -2045,12 +2054,15 @@ while scrolling, a 130 ms stall every few seconds."
           (niwa--gc-restore-floor)
           (add-hook 'pre-command-hook #'niwa--gc-note-input -90)
           (add-hook 'pre-command-hook #'niwa--gc-restore-floor 90)
+          (add-hook 'post-command-hook #'niwa--gc-recover-guard -90)
           (unless (timerp niwa--gc-timer)
             (setq niwa--gc-timer (niwa--run-periodic-timer 'global 1 #'niwa--gc-maintain))))
       (when (timerp niwa--gc-timer)
         (niwa--ui-timer-cancel niwa--gc-timer))
       (setq niwa--gc-timer nil)
       (setq niwa--gc-floor-applied nil)
+      (setq niwa--gc-guard-depth nil)
+      (remove-hook 'post-command-hook #'niwa--gc-recover-guard)
       (remove-hook 'pre-command-hook #'niwa--gc-restore-floor)
       (remove-hook 'pre-command-hook #'niwa--gc-note-input)
       (niwa--gc-unraise 'gc-cons-threshold 'niwa--gc-restore)
@@ -2072,6 +2084,7 @@ while scrolling, a 130 ms stall every few seconds."
   "Raise the collection floor as soon as input resumes during held work.
 Compare the floor last applied, not `gc-cons-threshold': other tuning may
 reset that before every command, and the percentage keeps the floor."
+  (niwa--gc-recover-guard)
   (when (and niwa-gc-cons-threshold-while-typing
              (< (or niwa--gc-floor-applied 0)
                 (max (or niwa-gc-cons-threshold-while-busy 0)
@@ -2079,6 +2092,10 @@ reset that before every command, and the percentage keeps the floor."
     (niwa--gc-maintain))
   (when-let* ((floor niwa--gc-floor-applied)
               (live (niwa--gc-live-bytes)))
+    ;; shortcut: yielding hooks expose the guard to timers and filters;
+    ;; narrow the bracket if they start doing heavy work here.
+    (unless niwa--gc-guard-depth
+      (setq niwa--gc-guard-depth (recursion-depth)))
     ;; Emacs 31 alloc.c (bump_consing_until_gc) counts half of new
     ;; allocation as live.  At 2 or above the trigger can recede forever.
     (niwa--gc-raise 'gc-cons-percentage 'niwa--gc-percentage-restore

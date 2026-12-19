@@ -1972,6 +1972,71 @@ rejects trailing binary operators"
       (should-not niwa--gc-timer)
       (niwa--gc-release 'disabled))))
 
+(niwa-deftest niwa--gc-maintain
+    (:vars ((gc-cons-threshold 800000)
+            (gc-cons-percentage 0.1)
+            (niwa-gc-cons-threshold-while-busy (* 64 1024 1024))
+            (niwa-gc-cons-threshold-while-typing nil)
+            (noninteractive nil)
+            (niwa--gc-holds (make-hash-table :test #'eq))
+            (niwa--gc-restore nil)
+            (niwa--gc-percentage-restore nil)
+            (niwa--gc-guard-depth nil)
+            (niwa--gc-floor-applied nil)
+            (niwa--gc-timer nil)
+            (pre-command-hook nil)
+            (post-command-hook nil)
+            (live (* 32 1024 1024))))
+  (cl-letf (((symbol-function 'niwa--gc-live-bytes) (lambda () live)))
+    ,test)
+  (test)
+  :doc "restores the latest external threshold above or below the floor"
+  (dolist (bytes (list (* 128 1024 1024) 2000000))
+    (setq gc-cons-threshold 800000)
+    (niwa--with-gc-busy
+      (setq gc-cons-threshold bytes)
+      (niwa--gc-maintain)
+      (should (= gc-cons-threshold (max bytes niwa-gc-cons-threshold-while-busy))))
+    (should (= gc-cons-threshold bytes)))
+
+  :doc "adopts an external percentage before guarding again"
+  (niwa--with-gc-busy
+    (niwa--gc-note-input)
+    (setq gc-cons-percentage 0.2)
+    (niwa--gc-note-input)
+    (should (> gc-cons-percentage 0.2))
+    (niwa--gc-restore-floor)
+    (should (= gc-cons-percentage 0.2)))
+
+  :doc "a recursive command leaves the outer pre-command reset guarded"
+  (niwa--with-gc-busy
+    (niwa--gc-note-input)
+    (let ((inner (1+ (recursion-depth))))
+      (cl-letf (((symbol-function 'recursion-depth) (lambda () inner)))
+        (run-hooks 'pre-command-hook 'post-command-hook)))
+    (should (= gc-cons-percentage 1.0))
+    (niwa--gc-restore-floor)
+    (should (= gc-cons-percentage 0.1)))
+
+  :doc "recovers an interrupted guard at post-command, next input or release"
+  (progn
+    (niwa--with-gc-busy
+      (let ((pre-command-hook (remq #'niwa--gc-restore-floor pre-command-hook)))
+        (run-hooks 'pre-command-hook))
+      (should (> gc-cons-percentage 0.1))
+      (run-hooks 'post-command-hook)
+      (should (= gc-cons-percentage 0.1))
+      (add-hook 'pre-command-hook (lambda () (throw 'stop nil)))
+      (catch 'stop (run-hooks 'pre-command-hook))
+      (should (> gc-cons-percentage 0.1))
+      (setq live nil)
+      (niwa--gc-note-input)
+      (should (= gc-cons-percentage 0.1))
+      (setq live (* 32 1024 1024))
+      (catch 'stop (run-hooks 'pre-command-hook))
+      (should (> gc-cons-percentage 0.1)))
+    (should (= gc-cons-percentage 0.1))))
+
 (niwa-deftest niwa--with-gc-busy ()
   ,test
   (test)
@@ -2547,7 +2612,13 @@ CAPTURE, when non-nil, is called with the stub's arguments."
     (should (= gc-cons-percentage 0.1)))
   (let ((gc-cons-percentage 0.8))
     (niwa--with-gc-batched
-      (should (= gc-cons-percentage 0.8)))))
+      (should (= gc-cons-percentage 0.8))))
+
+  :doc "does not shadow an external percentage with or without a hold"
+  (dolist (niwa--gc-floor-applied (list nil (* 64 1024 1024)))
+    (let ((gc-cons-percentage 2.5))
+      (niwa--with-gc-batched (setq gc-cons-percentage 0.2))
+      (should (= gc-cons-percentage 0.2)))))
 
 (niwa-deftest niwa--file-name-candidates ()
   ,test

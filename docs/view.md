@@ -2288,9 +2288,9 @@ long collections inside a single redraw or settlement. Both GC criteria must
 be satisfied: on a large heap the percentage term can exceed the batched
 absolute threshold, so raising that threshold alone may leave collection
 frequency unchanged. Batches raise the byte threshold to at least 64 MiB
-and, outside a hold, the percentage to at least 0.5. During a hold the
-byte floor already covers the batch; raising the percentage could move
-collection far beyond it.
+and bind the percentage to 0.5 only outside a hold and only if lower.
+During a hold the byte floor already covers the batch; raising the
+percentage could move collection far beyond it.
 Direct full projection does not add that binding; its collection cadence
 depends on the caller's GC settings.
 
@@ -2331,8 +2331,13 @@ raise it again, and scrolling during a request stalled for 130 ms every few
 seconds. niwa brackets the reset with two `pre-command-hook` functions:
 at depth −90 it guards the byte floor `F` with a percentage of
 `F / (live + F/2)` (at most 1.99); at +90 it restores the byte floor
-before dropping the guard. Maintenance also clears a guard left by an
-interrupted hook. When input pauses, the busy floor returns and the pending
+before dropping the guard. Recursive commands leave the outer guard in
+place. If a hook exits early, post-command, the next input or maintenance
+clears the guard, whichever runs first. The last release always clears it.
+For both settings, an external change becomes the new value to restore,
+even if niwa temporarily raises it again.
+
+When input pauses, the busy floor returns and the pending
 collection runs while nobody types. Scheduled history rebuilds hold the
 threshold for their whole job and five seconds after it. In the compiled
 replay, with a key every 10 ms, this removed the one 57-72 ms collection every
