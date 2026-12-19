@@ -9,8 +9,7 @@ argument-hint: <log-file-path>
 
 Analyze the gptel HTTP log file at the path given in `$ARGUMENTS`.
 
-If no path is given, look for the most recent `*.log` file in the
-current workspace root.
+The analyzer requires a path; ask for one if `$ARGUMENTS` is empty.
 
 Run the analyzer script:
 
