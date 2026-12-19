@@ -418,8 +418,17 @@ collaboration, specialist discovery and recovery. Count interruptions,
 reminders, extra turns, `execution-io` polls and total cost. The earlier
 single-turn trials cannot establish how the guidance works interactively.
 
-Review bundled skills for usefulness and show the user which workflows rely
-on each candidate for removal. The user decides what to remove.
+**Skill removal candidates.** A usefulness review on 2026-12-19 found these
+candidates; the user decides what to remove. Check each candidate's references,
+including other skills, before removing it.
+
+- `review`: the `/review` command starts the same reviewer directly; removal
+  loses only the `$review` route.
+- `schedule`: nearly all of its guidance already lives in the `schedule` tool
+  contract; it adds time shorthand and a polling recipe.
+- `software-design-report` (project skill): no observed use; overlaps
+  `artifact-doc`, `artifact-diagramming` and `artifact-explainer`.
+- `analyze-log`: rarely used nowadays.
 
 ### Model-directed context pruning
 
