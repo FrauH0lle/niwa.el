@@ -946,7 +946,8 @@ See `niwa-session-control-fs--insert-program-request'."
 
 (defconst niwa-session-control-fs--pipe-bootstrap
   (concat "IFS= read -r -d '' script || exit 70; "
-          "exec \"$0\" -p -c \"$script\" niwa-session-control-fs \"$@\" 2>/dev/null")
+          "exec \"$0\" -p -c \"trap 'exec 7<&-; timeout 20 cat >/dev/null || :' EXIT; "
+          "$script\" niwa-session-control-fs \"$@\" 2>/dev/null")
   "Command line that reads the program script from stdin and runs it.
 
 TRAMP bounds a direct-async command line by the target's PIPE_BUF, so the
@@ -955,7 +956,10 @@ bootstrap replaces itself with it.  `read' consumes a pipe byte by byte, so
 the request that follows remains unread for the script.  Stderr is discarded
 as on the request-file carrier -- the script ships its diagnostics in its own
 record -- and because the wait never drains a separate stderr pipe, which a
-chatty target could otherwise fill until it blocks.")
+chatty target could otherwise fill until it blocks.
+
+A failed proof can skip a large trailing write.  Release the lock before
+draining unread input on EXIT, so a broken pipe cannot mask the refusal.")
 
 (defun niwa-session-control-fs--pipe-capable-p (remote)
   "Return non-nil when REMOTE programs may stream their request over a pipe.
@@ -1077,8 +1081,12 @@ absorbs quoting growth measured before TRAMP's own variant runs.")
 it keeps a many-artifact program from failing the exec, and past this size
 the request file's out-of-band copy is no longer the slower path.")
 
-(defun niwa-session-control-fs--program-arguments (fields)
-  "Return FIELDS as target argument fields, or nil to use the request file.
+(defconst niwa-session-control-fs--pipe-threshold 24576
+  "Above this many quoted bytes, prefer a direct pipe to a slow TRAMP pty.")
+
+(defun niwa-session-control-fs--program-arguments (fields &optional direct)
+  "Return FIELDS as target argument fields, or nil to use stdin.
+With DIRECT, switch to a pipe above `niwa-session-control-fs--pipe-threshold'.
 
 Arguments are the cheap delivery: they ride the command line TRAMP already
 sends, where a request file costs a remote temporary and a copy into it.  They
@@ -1086,18 +1094,19 @@ are refused when any physical line would exceed
 `niwa-session-control-fs--argument-budget', when one field or the whole
 request would exceed the kernel's exec limits, and for a field carrying
 bytes the command line cannot represent -- TRAMP
-encodes the command line with the connection coding system, while the request
-file is written without conversion, so a name outside ASCII is only
-byte-transparent through the file."
+encodes the command line with the connection coding system, while stdin
+carries the request without conversion."
   (let ((fields (apply #'append fields))
+        (budget (if direct niwa-session-control-fs--pipe-threshold
+                  niwa-session-control-fs--argument-total-budget))
         (line 0)
         (total 0))
     (catch 'oversized
       (dolist (field fields)
-        ;; Quoting cannot shrink a field.  Large payloads already require the
-        ;; request file, so do not scan and quote megabytes to rediscover it.
+        ;; Quoting cannot shrink a field.  Large payloads already require
+        ;; stdin, so do not scan and quote megabytes to rediscover it.
         (when (> (string-bytes field)
-                 niwa-session-control-fs--argument-field-budget)
+                 (min budget niwa-session-control-fs--argument-field-budget))
           (throw 'oversized nil))
         (unless (string-match-p "\\`[[:ascii:]]*\\'" field)
           (throw 'oversized nil))
@@ -1108,8 +1117,7 @@ byte-transparent through the file."
                    niwa-session-control-fs--argument-field-budget)
             (throw 'oversized nil))
           (setq total (+ total bytes 1))
-          (when (> total
-                   niwa-session-control-fs--argument-total-budget)
+          (when (> total budget)
             (throw 'oversized nil))
           ;; One byte for the separator the command line will need
           ;; anyway; each embedded newline starts a fresh physical line.
@@ -1640,8 +1648,8 @@ LOCK-DIRECTORY is its optional target-side lock."
                              (cl-every (lambda (op)
                                          (and (eq (plist-get op :op) 'read)
                                               (not (plist-member op :max-bytes)))) operations)))
-             (arguments
-              (niwa-session-control-fs--program-arguments fields))
+             (direct (and (not owner) (niwa-session-control-fs--pipe-capable-p remote)))
+             (arguments (niwa-session-control-fs--program-arguments fields direct))
              ;; A request too large for the command line streams over a
              ;; direct pipe where the target allows one, and otherwise
              ;; travels as an input file TRAMP copies to the target.
@@ -1651,8 +1659,7 @@ LOCK-DIRECTORY is its optional target-side lock."
                               (not (and niwa-session-control-fs--local-helper
                                         (process-get niwa-session-control-fs--local-helper 'busy)))
                               (niwa-session-control-fs--pooled-helper))))
-             (pipe (and (not inhibit-quit) (not helper) (not arguments)
-                        (niwa-session-control-fs--pipe-capable-p remote)
+             (pipe (and direct (not helper) (not arguments)
                         (generate-new-buffer " *niwa-control-fs-request*")))
              (input (unless (or helper arguments pipe)
                       (make-temp-file ".niwa-control-fs-program-")))

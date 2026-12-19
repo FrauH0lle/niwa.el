@@ -1238,8 +1238,10 @@ Control programs combine related proofs, reads, and mutations in one dispatch.
 Interpreter paths are cached per target; whole-process failure invalidates them
 for a later lookup, while an operation-level refusal does not. ASCII request
 fields travel as arguments when shell-quoted physical lines fit 3 KiB, individual
-fields fit 96 KiB, and the total fits 512 KiB. Wrapped payloads can occupy several
-short lines. Fields whose raw byte length already exceeds the individual bound
+fields fit 96 KiB, and the total fits 512 KiB. Synchronous one-shot programs
+lower the total to 24 KiB where a private channel is available, even in
+quit-inhibited callbacks. Wrapped payloads can occupy several short lines.
+Fields whose raw byte length already exceeds the individual bound
 select a stdin carrier before ASCII classification or shell quoting; quoting
 cannot make them fit. Larger requests or non-ASCII fields travel as UTF-8 bytes on
 stdin. On targets that support direct-async spawns (single-hop ssh and scp, with

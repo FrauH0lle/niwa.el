@@ -2039,6 +2039,26 @@ streams over stdin."
           (should (equal binary (niwa-session-control-fs-read-file first 'no-conversion))))
       (delete-directory root t)))
 
+  :doc "a failed direct send during a callback never replays the write"
+  (let* ((root (make-temp-file "niwa-control-pipe-loss-" t))
+         (path (file-name-concat root "record"))
+         (niwa-session-control-fs--stage-local nil)
+         (inhibit-quit t)
+         (attempts 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa-session-control-fs--pipe-capable-p)
+                   (lambda (_) t))
+                  ((symbol-function 'niwa-session-control-fs--run-over-pipe)
+                   (lambda (&rest _) (cl-incf attempts) 255)))
+          (let ((err (should-error
+                      (niwa-session-control-fs-run-program
+                       (list (list :op 'write :path path :content (make-string 32768 ?x))))
+                      :type 'file-error)))
+            (should (equal "Portable control program failed" (cadr err))))
+          (should (= attempts 1))
+          (should-not (file-exists-p path)))
+      (delete-directory root t)))
+
   :doc "streams an oversized request over a pipe where the target allows one"
   ;; The pipe carrier replaces the stdin file TRAMP would copy; the script
   ;; must also read a payload that arrives in pipe-sized pieces.

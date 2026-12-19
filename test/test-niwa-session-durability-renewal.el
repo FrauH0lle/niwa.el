@@ -8,6 +8,7 @@
 
 (require 'helpers (file-name-concat (file-name-directory
                                     (or load-file-name buffer-file-name)) "helpers"))
+(require 'niwa-session-control-fs)
 (require 'niwa-session-durability)
 
 (niwa-deftest niwa-session-durability--commit-lease
@@ -123,6 +124,31 @@
             (should-not (niwa-session-durability--commit-lease
                          root 1 (niwa-session-durability-record-bytes '(:old t))
                          '(:new t))))
+          (should (eq 'skipped (plist-get (car (plist-get riders :after-results)) :status)))
+          (should-not (file-exists-p after)))
+      (delete-directory root t)))
+
+  :doc "a competing holder fences a piped renewal before a large trailing write"
+  (let* ((root (make-temp-file "niwa-commit-proof-" t))
+         (path (niwa-session-durability-record-generation-path root 1))
+         (winner (niwa-session-durability-record-bytes '(:holder "winner")))
+         (after (file-name-concat root "after"))
+         (riders (list :before nil
+                       :after (list (list :op 'write :path after
+                                          :content (make-string (* 1024 1024) ?x)))
+                       :consumed nil :before-results nil :after-results nil)))
+    (unwind-protect
+        (progn
+          (niwa-session-control-fs-write-file path winner)
+          (cl-letf ((niwa-session-durability--commit-riders riders)
+                    (niwa-session-control-fs--stage-local nil)
+                    (inhibit-quit t)
+                    ((symbol-function 'niwa-session-control-fs--pipe-capable-p) (lambda (_) t))
+                    ((symbol-function 'process-file) (lambda (&rest _) (error "Expected pipe"))))
+            (should-not (niwa-session-durability--commit-lease
+                         root 1 (niwa-session-durability-record-bytes '(:holder "stale"))
+                         '(:holder "stale" :renewed t))))
+          (should (equal winner (niwa-session-control-fs-read-file path)))
           (should (eq 'skipped (plist-get (car (plist-get riders :after-results)) :status)))
           (should-not (file-exists-p after)))
       (delete-directory root t)))

@@ -75,7 +75,9 @@ its raw captured failure output.
 
 ASCII fields travel as arguments within the shell-quoted limits: 3 KiB per
 physical line, 96 KiB per field, and 512 KiB total. Wrapped content can span
-many short physical lines. Other requests travel as UTF-8 bytes on stdin of the
+many short physical lines. Synchronous one-shot programs with a direct channel
+switch to stdin above 24 KiB total, including in quit-inhibited callbacks.
+Too-large and non-ASCII requests travel as UTF-8 bytes on stdin of the
 same process. Where direct-async spawns qualify (single-hop ssh or scp), a
 private channel carries a short bootstrap command. Its stdin carries the
 NUL-terminated script, then the request; both use 1024-character pipe writes.
@@ -181,13 +183,22 @@ The argument bounds address different limits. TRAMP's canonical PTY line can
 truncate above 4 KiB and wedge `process-send-string`; ordinary timeout handling
 does not unwind that write. The 3-KiB physical-line allowance reserves room for
 TRAMP's prefix and the script's final line. Per-field and aggregate bounds also
-leave margin below kernel exec limits. Non-ASCII fields use the file carrier to
+leave margin below kernel exec limits. Non-ASCII fields use stdin to
 avoid connection-coding conversion. A request-file carrier is preferable to a
 failed or wedged connection. The direct channel has its own command-line bound,
 the target's `PIPE_BUF` (4096 bytes on the measured target), which TRAMP
 enforces. The script therefore travels on stdin rather than as an argument.
 Streamed payloads read with `dd iflag=fullblock`, because a pipe delivers short
 reads that a request file never did.
+
+Even short lines back up on the shared PTY as the total grows. In eight
+compiled trials per carrier on a single-hop SSH target, a lease publication
+with three 32 KiB payloads took a median 388 ms as arguments and 140 ms by
+direct pipe. An empty-payload program still favored arguments. A one-shot
+pipe does not wait on a reusable helper. If a proof stops the program early,
+the shell releases the directory lock and drains leftover input on exit
+(`timeout 20 cat`), preserving the original status. Otherwise a broken pipe
+can hide the refusal while the sender is still writing a skipped payload.
 
 The target requires Linux descriptor facilities, Bash, stat, and base64; locked
 programs also require flock, and content hashing and blob verbs require
