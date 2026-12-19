@@ -1717,6 +1717,10 @@ completion instead of seeing a duplicate tool card."
                     (plist-get room :data-buffer)))
          (pending (plist-get room :pending-tools))
          (canonical-tools (niwa-collaboration--tool-records canonical))
+         (current-request
+          (let ((data (plist-get room :data-buffer)))
+            (and (buffer-live-p data)
+                 (buffer-local-value 'niwa--current-request data))))
          (claimed nil)
          (remaining nil))
     (when retry-id
@@ -1762,15 +1766,16 @@ completion instead of seeing a duplicate tool card."
                                            (plist-get candidate :id))
                                 :id (plist-get entry :id))
                      :identity-fixed t)))
-          ;; Once the turn is over nothing more lands: an aborted batch's
-          ;; results never reach the transcript, and keeping its rows made
-          ;; every later publish rescan the whole transcript for them.
-          (unless (and (not (equal status "running"))
-                       (or (not (let ((data (plist-get room :data-buffer)))
-                                  (and (buffer-live-p data)
-                                       (buffer-local-value 'niwa--current-request data))))
-                           (niwa-collaboration--suppressed-tool-landed-p
-                            (plist-get room :data-buffer) entry)))
+          ;; Once the row's request is over nothing more lands: an aborted
+          ;; batch's results never reach the transcript, and keeping its rows
+          ;; made every later publish rescan the whole transcript for them.
+          ;; A later request ends it as surely as an idle buffer does.
+          (unless (let ((owner (plist-get entry :request)))
+                    (or (and owner (not (eq owner current-request)))
+                        (and (not (equal status "running"))
+                             (or (null current-request)
+                                 (niwa-collaboration--suppressed-tool-landed-p
+                                  (plist-get room :data-buffer) entry)))))
             (push entry remaining)))))
     (setq remaining (nreverse remaining))
     ;; A room plist is never empty, so this mutates in place and the
@@ -1790,7 +1795,11 @@ completion instead of seeing a duplicate tool card."
             (push (cons baseline (list entry)) pending-at))))
       (dotimes (index (1+ length))
         (dolist (entry (cdr (assq index pending-at)))
-          (push (copy-sequence entry) output))
+          ;; The owning request is retirement bookkeeping only; keep the
+          ;; live struct out of snapshots that are compared and retained.
+          (push (cl-loop for (key value) on entry by #'cddr
+                         unless (eq key :request) nconc (list key value))
+                output))
         (when (< index length)
           (push (pop canonical) output)))
       (niwa-collaboration--activity-records (nreverse output)))))

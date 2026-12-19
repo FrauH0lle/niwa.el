@@ -1791,6 +1791,9 @@ Runs from a buffer-local hook, so the current buffer names the room."
                          :truncated nil
                          :pending t
                          :tool-use-id (plist-get info :tool-use-id)
+                         :request (buffer-local-value
+                                   'niwa--current-request
+                                   (plist-get room :data-buffer))
                          :pipeline-calls nil
                          :presentation nil
                          :identity-fixed t

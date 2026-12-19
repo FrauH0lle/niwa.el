@@ -417,6 +417,7 @@
            (info '(:name "bash" :args (:command "true")))
          (niwa-collaboration--rooms (niwa-test-room-registry room))
            canonical invalidated)
+      (setq-local niwa--current-request (list 'request))
       (cl-letf (((symbol-function 'niwa-collaboration--canonical-records)
                  (lambda (&rest _) canonical))
                 ((symbol-function
@@ -428,6 +429,7 @@
                (id (plist-get entry :id)))
           (should (= 1 (length pending)))
           (should (equal "running" (plist-get entry :status)))
+          (should (eq niwa--current-request (plist-get entry :request)))
           (should (stringp id))
           (should-not (niwa-collaboration--pre-tool info))
           (should (= 1 (length (plist-get room :pending-tools))))
@@ -597,6 +599,36 @@
         (should (equal '("live")
                        (mapcar (lambda (entry) (plist-get entry :id))
                                (plist-get room :pending-tools))))))))
+
+(niwa-deftest niwa-collaboration--project-records/later-request-retires-rows
+  (:doc "a later request retires the earlier request's unmatched rows without a scan, keeps its own, and never publishes the owner")
+  (with-temp-buffer
+    (let* ((old (list 'old-request))
+           (new (list 'new-request))
+           (room (list :data-buffer (current-buffer)
+                       :pending-tools
+                       (list (list :id "aborted" :kind "tool" :name "read"
+                                   :status "failed" :pending t :request old
+                                   :baseline-tool-count 0 :baseline-record-count 0)
+                             (list :id "orphan" :kind "tool" :name "read"
+                                   :status "running" :pending t :request old
+                                   :baseline-tool-count 0 :baseline-record-count 0)
+                             (list :id "live" :kind "tool" :name "read"
+                                   :status "running" :pending t :request new
+                                   :baseline-tool-count 0 :baseline-record-count 0)))))
+      (setq-local niwa--current-request new)
+      (cl-letf (((symbol-function 'niwa-collaboration--canonical-records)
+                 (lambda (&rest _) nil))
+                ((symbol-function 'niwa-collaboration--suppressed-tool-landed-p)
+                 (lambda (&rest _) (error "Retired rows must not scan"))))
+        (let ((records (niwa-collaboration--project-records room)))
+          (should (equal '("live")
+                         (mapcar (lambda (record) (plist-get record :id)) records)))
+          (should-not (plist-member (car records) :request)))
+        (should (equal '("live")
+                       (mapcar (lambda (entry) (plist-get entry :id))
+                               (plist-get room :pending-tools))))
+        (should (eq new (plist-get (car (plist-get room :pending-tools)) :request)))))))
 
 (niwa-deftest niwa-collaboration--clean-response
   (:doc "fails closed when canonical response projection is unavailable")
