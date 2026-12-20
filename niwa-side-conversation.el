@@ -254,23 +254,23 @@ Callers re-render RECORD (which emits the warning via
           (niwa-reminders-format-block body)
           (propertize "\n" 'gptel 'ignore)))
 
+(defun niwa-side-conversation--parent-backend ()
+  "Return the running parent's effective backend, or its saved selection."
+  (or (and niwa--current-request (plist-get (niwa-engine-info niwa--current-request) :backend))
+      gptel-backend))
+
 (defun niwa-side-conversation--request-locals ()
   "Return the current buffer's frozen gptel request locals."
-  (let* ((fsm (and niwa--current-request
-                   (niwa-request-fsm niwa--current-request)))
-         (info (and fsm (gptel-fsm-info fsm))))
-    (if (and info (plist-member info :niwa-request-locals))
+  (let ((info (and niwa--current-request
+                   (niwa-engine-info (or (niwa-request-fsm niwa--current-request)
+                                         niwa--current-request)))))
+    (if (plist-member info :niwa-request-locals)
         (copy-tree (plist-get info :niwa-request-locals))
-      ;; Reachable only without an active request:
-      ;; `niwa-side-conversation--snapshot' rejects active requests
-      ;; that lack the transform-time snapshot keys.
       (niwa-agent-exec-request-snapshot
-       (list :backend gptel-backend
-             :model gptel-model
-             ;; No global definition exists; the variable appears only
-             ;; as buffer-local request state.
-             :effort (and (boundp 'gptel-reasoning-effort)
-                          gptel-reasoning-effort))))))
+       (or (plist-get info :niwa-retry-model-policy)
+           (list :backend gptel-backend :model gptel-model
+                 :effort (and (boundp 'gptel-reasoning-effort)
+                              gptel-reasoning-effort)))))))
 
 
 ;;
@@ -653,7 +653,7 @@ Returns a plist of invocation-time copies consumed by
 `niwa-side-conversation--init-side-buffer'."
   (let ((workspace (or niwa--workspace
                        (niwa-session-workspace niwa--session)))
-        (native (and (niwa-claude-code-backend-p gptel-backend)
+        (native (and (niwa-claude-code-backend-p (niwa-side-conversation--parent-backend))
                      (niwa-claude-code-btw-parent-history))))
     (list
      :parent-session niwa--session
@@ -818,7 +818,8 @@ FROZEN-CONTEXT is the materialized gptel context plist."
                  (if-let* ((history (plist-get frozen :native-history)))
                      (progn
                        (unless (and (buffer-live-p parent-data)
-                                    (= parent-tick (buffer-chars-modified-tick parent-data)))
+                                    (or (plist-get history :running)
+                                        (= parent-tick (buffer-chars-modified-tick parent-data))))
                          (user-error "Parent history changed while opening /btw; try again"))
                        (niwa-claude-code-btw-open parent-data side-data history initialize))
                    (funcall initialize)))
@@ -880,8 +881,9 @@ FROZEN-CONTEXT is the materialized gptel context plist."
   (unless (and niwa--session
                (niwa-session-workspace niwa--session))
     (user-error "No niwa session in this buffer"))
-  (unless (niwa-claude-code-backend-p gptel-backend)
-    (niwa-engine-assert-local-history niwa--session "/btw" gptel-backend t))
+  (let ((backend (niwa-side-conversation--parent-backend)))
+    (unless (niwa-claude-code-backend-p backend)
+      (niwa-engine-assert-local-history niwa--session "/btw" backend t)))
   (unless (niwa-side-conversation--accepted-context-p)
     (user-error "Send a parent prompt before opening /btw"))
   (when (and prompt (not (string-blank-p prompt)))

@@ -9,6 +9,7 @@
          (file-name-concat
           (file-name-directory (or load-file-name buffer-file-name))
           "niwa-engine-test-support"))
+(require 'niwa-acp)
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-btw)
 (require 'niwa-side-conversation)
@@ -26,8 +27,8 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
        (setenv "NIWA_ACP_TEST_HISTORY" root)
        (with-temp-file parent-file (insert "[\"parent context\"]"))
        (setq-local gptel-system-prompt "Frozen system")
-       (insert "*** Accepted parent prompt\n"
-               (propertize "Visible answer\n" 'gptel 'response))
+       (niwa--insert-user-turn "Accepted parent prompt")
+       (insert (propertize "Visible answer\n" 'gptel 'response))
        (setf (niwa-session-external-conversations session)
              (list (list "root" :engine 'claude-code :id "fixture-session"
                          :host (system-name) :directory niwa-claude-code-directory
@@ -231,6 +232,21 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
       (should-not view)
       (should-not (file-exists-p fork-file))))
 
+  :doc "a pinned fork must never claim or delete the running parent's identity"
+  (niwa-test-btw--with-parent
+    (let ((side (generate-new-buffer " *btw-collision*")) operations)
+      (unwind-protect
+          (cl-letf (((symbol-function 'niwa-acp-session-operation)
+                     (lambda (_launch operation _id complete)
+                       (push operation operations)
+                       (funcall complete '(:status success :session-id "fixture-session")))))
+            (niwa-claude-code-btw-open
+             buffer side '(:running t :id "prior" :message-id "answer" :parent-id "fixture-session")
+             (lambda () (ert-fail "Opened the live parent as the side")))
+            (should-not (buffer-live-p side))
+            (should (equal operations '(fork))))
+        (when (buffer-live-p side) (kill-buffer side)))))
+
   :doc "unsupported adapters refuse without changing parent history"
   (niwa-test-btw--with-parent
     (setenv "NIWA_ACP_TEST_MISSING_CAP" "fork")
@@ -264,6 +280,87 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
       (niwa-request-end)
       (should-not launches)
       (should-not niwa-side-conversation--side-buffer))))
+
+(niwa-deftest niwa-claude-code-btw--progress ()
+  (with-temp-buffer
+    (insert (propertize "prior answer" 'gptel 'response))
+    (let ((start (point)))
+      (insert (propertize (concat "old text" (make-string 5000 ?x) "recent prose") 'gptel 'response)
+              (propertize "\n(:name \"read\" :args (:file_path \"test.el\"))\n\nprivate result" 'gptel '(tool . "id"))
+              (propertize "hidden audit" 'gptel 'niwa-hook-audit)
+              (propertize "private thought" 'gptel 'reasoning)
+              "unsent draft")
+      (let ((text (niwa-claude-code-btw--progress start)))
+        (should (string-search "recent prose" text))
+        (should (string-search "test.el" text))
+        (should-not (string-match-p "prior\\|old text\\|private\\|audit\\|draft" text))
+        (should (< (length text) 640))
+        (should-not (text-properties-at 0 text))))))
+
+(niwa-deftest niwa-claude-code-btw/running (:quiet t)
+  (dolist (first '(nil t))
+    (niwa-test-btw--with-parent
+      (let ((gate (file-name-concat root "parent-gate"))
+            (fork-gate (file-name-concat root "fork-gate"))
+            (trace (file-name-concat root "wire.jsonl")))
+        (if first
+            (progn
+              (setf (niwa-session-external-conversations session) nil)
+              (erase-buffer)
+              (with-temp-file fork-file (insert "[]")))
+          ;; After Rewind the last answer may belong to a different source ID.
+          (with-temp-file (file-name-concat root "prior.json") (insert "[\"settled evidence\"]"))
+          (plist-put (cdar (niwa-session-external-conversations session)) :boundaries
+                     (list (list :turn 0 :id "prior" :message-id "answer-before-turn"
+                                 :host (system-name) :directory niwa-claude-code-directory))))
+        (setenv "NIWA_ACP_TEST_FIRST_PROMPT_GATE" gate)
+        (unwind-protect
+            (progn
+              (goto-char (point-max))
+              (niwa--insert-user-turn "Investigate the parent task")
+              (niwa--send-request "Investigate the parent task")
+              (niwa-test--await 10 "Parent prompt held" (file-exists-p (concat gate ".ready")))
+              (setenv "NIWA_ACP_TEST_FIRST_PROMPT_GATE" nil)
+              (setenv "NIWA_ACP_TEST_TRACE" trace)
+              (setenv "NIWA_ACP_TEST_FORK_GATE" fork-gate)
+              (setq overrides '(:meta ((fixtureSessionId . "fixture-fork"))))
+              (goto-char (point-max))
+              (niwa-acp-turn--event
+               niwa--current-request
+               '((params (update (sessionUpdate . "agent_message_chunk")
+                                 (content (type . "text") (text . "Checking the evidence"))))))
+              (niwa-acp-turn--flush niwa--current-request)
+              ;; A request-only policy may differ from the saved model.
+              (setq-local gptel-model 'opus)
+              (niwa-side-conversation-open "What are you checking?")
+              (unless first
+                (niwa-test--await 10 "Fork held" (file-exists-p (concat fork-gate ".ready")))
+                (goto-char (point-max))
+                (niwa-acp-turn--event
+                 niwa--current-request
+                 '((params (update (sessionUpdate . "agent_message_chunk")
+                                   (content (type . "text") (text . "Later parent stream"))))))
+                (niwa-acp-turn--flush niwa--current-request)
+                (with-temp-file fork-gate))
+              (niwa-test--await 10 "Concurrent side answer"
+                (and view (not (niwa-turn-busy-p (buffer-local-value 'niwa--data-buffer view)))))
+              (should (niwa-turn-busy-p buffer))
+              (should (equal "sonnet" (nth 2 (car launches))))
+              (with-temp-buffer
+                (insert-file-contents trace)
+                (if first
+                    (should-not (search-forward "session/fork" nil t))
+                  (should (search-forward "session/fork" nil t))
+                  (should (search-forward "\"messageId\": \"answer-before-turn\"" nil t))))
+              (with-current-buffer view
+                (unless first (should (string-search "settled evidence" (buffer-string))))
+                (dolist (text '("Incomplete parent turn" "Investigate the parent task"
+                                "Checking the evidence" "What are you checking?"))
+                  (should (string-search text (buffer-string))))
+                (should-not (string-search "Later parent stream" (buffer-string)))))
+          (with-temp-file gate)
+          (with-temp-file fork-gate)
+          (niwa-test--await 10 "Parent settled" (not (niwa-turn-busy-p buffer))))))))
 
 (niwa-deftest niwa-claude-code-btw/foreign (:quiet t)
   (niwa-test-btw--with-parent

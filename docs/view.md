@@ -1678,10 +1678,15 @@ materialized before the side accepts input.
 With Claude Code, `/btw` forks the adapter's native stored history, then resumes
 only the new identity for side turns. For settled history on another
 installation it starts a private conversation from the labelled root excerpt
-instead. Finish a parent turn first, and recover edited or uncertain history
-before opening a side. A parent changed during fork startup
-causes refusal and cleanup instead of a silently newer snapshot. The adapter must advertise resume and delete,
-plus fork for local history; missing capabilities produce an explicit refusal. Claude Code
+instead. During a running turn it forks at the last recorded assistant
+answer, not the live tip. The first side question includes the submitted
+parent prompt and a short plain-text snapshot of recent prose and tool calls,
+marked incomplete. On the first turn there is no answer to fork, so the side
+starts fresh with that snapshot. Older native histories without a recorded
+answer need a completed turn first. Recover edited or uncertain history
+before opening a settled side. A change during an unpinned fork still causes
+refusal and cleanup. The adapter must advertise resume and delete, plus fork
+for local history; missing capabilities produce an explicit refusal. Claude Code
 is currently the only selectable ACP backend; the fork/delete transport itself
 uses the shared ACP session-operation path.
 

@@ -22,6 +22,13 @@
 (defvar niwa-claude-code-fork--sessions nil
   "Sessions whose native history preparation currently excludes new turns.")
 
+(defun niwa-claude-code-fork-at-answer (launch message-id)
+  "Pin LAUNCH's native fork to the settled assistant MESSAGE-ID."
+  (let ((meta (copy-tree (plist-get launch :meta))))
+    (setf (alist-get 'jetbrains meta)
+          `((air . ((fork . ((version . 1) (messageId . ,message-id)))))))
+    (plist-put launch :meta meta)))
+
 (defun niwa-claude-code-fork-histories (histories complete &optional session)
   "Fork each native record in HISTORIES at its last recorded answer.
 COMPLETE receives the independent histories, an error string or nil, and an
@@ -93,11 +100,8 @@ The operation is asynchronous and never sends a model prompt."
                        (let* ((launch (with-current-buffer buffer
                                         (niwa-claude-code-launch
                                          "Prepare native history boundary" [] "sonnet" nil)))
-                              (meta (copy-tree (plist-get launch :meta))))
-                         (setf (alist-get 'jetbrains meta)
-                               `((air . ((fork . ((version . 1)
-                                                (messageId . ,(plist-get answer :message-id))))))))
-                         (setq launch (plist-put launch :meta meta))
+                              (launch (niwa-claude-code-fork-at-answer
+                                       launch (plist-get answer :message-id))))
                          (niwa-acp-session-operation
                           launch 'fork (plist-get answer :id)
                           (lambda (outcome)

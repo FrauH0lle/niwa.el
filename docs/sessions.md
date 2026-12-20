@@ -943,8 +943,9 @@ instead forks settled native root history through ACP; see
 Unstarted and released markers hold no active native identity and restrict nothing. These commands cannot
 treat a copied transcript as an equivalent native model history. The adapter's
 native fork extension uses the recorded message boundaries for Rewind and Redo.
-Unlike those durable operations, `/btw` forks only the current settled root, stores no native
-identity in session metadata, and deletes the fork when the side ends.
+Unlike those durable operations, `/btw` forks only the root, pinning the last
+settled answer while a turn runs. It stores no native identity in session
+metadata and deletes the side conversation when it ends.
 Direct commands and menu actions report the external-history restriction before
 arming a fork or changing state. Save As refuses before asking for a name or
 saving the parent.
