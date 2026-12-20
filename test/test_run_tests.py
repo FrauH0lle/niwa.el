@@ -533,6 +533,39 @@ else:
                         self.assertIsNone(selected)
                         self.assertIn(f'{changed}: full suite', notes[-1])
 
+    def test_dynamic_tool_calls_select_their_integration_suites(self):
+        with tempfile.TemporaryDirectory() as root:
+            catalog = {'test/test-niwa-tools-naming.el', 'test/test-niwa-view-tool-render.el'}
+            coordination = 'test/test-niwa-coordination-cutover.el'
+            inbox = 'test/test-niwa-workspace-inbox.el'
+            executions = {'test/test-niwa-resource-executions.el', 'test/test-niwa-presets-roster.el',
+                          'test/test-niwa-execution-remote.el'}
+            write_tree(root, {**LIBRARIES, **dict.fromkeys([*catalog, coordination, inbox, *executions], '')})
+            names = ('notify', 'schedule', 'delegate', 'fs-search', 'exec', 'exec-registration')
+            for name in names:
+                write_tree(root, {f'niwa-tool-{name}.el': '', f'test/test-niwa-tool-{name}.el': ''})
+            write_tree(root, {'niwa-tool-inbox.el': '', 'niwa-tool-orphan.el': ''})
+            for name in (*names, 'inbox'):
+                expected = catalog | {inbox if name == 'inbox' else f'test/test-niwa-tool-{name}.el'}
+                if name in ('schedule', 'inbox', 'delegate'):
+                    expected.add(coordination)
+                if name in ('exec', 'exec-registration'):
+                    expected.update(executions)
+                with self.subTest(name=name):
+                    self.assertEqual(affected_tests.select(root, [f'niwa-tool-{name}.el'])[0],
+                                     sorted(expected))
+            self.assertIsNone(affected_tests.select(root, ['niwa-tool-orphan.el'])[0])
+
+    def test_full_suite_reasons_survive_long_selection_reports(self):
+        with tempfile.TemporaryDirectory() as root:
+            write_tree(root, LIBRARIES)
+            changed = ['Eask', *(f'docs/{i}.md' for i in range(25)), 'orphan.el', 'core.el']
+            selected, notes = affected_tests.select(root, changed)
+            self.assertIsNone(selected)
+            self.assertIn('... 5 more changed files', notes)
+            self.assertEqual([n.split(':')[0] for n in notes if ': full suite (' in n],
+                             ['Eask', 'orphan.el', 'core.el'])
+
     def test_affected_changes_include_commits_worktree_and_untracked_files(self):
         with tempfile.TemporaryDirectory() as root:
             write_tree(root, {'kept.el': '', 'removed.el': '', 'edited.el': ''})

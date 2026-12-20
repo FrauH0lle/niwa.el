@@ -11,6 +11,6 @@ Use `execution-io` for unread output or input, `execution-stop` to stop, and `se
 
 Results preserve exit codes and combine stdout and stderr.
 For simple commands, exit 1 can mean no match (`grep`, `rg`), differences (`diff`), or false (`test`, `[`), not failure.
-A failed pipeline stage can make `outcome` a failure even with `exit_code=0`.
+A failed pipeline stage can produce `[exit 0, 0.1s, failure]` even if the final stage succeeded.
 Follow the log link for omitted output; exceeding the output limit (64 MiB by default) stops the command.
 See `niwa://docs/tools/execution.md` for pipeline outcomes and execution lifetime.

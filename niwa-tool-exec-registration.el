@@ -33,7 +33,7 @@
           (tty boolean :optional
                "Allocate a PTY and retain stdin for prompts or REPL input. Defaults to false."))
    :async-p t
-   :max-result-size 30000
+   :max-result-size 50000
    :groups (eval)
    :get-pattern (lambda (input) (plist-get input :command))
    :renderer #'niwa-tool-exec--render-bash)
@@ -69,7 +69,7 @@
                          "Wait in milliseconds (250-300000). Polls default to 5000 with a 5000 minimum; input defaults to 250 with a 30000 maximum."
                          :minimum 250 :maximum 300000))
    :async-p t
-   :max-result-size 30000
+   :max-result-size 50000
    :groups (eval)
    :renderer #'niwa-tool-exec--render-bash)
 
@@ -81,7 +81,7 @@
    :args ((execution_id string :required
                         "Your yielded execution ID from bash, eval (batch), or monitor."))
    :async-p t
-   :max-result-size 30000
+   :max-result-size 50000
    :groups (eval)
    :renderer #'niwa-tool-exec--render-bash)
 
@@ -98,7 +98,7 @@
                          "Batch only: milliseconds to wait before yielding an execution_id. Defaults to 10000; range 250-30000."
                          :minimum 250 :maximum 30000))
    :async-p t
-   :max-result-size 30000
+   :max-result-size 50000
    :groups (eval)
    :renderer #'niwa-tool-exec--render-eval))
 

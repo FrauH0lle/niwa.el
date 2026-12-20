@@ -249,10 +249,8 @@ def main():
                 ROOT, 'config', '--worktree', '--default=master', '--get', 'niwa.affectedBase')[0]
             changed = affected_tests.changed_files(ROOT, base)
             selected, notes = affected_tests.select(ROOT, changed)
-            for note in notes[:20]:
+            for note in notes:
                 print(note, flush=True)
-            if len(notes) > 20:
-                print(f'... {len(notes) - 20} more changed files', flush=True)
             for path in changed:
                 if affected_tests.PYTHON_TEST.fullmatch(path) and (ROOT / path).is_file():
                     print(f'Running Python test: {path}', flush=True)

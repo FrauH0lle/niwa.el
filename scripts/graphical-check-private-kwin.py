@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Run the graphical check inside a private, unlocked virtual KWin.
 
-Usage: graphical-check-private-kwin.py [--session-timeout SECONDS] [-- CHECK-ARGS...]
+Usage: graphical-check-private-kwin.py [--auto] [--session-timeout SECONDS] [-- CHECK-ARGS...]
 
 Starts `dbus-run-session -- kwin_wayland --virtual ... --exit-with-session
 CLIENT` with a private HOME, XDG roots and DBus session, and an OpenGL
 compositor (KWIN_COMPOSE=O2) that never locks. CLIENT runs
-`eask run script graphical-check -- CHECK-ARGS` against KWin's absolute
+`eask run script graphical-check-display -- CHECK-ARGS` against KWin's absolute
 Wayland socket, so `--grammar-dir`, `--output` and `--timeout` are the
 graphical check's own options.  The exit status is the check's.
 
@@ -31,6 +31,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SOCKET = "niwa-kwin"
+PROGRAMS = ("dbus-run-session", "kwin_wayland")
 GRACE = 5.0
 PR_SET_CHILD_SUBREAPER = 36
 
@@ -43,7 +44,9 @@ def parse_arguments(argv):
         argv, forwarded = argv[:index], argv[index + 1:]
     parser = argparse.ArgumentParser(
         prog="graphical-check-private-kwin.py",
-        usage="%(prog)s [--session-timeout SECONDS] [-- CHECK-ARGS...]")
+        usage="%(prog)s [--auto] [--session-timeout SECONDS] [-- CHECK-ARGS...]")
+    parser.add_argument("--auto", action="store_true",
+                        help="use the current display if private KWin is not installed")
     parser.add_argument("--session-timeout", type=int, default=900,
                         help="deadline for the whole KWin session (default 900)")
     options = parser.parse_args(argv)
@@ -75,8 +78,8 @@ def private_environment(base, private):
 
 def check_command(check_args):
     """Return the graphical-check command for CHECK-ARGS."""
-    return ["npx", "--offline", "@emacs-eask/cli", "run", "script",
-            "graphical-check", "--", *check_args]
+    eask = ["eask"] if shutil.which("eask") else ["npx", "--offline", "@emacs-eask/cli"]
+    return [*eask, "run", "script", "graphical-check-display", "--", *check_args]
 
 
 def write_client(private, command, socket):
@@ -164,7 +167,7 @@ def run_session(command, session_timeout, base_env=None):
     """Run COMMAND as the client of a private KWin; return its exit status."""
     if sys.platform != "linux":
         raise SystemExit("graphical-check-private-kwin: Linux only")
-    for program in ("dbus-run-session", "kwin_wayland"):
+    for program in PROGRAMS:
         if not shutil.which(program):
             raise SystemExit(f"graphical-check-private-kwin: {program} not found")
     libc = ctypes.CDLL(None, use_errno=True)
@@ -184,13 +187,13 @@ def run_session(command, session_timeout, base_env=None):
         try:
             session.wait(timeout=session_timeout)
         except subprocess.TimeoutExpired:
-            print(f"graphical-check-private-kwin: session exceeded "
+            print(f"Graphical check FAILED (infrastructure): KWin session exceeded "
                   f"{session_timeout}s; terminating", file=sys.stderr)
             return 124
         try:
             return int(status.read_text())
         except (OSError, ValueError):
-            print("graphical-check-private-kwin: KWin exited before the "
+            print("Graphical check FAILED (infrastructure): KWin exited before the "
                   f"check finished (status {session.returncode})",
                   file=sys.stderr)
             return session.returncode or 1
@@ -208,13 +211,17 @@ def run_session(command, session_timeout, base_env=None):
 
 def main(argv=None):
     options = parse_arguments(sys.argv[1:] if argv is None else argv)
+    command = check_command(options.check_args)
+    if options.auto and (sys.platform != "linux" or not all(map(shutil.which, PROGRAMS))):
+        print("Graphical check: using current display (private KWin unavailable)", flush=True)
+        return os.execvp(command[0], command)
+    print("Graphical check: using private KWin", flush=True)
     # Keep grammar lookup roots as metadata, not as the session's HOME/XDG.
     env = os.environ | {
         "NIWA_GRAPHICAL_HOST_HOME": os.environ.get("HOME") or str(Path.home()),
         "NIWA_GRAPHICAL_HOST_CONFIG": os.environ.get("XDG_CONFIG_HOME", ""),
     }
-    return run_session(check_command(options.check_args),
-                       options.session_timeout, base_env=env)
+    return run_session(command, options.session_timeout, base_env=env)
 
 
 if __name__ == "__main__":

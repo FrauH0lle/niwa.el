@@ -30,6 +30,7 @@
 (require 'niwa-telemetry)
 (require 'niwa-tool-media)
 (require 'niwa-tool-registry)
+(require 'niwa-tool-render-data)
 (require 'niwa-tools)
 (require 'niwa-workspace)
 (require 'niwa-workspace-identity)
@@ -300,8 +301,7 @@ before returning."
       (test-niwa-execution-remote--run-tool
        session "read" (list :file_path resource))))
     ;; A target shell reads target-native paths; a client TRAMP spelling is
-    ;; not a path there.  The echoed command also contains the marker text,
-    ;; so the file itself is the evidence that the command ran.
+    ;; not a path there. Check the file itself as well as the callback.
     (let ((bash-result
            (test-niwa-execution-remote--run-tool
             session "bash"
@@ -333,15 +333,15 @@ before returning."
                      "0" "success" nil)
                     ("trap 'exit $((40 + PIPESTATUS[0]))' EXIT; false | cat"
                      "41" "failure" nil)))
-      (let ((result
-             (test-niwa-execution-remote--run-tool
-              session "bash" (list :command (car case)
-                                   :description "Check remote pipeline status"))))
-        (should (string-search (format "exit_code=\"%s\"" (nth 1 case)) result))
-        (should (string-search (format "outcome=\"%s\"" (nth 2 case)) result))
+      (pcase-let* ((raw (test-niwa-execution-remote--run-tool
+                         session "bash" (list :command (car case)
+                                              :description "Check remote pipeline status")))
+                   (`(,result . ,facts) (niwa-tool-render-data-extract raw session)))
+        (should (string-search (format "[exit %s, " (nth 1 case)) result))
+        (should (equal (nth 2 case) (symbol-name (plist-get facts :outcome))))
         (when (nth 3 case)
-          (should (string-search (format "pipeline_exit_codes=\"%s\"" (nth 3 case))
-                                 result)))
+          (should (equal (nth 3 case) (mapconcat #'number-to-string
+                                                (plist-get facts :pipeline-exit-codes) " "))))
         (when (string-search "continued" (car case))
           (should (string-prefix-p "y\ncontinued" result)))
         (when (string-search "user-exit-trap" (car case))
@@ -1006,6 +1006,7 @@ connection charges for, so the program path is proved here too."
 
   :doc "stages omitted output on the target before exposing its native path"
   (let* ((root (make-temp-file "niwa-remote-published-output-" t))
+         (niwa-execution-inline-output-limit 2000)
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
          session result published-path published-content published-coding)
@@ -1043,6 +1044,7 @@ connection charges for, so the program path is proved here too."
 
   :doc "does not expose a target output path when publication fails"
   (let* ((root (make-temp-file "niwa-remote-output-failure-" t))
+         (niwa-execution-inline-output-limit 2000)
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
          session result diagnostics)
@@ -1140,6 +1142,7 @@ connection charges for, so the program path is proved here too."
 
   :doc "keeps queued output reachable through its logical session path"
   (let* ((root (make-temp-file "niwa-remote-output-queued-" t))
+         (niwa-execution-inline-output-limit 2000)
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
          session result)

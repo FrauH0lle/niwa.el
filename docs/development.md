@@ -512,6 +512,10 @@ CHECK_BASE=BASE NIWA_AFFECTED_BASE=BASE eask run script check -- --affected
   `test-STEM-SUBJECT.el`, where STEM is the longest matching library), and
   itself when it is a test file. Transitive requires are not followed: through
   the package entry point the median library reaches 385 of 508 test files.
+- Tools also select their catalog naming and rendering tests. `TOOL_INTEGRATIONS`
+  in `test/affected_tests.py` maps calls by name that have no direct import,
+  such as the coordination suite's `inbox`, `delegate` and `schedule` calls.
+  Catalog tests alone do not count as coverage for an unmapped library.
 - Any other changed file selects the test files that contain its path, its
   quoted file name, or one of its directories (`docs/`, `relay/`, `prompts/`).
 - The fixed smoke set in `test/affected_tests.py` (the data model, the package
@@ -531,8 +535,8 @@ CHECK_BASE=BASE NIWA_AFFECTED_BASE=BASE eask run script check -- --affected
 - The terminal check and every path under `benchmark/` select matching ERT
   tests, or only the smoke set if none match.
 
-The console prints one line per changed file with its selection or fallback
-reason. A change to runtime code maps to test files or to the full suite.
+The console prints up to 20 ordinary selection notes and **every** reason
+for running the full suite. A change to runtime code maps to test files or to the full suite.
 The tier misses breakage that reaches a
 test only through an indirect require; the merge-time full suite and CI catch
 it.
@@ -624,6 +628,11 @@ roster, not one test. On 2026-11-17, three private-compositor runs of 221 cases
 took 118.1-119.4 seconds including setup (112.5-113.7 seconds in ERT). The 300s
 default leaves about 2.5 times the measured maximum; per-test bounds are unchanged.
 
+On Linux with `kwin_wayland` and `dbus-run-session` on `PATH`, `graphical-check`
+starts a private compositor. Otherwise it uses the current display. It reports
+the choice and never retries a failed check on a different display. Use
+`graphical-check-display` to select the current display explicitly.
+
 The command cleans stale bytecode itself, obtains dependency load paths from
 Eask, then starts a **separate graphical `emacs -Q`**. It never loads checkout
 code into the running editor. The child has temporary HOME, all XDG roots
@@ -634,8 +643,8 @@ state on success, failure, timeout, or SIGTERM/SIGHUP (through
 directories are rejected.
 
 Prerequisites are a graphical Emacs build with Cairo PNG/PDF frame export,
-SVG image support, DejaVu Sans and DejaVu Sans Mono, and an accessible active
-Wayland or X display. The preflight reports missing display variables,
+SVG image support, DejaVu Sans and DejaVu Sans Mono, and, without private KWin,
+an accessible active Wayland or X display. The preflight reports missing display variables,
 unavailable Wayland sockets, inaccessible displays and missing export support;
 a bounded parent process terminates a hung graphical child. A relative Wayland
 socket is resolved against the original runtime directory before isolation;
@@ -662,7 +671,8 @@ and the command loop, with a tick or stream chunk between them; it checks queued
 and freshly resolved releases with and without explicit redisplay.
 Unexpected results **or skipped
 tests** fail the command, so missing fonts or image support cannot count as
-graphical coverage.
+graphical coverage. The final error distinguishes unexpected ERT results from
+infrastructure failures or incomplete coverage (including skips).
 
 Artifacts default to a fresh `.scratch/graphical-check/TIMESTAMP/` directory:
 `view.png` and `view.pdf` are actual Emacs frame exports; `view.txt` records the
@@ -683,11 +693,11 @@ compositor with locking disabled and verify its frame delivery separately.
 OS pointer/hover automation remains outside this command. It is opt-in locally,
 not part of hosted CI or the ordinary `check` script.
 
-For full native geometry coverage in an unattended run, prefer an owned,
-unlocked virtual KWin with a presenting OpenGL compositor (`KWIN_COMPOSE=O2`),
-private HOME/XDG roots and a private DBus session. `QT_QUICK_BACKEND=software`
-can isolate Qt Quick without replacing the OpenGL compositor.
-`scripts/graphical-check-private-kwin.py` starts exactly that session
+The private runner uses an unlocked virtual KWin with a presenting OpenGL
+compositor (`KWIN_COMPOSE=O2`), private HOME/XDG roots and a private DBus
+session. `QT_QUICK_BACKEND=software` isolates Qt Quick without replacing the
+OpenGL compositor. Running `scripts/graphical-check-private-kwin.py` directly
+requires that session rather than allowing a current-display fallback
 (`kwin_wayland --virtual`, 2560×2160, no lock screen, under `dbus-run-session`)
 and runs the graphical check as its session client against KWin's absolute
 socket. Arguments after `--` go to the graphical check unchanged; the exit
@@ -699,8 +709,8 @@ python3 scripts/graphical-check-private-kwin.py
 python3 scripts/graphical-check-private-kwin.py --session-timeout 600 -- --grammar-dir /path/to/tree-sitter
 ```
 
-It needs Linux, `kwin_wayland`, `dbus-run-session` and Eask in the user's npm
-cache (it runs `npx --offline`). The runner is a child subreaper: on success,
+It needs Linux, `kwin_wayland`, `dbus-run-session` and Eask on `PATH` or in
+the user's npm cache (`npx --offline`). The runner is a child subreaper: on success,
 failure, deadline, SIGTERM, SIGHUP or SIGINT it terminates every descendant
 (DBus, KWin, Xwayland, Eask, Emacs), detached ones included, escalates to
 SIGKILL after five seconds, and removes its private directory. Only SIGKILL of
@@ -711,7 +721,7 @@ ordinary display environment:
 
 ```sh
 WAYLAND_DISPLAY=/absolute/private/runtime/kwin-socket \
-  eask run script graphical-check -- --grammar-dir /path/to/tree-sitter
+  eask run script graphical-check-display -- --grammar-dir /path/to/tree-sitter
 ```
 
 Use that compositor's absolute socket path: the runner replaces XDG_RUNTIME_DIR

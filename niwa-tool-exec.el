@@ -119,8 +119,8 @@ unsaved readers use the execution module's temporary spool instead."
          workdir)
       temporary-file-directory)))
 
-(defun niwa-tool-exec--execution-facts-xml (facts)
-  "Return compact model-visible XML derived from canonical FACTS."
+(defun niwa-tool-exec--execution-facts-xml (facts &optional omit-command)
+  "Return XML for FACTS.  OMIT-COMMAND avoids echoing the caller's input."
   (let (attributes)
     (dolist (entry '((:execution-id . "execution_id")
                      (:kind . "kind")
@@ -141,7 +141,8 @@ unsaved readers use the execution module's temporary spool instead."
                      (:omitted-output-bytes . "omitted_output_bytes")
                      (:tty . "tty")
                      (:output-path . "output_path")))
-      (let ((value (plist-get facts (car entry))))
+      (let ((value (unless (and omit-command (eq (car entry) :command))
+                     (plist-get facts (car entry)))))
         (when (or value (eq (car entry) :tty))
           (push
            (format "%s=\"%s\"" (cdr entry)
@@ -280,6 +281,18 @@ Upstream SIGPIPE is benign when a downstream stage succeeded."
             :pipeline-outcome (if failures 'failure outcome)
             :pipeline-classification 'observed))))
 
+(defun niwa-tool-exec--bash-exit-footer (facts)
+  "Return a short receipt for exited Bash FACTS, or nil for other states."
+  (when-let* (((eq (plist-get facts :kind) 'bash))
+              ((eq (plist-get facts :termination) 'exited))
+              (code (plist-get facts :exit-code))
+              (seconds (plist-get facts :wall-time-seconds)))
+    (let ((outcome (plist-get facts :outcome)))
+      (format "[exit %d, %.1fs%s]" code seconds
+              (if (or (not outcome) (eq outcome (if (zerop code) 'success 'failure)))
+                  ""
+                (format ", %s" outcome))))))
+
 (defun niwa-tool-exec--observation-envelope
     (observation &optional output-only-p force-success-p)
   "Return a handler envelope for managed OBSERVATION.
@@ -300,15 +313,25 @@ stopped command's outcome."
                                    (mapconcat #'number-to-string stages ", ")
                                    (mapconcat #'number-to-string
                                               (plist-get facts :pipeline-exit-codes) " ")))))))
+         (footer (unless output-only-p (niwa-tool-exec--bash-exit-footer facts)))
          (result
-          (if (or output-only-p
-                  (and (eq (plist-get facts :kind) 'eval)
-                       (not force-success-p)
-                       (eq (plist-get facts :state) 'completed)))
-              body
-            (concat body
-                    (unless (string-empty-p body) "\n\n")
-                    (niwa-tool-exec--execution-facts-xml facts))))
+          (cond
+           ((or output-only-p
+                (and (eq (plist-get facts :kind) 'eval)
+                     (not force-success-p)
+                     (eq (plist-get facts :state) 'completed))) body)
+           (footer
+            (let ((path (plist-get facts :output-path)))
+              (concat body
+                      (unless (or (string-empty-p body) (string-suffix-p "\n" body)) "\n")
+                      ;; Remote publication can supply the link after the preview.
+                      (when (and path (> (or (plist-get facts :omitted-output-bytes) 0) 0)
+                                 (not (string-search path body)))
+                        (format "Full output: %s\n" path))
+                      footer)))
+           (t (concat body
+                      (unless (string-empty-p body) "\n\n")
+                      (niwa-tool-exec--execution-facts-xml facts (eq (plist-get facts :kind) 'bash))))))
          (status
           (cond
            ;; A start failure has no completed state to judge by; facts
@@ -881,8 +904,11 @@ the full command, bounded output and execution details."
                      (if (and (plist-get render-data :model-result-envelope-p)
                               (not (plist-member render-data :execution-output))
                               (not (plist-get render-data :live-execution-p)))
-                         (replace-regexp-in-string
-                          "\n*<\\(?:bash\\|monitor\\)-execution [^\n]*/>[ \t\r\n]*\\'" "" result)
+                         (if-let* ((footer (niwa-tool-exec--bash-exit-footer render-data))
+                                   ((string-suffix-p footer result)))
+                             (string-remove-suffix "\n" (string-remove-suffix footer result))
+                           (replace-regexp-in-string
+                            "\n*<\\(?:bash\\|monitor\\)-execution [^\n]*/>[ \t\r\n]*\\'" "" result))
                        ;; Canonical output and unmarked results are not tool
                        ;; envelopes, even if the command printed this XML.
                        result)))

@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/graphical-check-private-kwin.py"
@@ -56,6 +57,25 @@ def alive(pid):
 
 
 class ArgumentTests(unittest.TestCase):
+    def test_auto_prefers_kwin_without_recursing_or_retrying_failed_checks(self):
+        with patch.object(sys, 'platform', 'linux'), \
+             patch.object(kwin.shutil, 'which', side_effect=lambda program: program), \
+             patch.object(kwin, 'run_session', return_value=1) as run, \
+             patch.object(os, 'execvp') as direct:
+            self.assertEqual(kwin.main(['--auto', '--', '--output', 'my dir']), 1)
+            self.assertEqual(run.call_args.args[0],
+                             ['eask', 'run', 'script', 'graphical-check-display',
+                              '--', '--output', 'my dir'])
+            direct.assert_not_called()
+
+    def test_auto_uses_the_display_when_private_kwin_is_unavailable(self):
+        with patch.object(kwin.shutil, 'which', side_effect=lambda p: p if p == 'eask' else None), \
+             patch.object(kwin, 'run_session') as run, patch.object(os, 'execvp') as direct:
+            kwin.main(['--auto', '--', '--timeout', '12'])
+            direct.assert_called_once_with('eask', ['eask', 'run', 'script', 'graphical-check-display',
+                                                    '--', '--timeout', '12'])
+            run.assert_not_called()
+
     def test_forwards_everything_after_separator(self):
         options = kwin.parse_arguments(
             ["--session-timeout", "60", "--", "--grammar-dir", "/g", "--timeout", "9"])
@@ -144,11 +164,11 @@ class SessionTests(unittest.TestCase):
                 f'sleep 300 & echo $! >> "$KWIN_TEST_DIR/pids"; {tail}')
 
     def test_check_status_returned_and_strays_removed(self):
-        npx = self.dir / "bin" / "npx"
-        npx.write_text('#!/bin/sh\nprintf "%s\\n" "$NIWA_GRAPHICAL_HOST_HOME" '
+        eask = self.dir / "bin" / "eask"
+        eask.write_text('#!/bin/sh\nprintf "%s\\n" "$NIWA_GRAPHICAL_HOST_HOME" '
                        '"$NIWA_GRAPHICAL_HOST_CONFIG" > "$KWIN_TEST_DIR/grammar-roots"\n'
                        + self.client("exit 3"))
-        npx.chmod(0o755)
+        eask.chmod(0o755)
         host = self.dir / "host home"
         config = host / "config"
         env = self.env | {"HOME": str(host), "XDG_CONFIG_HOME": str(config)}

@@ -3,7 +3,8 @@
 A changed root or test library selects the test files that require one of its
 features directly, the test files it owns by name (`test-STEM.el' and
 `test-STEM-SUBJECT.el', where STEM is the longest matching library), and
-itself when it is a test file.  Transitive requires are not followed: through
+itself when it is a test file.  Tool suites also exercise dynamic calls through
+the registry.  Transitive requires are not followed: through
 the package entry point they reach most of the suite for a typical module.
 Another file selects the test files that name its path, its quoted file name
 or one of its directories.  Node and browser tests under `test/' run under
@@ -24,6 +25,18 @@ FULL_SUITE = frozenset({'Eask', 'scripts/check.sh', 'test/affected_tests.py',
 # entry point and agent execution; always added to an affected selection.
 SMOKE = ('test/test-niwa-agent-exec.el', 'test/test-niwa-persistence.el',
          'test/test-niwa-structs.el')
+# These suites call tools by name, without requiring the implementations.
+TOOL_CATALOG = {'test/test-niwa-tools-naming.el', 'test/test-niwa-view-tool-render.el'}
+EXECUTION_INTEGRATIONS = {'test/test-niwa-execution-remote.el', 'test/test-niwa-presets-roster.el',
+                          'test/test-niwa-resource-executions.el'}
+TOOL_INTEGRATIONS = {
+    'niwa-tool-delegate.el': {'test/test-niwa-coordination-cutover.el'},
+    'niwa-tool-inbox.el': {'test/test-niwa-coordination-cutover.el',
+                           'test/test-niwa-workspace-inbox.el'},
+    'niwa-tool-schedule.el': {'test/test-niwa-coordination-cutover.el'},
+    'niwa-tool-exec.el': EXECUTION_INTEGRATIONS | {'test/test-niwa-bash-plan.el'},
+    'niwa-tool-exec-registration.el': EXECUTION_INTEGRATIONS,
+}
 DOCUMENTATION = ('.md', '.org', '.txt', '.png', '.jpg', '.svg', '.gif')
 NODE_TESTS = ('.js', '.mjs')
 PYTHON_TEST = re.compile(r'test/test_[^/]+\.py\Z')
@@ -70,7 +83,7 @@ def select(root, changed):
                    key=len, default=None)
 
     owners = {test: owner(test) for test in tests}
-    selected, notes, full = set(), [], False
+    selected, notes, full = set(), [], []
     for path in changed:
         if path in FULL_SUITE:
             matches, reason = None, 'shared test support'
@@ -90,6 +103,11 @@ def select(root, changed):
             reason = 'no test file requires or owns it'
             if len(matches) > BROAD_SHARE * len(tests):
                 matches, reason = None, f'broad library: {len(matches)} test files require it'
+            elif path.startswith('niwa-tool-') or path == 'niwa-tools.el':
+                matches.update(TOOL_INTEGRATIONS.get(path, set()).intersection(tests))
+                # Catalog checks alone must not mask a library with no coverage.
+                if matches:
+                    matches.update(TOOL_CATALOG.intersection(tests))
         else:
             names = [path, f'"{Path(path).name}"'] + [
                 str(parent) + '/' for parent in Path(path).parents
@@ -107,9 +125,10 @@ def select(root, changed):
             notes.append(f'{path}: documentation; smoke set only')
             continue
         if not matches:
-            notes.append(f'{path}: full suite ({reason})')
-            full = True
+            full.append(f'{path}: full suite ({reason})')
         else:
             notes.append(f'{path}: {len(matches)} test files')
             selected |= matches
-    return (None if full else sorted(selected)), notes
+    if len(notes) > 20:
+        notes = notes[:20] + [f'... {len(notes) - 20} more changed files']
+    return (None if full else sorted(selected)), notes + full

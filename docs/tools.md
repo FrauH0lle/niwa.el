@@ -1075,10 +1075,12 @@ truncated but not persisted according to
 the canonical status produced at the handler boundary. Every
 oversized preview keeps equal head and tail budgets, prefers nearby newline
 boundaries, and reports the exact omitted character count. The persisted file
-remains complete. bash and eval do not apply an earlier prefix-only cap. Ephemeral requests and calls without durable session storage cannot persist
-output.
+remains complete. The default preview is 2,000 characters, or 40,000 for
+`bash`, `eval`, `execution-io` and `execution-stop`. The larger budget does
+not apply to hidden child rows in an Eval result. Ephemeral requests and
+calls without durable session storage cannot persist output.
 
-Per-tool character limits are: grep 20k, bash/eval 30k,
+Per-tool character limits are: grep 20k, bash/eval/execution-io/execution-stop 50k,
 glob 30k, ask 30k, `xref-definitions`, `xref-references` and `imenu` 20k, `tree-sitter` 30k,
 web-fetch 50k. read/apply-patch: nil (self-bounded or short). Agent
 `RESULT` mailbox records inline at most a 32,768-character preview of the final response;
@@ -1247,9 +1249,13 @@ process exit or signal status. Canonical lifecycle state distinguishes
 `queued`, `running`, `stopping`, and `completed`; Interrupt rejects queued work
 that has not started, while Stop cancels it. There is no chunk ID: each
 observation advances one private unread cursor and returns canonical execution
-facts separately from the raw output. Unread ranges beyond 2000 characters use
-the shared newline-aware,
-equal head-and-tail preview while the retained artifact remains complete.
+facts separately from the raw output. Unread ranges beyond
+`niwa-execution-inline-output-limit` (40,000 characters by default) use the
+shared newline-aware head-and-tail preview while the retained artifact remains
+complete. This leaves room for the log link and status below the 50,000-character
+provider limit. An ordinary Bash exit appends `[exit 0, 0.1s]` to the model's
+output instead of repeating the command and all the facts. Running and
+exceptional receipts keep structured state, including the handle when yielded.
 The initiating bash row shows the first command line (truncated to 60 columns),
 explicit running, failure, interruption or lost state, and elapsed time. Its
 output disclosure starts collapsed while live and stays collapsed on settlement
@@ -1257,7 +1263,7 @@ unless the reader explicitly opened it; expansion shows the exact full command
 above the bounded output. Execution ID, working directory, output counts, and
 routine exit facts belong in expanded details; truncation remains visible.
 Canonical live and terminal output is displayed verbatim, including lines that
-resemble a model-facing `<bash-execution .../>` envelope. Only a rendered tool
+resemble a model-facing exit footer or `<bash-execution .../>` envelope. Only a rendered tool
 result whose hidden data marks an appended model-facing envelope has that
 envelope removed from its expanded body.
 
@@ -1373,10 +1379,11 @@ Progress and completion refresh the table in place, and terminal rows
 disappear instead of becoming tombstones.
 
 Terminal facts preserve the raw exit code and derive a separate `outcome`.
-For a final outer pipeline, bash also reports `pipeline_exit_codes` and
+For a final outer pipeline, bash also records `pipeline_exit_codes` and
 one-based `pipeline_failed_stages`. A genuine stage failure makes `outcome`
 `failure` even when the last stage and raw `exit_code` are zero; a short line
-identifies the failed stages. Nonfinal SIGPIPE (141) is benign when a downstream
+identifies the failed stages and their exit codes in the model's result.
+Nonfinal SIGPIPE (141) is benign when a downstream
 stage succeeded. Each identifiable stage uses the same expected-status rules
 as a simple command, so `grep` no-match and `diff` differences remain ordinary
 observations in pipelines.
@@ -1412,7 +1419,7 @@ Explicit `exit`/`exec`, early shell exits, and pipelines hidden inside compound
 commands can bypass or collapse the snapshot. Classification requires a sole
 syntactic pipeline at the end of the source. Multiple pipelines, including
 sequential or conditional lists, make stage identity ambiguous: captured exit
-codes remain visible, but
+codes remain in the execution facts, but
 `pipeline_classification="unavailable"` leaves the shell outcome unchanged.
 This is final-pipeline observation, not an audit of every earlier command.
 Both local and TRAMP execution explicitly launch bash, independent of the

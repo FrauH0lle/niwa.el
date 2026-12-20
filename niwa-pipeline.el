@@ -246,19 +246,25 @@ When a tool declares a `max-result-size', the effective limit is
 the minimum of the tool value and this default.")
 
 (defconst niwa-pipeline--preview-size 2000
-  "Number of characters to include in the preview when a result is persisted.")
+  "Default character budget for spill previews and nested display rows.")
 
-(defun niwa-pipeline--head-tail-preview (result)
-  "Return a bounded head-and-tail preview of RESULT.
+(defun niwa-pipeline--head-tail-preview (result &optional tool)
+  "Return a bounded head-and-tail preview of RESULT for TOOL.
 Short strings pass through unchanged.  Long strings retain equal head and
 tail budgets, preferring nearby line boundaries, and report the exact number
 of omitted characters."
-  (let ((length (length result)))
-    (if (<= length niwa-pipeline--preview-size)
+  ;; Inline Eval has no spool preview. Keep the same budget on a second
+  ;; spill (e.g. after hook output), without enlarging hidden Eval children.
+  (let ((length (length result))
+        (size (if (and tool (member (niwa-tool-name tool)
+                                    '("bash" "eval" "execution-io" "execution-stop")))
+                  (min 40000 (or (bound-and-true-p niwa-execution-inline-output-limit) 40000))
+                niwa-pipeline--preview-size)))
+    (if (<= length size)
         result
       (plist-get
        (niwa--head-tail-preview-parts
-        result result length niwa-pipeline--preview-size)
+        result result length size)
        :text))))
 
 (defun niwa-pipeline-tool-results-dir
@@ -310,7 +316,7 @@ EXISTING-ONLY-P forbids initializing storage or updating Git exclusions."
                     (make-temp-name
                      (file-name-concat dir (concat name "-")))
                     ".txt"))
-             (preview (niwa-pipeline--head-tail-preview result)))
+             (preview (niwa-pipeline--head-tail-preview result tool)))
         (niwa-session-artifacts-publish-text
          session file result 'utf-8-unix)
         (if-let* ((address (niwa-resource-artifact-address file session)))
@@ -330,7 +336,7 @@ EXISTING-ONLY-P forbids initializing storage or updating Git exclusions."
 
 Used when the result exceeds the size limit but no session-owned
 persistence directory is available, or when EPHEMERAL-P forbids creating
-one.  TOOL is used only for the tool name in the message."
+one.  TOOL supplies the name and preview budget."
   (concat (if ephemeral-p
               (format "Output too large (%d chars; tool: %s). Full output \
 discarded for ephemeral request.\n\n"
@@ -340,7 +346,7 @@ directory available to persist full result (tool: %s).\n\n"
                     (length result) (niwa-tool-name tool)))
           "The omitted content is unavailable; rerun the tool with a narrower scope.\n\n"
           "Preview (head and tail):\n"
-          (niwa-pipeline--head-tail-preview result)
+          (niwa-pipeline--head-tail-preview result tool)
           "\n"))
 
 (defun niwa-pipeline--truncate-error-result
@@ -349,14 +355,14 @@ directory available to persist full result (tool: %s).\n\n"
 
 When LEGACY-PREFIX-P is non-nil, keep an `Error:' prefix for callers that
 still derive status from display text.  Structured-status callers receive a
-neutral preview.  TOOL is used only for the tool name in the message."
+neutral preview.  TOOL supplies the name and preview budget."
   (setq result (niwa--normalize-message-text result))
   (concat (format "%s too large (%d chars; tool: %s).\n\n"
                   (if legacy-prefix-p "Error: output" "Output")
                   (length result) (niwa-tool-name tool))
           "The omitted content is unavailable; rerun the tool with a narrower scope.\n\n"
           "Preview (head and tail):\n"
-          (niwa-pipeline--head-tail-preview result)
+          (niwa-pipeline--head-tail-preview result tool)
           "\n"))
 
 

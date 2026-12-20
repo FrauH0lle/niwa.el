@@ -115,6 +115,11 @@ Resolve a relative Wayland socket before replacing XDG_RUNTIME_DIR."
     (setenv "DBUS_SESSION_BUS_ADDRESS" nil)
     process-environment))
 
+(defconst niwa-graphical-check--ert-exit 10
+  "Child exit status reserved for a completed run with unexpected ERT results.")
+
+(define-error 'niwa-graphical-check-ert-failure "Unexpected graphical ERT results")
+
 (defun niwa-graphical-check--wait (process timeout)
   "Wait for PROCESS for at most TIMEOUT seconds, then terminate it."
   (let ((deadline (+ (float-time) timeout)))
@@ -123,6 +128,9 @@ Resolve a relative Wayland socket before replacing XDG_RUNTIME_DIR."
     (when (process-live-p process)
       (delete-process process)
       (error "Graphical Emacs timed out after %ss; display may be locked, disconnected or not presenting" timeout))
+    (when (and (eq (process-status process) 'exit)
+               (= (process-exit-status process) niwa-graphical-check--ert-exit))
+      (signal 'niwa-graphical-check-ert-failure '("see ert.log")))
     (unless (and (eq (process-status process) 'exit)
                  (= (process-exit-status process) 0))
       (error "Graphical Emacs failed (%s); see ert.log and graphical.log for display, export or grammar diagnostics"
@@ -195,7 +203,9 @@ Resolve a relative Wayland socket before replacing XDG_RUNTIME_DIR."
              (with-temp-buffer
                (insert-file-contents (file-name-concat output "ert.log"))
                (princ (buffer-string))))
-           (princ (format "Graphical check FAILED: %s\nArtifacts: %s\n"
+           (princ (format "Graphical check FAILED (%s): %s\nArtifacts: %s\n"
+                          (if (eq (car err) 'niwa-graphical-check-ert-failure)
+                              "ERT" "infrastructure or incomplete coverage")
                           (error-message-string err) output))
            (setq status 1)))
       (when (and process (process-live-p process)) (delete-process process))
@@ -554,8 +564,9 @@ One run mixes successful read and bash calls; another holds failures."
                          (tests . ,(ert-stats-total stats))
                          (unexpected . ,unexpected) (skipped . ,skipped)))))
             ;; Missing fonts or image support must not turn into a green skip.
-            (setq status (if (and (> (ert-stats-total stats) 0)
-                                  (zerop unexpected) (zerop skipped)) 0 1))))
+            (setq status (cond ((> unexpected 0) niwa-graphical-check--ert-exit)
+                               ((or (zerop (ert-stats-total stats)) (> skipped 0)) 1)
+                               (t 0)))))
       (error (message "Graphical check error: %s" (error-message-string err))))
     (when (get-buffer "*Messages*")
       (with-current-buffer "*Messages*"

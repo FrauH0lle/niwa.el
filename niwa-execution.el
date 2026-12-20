@@ -99,13 +99,12 @@
 ;;
 ;;; Configuration and private state
 
-(defcustom niwa-execution-inline-output-limit 2000
+(defcustom niwa-execution-inline-output-limit 40000
   "Maximum unread characters returned inline by one managed observation.
 
 Larger unread ranges use the shared newline-aware head-and-tail preview while
-the complete spool remains at the path in the execution facts.  The 2000
-default is deliberate: it bounds what each observation adds to the model's
-context.  The truncation marker names the artifact to read for the rest."
+the complete spool remains at the path in the execution facts.  The default
+leaves room for diagnostics and the log link below the tool-result limit."
   :type 'integer
   :group 'niwa)
 
@@ -215,12 +214,14 @@ row redraws a second.")
   outcome-function
   result-function
   terminal-result
-  output-chars
-  output-head
+  (output-chars 0)
+  (output-head "")
   output-limit-p
   recoverable-output-bytes
   recoverable-output-path
-  output-tail
+  (output-tail "")
+  preview-chunks
+  (preview-chars 0)
   pipeline-facts-function
   pipeline-marker
   permission-approvals
@@ -240,9 +241,8 @@ row redraws a second.")
   terminal-observation
   token
   tty-p
-  unread-chars
-  unread-head
-  unread-tail
+  (unread-chars 0)
+  (unread-head "")
   workdir
   yielded-at
   yield-time-ms
@@ -773,34 +773,39 @@ retained in the transcript and output artifacts."
 
 (defun niwa-execution--retain-output (record text)
   "Retain bounded whole and unread preview TEXT in RECORD."
-  (cl-labels
-      ((next (chars head tail)
-         (let* ((limit niwa-execution-inline-output-limit)
-                (head (concat (or head "") text))
-                (tail (concat (or tail "") text)))
-           (list (+ (or chars 0) (length text))
-                 (substring head 0 (min limit (length head)))
-                 (substring tail (max 0 (- (length tail) limit)))))))
-    (pcase-let ((`(,chars ,head ,tail)
-                 (next (niwa-execution--record-output-chars record)
-                       (niwa-execution--record-output-head record)
-                       (niwa-execution--record-output-tail record))))
-      (setf (niwa-execution--record-output-chars record) chars
-            (niwa-execution--record-output-head record) head
-            (niwa-execution--record-output-tail record) tail))
-    (pcase-let ((`(,chars ,head ,tail)
-                 (next (niwa-execution--record-unread-chars record)
-                       (niwa-execution--record-unread-head record)
-                       (niwa-execution--record-unread-tail record))))
-      (setf (niwa-execution--record-unread-chars record) chars
-            (niwa-execution--record-unread-head record) head
-            (niwa-execution--record-unread-tail record) tail))))
+  ;; Batch small filter deliveries instead of recopying 40k on every chunk.
+  (cl-incf (niwa-execution--record-output-chars record) (length text))
+  (cl-incf (niwa-execution--record-unread-chars record) (length text))
+  (push text (niwa-execution--record-preview-chunks record))
+  (when (>= (cl-incf (niwa-execution--record-preview-chars record) (length text))
+            niwa-execution-inline-output-limit)
+    (niwa-execution--flush-preview record)))
+
+(defun niwa-execution--flush-preview (record)
+  "Fold pending chunks into RECORD's two prefixes and shared suffix."
+  (when-let* ((chunks (niwa-execution--record-preview-chunks record)))
+    (let* ((limit niwa-execution-inline-output-limit)
+           (text (if (cdr chunks) (apply #'concat (nreverse chunks)) (car chunks)))
+           (tail (if (>= (length text) limit) text
+                   (concat (niwa-execution--record-output-tail record) text))))
+      (cl-flet ((prefix (head)
+                  (let ((room (- limit (length head))))
+                    (if (<= room 0) head
+                      (concat head (substring text 0 (min room (length text))))))))
+        (setf (niwa-execution--record-output-head record)
+              (prefix (niwa-execution--record-output-head record))
+              (niwa-execution--record-unread-head record)
+              (prefix (niwa-execution--record-unread-head record))
+              (niwa-execution--record-output-tail record)
+              (if (> (length tail) limit) (substring tail (- limit)) tail)
+              (niwa-execution--record-preview-chunks record) nil
+              (niwa-execution--record-preview-chars record) 0)))))
 
 (defun niwa-execution--managed-append (record chunk &optional stderr)
   "Record bounded CHUNK in RECORD's previews, framing stdout, not STDERR."
   (unless (or (niwa-execution--record-finished-p record)
               (string-empty-p chunk))
-    (when (zerop (or (niwa-execution--record-output-chars record) 0))
+    (when (zerop (niwa-execution--record-output-chars record))
       (niwa-execution--telemetry
        record 'execution-first-output :chunk-bytes (string-bytes chunk)))
     (if (eq (niwa-execution--record-kind record) 'monitor)
@@ -1220,11 +1225,12 @@ outstanding, else nil."
 
 (defun niwa-execution--whole-preview (record)
   "Return RECORD's bounded whole-artifact head-and-tail preview."
+  (niwa-execution--flush-preview record)
   (plist-get
    (niwa--head-tail-preview-parts
-    (or (niwa-execution--record-output-head record) "")
-    (or (niwa-execution--record-output-tail record) "")
-    (or (niwa-execution--record-output-chars record) 0)
+    (niwa-execution--record-output-head record)
+    (niwa-execution--record-output-tail record)
+    (niwa-execution--record-output-chars record)
     niwa-execution-inline-output-limit
     (niwa-execution--artifact-address record))
    :text))
@@ -1237,14 +1243,15 @@ event, or at least `niwa-execution-progress-interval' after it when
 that is longer.  Output arriving meanwhile brings the next event forward,
 see `niwa-execution--hasten-progress'."
   (unless (niwa-execution--record-finished-p record)
+    (niwa-execution--flush-preview record)
     (setf (niwa-execution--record-progress-emitted-at record) (float-time))
     (niwa-execution--emit-event
      (niwa-execution--event
       record 'progress
       :output-preview-truncated-p
-      (> (or (niwa-execution--record-output-chars record) 0)
+      (> (niwa-execution--record-output-chars record)
          niwa-execution-inline-output-limit)
-      :output-tail (or (niwa-execution--record-output-tail record) "")))
+      :output-tail (niwa-execution--record-output-tail record)))
     (let ((timer (or (niwa-execution--record-progress-timer record)
                      (timer-create))))
       (niwa--ui-timer-cancel timer)
@@ -1284,11 +1291,13 @@ the UI-host primitives instead."
 
 (defun niwa-execution--unread-preview (record unread-bytes)
   "Return RECORD's bounded unread preview for UNREAD-BYTES."
+  (niwa-execution--flush-preview record)
   (let* ((parts
           (niwa--head-tail-preview-parts
-           (or (niwa-execution--record-unread-head record) "")
-           (or (niwa-execution--record-unread-tail record) "")
-           (or (niwa-execution--record-unread-chars record) 0)
+           (niwa-execution--record-unread-head record)
+           ;; Only oversized ranges use the suffix, which always ends at EOF.
+           (niwa-execution--record-output-tail record)
+           (niwa-execution--record-unread-chars record)
            niwa-execution-inline-output-limit
            (niwa-execution--artifact-address record)))
          (visible-bytes
@@ -1305,7 +1314,7 @@ the UI-host primitives instead."
   (when (and (not (niwa-execution--record-yielded-p record))
              (not (file-remote-p
                    (or (niwa-execution--record-workdir record) "")))
-             (> (or (niwa-execution--record-unread-chars record) 0)
+             (> (niwa-execution--record-unread-chars record)
                 niwa-execution-inline-output-limit))
     (niwa-execution--publish-yielded-artifact record)
     (setf (niwa-execution--record-retained-p record) t))
@@ -1373,7 +1382,6 @@ settles a yielded execution.  The live spool always remains local."
           (plist-get range :end)
           (niwa-execution--record-unread-chars record) 0
           (niwa-execution--record-unread-head record) ""
-          (niwa-execution--record-unread-tail record) ""
           (niwa-execution--record-omitted-output-bytes record)
           (+ (or (niwa-execution--record-omitted-output-bytes record) 0)
              omitted))
@@ -1432,7 +1440,7 @@ PROJECT-UNCONSUMED includes RANGE's omission in facts before commitment."
           (> (if-let* ((result (plist-get (niwa-execution--record-terminal-result record)
                                          :output)))
                  (length result)
-               (or (niwa-execution--record-output-chars record) 0))
+               (niwa-execution--record-output-chars record))
              niwa-execution-inline-output-limit)
           :whole-output (or (plist-get observation :result)
                             (niwa-execution--whole-preview record)))))
@@ -1997,7 +2005,6 @@ KIND `eval' uses the exclusive lane, without pipeline framing or input."
              :permission-approvals
              (niwa-execution--copy-value permission-approvals)
              :mutating-p (not read-only-p)
-             :output-chars 0 :output-head "" :output-tail ""
              :read-offset 0
              :started-at (float-time) :token id
              :telemetry-context telemetry-context
@@ -2223,6 +2230,7 @@ steps.  The snapshot does not observe output or settle jobs."
 
 (defun niwa-execution--user-snapshot (record)
   "Return an immutable user-authority snapshot for live RECORD."
+  (niwa-execution--flush-preview record)
   (let* ((origin (niwa-execution--record-origin record))
          (facts
           (plist-put
@@ -2237,10 +2245,9 @@ steps.  The snapshot does not observe output or settle jobs."
             :permission-approvals (niwa-execution--record-permission-approvals record)
             :yielded (and (niwa-execution--record-yielded-p record) t)
             :started-at (niwa-execution--record-started-at record)
-            :output-tail
-            (or (niwa-execution--record-output-tail record) "")
+            :output-tail (niwa-execution--record-output-tail record)
             :output-preview-truncated-p
-            (> (or (niwa-execution--record-output-chars record) 0)
+            (> (niwa-execution--record-output-chars record)
                niwa-execution-inline-output-limit)
             :artifact-path (niwa-execution--spool-path record))))))
 

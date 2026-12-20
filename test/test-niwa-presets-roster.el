@@ -267,16 +267,18 @@
 (niwa-deftest niwa-presets-roster-skill-spill (:quiet t)
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-standard)
-    (let ((dir (file-name-concat root ".niwa/skills")))
+    ;; Both instructions exceed Eval's spill threshold, as does the unrelated value.
+    (let ((dir (file-name-concat root ".niwa/skills"))
+          (large (make-string 51000 ?L)) (returned (make-string 51000 ?R)))
       (niwa-skills-test--write-skill dir "large" "name: large\ndescription: Large"
                                      (concat "Start marker\n* item\n#+begin_x\n,* literal\n"
-                                             (make-string 31000 ?L) "\nEnd marker"))
+                                             large "\nEnd marker"))
       (niwa-skills-test--write-skill dir "child" "name: child\ndescription: Child\ncontext: fork"
                                      "For the child only")
       (niwa-skills-test--write-skill dir "returned" "name: returned\ndescription: Returned"
-                                     (concat "Returned once\n" (make-string 31000 ?R)))
+                                     (concat "Returned once\n" returned))
       (niwa-skills-install session buffer)
-      (pcase-let* ((calls '(("eval" :expression "(progn (niwa-call-tool \"skill\" :name \"large\") (niwa-call-tool \"skill\" :name \"child\") (make-string 40000 ?x))")
+      (pcase-let* ((calls '(("eval" :expression "(progn (niwa-call-tool \"skill\" :name \"large\") (niwa-call-tool \"skill\" :name \"child\") (make-string 60000 ?x))")
                             ("eval" :expression "(prog1 (niwa-call-tool \"skill\" :name \"returned\") (princ \"printed marker\"))")))
                    (`(,reply ,direct)
                     (unwind-protect
@@ -288,7 +290,7 @@
                    (record (cdr (assoc path (niwa-session-agent-registry session)))))
         (should (= 2 (length (split-string direct "Returned once"))))
         (should (string-search "printed marker" direct))
-        (should (string-search (make-string 31000 ?R) direct))
+        (should (string-search returned direct))
         (should (string-search "For the child only"
                                (niwa-session-artifacts-read-artifact
                                 session (niwa-agent-record-conversation-location record))))
@@ -299,7 +301,7 @@
         (should-not (string-search "For the child only" reply))
         (should (< (string-search "Start marker" reply) (string-search "End marker" reply)
                    (string-search "Child report" reply)))
-        (should (string-search (make-string 31000 ?L) reply))
+        (should (string-search large reply))
         (when (eq engine 'gptel)
           (let ((evidence (niwa-transcript-project-evidence
                            (list (cons (point-min) (point-max))) :tool-output-max 0))
@@ -307,10 +309,10 @@
             (should (equal '("call-1" "call-2")
                            (cl-loop for (kind start end) in (niwa-transcript-segments (point-min) (point-max))
                                     when (eq kind 'tool) collect (niwa-transcript--tool-id-in-range start end))))
-            (should (string-search (make-string 31000 ?L) evidence))
+            (should (string-search large evidence))
             (should (string-search "\n* item\n#+begin_x\n,* literal\n" evidence))
             (should (string-search "End marker" evidence))
-            (should (string-search (make-string 31000 ?R) evidence))
+            (should (string-search returned evidence))
             (should-not (string-search (make-string 100 ?x) evidence))
             (should-not (string-search "printed marker" (substring evidence (string-search "Returned once" evidence))))
             (cl-letf (((symbol-function 'gptel-request) (lambda (&rest _) (setq dispatched t))))
@@ -318,6 +320,8 @@
                                              :policy (list :backend gptel-backend :model gptel-model)))
             (should-not dispatched)
             (should (eq 'size (plist-get outcome :error-class)))))
+        (should (string-search "tool output truncated" reply))
+        (should (string-search (make-string 19000 ?x) reply))
         (should-not (string-search (make-string 40000 ?x) reply))))))
 
 (niwa-deftest niwa-presets-roster-context-limit (:quiet t)

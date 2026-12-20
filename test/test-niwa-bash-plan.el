@@ -148,12 +148,12 @@
                       (should (string-match-p "^[0-9]+\ttracked\\.txt\n" result)))
                     (when (string-prefix-p "test -f missing.txt" command)
                       (should (string-prefix-p "fallback\ninspected\n" result)))
-                    (should (string-match-p "exit_code=\"0\"" result)))))
-              ;; The command attribute alone exceeds the provider result cap,
-              ;; even though managed output already uses a bounded preview.
+                    (should (string-search "[exit 0, " result)))))
+              ;; Force the managed preview past a deliberately smaller pipeline cap.
               ;; Observe the real persistence path and retained spool without
               ;; replacing either implementation or initializing the session.
               (let* ((niwa-pipeline--default-max-result-size 1000)
+                     (niwa-execution-inline-output-limit 2000)
                      (payload (make-string 3000 ?x))
                      (command (format "echo '%s'" payload))
                      (analysis (niwa-bash-analysis-analyze command))
@@ -254,7 +254,7 @@
                   (accept-process-output nil 0.01)))))
           (should (= 1 gate-count))
           (should (stringp result))
-          (should (string-match-p "exit_code=\"0\"" result))
+          (should (string-search "[exit 0, " result))
           (should (file-exists-p (file-name-concat root "mutation"))))
       (niwa-execution-teardown-session session)
       (remhash session niwa-execution--sessions)

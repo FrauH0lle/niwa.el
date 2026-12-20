@@ -227,25 +227,43 @@ A synchronous result must come with exactly one matching acknowledgement."
 (niwa-deftest niwa-tool-exec--observation-envelope ()
   ,test
   (test)
-  :doc "keeps output raw while status and facts remain structured"
+  :doc "compact Bash receipts keep the full command and exit facts out of the model text"
   (let* ((envelope
           (niwa-tool-exec--observation-envelope
            '(:output "failure text"
-                     :facts (:state completed :termination exited :exit-code 7
+                     :facts (:kind bash :command "printf 'private'" :state completed :termination exited :exit-code 7
                                     :outcome failure :wall-time-seconds 0.1
                                     :output-bytes 12 :output-lines 1
                                     :omitted-output-bytes 0 :tty nil))))
          (result (plist-get envelope :result)))
     (should (eq 'error (plist-get envelope :status)))
-    (should (string-prefix-p "failure text\n\n<bash-execution" result))
-    (should (string-match-p "state=\"completed\"" result))
-    (should-not (string-match-p "Command failed" result))
+    (should (equal "failure text\n[exit 7, 0.1s]" result))
+    (should (equal "printf 'private'" (plist-get (plist-get envelope :render-data) :command)))
     (should (plist-get (plist-get envelope :render-data)
                        :model-result-envelope-p))
     (should (eq 'completed
                 (plist-get (plist-get envelope :render-data) :state)))
     (should (= 7 (plist-get (plist-get envelope :render-data)
                             :exit-code))))
+  :doc "preserves stage failures when the final pipeline command succeeds"
+  (let* ((envelope (niwa-tool-exec--observation-envelope
+                    '(:facts (:kind bash :state completed :termination exited :exit-code 0
+                             :wall-time-seconds 1.2 :pipeline-exit-codes (7 0)
+                             :pipeline-failed-stages (1) :outcome failure))))
+         (text (plist-get envelope :result)))
+    (should (eq 'error (plist-get envelope :status)))
+    (should (string-search "Pipeline failed at stage(s) 1 (exit codes: 7 0)" text))
+    (should (string-suffix-p "[exit 0, 1.2s, failure]" text)))
+  :doc "a real output line identical to the receipt survives disclosure"
+  (let* ((envelope (niwa-tool-exec--observation-envelope
+                    '(:output "[exit 0, 3.4s]\n"
+                      :facts (:kind bash :state completed :termination exited :exit-code 0
+                              :wall-time-seconds 3.41 :outcome success))))
+         (text (plist-get envelope :result))
+         (row (niwa-tool-exec--render-bash "bash" '(:command "echo marker") text
+                                          (plist-get envelope :render-data))))
+    (should (equal text "[exit 0, 3.4s]\n[exit 0, 3.4s]"))
+    (should (= 1 (niwa-view-test--count-substring "[exit 0, 3.4s]" (plist-get row :body)))))
   :doc "a process that never started is an error, not a success"
   ;; Status came from facts alone: with no completed state to judge,
   ;; a start failure was reported successful with a "Failed to start
@@ -935,7 +953,7 @@ A synchronous result must come with exactly one matching acknowledgement."
        #'ignore '(:command "touch scheduler-test")))
     (should (eq t (plist-get (cdr read-only) :read-only-p)))
     (should-not (plist-get (cdr unknown) :read-only-p)))
-  :doc "shares one special outcome across handler status, XML, and render data"
+  :doc "shares one special outcome across handler status, receipt, and render data"
   (let (envelope)
     (cl-letf (((symbol-function 'niwa-execution-start-bash)
                (lambda (&rest args)
@@ -947,7 +965,7 @@ A synchronous result must come with exactly one matching acknowledgement."
                      :output "raw"
                      :facts
                      (list
-                      :state 'completed :termination 'exited :exit-code 1
+                      :kind 'bash :state 'completed :termination 'exited :exit-code 1
                       :outcome (funcall outcome-function 1 'exited)
                       :wall-time-seconds 0.1 :output-bytes 3
                       :output-lines 1 :omitted-output-bytes 0 :tty nil)))))))
@@ -958,10 +976,7 @@ A synchronous result must come with exactly one matching acknowledgement."
       (should (eq 'different (plist-get facts :outcome)))
       (should (eq 'success (plist-get envelope :status)))
       (should (= 1 (plist-get facts :exit-code)))
-      (should (string-prefix-p "raw\n\n<bash-execution"
-                               (plist-get envelope :result)))
-      (should (string-match-p "outcome=\"different\""
-                              (plist-get envelope :result)))))
+      (should (equal "raw\n[exit 1, 0.1s, different]" (plist-get envelope :result)))))
   :doc "passes explicit PTY mode without changing execution authority"
   (let (captured)
     (cl-letf (((symbol-function 'niwa-execution-start-bash)
@@ -1026,7 +1041,7 @@ A synchronous result must come with exactly one matching acknowledgement."
     (with-timeout (5 (error "Timed out"))
       (while (not done)
         (accept-process-output nil 0.1)))
-    (should (string-match-p "exit_code=\"42\"" result))
+    (should (string-prefix-p "[exit 42, " result))
     (should-not (string-match-p "Command failed" result)))
   :doc "read-only launch ignores startup files and inherited shell functions"
   (let* ((home (make-temp-file "niwa-bash-reading-" t))

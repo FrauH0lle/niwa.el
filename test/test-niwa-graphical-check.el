@@ -81,6 +81,7 @@
 (niwa-deftest niwa-graphical-check--wait
   (:doc "preserves success, failure and a bounded timeout from real subprocesses")
   (dolist (case '(((kill-emacs 0) nil 10)
+                  ((kill-emacs 10) "Unexpected graphical ERT results" 10)
                   ((kill-emacs 7) "Graphical Emacs failed (7)" 10)
                   ((sleep-for 10) "timed out" 0.05)))
     (with-temp-buffer

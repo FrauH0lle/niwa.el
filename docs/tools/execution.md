@@ -40,7 +40,8 @@ changes; it contains no output, does not wake an idle session, and does not
 release `wait-for-mail`. Monitors report their own events and expiry instead.
 
 execution-io polls the combined unread stdout/stderr spool, including for monitor.
-Long observations return a preview (2000 characters by default); read the linked log for omitted output rather than polling again.
+Long observations keep the beginning and end (40,000 characters total by default).
+Read the linked log for omitted output rather than polling again.
 Exceeding the output limit (64 MiB by default) stops the process and leaves only the retained portion.
 Polling a running monitor leaves stdout event notifications untouched.
 Observing completion clears the pending wake for that execution; any queued notifications still arrive on the next turn.
@@ -212,8 +213,10 @@ to work around a tool denial.
 Live and batch eval print the result with `print-circle`: an object that
 occurs more than once prints once as `#1=` and later as `#1#`. This keeps a
 function or structure that shares parts from doubling its text at every
-level. The printer does not truncate the result; the ordinary tool-result
-limits still apply afterwards. Printing done by the form itself, such as
+level. The printer does not truncate the result. Live and immediately completed
+batch results over 50,000 characters get a 40,000-character head-and-tail
+preview by default. A yielded batch result uses the observation budget above.
+Printing done by the form itself, such as
 `prin1-to-string`, uses the form's own `print-circle` binding.
 
 Live eval cannot ask a minibuffer question. It runs in a worker thread, so a
@@ -252,9 +255,11 @@ containing backticks or `$()`. Use `&&` when a later command requires success
 of an earlier one. Independent commands can use separate calls; conflicting
 mutations must remain sequential.
 
-`exit_code` preserves the raw shell result; `outcome` distinguishes expected results from failures.
+An ordinary bash exit ends with `[exit 0, 0.1s]` (raw shell status and elapsed time).
+When the outcome differs from the usual zero/success or nonzero/failure rule,
+it appears in the footer, for example `[exit 1, 0.1s, no-match]`.
 For simple commands, exit 1 can mean `no-match` for `grep` or `rg`, `different` for `diff`, or `false` for `test` or `[`.
-When the final pipeline is recognized, `pipeline_exit_codes` lists the stages' statuses and `pipeline_failed_stages` identifies failures starting at 1.
-A failed stage makes `outcome` a failure even if the last stage returned zero.
+When the final pipeline is recognized, a failure lists the stages' statuses and identifies failed stages starting at 1.
+A failed stage marks the command as failed even if the last stage returned zero (`[exit 0, 0.1s, failure]`).
 An upstream SIGPIPE (141) is benign if a downstream stage succeeded.
-`pipeline_classification="unavailable"` leaves the shell outcome unchanged.
+When the pipeline cannot be classified, the shell outcome is unchanged.

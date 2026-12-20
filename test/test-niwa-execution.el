@@ -548,8 +548,23 @@
     (should (equal "abc" (niwa-execution--record-output-head record)))
     (should (equal "cde" (niwa-execution--record-output-tail record)))
     (should (= 5 (niwa-execution--record-unread-chars record)))
-    (should (equal "abc" (niwa-execution--record-unread-head record)))
-    (should (equal "cde" (niwa-execution--record-unread-tail record)))))
+    (should (equal "abc" (niwa-execution--record-unread-head record))))
+  :doc "chunked previews preserve character boundaries and the independent unread cursor"
+  (let ((record (niwa-execution--record-create))
+        (niwa-execution-inline-output-limit 10)
+        (whole ""))
+    (dolist (chunks '(("abc" "dé") ("01" "234" "56" "789" "α" "βγ")
+                      ("one large chunk" "尾") ("ok")))
+      (let ((unread (string-join chunks)))
+        (dolist (chunk chunks)
+          (niwa-execution--retain-output record chunk))
+        (setq whole (concat whole unread))
+        (let ((range (niwa-execution--unread-preview record (string-bytes unread))))
+          (should (equal (plist-get range :output)
+                         (plist-get (niwa--head-tail-preview-parts unread unread (length unread) 10) :text)))
+          (niwa-execution--consume-unread-range record range))
+        (should (equal (niwa-execution--whole-preview record)
+                       (plist-get (niwa--head-tail-preview-parts whole whole (length whole) 10) :text)))))))
 
 (niwa-deftest niwa-execution--unread-preview ()
   ,test
@@ -560,7 +575,7 @@
          (niwa-execution--record-create
           :unread-chars 20
           :unread-head "1234567890"
-          :unread-tail "abcdefghij")))
+          :output-tail "abcdefghij")))
     (let ((preview (niwa-execution--unread-preview record 20)))
       (should (string-match-p "omitted 10 chars"
                               (plist-get preview :output)))
@@ -611,7 +626,7 @@
     (should (= 1 (niwa-execution--record-newline-count record)))
     (should (niwa-execution--record-output-limit-p record))
     (should (string-match-p "err\n\n\\[stderr truncated at the output limit\\]"
-                            (niwa-execution--record-unread-tail record))))
+                            (plist-get (niwa-execution--unread-preview record 4) :output))))
   :doc "reports a failed collection and still lets delivery proceed"
   (let ((record (niwa-execution--record-create :child 'child))
         warning)
@@ -626,7 +641,7 @@
     (cl-letf (((symbol-function 'niwa-execution-process-collect-stderr)
                #'ignore))
       (niwa-execution--collect-stderr record))
-    (should-not (niwa-execution--record-output-chars record))))
+    (should (zerop (niwa-execution--record-output-chars record)))))
 
 (niwa-deftest niwa-execution--managed-append ()
   ,test
@@ -634,7 +649,7 @@
   :doc "ignores process-filter output delivered after terminal settlement"
   (let ((record (niwa-execution--record-create :finished-p t)))
     (niwa-execution--managed-append record "late output\n")
-    (should-not (niwa-execution--record-output-chars record))))
+    (should (zerop (niwa-execution--record-output-chars record)))))
 
 (niwa-deftest niwa-execution--resolve-outcome ()
   ,test
@@ -1181,8 +1196,7 @@
                          ;; The first observation must follow output, not shell startup.
                          (test-niwa-execution--wait
                           (lambda ()
-                            (equal "first"
-                                   (niwa-execution--record-output-head record))))
+                            (= 5 (niwa-execution--record-output-chars record))))
                          (funcall arm record))))
               (niwa-execution-start-bash
                (lambda (value) (setq initial value))
