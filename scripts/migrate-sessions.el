@@ -361,13 +361,18 @@ Only note settings and session metadata used the NOTE marker."
       (setq data (plist-put data :preset-name new))))
   data)
 
+(defun niwa-migrate-session--v0.12.0-sidecar (data)
+  "Keep existing sessions in DATA on the user retention policy."
+  (plist-put data :origin 'user))
+
 (defconst niwa-migrate-session--steps
   '(("v0.6.0" "v0.7.0" identity niwa-migrate-session--v0.6.0-layout)
     ("v0.7.0" "v0.8.0" niwa-migrate-session--v0.7.0-sidecar)
     ("v0.8.0" "v0.9.0" niwa-migrate-session--v0.8.0-sidecar)
     ("v0.9.0" "v0.10.0" niwa-migrate-session--v0.9.0-sidecar nil niwa-migrate-session--v0.9.0-backfill)
     ("v0.10.0" "v0.11.0" niwa-migrate-session--v0.10.0-sidecar)
-    ("v0.11.0" "v0.12.0" niwa-migrate-session--v0.11.0-sidecar))
+    ("v0.11.0" "v0.12.0" niwa-migrate-session--v0.11.0-sidecar)
+    ("v0.12.0" "v0.13.0" niwa-migrate-session--v0.12.0-sidecar))
   "Ordered (SOURCE TARGET FUNCTION [LAYOUT BACKFILL]) format steps.
 Each FUNCTION takes one sidecar plist.  An optional LAYOUT converts a
 session's file names: called with a directory it returns the planned renames,

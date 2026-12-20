@@ -268,6 +268,7 @@ workspace."
   ;; artifact's metadata names the session back; only when both agree is the
   ;; session hidden from lists, kept from expiry and deleted with it.
   dedicated-artifact
+  (origin 'user) ; auto until a person sends a message
   note-conversation ; non-nil for an isolated note session, independent of preset
   ;; Durable wake-up plists owned by `niwa-schedule', oldest first.
   schedules
@@ -549,7 +550,8 @@ Return the copied entry with a stable session-local identity and category."
   (let* ((entries (niwa-session-pending-inputs session category))
          (next-id (1+ (or (niwa-session-pending-input-next-id session) 0)))
          (entry (copy-sequence entry)))
-    (setf (niwa-session-pending-input-next-id session) next-id)
+    (setf (niwa-session-origin session) 'user
+          (niwa-session-pending-input-next-id session) next-id)
     (setq entry (plist-put entry :id next-id)
           entry (plist-put entry :category category))
     (niwa-session-set-pending-inputs

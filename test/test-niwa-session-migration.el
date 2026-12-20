@@ -972,6 +972,11 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                               ('native "MissingTool") ('spec "ToolCall") ('unpublished "not published")
                               ('missing "000003.data") ('checksum "failed verification"))))
           (should (string-search text (error-message-string err)))))))
+  :doc "keep pre-origin sessions on user retention even after an automatic turn"
+  (niwa-migration-test--with-source "v0.12.0"
+    (cl-remf old :origin)
+    (setf (plist-get old :last-turn-trigger) 'workspace-schedule)
+    (should (eq 'user (plist-get (niwa-migrate-session--sidecar old) :origin))))
   :doc "rename only the selected preset and preserve restricted frozen roles and prose"
   (niwa-migration-test--with-source "v0.11.0"
     (setf (niwa-session-preset-name session) 'niwa-lean)
@@ -980,7 +985,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
       (should (eq 'migrated (plist-get (cdar (niwa-migrate-sessions source)) :status)))
       (let ((saved (niwa-session-persistence-load-sidecar
                     (plist-get (niwa-session-publication-read source head) :sidecar))))
-        (should (equal "v0.12.0" (plist-get saved :version)))
+        (should (equal "v0.13.0" (plist-get saved :version)))
         (should (eq 'niwa-standard (plist-get saved :preset-name)))
         (should (equal expected (plist-get saved :agent-registry)))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status))))))
@@ -1002,7 +1007,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
             (plist-get old :forked-from-session-id) fork
             (plist-get old :first-user-message) "niwa-implement niwa-bash niwa-note")
       (let ((expected (copy-tree old)))
-        (setf (plist-get expected :version) "v0.12.0"
+        (setf (plist-get expected :version) "v0.13.0"
               (plist-get expected :preset-name) new
               (plist-get expected :note-conversation) flag)
         (should (equal expected (niwa-migrate-session--sidecar old))))))
@@ -1366,7 +1371,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                        (:group read) (:tool ("niwa" "glob")) (:discoverable (:tool ("niwa" "grep"))))
                 (alist-get 'gptel-tools (plist-get config :request-locals))
                 '(("niwa" "read") ("extra" "Read") ("niwa" "glob"))))
-        (should (equal "v0.12.0" (plist-get saved :version)))
+        (should (equal "v0.13.0" (plist-get saved :version)))
         (should (equal expected (plist-get saved :agent-registry)))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status)))
         (should (equal snapshot (niwa-migrate-session--snapshot source)))))))
@@ -1633,7 +1638,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                (config (plist-get (car registry) :configuration))
                (specs (plist-get (plist-get config :agent) :tools))
                (native (assq 'gptel-tools (plist-get config :request-locals))))
-          (should (equal "v0.12.0" (plist-get saved :version)))
+          (should (equal "v0.13.0" (plist-get saved :version)))
           (should (= 1 (length registry)))
           (if (equal manifest prior)
               (progn
@@ -1741,7 +1746,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                                    (file-name-concat backup published))))
             (let ((saved (niwa-migrate-session--read
                           (plist-get (niwa-session-publication-read source head) :sidecar))))
-              (should (equal "v0.12.0" (plist-get saved :version)))
+              (should (equal "v0.13.0" (plist-get saved :version)))
               (should (plist-member saved :latest-late-delivery))
               (should (equal receipt (plist-get saved :latest-late-delivery)))
               (should-not (plist-get saved :messages)))))))))

@@ -117,6 +117,8 @@ republished after rename; `currentSegment` remains frame metadata.
   Its `workspace` must match the welcome; `records` contains `{due, short,
   time}` for active jobs, plus `name` for writable links. A reply must carry
   the current socket nonce. Loss of either connection discards that snapshot.
+- Session rows in a `lobby` listing carry `sessionOrigin` (`user` or `auto`)
+  for grouping. The optional `origin` remains the task attribution label.
 - The ordinary `lobby` listing includes `schedules` with `id`, `timing`
   (a cadence label), `status`, and optional `lastOutcome` and `expiresAt`.
   A one-time row carries `onceAt`; a repeating row can carry `nextRun`.

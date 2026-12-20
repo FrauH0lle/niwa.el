@@ -909,7 +909,7 @@ instead, whether or not it was externally triggered."
          (directory (or (niwa-coordination--connection-directory workspace connection session-id)
                         (and externally-triggered (niwa-worktree-task-directory workspace session-id))
                         (niwa-workspace-root workspace)))
-         (buffer (niwa--chat-buffer name t workspace directory nil nil session-id))
+         (buffer (niwa--chat-buffer name 'auto workspace directory nil nil session-id))
          (task-id (with-current-buffer buffer
                     (niwa-preset-apply (plist-get launch :preset) buffer)
                     (niwa-model-set-session-provider

@@ -1774,6 +1774,7 @@ after request admission, which can yield, before either buffer changes."
                niwa--session)))
       (goto-char (point-max))
       (niwa--insert-user-turn input)
+      (when niwa--session (setf (niwa-session-origin niwa--session) 'user))
       (niwa-view--record-turn-attribution)
       (let ((data-turn-start (copy-marker (point) nil)))
         (with-current-buffer niwa--view-buffer

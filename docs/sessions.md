@@ -210,6 +210,15 @@ are independent of that ID. Unnamed sessions initially display the ID, including
 Conversation and Worktree forks. Chooser labels include IDs so repeated titles
 remain distinguishable.
 
+The sidecar records `:origin` as `user` or `auto`. Timers and workspace
+schedules that create a session, Router workers and Delegate tasks start as
+`auto`. Workspace chat starts as `user`, even when it handles Router mail.
+A user message in Emacs or the browser, including queued input or steering,
+permanently promotes an automatic session to `user`. Opening a session,
+receiving mail or waking on a timer does not change its origin. This affects
+[cleanup](#auto-cleanup) and [lobby grouping](collaboration.md#the-lobby),
+not permissions or task ownership.
+
 First/latest user-message previews use the transcript prompt index in `niwa-prompt-index.el`
 for both live saves and restore repair publications. Harness mailbox deliveries
 (MAIL, RESULT, execution and monitor events) are structural transcript spans,
@@ -318,7 +327,7 @@ Transport and publication scheduling defer metadata work until it can run safely
 It updates the persisted name and buffer/view presentation, without moving files.
 Save As creates a new identity with the explicitly supplied display name.
 
-The closed sidecar schema is `v0.12.0`, including recovery issues, retained input
+The closed sidecar schema is `v0.13.0`, including recovery issues, retained input
 and pause state, naming input, closed chats (`:chapters`),
 the ids of attached [store artifacts](view.md#artifact-store) (`:attached-artifacts`),
 for an artifact's own conversation, that artifact's id (`:dedicated-artifact`),
@@ -1141,7 +1150,7 @@ confirmation; declining aborts resume, while accepting binds the conversation
 to the opened workspace and discards copied additional roots. The next save
 records the opened workspace's identity. Resume rejects superseded sidecar shapes.
 
-The package release is `0.12.0` and the persisted session format is `v0.12.0`:
+The package release is `0.13.0` and the persisted session format is `v0.13.0`:
 the format is named after the package release that last changed it. The top-level `:authority-mode` and
 execution-target incarnation are
 required by that session format:
@@ -2847,7 +2856,11 @@ unreadable-store warning is shown only once while the failure lasts.
 The standalone [migration script](https://github.com/FrauH0lle/niwa.el/blob/master/scripts/migrate-sessions.el)
 accepts a session directory, a project root, or its `.niwa/sessions`
 directory, and with `--user` the user-level state. The session chain is
-`v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0` → `v0.10.0` → `v0.11.0` → `v0.12.0`.
+`v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0` → `v0.10.0` → `v0.11.0` → `v0.12.0` → `v0.13.0`.
+
+The `v0.13.0` step assigns `:origin user` to existing sessions. A session
+without a recorded origin counts as user-created; neither its name nor its
+last turn establishes that it was created automatically.
 
 The `v0.12.0` step changes the session's `:preset-name` from `niwa-implement`
 or `niwa-lean` to `niwa-standard`, and from `niwa-bash` to `niwa-minimal`.
@@ -2991,8 +3004,8 @@ transfer records, publication `manifest`s, the per-session logs and
 records. Published `.data` files keep their names; only the published
 sidecar's bytes change, and its checksum is recomputed. The migrator rejects
 versions outside the chain and does not import per-session artifacts. Before
-opening an older project with 0.12.0, stop Niwa on all clients, back up the
-project state and run the project command locally, even for 0.11.0 projects.
+opening an older project with 0.13.0, stop Niwa on all clients, back up the
+project state and run the project command locally, even for 0.12.0 projects.
 Upgrades from before 0.7.0 also need the user command.
 
 ```bash
@@ -3676,8 +3689,10 @@ recovery. Expired ordinary portable owners are fenced through generation electio
 the committed session head is preserved. Recovery completes interrupted superseded
 pin release only after checking the successor's retained turn coverage.
 
-`niwa-session-max-age-days` (default 30) deletes expired sessions,
-including sessions whose sidecars are obsolete, unreadable, or missing. The
+`niwa-session-max-age-days` (default 30) applies to user sessions, including
+sessions whose sidecars are obsolete, unreadable, or missing an origin.
+`niwa-session-auto-max-age-days` (default 7) applies to automatic sessions.
+Set either option to `nil` to disable expiry for that group. The
 `niwa` session chooser sweeps synchronously before listing. Opening a session
 and ending a root turn offer the workspace a sweep that runs after the current
 command, once its transport is idle and no input is pending, so a long-running
@@ -3695,7 +3710,7 @@ Cleanup skips sessions with journal pins. Each workspace is swept at most once
 a day per Emacs invocation: ages count in days, so a more frequent sweep finds
 nothing new, while the daily repeat keeps a long-running Emacs from retaining
 sessions indefinitely. Expired session cleanup removes its `local/`
-scratch directory with the rest of the session. `nil` disables cleanup.
+scratch directory with the rest of the session.
 
 Project and file-workspace cleanup skips a
 session open in this Emacs and otherwise deletes through
@@ -3788,6 +3803,7 @@ Defined in `niwa-session-persistence.el` unless another module is named:
 
 - `niwa-sessions-directory` (in `niwa-session-artifacts.el`, default `.niwa/sessions/`)
 - `niwa-session-max-age-days` (in `niwa-session-catalog.el`, default 30)
+- `niwa-session-auto-max-age-days` (in `niwa-session-catalog.el`, default 7)
 - `niwa-session-keep-recent-count` (in `niwa-session-catalog.el`, default 3)
 - `niwa-session-migration-backup-max-age-days` (in `niwa-session-catalog.el`,
   default 3; nil keeps migration backups)

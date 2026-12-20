@@ -420,9 +420,13 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                               (plist-get (plist-get entry :summary)
                                          :session-id))
                             saved))
-         (row (lambda (id name updated preview)
+         (row (lambda (id name updated preview &optional origin)
                 (let ((buffer (cddr (assoc id live))))
                   (list :id id :name (or name "Untitled")
+                        :sessionOrigin (symbol-name
+                                        (if buffer
+                                            (niwa-session-origin (buffer-local-value 'niwa--session buffer))
+                                          (or origin 'user)))
                         :updated updated :preview preview
                         :live (if buffer t :json-false)
                         :shared (if (niwa-collaboration--share-for-buffer
@@ -449,7 +453,8 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                                    (plist-get summary :session-name))
                                (niwa-collaboration-lobby--updated summary)
                                (niwa-collaboration-lobby--preview
-                                summary))))))
+                                summary)
+                               (plist-get summary :origin))))))
 
 (defun niwa-collaboration-lobby--split-coordination (workspace rows)
   "Return (VISIBLE . RESERVED) from ROWS for WORKSPACE with one store read.

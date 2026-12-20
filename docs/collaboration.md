@@ -989,7 +989,7 @@ lobby links, not labelled invitations. The rooms a lobby hands out are
 ordinary rooms with the ordinary share lifetime
 ([ADR 0114](adr/0114-tie-collaboration-room-lifetime-to-host-share.md)).
 
-An owner's **Workspace · project** row opens the same chat as **Workspace
+An owner's **Workspace chat** row opens the same chat as **Workspace
 chat** in the Emacs menu (`W`). The first open creates it. This chat also
 routes incoming work when **New threads** is set to **Ask router**. A task with an open question shows **Needs you** until
 the task clears it or reports a final result. An owner's task row names its
@@ -1028,8 +1028,10 @@ has no session in which to ask the host. For the same reason only an owner's
 listing carries the models it may create a session on.
 
 When a workspace chat has been created, the owner lobby lists it first as
-**Workspace · project**, above **Tasks** and ordinary **Sessions**. Each task
-appears once. In Emacs, `M-x niwa-coordination-status` opens the same saved
+**Workspace chat**, above **Tasks** and ordinary **Sessions**. Expand
+**Automatic** below the list to see scheduled sessions and, for owners, Router
+and Delegate tasks. The group starts collapsed. Sending a message moves the
+session out of **Automatic** on the next listing. Each task appears once. In Emacs, `M-x niwa-coordination-status` opens the same saved
 roots with the normal transcript and composer. Only an owner lobby lists or
 opens those reserved rooms. A separately granted direct room link still works
 at its own tier; it does not confer workspace chat navigation or owner controls.

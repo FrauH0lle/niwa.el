@@ -73,7 +73,8 @@
   (let* ((root (make-temp-file "niwa-journal-cleanup-" t))
          (workspace (niwa-workspace--create :type 'project :id root :root root))
          (niwa-journal-max-age-days 365)
-         (niwa-session-max-age-days nil))
+         (niwa-session-max-age-days nil)
+         (niwa-session-auto-max-age-days nil))
     (unwind-protect
         (let ((old (niwa-test-journal-cleanup--entry root "old"))
               (fresh (niwa-test-journal-cleanup--entry root "fresh" t)))
@@ -145,7 +146,8 @@
   :doc "remote project expiry shares the same target-native rules without session expiry"
   (let ((root (make-temp-file "niwa-journal-cleanup-remote-" t))
         (niwa-journal-max-age-days 365)
-        (niwa-session-max-age-days nil))
+        (niwa-session-max-age-days nil)
+        (niwa-session-auto-max-age-days nil))
     (unwind-protect
         (niwa-test--with-local-shell-tramp '("journal-expiry")
           (let* ((remote (format "/niwamock:journal-expiry:%s/" root))

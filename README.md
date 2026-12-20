@@ -679,7 +679,8 @@ it read-only instead of corrupting the writer's transcript.
 | Custom Variable                          | Variable Description                                  |
 |------------------------------------------|-------------------------------------------------------|
 | `niwa-sessions-directory`             | Directory for sessions (default `.niwa/sessions/`). |
-| `niwa-session-max-age-days`           | Auto-cleanup age, in days; swept at most daily. `nil` disables. |
+| `niwa-session-max-age-days`           | User sessions expire after 30 days by default. `nil` keeps them. |
+| `niwa-session-auto-max-age-days` | Automatic sessions expire after 7 days by default. `nil` keeps them. |
 | `niwa-session-migration-backup-max-age-days` | Age, in days, after which migration backups are deleted (default 3). `nil` keeps them. |
 | `niwa-session-checkpoint-interval`    | Seconds between checkpoints while a request runs.      |
 | `niwa-file-history-max-snapshot-bytes` | Maximum size for an individual file snapshot.         |
@@ -1577,9 +1578,10 @@ Version 0.12.0 retires Full: saved `niwa-implement` and `niwa-lean` become
 `niwa-standard`, and `niwa-bash` becomes `niwa-minimal`. There are no aliases.
 Update custom roles, preset parents, launch menus and skills separately.
 
-Before opening an existing project with 0.12.0, close Niwa on every client and
+Version 0.13.0 records session origin. Existing sessions keep user retention.
+Before opening an existing project with 0.13.0, close Niwa on every client and
 run the [migration script](docs/sessions.md#explicit-session-migration) at each
-project root, even if it was already migrated to 0.11.0. When upgrading from
+project root, even if it was already migrated to 0.12.0. When upgrading from
 before 0.7.0, also run it with `--user` to rename user-level data files.
 
 **Upgrading an existing workspace.** Run the migration script at the project

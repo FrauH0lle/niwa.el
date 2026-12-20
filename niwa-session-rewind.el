@@ -1483,6 +1483,7 @@ receives the asynchronous result and error, if any."
           (setf (niwa-session-save-path candidate) save-path
                 (niwa-session-working-directory candidate)
                 (niwa-session-working-directory session)
+                (niwa-session-origin candidate) (niwa-session-origin session)
                 (niwa-session-schedules candidate)
                 (niwa-session-schedules session)
                 (niwa-session-latest-late-delivery candidate)

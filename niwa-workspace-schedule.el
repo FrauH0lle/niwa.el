@@ -1157,7 +1157,7 @@ Return unread IDs, `deleted' on confirmed absence, or `retry' if unavailable."
          (name base) (count 1) (policy (plist-get schedule :policy)))
     (while (assoc name (niwa--workspace-sessions workspace))
       (setq name (format "%s (%d)" base (cl-incf count))))
-    (let ((buffer (niwa--chat-buffer name t workspace (niwa-workspace-root workspace))))
+    (let ((buffer (niwa--chat-buffer name 'auto workspace (niwa-workspace-root workspace))))
       (with-current-buffer buffer
         (niwa-preset-apply (plist-get schedule :preset) buffer)
         (niwa-model-set-session-provider

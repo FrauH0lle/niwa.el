@@ -441,6 +441,8 @@
            (task-session (buffer-local-value 'niwa--session task))
            (view (buffer-local-value 'niwa--view-buffer task)))
       (niwa-test--await 5 "The task never started" (= 1 (length payloads)))
+      (should (eq 'user (niwa-session-origin (buffer-local-value 'niwa--session chat))))
+      (should (eq 'auto (niwa-session-origin task-session)))
       ;; The owner opens the existing task, not a copy, and steers its running turn.
       (should (eq task (niwa-coordination--session-buffer
                         workspace (plist-get request :recipient-id))))
@@ -448,6 +450,7 @@
         (niwa-view-composer-insert "Also check the flaky test.")
         (niwa-coordination-test--expect "queued steering for this turn" (niwa-view-send))
         (should (string-empty-p (niwa-view-composer-draft-text nil t))))
+      (should (eq 'user (niwa-session-origin task-session)))
       (should (string-search "flaky test"
                              (format "%S" (niwa-session-pending-steering task-session))))
       (should (= 1 (length (niwa-coordination-requests workspace)))))))

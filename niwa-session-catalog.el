@@ -95,7 +95,7 @@
 (autoload 'niwa-workspace-schedule-cleanup-runs "niwa-workspace-schedule")
 
 (defcustom niwa-session-max-age-days 30
-  "Auto-cleanup threshold for old sessions, in days.
+  "Auto-cleanup threshold for user sessions, in days.
 
 Sessions older than this are deleted by a sweep that runs when the
 `niwa' session chooser lists sessions, after a session opens, after
@@ -107,11 +107,19 @@ a portable session's last lease renewal must also be older.  Sessions
 with a live, publishing, mutating or transfer-reserved lease are skipped.
 Legacy pre-lease control state is always refused.  So are the
 `niwa-session-keep-recent-count' most-recently-updated sessions.  A nil
-value disables auto-cleanup entirely.  The idle activity sweep also expires
+value disables user session expiry.  The idle activity sweep also expires
 workspace schedule run records by settlement time, retaining the records
 needed to check for overlapping runs."
   :type '(choice (integer :tag "Days")
           (const :tag "Disabled" nil))
+  :group 'niwa)
+
+(defcustom niwa-session-auto-max-age-days 7
+  "Auto-cleanup threshold for automatic sessions, in days.
+The safeguards of `niwa-session-max-age-days' apply.  A user message
+moves the session to that option's age limit.  Nil disables automatic
+session expiry without changing user session expiry."
+  :type '(choice (integer :tag "Days") (const :tag "Disabled" nil))
   :group 'niwa)
 
 (defcustom niwa-session-keep-recent-count 3
@@ -161,6 +169,7 @@ keeps backups."
         :preset-name (plist-get sidecar :preset-name)
         :model-provider (plist-get sidecar :model-provider)
         :reasoning-effort (plist-get sidecar :reasoning-effort)
+        :origin (or (plist-get sidecar :origin) 'user)
         :note-conversation (plist-get sidecar :note-conversation)
         :workspace (plist-get sidecar :workspace)
         :created-at (plist-get sidecar :created-at)
@@ -1084,7 +1093,8 @@ no input is pending.  A batch Emacs never sweeps from activity, for the
 same reason it does not sweep at exit.  Return the queued timer, or
 nil when nothing was queued."
   (when (and workspace
-             (or niwa-session-max-age-days niwa-session-migration-backup-max-age-days)
+             (or niwa-session-max-age-days niwa-session-auto-max-age-days
+                 niwa-session-migration-backup-max-age-days)
              (not noninteractive)
              (niwa-session-persistence--cleanup-due-p workspace))
     (niwa-transport-schedule-idle
@@ -1290,7 +1300,7 @@ See `niwa-session-migration-backup-max-age-days'.  Return the number deleted."
     deleted))
 
 (defun niwa-session-persistence-cleanup-expired (workspace &optional force scan)
-  "Delete WORKSPACE sessions older than `niwa-session-max-age-days'.
+  "Delete WORKSPACE sessions older than their origin's age limit.
 Also delete migration backups past
 `niwa-session-migration-backup-max-age-days', even when the session age
 cap is nil.
@@ -1313,21 +1323,20 @@ the throttle is bypassed.  SCAN may supply the picker's fresh directory and
 publication observations; entries deleted by the sweep are removed from it.
 Workspace schedule pins prevent expiry, but not explicit deletion.
 
-Returns the number of sessions deleted, or nil when the cap is nil or the
+Returns the number of sessions deleted, or nil when both caps are nil or the
 workspace was swept too recently."
   (when (or force (niwa-session-persistence--cleanup-due-p workspace))
     ;; Without a session sweep, the backup step owns the daily throttle.
-    (unless niwa-session-max-age-days
+    (unless (or niwa-session-max-age-days niwa-session-auto-max-age-days)
       (puthash (niwa-session-persistence--cleanup-key workspace) (float-time)
                niwa-session-persistence--cleanup-throttle))
     (niwa-session-persistence-cleanup-migration-backups workspace))
-  (when niwa-session-max-age-days
+  (when (or niwa-session-max-age-days niwa-session-auto-max-age-days)
     (let ((ws-key (niwa-session-persistence--cleanup-key workspace)))
       (when (or force (niwa-session-persistence--cleanup-due-p workspace))
         (puthash ws-key (float-time)
                  niwa-session-persistence--cleanup-throttle)
-        (let ((threshold-secs (* niwa-session-max-age-days 24 60 60))
-              (now            (float-time))
+        (let ((now            (float-time))
               (deleted        0)
               (candidates     nil)
               (ordinary-sessions nil)
@@ -1341,6 +1350,9 @@ workspace was swept too recently."
                   (let* ((publication (plist-get observation :publication))
                          (data (plist-get observation :sidecar-data))
                          (sidecar (and (listp data) data))
+                         (days (if (eq (plist-get sidecar :origin) 'auto)
+                                   niwa-session-auto-max-age-days
+                                 niwa-session-max-age-days))
                          (parsed-time
                           (niwa-session-persistence--observed-update-time
                            (plist-get sidecar :updated-at)
@@ -1348,7 +1360,8 @@ workspace was swept too recently."
                            (plist-get row :attributes))))
                     (let ((candidate (list save-path
                                            (and parsed-time (float-time parsed-time))
-                                           (plist-get sidecar :session-id))))
+                                           (plist-get sidecar :session-id)
+                                           (and days (* days 86400)))))
                       (cond
                        ((niwa-session-persistence--check-note-references-p sidecar)
                         (when (eq note-session-ids 'unread)
@@ -1381,9 +1394,9 @@ workspace was swept too recently."
             (setq candidates
                   (nthcdr niwa-session-keep-recent-count candidates)))
           ;; Note conversations never consume the ordinary retention floor.
-          (pcase-dolist (`(,save-path ,updated-secs ,session-id)
+          (pcase-dolist (`(,save-path ,updated-secs ,session-id ,threshold-secs)
                          (append note-candidates candidates))
-            (when (and updated-secs
+            (when (and threshold-secs updated-secs
                        (> (- now updated-secs) threshold-secs)
                        ;; A session open here may outlive its lease after
                        ;; suspend.

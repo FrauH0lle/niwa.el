@@ -523,7 +523,7 @@ immediately."
                (let ((default-directory (file-name-as-directory cwd))
                      (initialize (acp-make-initialize-request
                                   :protocol-version 1
-                                  :client-info '((name . "niwa") (version . "0.12.0")))))
+                                  :client-info '((name . "niwa") (version . "0.13.0")))))
                  (when (plist-get launch :compaction)
                    (setf (alist-get 'session (alist-get 'clientCapabilities (alist-get :params initialize)))
                          `((compaction . ,(make-hash-table :test #'equal)))))

@@ -5137,11 +5137,38 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
               (kill-buffer b2))))
       (delete-directory tempdir t)
       (niwa-workspace-clear-registry)))
-  :doc "no-op when cap is nil"
+  :doc "only the automatic session expires after two weeks, even with user expiry off"
   (cl-destructuring-bind (workspace . tempdir)
       (test-niwa-session-persistence--make-tempdir-workspace)
     (unwind-protect
-        (let ((niwa-session-max-age-days nil))
+        (let ((niwa-session-max-age-days 30)
+              (niwa-session-auto-max-age-days 7)
+              (niwa-session-keep-recent-count 0)
+              (niwa-session-persistence--cleanup-throttle (make-hash-table :test #'equal))
+              (user (niwa-session-create "human" workspace))
+              (auto (niwa-session-create "job" workspace)))
+          (setf (niwa-session-origin auto) 'auto)
+          (dolist (session (list user auto))
+            (with-temp-buffer
+              (org-mode)
+              (insert "Saved source\n")
+              (niwa-session-artifacts-save session (current-buffer))
+              (test-niwa-session-persistence--expire-session session 14)
+              (test-niwa-session-persistence--release-and-kill (current-buffer) session)))
+          (let ((niwa-session-auto-max-age-days nil))
+            (should (= 0 (test-niwa-session-persistence--cleanup-later workspace))))
+          (let ((niwa-session-max-age-days nil))
+            (should (= 1 (test-niwa-session-persistence--cleanup-later workspace))))
+          (should (file-directory-p (niwa-session-save-path user)))
+          (should-not (file-directory-p (niwa-session-save-path auto))))
+      (delete-directory tempdir t)
+      (niwa-workspace-clear-registry)))
+  :doc "no-op when both caps are nil"
+  (cl-destructuring-bind (workspace . tempdir)
+      (test-niwa-session-persistence--make-tempdir-workspace)
+    (unwind-protect
+        (let ((niwa-session-max-age-days nil)
+              (niwa-session-auto-max-age-days nil))
           (should (null (niwa-session-persistence-cleanup-expired
                          workspace t))))
       (delete-directory tempdir t)
@@ -5235,6 +5262,7 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
       (test-niwa-session-persistence--make-tempdir-workspace)
     (unwind-protect
         (let* ((niwa-session-max-age-days nil)
+               (niwa-session-auto-max-age-days nil)
                (niwa-session-migration-backup-max-age-days 3)
                (niwa-session-persistence--cleanup-throttle
                 (make-hash-table :test #'equal))
@@ -5301,6 +5329,7 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
     (should (zerop (hash-table-count niwa-session-persistence--cleanups))))
   :doc "disabled expiry and backup cleanup queue nothing"
   (let ((niwa-session-max-age-days nil)
+        (niwa-session-auto-max-age-days nil)
         (niwa-session-migration-backup-max-age-days nil)
         (noninteractive nil))
     (should-not (niwa-session-persistence-schedule-cleanup

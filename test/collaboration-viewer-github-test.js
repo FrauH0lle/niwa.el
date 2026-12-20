@@ -168,7 +168,7 @@ async function viewSmokeTest() {
   // The example names the actual bot's mention and says where the private result appears.
   const example = '@garden[bot] Find where the version is defined and suggest one test. Report privately in Niwa. Do not edit files.';
   assert.match(container.textContent, new RegExp(example.replace(/[[\]]/g, '\\$&')));
-  assert.match(container.textContent, /under Sessions → Tasks in this workspace, marked “Needs you”[\s\S]*Nothing is posted to GitHub/);
+  assert.match(container.textContent, /under Sessions → Automatic in this workspace, marked “Needs you”[\s\S]*Nothing is posted to GitHub/);
   await container.find('Copy example').listeners.click();
   assert.deepEqual(copied, [example]);
   assert.match(container.textContent, /Copied/);

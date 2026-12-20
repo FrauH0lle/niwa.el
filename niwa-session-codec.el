@@ -96,7 +96,7 @@
 ;;
 ;;; Constants
 
-(defconst niwa-session-codec-format-version "v0.12.0"
+(defconst niwa-session-codec-format-version "v0.13.0"
   "Current on-disk session sidecar format.
 
 The authority profile is part of this format.  Readers accept exactly this
@@ -520,6 +520,7 @@ The resulting plist is round-trippable via
                              (niwa-session-codec--goal-to-plist goal))
    :attached-artifacts     (niwa-session-attached-artifacts session)
    :dedicated-artifact     (niwa-session-dedicated-artifact session)
+   :origin                 (niwa-session-origin session)
    :note-conversation      (niwa-session-note-conversation session)
    :schedules              (copy-tree (niwa-session-schedules session))
    ;; Only the preparation holding the gate has uncommitted arrivals.  Freeze
@@ -749,6 +750,8 @@ it had then, or nil, and when it closed."
   (let ((id (plist-get plist :dedicated-artifact)))
     (unless (or (null id) (stringp id))
       (error "Invalid dedicated artifact: %S" id)))
+  (unless (memq (plist-get plist :origin) '(nil user auto))
+    (error "Invalid session origin"))
   (let ((schedules (plist-get plist :schedules)))
     (unless (and (proper-list-p schedules)
                  (cl-every #'niwa-schedule-entry-p schedules))
@@ -856,6 +859,7 @@ owners is dropped."
                      :tasks            tasks
                      :plan-mode        (plist-get plist :plan-mode)
                      :preset-name      (plist-get plist :preset-name)
+                     :origin (or (plist-get plist :origin) 'user)
                      :note-conversation note-conversation
                      :recovery-issues  (copy-tree (plist-get plist :recovery-issues))
                      :pending-follow-ups (mapcar (lambda (entry)

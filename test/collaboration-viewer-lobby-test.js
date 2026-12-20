@@ -9,7 +9,7 @@ const {Element, element, load, textOf} = require('./collaboration-viewer-dom');
 // Frames are built inside the page's own realm; compare their content.
 const plain = value => JSON.parse(JSON.stringify(value));
 
-const ids = ['lobby', 'lobby-list', 'lobby-empty', 'lobby-omitted',
+const ids = ['lobby', 'lobby-list', 'lobby-automatic', 'lobby-auto-list', 'lobby-empty', 'lobby-omitted',
              'lobby-title', 'lobby-new', 'lobby-refresh', 'lobby-refresh-menu', 'lobby-tabs',
              'lobby-tab-sessions', 'lobby-tab-artifacts', 'lobby-tab-files',
              'lobby-sessions', 'lobby-artifacts', 'lobby-files', 'files-upload',
@@ -458,6 +458,29 @@ function openButton(nodes, index) {
   assert.match(textOf(pane.children[1]), /The host owner adds them/);
   lobby.connections([], []);
   assert.equal(add.hidden, false);
+}
+
+// Automatic tasks retain their attribution, controls and presence when expanded.
+{
+  const {lobby, nodes, sent} = build({owner: true});
+  const job = {id: 'job', kind: 'task', name: 'Check', sessionOrigin: 'auto', origin: 'Inbox · github'};
+  const frame = {...listing, sessions: [job, ...listing.sessions]};
+  lobby.show(frame);
+  const group = nodes['lobby-automatic'];
+  const list = nodes['lobby-auto-list'];
+  assert.equal(group.hidden, false);
+  assert.equal(group.open, false);
+  assert.doesNotMatch(textOf(nodes['lobby-list']), /Check/);
+  group.open = true;
+  lobby.counts([{id: 'job', n: 2}]);
+  assert.match(textOf(list), /Task · Check.*via github.*2 here/);
+  list.children[0].children[1].dispatch('click');
+  assert.equal(sent.at(-1).id, 'job');
+  lobby.show(frame);
+  assert.equal(group.open, true);
+  lobby.show({...frame, sessions: [{...job, sessionOrigin: 'user'}]});
+  assert.equal(group.hidden, true);
+  assert.match(textOf(nodes['lobby-list']), /Task · Check/);
 }
 
 console.log('viewer lobby controller passed');

@@ -363,14 +363,15 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
   (:doc "lists unsaved live sessions first and marks open saved ones")
   (let ((live-buffer (generate-new-buffer " *lobby-live*"))
         (shared-buffer (generate-new-buffer " *lobby-shared*"))
-        (s3 (list :session-id "s3")))
+        (s3 (list :session-id "s3" :origin 'auto)))
     (unwind-protect
         (let ((niwa-collaboration--rooms
                (niwa-test-room-registry
                 (list :data-buffer shared-buffer))))
           (with-current-buffer live-buffer
             (setq-local niwa--session
-                        (niwa-collaboration-lobby-test--session "fresh")))
+                        (niwa-collaboration-lobby-test--session "fresh"))
+            (setf (niwa-session-origin niwa--session) 'auto))
           (with-current-buffer shared-buffer
             (setq-local niwa--session
                         (niwa-collaboration-lobby-test--session "s2")))
@@ -384,23 +385,24 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
                       'niwa-session-persistence-list-sessions)
                      (lambda (_workspace &optional _cached)
                        `((:save-path "/s2/"
-                          :summary (:session-id "s2" :session-name "old"
+                          :summary (:session-id "s2" :session-name "old" :origin auto
                                     :updated-at "2026-09-15T00-49-14"
                                     :latest-user-message "hello"))
                          (:save-path "/s3/" :summary ,s3)))))
             (let ((rows (niwa-collaboration-lobby--rows 'workspace)))
               (should (equal '("fresh" "s2" "s3")
                              (mapcar (lambda (row) (plist-get row :id)) rows)))
-              (should (equal '(:id "fresh" :name "new" :updated nil
+              (should (equal '(:id "fresh" :name "new" :sessionOrigin "auto" :updated nil
                                :preview nil :live t :shared :json-false)
                              (nth 0 rows)))
               ;; The live name wins over the saved one, and an open
               ;; shared session says so.
               (should (equal "renamed" (plist-get (nth 1 rows) :name)))
+              (should (equal "user" (plist-get (nth 1 rows) :sessionOrigin)))
               (should (eq t (plist-get (nth 1 rows) :shared)))
               (should (equal "hello" (plist-get (nth 1 rows) :preview)))
               (should (integerp (plist-get (nth 1 rows) :updated)))
-              (should (equal '(:id "s3" :name "Untitled" :updated nil
+              (should (equal '(:id "s3" :name "Untitled" :sessionOrigin "auto" :updated nil
                                :preview nil :live :json-false
                                :shared :json-false)
                              (nth 2 rows))))

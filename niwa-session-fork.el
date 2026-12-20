@@ -305,7 +305,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
     durable-tree-ensured allocation-in-progress
     agent-transcripts invoked-skills
     pending-plan-approval
-    plan-metadata goal attached-artifacts dedicated-artifact note-conversation
+    plan-metadata goal attached-artifacts dedicated-artifact origin note-conversation
     schedules latest-late-delivery)
   "Every `niwa-session' slot decided by the logical clone constructor.")
 
@@ -381,6 +381,7 @@ NATIVE-HISTORIES supplies independent histories for a prepared fork."
            :touched-files (make-hash-table :test #'equal)
            :plan-mode (and (not origin) (niwa-session-plan-mode session))
            :preset-name (niwa-session-preset-name session)
+           :origin (if fork-p 'user (niwa-session-origin session))
            :note-conversation (unless fork-p (niwa-session-note-conversation session))
            :model-provider (niwa-session-model-provider session)
            :external-conversations native-histories

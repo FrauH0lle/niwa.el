@@ -46,6 +46,7 @@
            (niwa-schedule--workspaces nil)
            (niwa-workspace-schedule--restore-retries nil)
            (niwa-session-max-age-days 0)
+           (niwa-session-auto-max-age-days 0)
            (niwa-session-keep-recent-count 0)
            (backend (if acp-p "Claude Code:sonnet" "co-test:co-main"))
            (settle (symbol-function 'niwa-schedule-settle-wake)) outcomes)
@@ -85,6 +86,7 @@
                 (niwa-test--await 10 "First firing did not reach the engine"
                   (and (seen "FIRST-CADENCE") outcomes (not (niwa-turn-busy-p buffer))))
                 (should (equal outcomes '(success)))
+                (should (eq 'auto (niwa-session-origin session)))
                 (should (string-search "WAKE_UP" (seen "FIRST-CADENCE")))
                 (with-current-buffer (buffer-local-value 'niwa--view-buffer buffer)
                   (niwa-view-composer-insert "wait")
@@ -120,6 +122,7 @@
                 (setq buffer (niwa-session-control-transfer-root-buffer-for-id sid)
                       session (buffer-local-value 'niwa--session buffer))
                 (should (buffer-live-p buffer))
+                (should (eq 'user (niwa-session-origin session)))
                 (should (niwa-agent-control-wake-pending-p session))
                 (should-not (niwa-recovery-blocker session))
                 (niwa-test--await 10 "Restored session did not receive its unread firing"
@@ -180,6 +183,7 @@
             (niwa-workspace-schedule--restore-retries nil)
             (niwa-sessions-directory (file-name-concat root "sessions"))
             (niwa-session-max-age-days 0)
+            (niwa-session-auto-max-age-days 0)
             (niwa-session-keep-recent-count 0)
             (job (niwa-workspace-schedule-create
                   workspace (niwa-workspace-schedule-propose

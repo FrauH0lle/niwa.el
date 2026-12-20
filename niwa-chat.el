@@ -396,6 +396,7 @@ WORKING-DIRECTORY is used only when creating a fresh session.  If an
 existing live session with SESSION-NAME has a different working
 directory, signal `user-error' instead of silently switching context.
 DRAFT and NOTE-CONVERSATION bind a new session to its private draft.
+CREATE set to `auto' marks a newly created session as automatic.
 SESSION-ID can supply an identity already reserved by the caller."
   (let* ((workspace (or workspace (niwa-workspace)))
          (matches (and session-name
@@ -418,7 +419,8 @@ SESSION-ID can supply an identity already reserved by the caller."
         (unwind-protect
             (progn
               (niwa--chat-buffer-setup
-               buf workspace session-name working-directory draft note-conversation session-id)
+               buf workspace session-name working-directory draft note-conversation session-id
+               (eq create 'auto))
               (setq setup-complete-p t))
           (unless setup-complete-p
             (niwa-chat-discard-buffers buf)))))
@@ -705,10 +707,11 @@ M-x niwa-retry-plan-implementation resumes it")))
     (unless inspection-p
       (niwa--run-session-start-hooks source))))
 
-(defun niwa--chat-buffer-setup (buf workspace session-name &optional working-directory draft note-conversation session-id)
+(defun niwa--chat-buffer-setup
+    (buf workspace session-name &optional working-directory draft note-conversation session-id automatic)
   "Set up BUF in WORKSPACE with SESSION-NAME and WORKING-DIRECTORY.
 DRAFT and NOTE-CONVERSATION specify a private Note session.
-Use the reserved SESSION-ID if supplied."
+Use the reserved SESSION-ID if supplied.  AUTOMATIC marks background launches."
   (require 'niwa-session-persistence)
   (with-current-buffer buf
     ;; The data buffer is locked to `org-mode' so the persistence layer
@@ -721,6 +724,7 @@ Use the reserved SESSION-ID if supplied."
                  (or session-id (niwa-session-persistence-allocate-session-id
                                  (niwa-session-artifacts-sessions-dir workspace)))
                  draft note-conversation))
+    (when automatic (setf (niwa-session-origin niwa--session) 'auto))
     (rename-buffer (niwa-session-buffer-name
                     (niwa-session-name niwa--session) workspace) t)
     (niwa--chat-buffer-init-common buf workspace "startup")))
@@ -1274,6 +1278,8 @@ The effective model and effort apply only to this request, not saved selection."
           (niwa-diagnostic-user-error
            (niwa-diagnostic-scope (current-buffer))
            "Wait for native history preparation before starting a turn"))
+        (when (and niwa--session (not trigger))
+          (setf (niwa-session-origin niwa--session) 'user))
         (if (niwa-claude-code-backend-p backend)
             (if (and niwa--session (niwa-session-audit-session niwa--session))
                 (niwa-claude-code-btw-send (or model-input native-input) policy)

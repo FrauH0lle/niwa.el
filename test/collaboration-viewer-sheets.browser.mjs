@@ -130,6 +130,19 @@ test('a phone lobby row opens its session; Rename, Delete and Refresh wait in me
     for (let index = 0; index < 6; index++) assert.ok((await rect(rows.nth(index))).height <= 88, `row ${index} is compact`);
     assert.ok((await rect(rows.nth(5))).bottom <= PHONE.height, 'six sessions fit');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    // A closed group still receives live patches, and expanding it exposes the row.
+    await page.push[lobbyRoom.id]({...listing, sessions: [...sessions,
+      {id: 'job', name: 'Scheduled check', sessionOrigin: 'auto'}]});
+    const automatic = page.locator('#lobby-automatic');
+    await automatic.waitFor();
+    const job = automatic.locator('.lobby-row');
+    assert.equal(await job.isVisible(), false);
+    await page.push[lobbyRoom.id]({t: 'lobby-session-patch', id: 'job', lateDelivery: 'Arrived late'});
+    await automatic.locator('summary').tap();
+    await job.getByText('Arrived late').waitFor();
+    assert.ok((await rect(job)).height <= 88);
+    await page.push[lobbyRoom.id](listing);
+    await automatic.waitFor({state: 'hidden'});
     // Rename and Delete appear only from the row's menu, which a pushed listing leaves open.
     const rename = rows.nth(1).getByRole('button', {name: 'Rename Phone audit'});
     assert.equal(await rename.isVisible(), false);

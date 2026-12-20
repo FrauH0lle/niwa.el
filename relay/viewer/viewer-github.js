@@ -248,7 +248,7 @@
       if (first && !code && !review && !status.restricted) {
         // The example names the actual bot, so what she copies is what the connector will accept.
         const example = `@${first.bot} Find where the version is defined and suggest one test. Report privately in Niwa. Do not edit files.`;
-        line(`Try it: open a new issue in ${first.repository} with this text. The answer appears under Sessions → Tasks in this workspace, marked “Needs you” if it has a question. Nothing is posted to GitHub.`);
+        line(`Try it: open a new issue in ${first.repository} with this text. The answer appears under Sessions → Automatic in this workspace, marked “Needs you” if it has a question. Nothing is posted to GitHub.`);
         body.push(el('pre', example, {class: 'github-example', style: 'white-space:pre-wrap;overflow-wrap:anywhere'}),
                   button('Copy example', async () => {
                     try { await clipboard.writeText(example); message = 'Copied. Paste it into a new issue.'; }

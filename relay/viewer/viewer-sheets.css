@@ -5,7 +5,7 @@
    in the row, their popover a mere wrapper, and Progress is a plain list. */
 .sheet-close,.lobby-more,.task-fold,.section-count { display:none; }
 .lobby-facts,.lobby-row-menu { display:contents; color:inherit; }
-:is(#lobby-list,#host-list) .lobby-open[aria-disabled="true"] { color:var(--muted); cursor:default; transform:none; }
+:is(#lobby-list,#lobby-auto-list,#host-list) .lobby-open[aria-disabled="true"] { color:var(--muted); cursor:default; transform:none; }
 @media (min-width:641px) {
   #activity > summary { pointer-events:none; cursor:default; }
   #session-box #activity > summary::after { content:none; }
@@ -86,28 +86,28 @@
   #lobby-refresh,.lobby-new-what { display:none; }
   .lobby > [role="tabpanel"]:not(#lobby-sessions) { padding:12px 16px 0; }
   #lobby-sessions .lobby-empty,#host > .lobby-empty,.lobby-panel { margin:14px 16px; }
-  :is(#lobby-list,#host-list) .lobby-row { position:relative; flex-wrap:nowrap; gap:4px; padding:11px 4px 11px 16px; border-top:0; border-bottom:1px solid var(--line); }
-  :is(#lobby-list,#host-list) .lobby-row:not(:has(.lobby-more)) { padding-right:16px; }
-  :is(#lobby-list,#host-list) .lobby-main { flex:1 1 0; display:block; }
-  :is(#lobby-list,#host-list) :is(.lobby-name,.lobby-facts,.lobby-late-delivery,.lobby-preview) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  :is(#lobby-list,#host-list) .lobby-name { font-size:15px; line-height:22px; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-row { position:relative; flex-wrap:nowrap; gap:4px; padding:11px 4px 11px 16px; border-top:0; border-bottom:1px solid var(--line); }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-row:not(:has(.lobby-more)) { padding-right:16px; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-main { flex:1 1 0; display:block; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) :is(.lobby-name,.lobby-facts,.lobby-late-delivery,.lobby-preview) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-name { font-size:15px; line-height:22px; }
   /* The wake-up joins the facts, so only one line is kept for live patches:
      a late-delivery notice takes the preview's line, or a spare one. */
-  :is(#lobby-list,#host-list) .lobby-facts { min-height:19px; color:var(--muted); font-size:12px; line-height:19px; }
-  :is(#lobby-list,#host-list) .lobby-facts .lobby-meta { font-size:inherit; }
-  :is(#lobby-list,#host-list) .lobby-wake-up { min-height:0; }
-  :is(#lobby-list,#host-list) .lobby-meta:not(:empty) + .lobby-wake-up:not(:empty)::before { content:' · '; white-space:pre; }
-  :is(#lobby-list,#host-list) :is(.lobby-late-delivery,.lobby-preview) { height:21px; font-size:13px; line-height:21px; }
-  :is(#lobby-list,#host-list) .lobby-late-delivery:empty:not(:last-child),:is(#lobby-list,#host-list) .lobby-late-delivery:not(:empty) + .lobby-preview { display:none; }
-  :is(#lobby-list,#host-list) .lobby-open { position:absolute; inset:0; padding:11px 52px 0 0; border:0; border-radius:0; background:none; color:transparent; font-size:12px; line-height:22px; text-align:right; filter:none; }
-  :is(#lobby-list,#host-list) .lobby-open:active { background:color-mix(in srgb,var(--accent-soft) 55%,transparent); }
-  :is(#lobby-list,#host-list) .lobby-open:focus-visible { outline-offset:-2px; }
-  :is(#lobby-list,#host-list) .lobby-open[aria-disabled="true"] { display:flex; justify-content:flex-end; align-items:flex-start; background:color-mix(in srgb,var(--ground) 72%,transparent); }
-  :is(#lobby-list,#host-list) .lobby-more { position:relative; flex:none; display:grid; place-items:center; width:44px; height:44px; padding:0; border:0; background:none; color:var(--muted); font-size:18px; }
-  :is(#lobby-list,#host-list) .lobby-row-menu { display:none; position:fixed; inset:auto; margin:0; min-width:11rem; padding:4px 0; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); box-shadow:var(--shadow); }
-  :is(#lobby-list,#host-list) .lobby-row-menu:popover-open { display:grid; }
-  :is(#lobby-list,#host-list) .lobby-row-menu .btn { min-height:44px; padding:0 14px; border:0; border-radius:0; background:none; font-size:14px; text-align:left; }
-  :is(#lobby-list,#host-list) .lobby-row-menu .btn + .btn { border-top:1px solid var(--line); }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-facts { min-height:19px; color:var(--muted); font-size:12px; line-height:19px; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-facts .lobby-meta { font-size:inherit; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-wake-up { min-height:0; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-meta:not(:empty) + .lobby-wake-up:not(:empty)::before { content:' · '; white-space:pre; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) :is(.lobby-late-delivery,.lobby-preview) { height:21px; font-size:13px; line-height:21px; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-late-delivery:empty:not(:last-child),:is(#lobby-list,#lobby-auto-list,#host-list) .lobby-late-delivery:not(:empty) + .lobby-preview { display:none; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-open { position:absolute; inset:0; padding:11px 52px 0 0; border:0; border-radius:0; background:none; color:transparent; font-size:12px; line-height:22px; text-align:right; filter:none; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-open:active { background:color-mix(in srgb,var(--accent-soft) 55%,transparent); }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-open:focus-visible { outline-offset:-2px; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-open[aria-disabled="true"] { display:flex; justify-content:flex-end; align-items:flex-start; background:color-mix(in srgb,var(--ground) 72%,transparent); }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-more { position:relative; flex:none; display:grid; place-items:center; width:44px; height:44px; padding:0; border:0; background:none; color:var(--muted); font-size:18px; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-row-menu { display:none; position:fixed; inset:auto; margin:0; min-width:11rem; padding:4px 0; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); box-shadow:var(--shadow); }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-row-menu:popover-open { display:grid; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-row-menu .btn { min-height:44px; padding:0 14px; border:0; border-radius:0; background:none; font-size:14px; text-align:left; }
+  :is(#lobby-list,#lobby-auto-list,#host-list) .lobby-row-menu .btn + .btn { border-top:1px solid var(--line); }
   #lobby-schedules > h2 { margin:0; padding:14px 16px 4px; font-size:11px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); }
   #lobby-schedules .lobby-empty { margin:8px 16px; }
   #lobby-schedule-list .lobby-row { gap:8px; padding:9px 16px; border-top:0; border-bottom:1px solid var(--line); }

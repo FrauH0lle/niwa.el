@@ -66,6 +66,8 @@
     const artifactsPane = document.getElementById('lobby-artifacts');
     const filesPane = document.getElementById('lobby-files');
     const list = document.getElementById('lobby-list');
+    const automatic = document.getElementById('lobby-automatic');
+    const autoList = document.getElementById('lobby-auto-list');
     const empty = document.getElementById('lobby-empty');
     const omitted = document.getElementById('lobby-omitted');
     const schedules = document.getElementById('lobby-schedules');
@@ -89,7 +91,8 @@
     const scheduleActions = new Map();
     // How many browsers are in each live session, by session id.
     let here = new Map();
-    let shown = [];
+    let shown = [], autoRows = [];
+    const sessionItems = new Map();
     // The row menu open on a phone, kept open across pushed listings.
     let shownMenu = null;
     let connectionsTab, connectionsPane, connectionList, addConnection, sheet, editing, request;
@@ -202,6 +205,7 @@
         return divider;
       }
       const item = el('li', 'lobby-row');
+      sessionItems.set(row.id, {row, item});
       const main = el('div', 'lobby-main');
       const name = row.name || 'Untitled';
       const label = state.owner && row.kind === 'workspace' ? 'Workspace chat'
@@ -652,15 +656,17 @@
       filesTab.hidden = !filesAllowed();
       retitle();
       const rows = Array.isArray(frame.sessions) ? frame.sessions : [];
-      shown = rows;
-      if (state.owner && rows.some(row => row.kind === 'workspace' || row.kind === 'task')) {
-        const workspaces = rows.filter(row => row.kind === 'workspace');
-        const tasks = rows.filter(row => row.kind === 'task');
-        const sessions = rows.filter(row => row.kind !== 'workspace' && row.kind !== 'task');
+      autoRows = rows.filter(row => row.sessionOrigin === 'auto');
+      shown = rows.filter(row => row.sessionOrigin !== 'auto');
+      automatic.hidden = !autoRows.length;
+      if (state.owner && shown.some(row => row.kind === 'workspace' || row.kind === 'task')) {
+        const workspaces = shown.filter(row => row.kind === 'workspace');
+        const tasks = shown.filter(row => row.kind === 'task');
+        const sessions = shown.filter(row => row.kind !== 'workspace' && row.kind !== 'task');
         shown = [...workspaces, ...(tasks.length ? [{heading: 'Tasks'}, ...tasks] : []),
                  ...(sessions.length ? [{heading: 'Sessions'}, ...sessions] : [])];
       }
-      showRows(list, shown, renderRow);
+      showSessions();
       empty.hidden = rows.length > 0;
       const more = typeof frame.omitted === 'number' ? frame.omitted : 0;
       omitted.hidden = more === 0;
@@ -675,17 +681,23 @@
       scheduleEmpty.hidden = jobs.length > 0;
     }
 
+    function showSessions() {
+      sessionItems.clear();
+      showRows(list, shown, renderRow);
+      showRows(autoList, autoRows, renderRow);
+    }
+
     function patchSession(frame) {
       if (!active || !state.writable) return;
-      const index = shown.findIndex(row => row.id === frame.id);
-      if (index < 0) return;
-      const item = list.children[index];
+      const entry = sessionItems.get(frame.id);
+      if (!entry) return;
+      const {row, item} = entry;
       if (Object.hasOwn(frame, 'wakeUp')) {
-        shown[index].wakeUp = frame.wakeUp;
+        row.wakeUp = frame.wakeUp;
         renderWakeUp(item.querySelector('.lobby-wake-up'), frame.wakeUp);
       }
       if (Object.hasOwn(frame, 'lateDelivery')) {
-        shown[index].lateDelivery = frame.lateDelivery;
+        row.lateDelivery = frame.lateDelivery;
         renderLateDelivery(item.querySelector('.lobby-late-delivery'), frame.lateDelivery);
       }
     }
@@ -751,7 +763,7 @@
       if (!Array.isArray(entries)) return;
       here = new Map(entries.filter(entry => entry && typeof entry.id === 'string')
         .map(entry => [entry.id, entry.n]));
-      if (active) showRows(list, shown, renderRow);
+      if (active) showSessions();
     }
 
     return Object.freeze({show, patchSession, open, opened, deleted, renamed, created, counts, select, scheduleResult,
