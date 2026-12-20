@@ -537,26 +537,33 @@ end stays visible after the turn starts and after each part."
       (niwa-view-composer-graphical--settle)
       (should (= (window-start dock) (point-min)))
       ;; Line-granular resizes elsewhere in the frame leave such a remainder.
-      (let ((window-resize-pixelwise t))
+      (let ((window-resize-pixelwise t) (window-min-height 1))
         (window-preserve-size dock nil nil)
         (window-resize dock -1 nil nil t))
       (redisplay t)
       (should (< (window-body-height dock t)
                  (cdr (window-text-pixel-size dock (point-min) (point-max)))))
+      ;; A terminal loses a whole row until the deferred fit restores it.
+      (unless (display-graphic-p)
+        (should (pos-visible-in-window-p (point) dock))
+        (niwa-view-composer-graphical--settle))
       (should (= (window-start dock) (point-min))))))
 
 (ert-deftest niwa-view-composer-graphical/taller-header-refits-dock ()
   "A taller header line at the same window height refits the dock."
   :tags '(niwa-docked-composer)
   (niwa-view-composer-graphical--with-chat
-    (let ((dock (selected-window)))
+    (let ((dock (selected-window))
+          (initial header-line-format))
       (niwa-view-composer-graphical--type "unsent draft")
+      ;; A terminal header can only grow from zero rows to one.
+      (unless (display-graphic-p) (setq-local header-line-format nil))
       (niwa-view-composer-graphical--settle)
       (let ((text (cdr (window-text-pixel-size dock (point-min) (point-max))))
             (header (window-header-line-height dock)))
         ;; Like a header glyph drawn from a taller fallback font.
         (setq-local header-line-format
-                    (list header-line-format
+                    (list initial
                           (propertize " " 'display '(space :width 1 :height 1.5))))
         (niwa-view-composer-graphical--settle)
         (should (> (window-header-line-height dock) header))
@@ -1011,7 +1018,7 @@ end stays visible after the turn starts and after each part."
           (niwa-tool-ask-ui-show #'ignore [(:question "Use the dock?" :options ["Yes" "No"])]))
         (redisplay t)
         (let ((pos (cl-loop with y = (+ (window-header-line-height dock)
-                                         (window-tab-line-height dock) 2)
+                                         (window-tab-line-height dock))
                             for x below (window-pixel-width dock)
                             for pos = (posn-at-x-y x y dock)
                             for (string . index) = (posn-string pos)
