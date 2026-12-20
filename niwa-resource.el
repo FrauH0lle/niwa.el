@@ -195,6 +195,7 @@
 (declare-function niwa-session-skills "niwa-structs" (cl-x) t)
 (declare-function niwa-session-workspace "niwa-structs" (cl-x) t)
 (declare-function niwa-workspace-root "niwa-structs" (cl-x) t)
+(defvar niwa--agent-invocation)
 (defvar niwa--session)
 (defvar niwa--workspace)
 
@@ -211,6 +212,9 @@
 ;; `niwa-tools'
 (autoload 'niwa-tools-inspection-allowed-p "niwa-tools")
 (autoload 'niwa-tools-resource-entries "niwa-tools")
+
+;; `niwa-turn'
+(autoload 'niwa-current-origin "niwa-turn")
 
 ;; `niwa-utilities'
 (declare-function niwa--transcript-org-mode "niwa-utilities" ())
@@ -596,6 +600,10 @@ Return a plist containing decoded `:fragment', canonical `:raw', and pointer
   "Return the private workspace request address for ID."
   (concat "workspace://requests/" (niwa-resource-encode-component id)))
 
+(defun niwa-resource-caller-context ()
+  "Return the current buffer's caller identity for completion and visits."
+  (list :invocation niwa--agent-invocation :origin (niwa-current-origin)))
+
 (defun niwa-resource-root-caller-p (context)
   "Return non-nil if CONTEXT represents a root, not a retained agent."
   (and (not (plist-get context :invocation))
@@ -894,8 +902,9 @@ or permission callback sees a target."
           (push (car entry) files))))
     files))
 
-(defun niwa-resource--file-list (root &optional scheme preview-limit)
+(defun niwa-resource--file-list (root &optional output-prefix preview-limit)
   "Return regular files beneath ROOT in deterministic relative order.
+OUTPUT-PREFIX is the directory within retained output, empty at its root.
 PREVIEW-LIMIT bounds synchronous catalog traversal, not tool reads.
 
 Directory traversal never follows symlinks.  Paths whose final target is
@@ -915,10 +924,8 @@ yield makes them public under `logs/'."
                            (niwa-resource-within-root-p path root))
                   (let ((relative (niwa-resource--canonical-relative
                                    path root)))
-                    (unless (and (eq scheme 'output)
-                                 (niwa-execution-spool-private-p relative))
-                      (if (and (eq scheme 'output)
-                               (member "logs" (file-name-split relative)))
+                    (unless (and output-prefix (niwa-execution-spool-private-p relative))
+                      (if (and output-prefix (string-prefix-p "logs/" (concat output-prefix relative)))
                           (niwa-execution-spool-logical-name relative)
                         relative)))))
               (if preview-limit (niwa-resource--preview-paths root preview-limit)
@@ -1892,6 +1899,13 @@ the union index read, which already tolerates missing roots."
     (lambda (root) (file-directory-p (plist-get root :dir)))
     roots)))
 
+(defun niwa-resource--file-links (address files)
+  "List FILES as encoded descendants of ADDRESS."
+  (let ((base (concat (string-remove-suffix "/" address) "/")))
+    (mapconcat (lambda (file)
+                 (concat base (niwa-resource--canonical-components (file-name-split file))))
+               files "\n")))
+
 (defun niwa-resource--execute-logical (data options)
   "Execute virtual resource DATA using OPTIONS and return text."
   (ignore options)
@@ -1917,24 +1931,19 @@ the union index read, which already tolerates missing roots."
               (shared (niwa-working-note-files-listing root address))
               ((when-let* ((files (seq-remove (lambda (file) (string-prefix-p "plans/" file))
                                              (niwa-resource--file-list root nil (plist-get context :preview-limit)))))
-                 (mapconcat (lambda (file)
-                              (concat address (niwa-resource--canonical-components (split-string file "/" t))))
-                            files "\n")))
+                 (niwa-resource--file-links address files)))
               (t empty))
            (list :resource-search-roots (and exists (list (list :path root :address address)))
                  :empty-result empty))))
       ((guard (plist-get data :output-p))
        (let ((entries (if (and root (file-remote-p root))
                           (sort (mapcar #'car (niwa-session-output-entries session)) #'string<)
-                        (niwa-resource--file-list root 'output (plist-get context :preview-limit))))
+                        (niwa-resource--file-list root "" (plist-get context :preview-limit))))
              (base (plist-get data :address)))
          (cond
           ((not (eq operation 'read))
            (list :resource-search-roots nil :empty-result (format "No persisted tool results found under %s." base)))
-          (entries
-             (mapconcat (lambda (entry)
-                          (concat base (niwa-resource--canonical-components (file-name-split entry))))
-                        entries "\n"))
+          (entries (niwa-resource--file-links base entries))
           (t (format "No persisted tool results found under %s." base)))))
       ('info (niwa-resource-info-result data))
       ('niwa
@@ -2615,12 +2624,23 @@ authorized as an edit like artifact-edit's, not as a local file."
                          (plist-get data :address))))))))
 
 (defun niwa-resource--visit-path (data &optional async)
-  "Resolve DATA's file or inspection buffer, deferring selection when ASYNC."
-  (let ((path (plist-get data :physical-path)))
-    (if (not (plist-get data :output-p)) path
-      (niwa-session-output-resolve
-       (plist-get data :session) (string-join (nthcdr 3 (plist-get data :components)) "/") path async
-       (plist-get (plist-get data :context) :inspect-output)))))
+  "Resolve DATA's file or preview, deferring output selection when ASYNC."
+  (let* ((path (plist-get data :physical-path))
+         (context (plist-get data :context))
+         (limit (plist-get context :preview-limit))
+         (handle (and (plist-get data :output-p) (string-join (nthcdr 3 (plist-get data :components)) "/")))
+         (target (if handle (niwa-session-output-resolve (plist-get data :session) handle path async
+                                                         (plist-get context :inspect-output))
+                   path)))
+    (if (or (consp target)
+            (and limit (or handle (eq (plist-get data :working) 'private))
+                 (stringp target) (file-directory-p target)))
+        (let ((files (if (consp target) target
+                       (niwa-resource--file-list target (when handle (concat handle "/")) limit)))
+              (address (plist-get data :address)))
+          (list :virtual t :address address :scheme (plist-get data :scheme) :operation (plist-get data :operation)
+                :result (if files (niwa-resource--file-links address files) (format "No files under %s" address))))
+      target)))
 
 (defun niwa-resource-execute (attempt &optional executor options)
   "Execute authorized opaque ATTEMPT.

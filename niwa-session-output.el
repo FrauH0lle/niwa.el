@@ -151,12 +151,13 @@ Only compressed execution logs can survive takeover outside the manifest."
   "Resolve SESSION output HANDLE at PATH, rechecking migrated evidence.
 ASYNC handlers borrow their own view, so pass them the logical path.
 For published output, INSPECT returns a buffer from the verified read
-rather than returning a storage path for a second read."
+or a list of relative names for a directory in the same manifest."
   (let* ((bindings (unless async
                      (cl-remove-if-not (lambda (item) (equal (plist-get item :handle) handle))
                                        (niwa-session-output-bindings session))))
          (remote (and (not async) (file-remote-p path)))
-         (entry (and remote (assoc handle (niwa-session-output-entries session))))
+         (entries (and remote (niwa-session-output-entries session)))
+         (entry (assoc handle entries))
          (logical (cdr entry))
          (source (cond (async path)
                        (logical (niwa-session-output--source session logical))
@@ -172,7 +173,11 @@ rather than returning a storage path for a second read."
                                       (eq (string-suffix-p ".gz" source) (plist-get item :compressed))
                                       (equal digest (plist-get item :sha256))))
                                bindings))))
-      (cond ((not logical) source)
+      (cond ((and inspect entries (not entry))
+             (let ((prefix (concat handle "/")))
+               (sort (cl-loop for (name) in entries when (string-prefix-p prefix name)
+                              collect (substring name (length prefix))) #'string<)))
+            ((not logical) source)
             (inspect (niwa-session-artifacts-find-artifact-noselect session logical t))
             (t (niwa-session-artifacts-read-artifact session logical) source)))))
 

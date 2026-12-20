@@ -250,6 +250,9 @@
                       (should (file-regular-p published))
                       (let ((visit (niwa-resource-visit-path link (list :session niwa--session))))
                         (should (string-search "published needle" (niwa-session-artifacts-read-file-raw visit))))
+                      (let ((nested (niwa-resource-prepare 'read (concat base "logs/")
+                                                           (list :session niwa--session :inspect-output t))))
+                        (should (equal link (plist-get (car (niwa-resource-execute nested #'cons)) :result))))
                       (save-window-excursion
                         (delete-other-windows)
                         (switch-to-buffer restored)

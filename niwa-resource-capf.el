@@ -41,9 +41,6 @@
 (autoload 'niwa-tool-usage-available-p "niwa-tool-usage")
 (autoload 'niwa-tool-usage-links "niwa-tool-usage")
 
-;; `niwa-turn'
-(autoload 'niwa-current-origin "niwa-turn")
-
 ;; `niwa-workspace-inbox-resource'
 (declare-function niwa-workspace-inbox-resource-completions "niwa-workspace-inbox-resource" (session token))
 (autoload 'niwa-workspace-inbox-resource-completions "niwa-workspace-inbox-resource")
@@ -430,8 +427,7 @@ HISTORY is a session transcript prefix when completing conversations."
              (let ((root-caller
                     (and session
                          (with-current-buffer buffer
-                           (niwa-resource-root-caller-p
-                            (list :invocation niwa--agent-invocation :origin (niwa-current-origin)))))))
+                           (niwa-resource-root-caller-p (niwa-resource-caller-context))))))
                (if (string-prefix-p "workspace://requests/" token)
                    (when root-caller (niwa-workspace-resource-request-completions session token))
                  (seq-take

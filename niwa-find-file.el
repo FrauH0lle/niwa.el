@@ -23,20 +23,32 @@
 (defvar niwa-find-file--workspace nil)
 (defvar niwa-find-file--candidates nil)
 
+(defconst niwa-find-file--scheme-regexp
+  ;; Filename handlers match case-sensitively, unlike resource schemes.
+  (concat "\\(?:" (mapconcat (lambda (scheme)
+                             (mapconcat (lambda (c) (format "[%c%c]" c (upcase c)))
+                                        (symbol-name scheme) ""))
+                           niwa-resource-supported-schemes "\\|") "\\)://"))
+
+(defun niwa-find-file--address (name)
+  "Strip the prefill from NAME and normalize just its scheme."
+  (replace-regexp-in-string "\\`[^:]+://" #'downcase
+                            (string-remove-prefix niwa-find-file--directory name) t t))
+
 (defun niwa-find-file--handler (operation name &optional directory _predicate)
   "Handle filename OPERATION for resource NAME in DIRECTORY during Find File."
   (pcase operation
     ;; Return the bare address before Emacs records it in file-name-history.
-    ('substitute-in-file-name (string-remove-prefix niwa-find-file--directory name))
+    ('substitute-in-file-name (niwa-find-file--address name))
     ('expand-file-name name)
     ;; Confirm only an offered completion; the visit still checks availability.
-    ('file-exists-p (assoc (string-remove-prefix niwa-find-file--directory name) niwa-find-file--candidates))
+    ('file-exists-p (assoc (niwa-find-file--address name) niwa-find-file--candidates))
     ((or 'file-name-completion 'file-name-all-completions)
      (when-let* (((buffer-live-p niwa-find-file--origin))
                  (origin (with-current-buffer niwa-find-file--origin (niwa-view-resource-origin)))
                  ((buffer-live-p origin)))
        (with-current-buffer origin
-         (let* ((prefix (string-remove-prefix niwa-find-file--directory directory))
+         (let* ((prefix (niwa-find-file--address directory))
                 (token (concat prefix name)))
            (unless niwa-find-file--workspace
              (setq niwa-find-file--workspace (niwa-view-resource-workspace token t)))
@@ -60,7 +72,7 @@
          (niwa-find-file--workspace nil)
          (niwa-find-file--candidates nil)
          (regexp (concat "\\`\\(?:" (regexp-quote niwa-find-file--directory) "\\)?"
-                         (regexp-opt (mapcar #'symbol-name niwa-resource-supported-schemes)) "://"))
+                         niwa-find-file--scheme-regexp))
          (file-name-handler-alist (cons (cons regexp #'niwa-find-file--handler) file-name-handler-alist)))
     (find-file-read-args "Find file: " (confirm-nonexistent-file-or-buffer))))
 

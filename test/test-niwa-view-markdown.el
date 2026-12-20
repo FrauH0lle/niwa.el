@@ -18,6 +18,7 @@
 (require 'niwa-notes)
 (require 'niwa-resource)
 (require 'niwa-session-persistence)
+(require 'niwa-tool-editing)
 (require 'niwa-view)
 (require 'niwa-view-agent)
 (require 'niwa-view-markdown)
@@ -363,6 +364,23 @@
               (should (looking-at-p "saved")))))
       (when (buffer-live-p preview) (kill-buffer preview))
       (delete-directory root t)))
+  :doc "virtual artifact images use the returned bytes in a read-only preview"
+  (let (preview)
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local niwa--session (niwa-session--create :workspace (niwa-workspace--create :root default-directory)))
+          (cl-letf (((symbol-function 'display-buffer) (lambda (buf &rest _) (setq preview buf)))
+                    ((symbol-function 'niwa-artifact-backend-kind) (lambda (&rest _) 'whiteboard))
+                    ((symbol-function 'niwa-tool-editing-view)
+                     (lambda (_ callback) (funcall callback '(:data "cG5n" :mime "image/png"))))
+                    ((symbol-function 'display-images-p) (lambda (&rest _) t))
+                    ((symbol-function 'create-image)
+                     (lambda (data _type data-p &rest _) (and data-p (list 'image :data data)))))
+            (niwa-view--visit-resource "artifact://board/view.png" t)
+            (with-current-buffer preview
+              (should buffer-read-only)
+              (should (equal (get-text-property (point-min) 'display) '(image :data "png"))))))
+      (when (buffer-live-p preview) (kill-buffer preview))))
   :doc "malformed logical resource links fail before opening a destination"
   (dolist (address '("sessions://current/agents/root/review/../other"
                      "sessions://current/agents/root/review#/bad~2escape"

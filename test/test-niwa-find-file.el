@@ -10,6 +10,7 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-find-file)
+(require 'niwa-view-markdown)
 (require 'niwa-workspace)
 
 (niwa-deftest niwa-find-file-around ()
@@ -47,7 +48,7 @@
                           (should-not (find-file-name-handler "https://example.invalid/" 'file-name-completion))
                           (should-not (find-buffer-visiting file))
                           (should (zerop (hash-table-count niwa-workspace--registry)))
-                          (concat completed ":2")))))
+                          (replace-regexp-in-string "workspace://" "WoRkSPace://" (concat completed ":2") t t)))))
                 (setq buffer (call-interactively #'find-file))
                 (should (eq (current-buffer) buffer))
                 (should (equal buffer-file-name file))
@@ -92,6 +93,24 @@
         (with-current-buffer buffer (set-buffer-modified-p nil))
         (kill-buffer buffer))
       (delete-directory niwa-resource--source-dir t)))
+  :doc "citations from a dedicated window move only the destination point"
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "source text")
+      (goto-char (point-min))
+      (let ((source (selected-window)))
+        (split-window-below)
+        (set-window-dedicated-p source t)
+        (with-temp-buffer
+          (insert "first\nsecond")
+          (let ((target (current-buffer)))
+            (with-current-buffer (window-buffer source)
+              (cl-letf (((symbol-function 'niwa-view--display-resource) (lambda (&rest _) target)))
+                (niwa-find-file-around #'find-file "niwa://docs/index.md:2")))
+            (should (eq target (window-buffer (selected-window))))
+            (should (= (window-point source) 1))
+            (should (= (window-point) 7)))))))
   :doc "ordinary buffers discover workspace resources without assuming a session"
   (let ((root (make-temp-file "niwa-find-root-" t)) shown)
     (unwind-protect
@@ -156,13 +175,31 @@
         (progn
           (make-directory dir t)
           (with-temp-file (file-name-concat dir "note.md") (insert "text"))
-          (should-error (niwa-resource-execute
-                         (niwa-resource-prepare 'read address (list :session session :preview-limit 1)))
-                        :type 'niwa-resource-unavailable)
-          (dolist (limit '(nil 2))
+          (with-temp-file (file-name-concat dir "second.md") (insert "more"))
+          (dolist (base (list address (concat address "nested/")))
+            (should-error (niwa-resource-execute
+                           (niwa-resource-prepare 'read base (list :session session :preview-limit 1)) #'cons)
+                          :type 'niwa-resource-unavailable))
+          (dolist (limit '(nil 3))
             (let* ((context (list :session session :preview-limit limit))
                    (result (niwa-resource-execute (niwa-resource-prepare 'read address context))))
               (should (string-search "work/nested/note.md" (plist-get result :result))))))
+      (delete-directory root t)))
+  :doc "nested output previews name logical logs, never spool storage"
+  (let* ((root (make-temp-file "niwa-find-output-" t))
+         (dir (file-name-concat root "tool-results" "logs")) shown)
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local niwa--session (niwa-session--create :session-id "owner" :save-path root))
+          (make-directory dir t)
+          (dolist (name '("kept.log.gz" ".niwa-spool-secret"))
+            (write-region "" nil (file-name-concat dir name) nil 'silent))
+          (cl-letf (((symbol-function 'display-buffer) (lambda (buf &rest _) (setq shown buf))))
+            (niwa-find-file-around #'find-file "sessions://current/executions/output/logs/"))
+          (with-current-buffer shown
+            (should (equal (buffer-string) "sessions://owner/executions/output/logs/kept.log"))
+            (should (button-at (point-min)))))
+      (when (buffer-live-p shown) (kill-buffer shown))
       (delete-directory root t)))
   :doc "ordinary paths and foreign schemes pass through, rejected resources never fall back"
   (with-temp-buffer

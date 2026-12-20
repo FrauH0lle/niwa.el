@@ -42,6 +42,7 @@
 (declare-function niwa-resource-execute "niwa-resource" (attempt &optional executor options))
 (declare-function niwa-resource-parse-address "niwa-resource" (address))
 (declare-function niwa-resource-prepare "niwa-resource" (operation address context))
+(autoload 'niwa-resource-caller-context "niwa-resource")
 (autoload 'niwa-resource-execute "niwa-resource")
 (autoload 'niwa-resource-error-message "niwa-resource")
 (autoload 'niwa-resource-parse-address "niwa-resource")
@@ -75,9 +76,6 @@
 
 ;; `niwa-tool-fs-read'
 (autoload 'niwa-tool-fs-read-resource-directory "niwa-tool-fs-read")
-
-;; `niwa-turn'
-(autoload 'niwa-current-origin "niwa-turn")
 
 ;; `niwa-utilities'
 (autoload 'niwa-diagnostic-format "niwa-utilities")
@@ -370,10 +368,10 @@ Trailing sentence punctuation is not part of the address.")
            (and workspace (eq (niwa-artifact-backend-kind workspace id) 'html) "artifact")))))
      (t
       (when-let* ((buffer (with-current-buffer origin (niwa-view--display-resource address line))))
-        (let ((window (if find-file-p (selected-window)
+        (let ((window (if find-file-p (progn (pop-to-buffer-same-window buffer) (selected-window))
                         (display-buffer buffer '(nil (inhibit-same-window . t))))))
-          (cond (find-file-p (pop-to-buffer-same-window buffer))
-                ((and window (not (string-prefix-p "niwa://docs/" address))) (select-window window)))
+          (when (and window (not find-file-p) (not (string-prefix-p "niwa://docs/" address)))
+            (select-window window))
           (when line
             (with-current-buffer buffer (niwa-view--goto-citation line window)))
           buffer))))))
@@ -428,6 +426,16 @@ Resolution waits for the click, so a redraw does no note lookup."
              'follow-link t
              'help-echo (format "Visit %s" label))))))))
 
+(defun niwa-view--resource-image (view window)
+  "Return a display string for VIEW's embedded image in WINDOW."
+  (let ((label (format "[%s]" (or (plist-get view :mime) "image"))))
+    (if (not (display-images-p)) (concat label " Image preview requires a graphical display.")
+      (if-let* ((image (ignore-errors
+                         (create-image (base64-decode-string (plist-get view :data)) nil t
+                                       :max-width (window-body-width window t)))))
+          (propertize label 'display image)
+        (concat label " Image preview unavailable.")))))
+
 (defun niwa-view--display-resource (address &optional line)
   "Return a file buffer for ADDRESS, or preview a virtual result at LINE."
   (let* ((origin (current-buffer))
@@ -471,9 +479,9 @@ Resolution waits for the click, so a redraw does no note lookup."
                         (set-buffer-modified-p nil)))))
                 (failed (reason) (show (niwa-diagnostic-format scope "%s" reason))))
       (condition-case err
-          (pcase-let* ((context (list :session niwa--session :buffer origin :workspace workspace
-                                      :invocation niwa--agent-invocation :origin (niwa-current-origin)
-                                      :inspect-output t :preview-limit 1000))
+          (pcase-let* ((context (append (niwa-resource-caller-context)
+                                        (list :session niwa--session :buffer origin :workspace workspace
+                                              :inspect-output t :preview-limit 1000)))
                        ;; Bound discovery and remote verification, not native file hooks.
                        (`(,target . ,canonical)
                         (with-timeout (5 (error "Resource lookup timed out: %s" address))
@@ -495,8 +503,11 @@ Resolution waits for the click, so a redraw does no note lookup."
                 (niwa-tool-editing-view
                  (plist-get target :shared-view)
                  (lambda (view)
-                   (if-let* ((text (plist-get view :text))) (show text canonical)
-                     (failed (or (plist-get view :error) "No text preview available"))))))
+                   (when (buffer-live-p preview)
+                     (cond ((plist-get view :text) (show (plist-get view :text) canonical))
+                           ((plist-get view :data)
+                            (show (niwa-view--resource-image view (get-buffer-window preview t))))
+                           (t (failed (or (plist-get view :error) "No preview available"))))))))
                ((plist-get target :history-caller)
                 (niwa-history-search-start
                  (lambda (result)

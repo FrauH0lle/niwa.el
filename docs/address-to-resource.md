@@ -964,6 +964,7 @@ bare prefix remains usable until an explicit resource operation resolves it.
 After `niwa-install`, Emacs Find File (`C-x C-f`) accepts addresses in any
 buffer, with or without the suggested directory. Type the scheme including
 `://` and press `TAB` to complete from the same metadata as the composer.
+The scheme is case-insensitive; the rest of the address keeps its case.
 `workspace://` uses the invoking buffer's workspace. Outside a conversation
 it offers `workspace://work/` and `workspace://worktrees/` without listing
 live sessions. Session-relative addresses require the owning chat; a catalog
@@ -978,7 +979,8 @@ files open in normal visiting buffers. Directories display resource listings,
 not Dired. Recursive private work, plan and local output previews stop at
 1,000 filesystem entries; use a narrower address or Read for larger trees.
 Virtual results such as history, catalogs and published plans remain previews.
-Find File previews `artifact://ID` without launching the browser.
+Find File previews `artifact://ID` without launching the browser. Image
+views display inline on graphical displays with the corresponding image support.
 A citation such as `:42`,
 `:42-45` or `#L42` selects the first cited line. Encode literal colons as
 `%3A` and literal hashes as `%23`. A missing resource never
