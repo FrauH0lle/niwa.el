@@ -13,6 +13,7 @@
 (require 'niwa-view-markdown)
 (require 'niwa-view-thumbnail)
 (require 'niwa-chat)
+(require 'gptel)
 (require 'niwa-workspace)
 (require 'niwa-reminders)
 (require 'niwa-presets)
