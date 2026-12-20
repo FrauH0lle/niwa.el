@@ -255,6 +255,14 @@ Use OBSERVATION, a pinned read result, when supplied by session discovery."
         :path (niwa-session-transfer--path directory "requests")
         :optional t))
 
+(defun niwa-session-transfer--live-request-p (request lease session-id)
+  "Return non-nil when REQUEST asks LEASE's owner for SESSION-ID's current round.
+See `niwa-session-transfer--current-request' for why only an exact
+`:transfer-generation' match is live."
+  (and (eql (plist-get request :generation) (plist-get lease :transfer-generation))
+       (equal session-id (plist-get request :session-id))
+       (equal (plist-get lease :client-id) (plist-get request :owner-client-id))))
+
 (defun niwa-session-transfer--current-request
     (directory lease session-id &optional now listing)
   "Read DIRECTORY's newest live request for SESSION-ID, or nil.
@@ -269,8 +277,7 @@ the continuously owned lease, carrying its `:transfer-generation'.  Only a
 request for that round is live.  The owning client ID alone is not enough:
 the same client reacquiring after a granted release would otherwise replay
 the old grant and hand control away again."
-  (let* ((generation (plist-get lease :transfer-generation))
-         (now (or now (niwa-session-durability-target-time directory)))
+  (let* ((now (or now (niwa-session-durability-target-time directory)))
          (regexp "\\`request-[0-9]\\{20\\}\\.eld\\'")
          (path
           (car (sort
@@ -293,10 +300,7 @@ the old grant and hand control away again."
       (let ((request (niwa-session-durability-record-read path)))
         (unless (niwa-session-transfer--valid-request-p request now)
           (error "Invalid portable control-transfer request: %s" path))
-        (and (eql (plist-get request :generation) generation)
-             (equal session-id (plist-get request :session-id))
-             (equal (plist-get lease :client-id)
-                    (plist-get request :owner-client-id))
+        (and (niwa-session-transfer--live-request-p request lease session-id)
              request)))))
 
 (defun niwa-session-transfer-observe-decision (session request)

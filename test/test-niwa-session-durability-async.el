@@ -867,6 +867,30 @@ run while it is pending."
         (should (equal '(nil (user-error "Portable session has a live control-transfer request"))
                        (test-niwa-durability-async--call
                         #'niwa-session-durability-admit-async session)))))))
+  :doc "admits past a request from a round the lease has left"
+  (test-niwa-durability-async--with-lease (root session)
+    (let ((directory (niwa-session-durability--lease-path root))
+          lease)
+      (let ((niwa-session-durability--client-id (make-string 64 ?b)))
+        (should (niwa-session-transfer-request session "requester")))
+      (setq lease (niwa-session-durability-record-read
+                   (expand-file-name
+                    (format "%020d.eld" (plist-get (niwa-session-lease session) :generation))
+                    directory)))
+      (should (niwa-session-durability--owned-lease-record-p lease directory))
+      ;; Reacquiring after a granted release is a new generation opening a
+      ;; new round.
+      (let ((next (1+ (plist-get lease :generation))))
+        (setq lease (plist-put (plist-put (copy-sequence lease) :generation next)
+                               :transfer-generation next))
+        (niwa-session-durability--write-generation directory lease)
+        (setf (niwa-session-lease session)
+              (plist-put (niwa-session-durability--strip-assumption
+                          (niwa-session-lease session))
+                         :generation next)))
+      (should (equal '(t nil)
+                     (test-niwa-durability-async--call
+                      #'niwa-session-durability-admit-async session)))))
 
 (defmacro test-niwa-durability-async--gated (session gated &rest body)
   "Run BODY with the publication barrier stubbed to record its arguments.

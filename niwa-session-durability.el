@@ -81,6 +81,8 @@
                   "niwa-session-transfer" (directory))
 (declare-function niwa-session-transfer--valid-request-p
                   "niwa-session-transfer" (record &optional now))
+(declare-function niwa-session-transfer--live-request-p
+                  "niwa-session-transfer" (request lease session-id))
 (declare-function niwa-session-transfer-release-fence
                   "niwa-session-transfer" (directory generation &optional observation))
 (declare-function niwa-session-transfer--fence-path
@@ -3349,13 +3351,9 @@ values captured before launch.  JOB and CONTEXT are as for
                             request now)
                      (error "Invalid portable control-transfer request: %s"
                             newest))
-                   ;; A request naming this client at or below its
-                   ;; generation is live.
-                   (if (and (<= (plist-get request :generation) generation)
-                            (equal session-id
-                                   (plist-get request :session-id))
-                            (equal niwa-session-durability--client-id
-                                   (plist-get request :owner-client-id)))
+                   ;; RECORD is this client's verified live lease.
+                   (if (niwa-session-transfer--live-request-p
+                        request record session-id)
                        (funcall
                         finish nil
                         '(user-error
