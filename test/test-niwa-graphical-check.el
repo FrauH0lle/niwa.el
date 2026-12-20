@@ -12,11 +12,28 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+(require 'niwa-check-grammars
+         (file-name-concat
+          (file-name-directory (or load-file-name buffer-file-name byte-compile-current-file))
+          "niwa-check-grammars"))
 (require 'graphical-check
          (file-name-concat
           (file-name-directory
            (or load-file-name buffer-file-name byte-compile-current-file))
           "graphical-check"))
+
+(niwa-deftest niwa-check-grammar-paths
+  (:doc "both display checks discover the host grammar directory before isolating HOME")
+  (let* ((home (make-temp-file "niwa-grammar-home-" t))
+         (grammars (file-name-concat home ".emacs.d" "tree-sitter"))
+         (process-environment (copy-sequence process-environment)))
+    (unwind-protect
+        (progn
+          (setenv "NIWA_GRAPHICAL_HOST_HOME" home)
+          (should-not (member grammars (niwa-check-grammar-paths)))
+          (make-directory grammars t)
+          (should (member grammars (niwa-check-grammar-paths))))
+      (delete-directory home t))))
 
 (niwa-deftest niwa-graphical-check--options ()
   ,test

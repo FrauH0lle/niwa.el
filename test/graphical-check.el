@@ -10,6 +10,10 @@
 
 (require 'cl-lib)
 (require 'json)
+(require 'niwa-check-grammars
+         (file-name-concat
+          (file-name-directory (or load-file-name buffer-file-name byte-compile-current-file))
+          "niwa-check-grammars"))
 ;; The view fixture's buffer macro; the runner loads it only in the child.
 (cl-eval-when (compile) (require 'helpers))
 
@@ -68,25 +72,6 @@
              (setq timeout (string-to-number value)))))))
     (list output (nreverse grammars) timeout)))
 
-(defun niwa-graphical-check--grammar-paths ()
-  "Find installed grammar directories before isolating the child."
-  (let* ((home (or (getenv "NIWA_GRAPHICAL_HOST_HOME") (expand-file-name "~")))
-         (config (or (getenv "NIWA_GRAPHICAL_HOST_CONFIG") (getenv "XDG_CONFIG_HOME")))
-         (legacy (file-name-concat home ".emacs.d"))
-         (xdg (file-name-concat (if (and config (file-name-absolute-p config))
-                                    config (file-name-concat home ".config"))
-                                "emacs")))
-    ;; shortcut: fixed paths only; use --grammar-dir for paths set by personal init.
-    (delete-dups
-     (append (mapcar #'expand-file-name treesit-extra-load-path)
-             (cl-remove-if-not
-              #'file-directory-p
-              (list (file-name-concat user-emacs-directory "tree-sitter")
-                    (file-name-concat legacy "tree-sitter")
-                    (file-name-concat xdg "tree-sitter")
-                    (file-name-concat legacy ".local/etc/tree-sitter")
-                    (file-name-concat xdg ".local/etc/tree-sitter")))))))
-
 (defun niwa-graphical-check--environment (home)
   "Return a private process environment rooted at HOME.
 Resolve a relative Wayland socket before replacing XDG_RUNTIME_DIR."
@@ -141,7 +126,7 @@ Resolve a relative Wayland socket before replacing XDG_RUNTIME_DIR."
   (unless noninteractive (error "Use the Eask graphical-check script, not the live editor"))
   (pcase-let* ((`(,output ,grammars ,timeout)
                 (niwa-graphical-check--options command-line-args-left))
-               (grammars (or grammars (niwa-graphical-check--grammar-paths)))
+               (grammars (or grammars (niwa-check-grammar-paths)))
                (temporary (make-temp-file "niwa-graphical-" t))
                (home (file-name-concat temporary "home"))
                (bootstrap (file-name-concat temporary "bootstrap.el"))

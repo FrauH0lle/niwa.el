@@ -12,7 +12,10 @@
 
 (require 'cl-lib)
 (require 'ert)
-(require 'graphical-check)
+(require 'niwa-check-grammars
+         (file-name-concat
+          (file-name-directory (or load-file-name buffer-file-name byte-compile-current-file))
+          "niwa-check-grammars"))
 
 (defvar warning-minimum-level)
 
@@ -44,7 +47,7 @@
     (with-temp-file bootstrap
       (prin1 `(progn
                 (setq load-path ',load-path native-comp-jit-compilation nil
-                      treesit-extra-load-path ',(niwa-graphical-check--grammar-paths))
+                      treesit-extra-load-path ',(niwa-check-grammar-paths))
                 (load ,(file-name-concat niwa-terminal-check--root
                                          "test" "terminal-check.el")
                       nil t)
