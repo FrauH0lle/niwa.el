@@ -647,7 +647,7 @@ before any transcript receipt or consumption is committed."
          (turn-start (not (plist-get info :niwa-reminders-wait-seen))))
     (when (and data (buffer-live-p buffer))
       (let* ((events (niwa-reminders--stage-turn-events buffer))
-             (meter (and (eq (buffer-local-value 'niwa-compaction buffer) t)
+             (meter (and (niwa-working-context-buffer-p buffer)
                          (niwa-reminders--stage-meter buffer info)))
              (entries (append initial (plist-get events :entries) (plist-get meter :entries))))
         (when (and validate (not entries)) (funcall validate data))
@@ -1109,7 +1109,8 @@ Normalized input includes cache writes but excludes cached reads."
    :type 'context-meter
    :recipe '(context-meter)
    :trigger (lambda (_session)
-              (and (eq niwa-compaction t) (niwa-reminders--context-meter-line) t))
+              (and (niwa-working-context-buffer-p (current-buffer))
+                   (niwa-reminders--context-meter-line) t))
    :content (lambda (_session) (niwa-reminders--context-meter-line))
    :interval nil))
 

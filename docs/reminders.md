@@ -261,7 +261,11 @@ request limit warning.
 At launch a retained agent needs its own persisted task boundary, live Eval
 in its effective roster and an editable transcript. Niwa checks the child,
 not the delegator, even for default roles and skill forks. It freezes the
-result for the agent's lifetime. On gptel, only known `input` or `messages`
+result, including whether `niwa-compaction` was `t` and so whether the prompt
+carries the `context-management` section, for the agent's lifetime. Changing
+the option later neither gives a running or resumed agent the editor and meter
+nor takes them away; agents launched before the setting existed stay ineligible.
+Roots follow the live option. On gptel, only known `input` or `messages`
 providers qualify at launch. Dispatch still checks the actual payload and
 filtered tools. This option grants no tools: agents without live Eval or
 with unsupported payloads get neither the editor nor a fresh meter reading.

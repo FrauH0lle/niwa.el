@@ -92,7 +92,7 @@ The :started time is in seconds; :usd is nil once any cost is unknown.")
 (defun niwa-compact-estimation--accumulate-usage (info model input)
   "Record INFO's response for MODEL with measured prompt size INPUT.
 TPRE and DONE can observe the same usage object; count it once."
-  (when (and (eq niwa-compaction t)
+  (when (and (niwa-working-context-buffer-p (current-buffer))
              (or (not niwa--agent-invocation)
                  (and (eq niwa--agent-invocation (plist-get info :niwa-agent-invocation))
                       (niwa-working-context-enabled-p info))))

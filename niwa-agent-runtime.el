@@ -221,7 +221,9 @@
 (autoload 'niwa-view-agent-live-transcript-start "niwa-view-agent")
 
 ;; `niwa-working-context'
+(autoload 'niwa-working-context-agent-engine "niwa-working-context")
 (autoload 'niwa-working-context-settle "niwa-working-context")
+(defvar niwa-compaction)
 (defvar niwa-working-context--pending)
 
 ;; `niwa-worktree'
@@ -1188,7 +1190,17 @@ conversation's optional execution directory, never a resource grant."
               ;; frozen system prompt carries its own editor contract.
               (unless frozen-configuration
                 (with-current-buffer buffer
-                  (let ((child (niwa-agent-invocation-agent invocation)))
+                  (let ((child (niwa-agent-invocation-agent invocation))
+                        (configuration
+                         (niwa-agent-invocation-frozen-configuration invocation)))
+                    ;; The engine check reads the flag, so decide it first
+                    ;; and let the context-management producer agree.
+                    (setf (niwa-agent-configuration-context-editing-p configuration)
+                          (eq niwa-compaction t))
+                    (setf (niwa-agent-configuration-context-editing-p configuration)
+                          (and (niwa-working-context-agent-engine
+                                gptel-backend gptel-tools)
+                               t))
                     (setf (niwa-agent-system-prompt child)
                           (niwa-system-agent-prompt (niwa-agent-system-prompt child))))))
               (when (and pending-hook-context on-hook-context)

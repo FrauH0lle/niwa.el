@@ -19,6 +19,7 @@
 (require 'niwa-execution)
 
 (require 'niwa-pipeline)
+(require 'niwa-recovery)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-control-transfer)
 (require 'niwa-session-persistence)
@@ -28,6 +29,7 @@
 (require 'niwa-tool-permission)
 (require 'niwa-tools)
 (require 'niwa-turn)
+(require 'niwa-view-agent)
 (require 'helpers
          (file-name-concat
           (file-name-directory
@@ -438,6 +440,65 @@
                (niwa-agent-invocation-runtime-settled-p invocation)))))
       (kill-buffer agent-buffer)
       (kill-buffer parent)))
+
+  :doc "a fresh launch freezes whether its prompt offers context editing"
+  (pcase-dolist (`(,launch ,backend ,prompt ,frozen)
+                 `((legacy openai "Explore." nil)
+                   (t openai "Explore." t)
+                   (t foreign "Explore.\n\n" nil)
+                   (t foreign nil nil)))
+    (let* ((parent (generate-new-buffer " *agent-runtime-freeze-parent*"))
+           (agent-buffer (generate-new-buffer " *agent-runtime-freeze-child*"))
+           (root (niwa-test--placeholder-root))
+           (session (niwa-session-create
+                     "main" (niwa-workspace--create :type 'file :id root :root root
+                                                    :name "fixture")))
+           (agent (niwa-agent--create :name "explorer" :description "Explore"
+                                      :system-prompt prompt :frozen-p t))
+           (configuration (niwa-agent-runtime-test--configuration agent))
+           (provider (if (eq backend 'openai)
+                         (gptel--make-openai-responses)
+                       (gptel--make-backend :name "foreign"))))
+      (unwind-protect
+          (with-current-buffer parent
+            (setq-local niwa--session session)
+            (cl-letf (((symbol-function 'niwa-agent-exec-freeze-configuration)
+                       (lambda (&rest _) configuration))
+                      ((symbol-function 'niwa-agent-conversation-open)
+                       (lambda (invocation _parent)
+                         (with-current-buffer agent-buffer
+                           (niwa--transcript-org-mode)
+                           (setq-local niwa--agent-invocation invocation
+                                       niwa--session session gptel-backend provider
+                                       gptel-model 'fixture gptel-mode t
+                                       gptel-tools (list (niwa-tool-gptel-tool
+                                                          (niwa-tool-ensure "eval")))))
+                         agent-buffer))
+                      ((symbol-function 'niwa-agent-runtime--setup-transcript)
+                       (lambda (invocation _buffer)
+                         (setf (niwa-agent-invocation-transcript-relative-path invocation)
+                               "agents/explorer.chat.org")))
+                      ((symbol-function 'niwa-agent-conversation-configure) #'ignore)
+                      ((symbol-function 'niwa-agent-conversation-save) (lambda (&rest _) t))
+                      ((symbol-function 'niwa-agent-exec-run) (lambda (&rest _) 'provider-fsm))
+                      ((symbol-function 'niwa-agent-runtime--execution-live-p) #'ignore)
+                      ((symbol-function 'niwa-view-agent-live-transcript-start) #'ignore))
+              (let ((invocation
+                     (let ((niwa-compaction launch))
+                       (niwa-agent-runtime-dispatch
+                        agent "Explore" "Find the entry point."
+                        :path "/root/explore"
+                        :prepared-turn '(:prompt "Find the entry point.")))))
+                (should (eq frozen (niwa-agent-configuration-context-editing-p
+                                    (niwa-agent-invocation-frozen-configuration invocation))))
+                (with-current-buffer agent-buffer
+                  (setq-local niwa-compaction t)
+                  (should (eq frozen (and (niwa-working-context-enabled-p nil t) t)))
+                  (should (eq frozen (and (niwa-working-context-buffer-p (current-buffer)) t)))
+                  (setq-local niwa-compaction 'legacy)
+                  (should (eq frozen (and (niwa-working-context-enabled-p nil t) t)))))))
+        (kill-buffer agent-buffer)
+        (kill-buffer parent))))
 
   :doc "an explicit Plan stamp applies without a Plan caller"
   (let* ((parent (generate-new-buffer " *agent-runtime-plan-parent*"))

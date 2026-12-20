@@ -97,7 +97,9 @@
      (:constructor niwa-agent-configuration--create))
   "Frozen identity and request state for one retained agent."
   (agent nil :type niwa-agent)
-  (request-locals nil :type list))
+  (request-locals nil :type list)
+  ;; Non-nil when the frozen prompt carries the context-management section.
+  (context-editing-p nil :type boolean))
 
 (defconst niwa-agent-request-local-symbols
   '(gptel--num-messages-to-send

@@ -351,6 +351,22 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
 (niwa-deftest niwa-agent-persistence--decode-configuration ()
   ,test
   (test)
+  :doc "round-trips the context editing flag and defaults an absent one to nil"
+  (let* ((configuration (niwa-agent-persistence-test--configuration))
+         (encoded (niwa-agent-persistence--encode-configuration configuration)))
+    (should-not (niwa-agent-configuration-context-editing-p
+                 (niwa-agent-persistence--decode-configuration encoded "default")))
+    (setf (niwa-agent-configuration-context-editing-p configuration) t)
+    (let ((encoded (niwa-agent-persistence--encode-configuration configuration)))
+      (should (eq t (plist-get encoded :context-editing)))
+      (should (niwa-agent-configuration-context-editing-p
+               (niwa-agent-persistence--decode-configuration encoded "default")))
+      (cl-remf encoded :context-editing)
+      (should-not (niwa-agent-configuration-context-editing-p
+                   (niwa-agent-persistence--decode-configuration encoded "default")))
+      (setf (plist-get encoded :context-editing) 'yes)
+      (should-error (niwa-agent-persistence--decode-configuration encoded "default")
+                    :type 'niwa-agent-persistence-invalid-data)))
   :doc "restores one encoded frozen configuration"
   (let* ((configuration
           (niwa-agent-persistence-test--configuration))

@@ -16,7 +16,7 @@
 (require 'niwa-meter-pricing)
 
 ;; `niwa-working-context'
-(defvar niwa-compaction)
+(autoload 'niwa-working-context-buffer-p "niwa-working-context")
 
 (defvar-local niwa-claude-code-usage--samples nil
   "SDK sample identities already charged in this buffer, by native session.
@@ -35,7 +35,7 @@ Isolated native workloads never participate."
     (when-let* (((not (plist-get info :niwa-native-isolated)))
                 (buffer (plist-get info :buffer))
                 ((buffer-live-p buffer))
-                ((eq t (buffer-local-value 'niwa-compaction buffer)))
+                ((niwa-working-context-buffer-p buffer))
                 ((or (niwa-request-p owner)
                      (and (plist-get info :niwa-native-eval)
                           (eq owner (buffer-local-value 'niwa--agent-invocation buffer))

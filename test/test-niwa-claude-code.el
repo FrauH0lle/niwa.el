@@ -278,7 +278,11 @@
           (with-temp-buffer
             (setq-local niwa-compaction (if (eq mode 'legacy) 'legacy t)
                         niwa--current-request (niwa-request--create :id "req" :started-at (current-time))
-                        niwa--agent-invocation (and (eq mode 'child) (niwa-agent-invocation--create)))
+                        niwa--agent-invocation
+                        (and (eq mode 'child)
+                             (niwa-agent-invocation--create
+                              :frozen-configuration
+                              (niwa-agent-configuration--create :context-editing-p t))))
             (let ((owner (or niwa--agent-invocation niwa--current-request)))
               (setf (niwa-engine-info owner)
                     (list :buffer (current-buffer) :niwa-native-isolated (eq mode 'isolated)

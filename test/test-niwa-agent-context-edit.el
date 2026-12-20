@@ -68,7 +68,9 @@
   (let* ((inv (niwa-agent-invocation--create
                :agent (niwa-agent--create :name "fixture")
                :path path :buffer (current-buffer) :parent-session niwa--session
-               :started-at (current-time) :transcript-status 'running))
+               :started-at (current-time) :transcript-status 'running
+               :frozen-configuration
+               (niwa-agent-configuration--create :context-editing-p t)))
          (tool (niwa-tool-gptel-tool (niwa-tool-ensure "eval")))
          (fsm (gptel-make-fsm :state 'WAIT)))
     (setq-local niwa--agent-invocation inv)
@@ -329,6 +331,27 @@
       (should (equal 12 (plist-get niwa-compact-estimation--known-token-baseline :input-tokens)))
       (should (equal 12 (plist-get niwa-compact-estimation--usage-totals :input)))
       (should (plist-get (gptel-fsm-info next) :data))))
+  :doc "an agent keeps the strategy of its launch when the option changes later"
+  (dolist (case '((nil . t) (t . t) (nil . legacy) (t . legacy)))
+    (with-temp-buffer
+      (let* ((fsm (niwa-agent-context-test--start "/root/a"))
+             (info (gptel-fsm-info fsm)) (data (plist-get info :data))
+             (frozen (car case))
+             (niwa-model-context-limit 272000) (niwa-model-reserve-tokens 20000))
+        (setf (niwa-agent-configuration-context-editing-p
+               (niwa-agent-invocation-frozen-configuration niwa--agent-invocation))
+              frozen)
+        (setq-local niwa-compaction (cdr case))
+        (setf (niwa-session-reminders niwa--session) (list (niwa-reminders-make-context-meter)))
+        (niwa-history-note-dispatch info)
+        (plist-put info :tokens (list :input 123 :cached 4 :output 5))
+        (setf (gptel-fsm-state fsm) 'TPRE)
+        (niwa-compact-estimation-record-token-baseline fsm)
+        (niwa-agent-context-test--batch info "one")
+        (setf (gptel-fsm-state fsm) 'WAIT)
+        (niwa-reminders--handle-inject fsm)
+        (should (eq frozen (and (niwa-working-context-enabled-p info) t)))
+        (should (eq frozen (and (string-search "[harness]" (prin1-to-string data)) t))))))
   :doc "no editor or new meter for restricted, unsupported or superseded requests"
   (dolist (case '(tools foreign plan payload invocation legacy task))
     (with-temp-buffer
@@ -342,7 +365,9 @@
           ('plan (setf (niwa-agent-invocation-plan-read-only niwa--agent-invocation) t))
           ('payload (plist-put info :data '(:contents [])))
           ('invocation (plist-put info :niwa-agent-invocation (niwa-agent-invocation--create)))
-          ('legacy (setq-local niwa-compaction 'legacy))
+          ('legacy (setf (niwa-agent-configuration-context-editing-p
+                          (niwa-agent-invocation-frozen-configuration niwa--agent-invocation))
+                         nil))
           ('task
            (erase-buffer)
            (insert "Visible evidence.\n"
@@ -373,6 +398,7 @@
                   gptel-use-tools t)
       (setf (niwa-agent-invocation-frozen-configuration inv)
             (niwa-agent-configuration--create
+             :context-editing-p t
              :request-locals `((gptel-backend . ,backend) (gptel-model . fixture))))
       (cl-letf (((symbol-function 'niwa-agent-conversation-configure) #'ignore)
                 ((symbol-function 'niwa-auth-assert-ready) #'ignore)
@@ -397,7 +423,9 @@
         (plist-put info :history '(TRET))
         (pcase case
           ('no-eval (plist-put info :tools nil))
-          ('legacy (setq-local niwa-compaction 'legacy)))
+          ('legacy (setf (niwa-agent-configuration-context-editing-p
+                          (niwa-agent-invocation-frozen-configuration niwa--agent-invocation))
+                         nil)))
         (cl-letf (((symbol-function 'niwa-compact-target-agent-target) (lambda (_) '(:body-start 1)))
                   ((symbol-function 'niwa-compact-estimation-admission) (lambda (&rest _) 'summarize))
                   ((symbol-function 'niwa--compact-handle-target-wait)
@@ -426,7 +454,7 @@
                 (inv niwa--agent-invocation)
                 (agent (niwa-agent-invocation-agent inv))
                 (configuration (niwa-agent-configuration--create
-                                :agent agent :request-locals
+                                :agent agent :context-editing-p t :request-locals
                                 (niwa-agent-exec-request-snapshot
                                  (list :backend backend :model gptel-model)))))
            (setq-local niwa--session session)

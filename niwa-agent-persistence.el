@@ -211,6 +211,7 @@ fields such as a record's wake mark are not part of the canonical form."
            (niwa-reminders-serialize-agent-templates
             (niwa-agent-reminders agent))
            :hook-rules (copy-tree hook-rules))
+     :context-editing (niwa-agent-configuration-context-editing-p configuration)
      :request-locals
      (mapcar
       (lambda (entry)
@@ -400,6 +401,8 @@ succeed after silently losing an addressable agent."
          (max-turns (and name (plist-get agent-data :max-turns)))
          (reminders-data (and name (plist-get agent-data :reminders)))
          (hook-rules (and name (plist-get agent-data :hook-rules)))
+         (context-editing (and (proper-list-p persisted)
+                               (plist-get persisted :context-editing)))
          (locals-data (and (proper-list-p persisted)
                            (plist-get persisted :request-locals))))
     (unless
@@ -416,6 +419,7 @@ succeed after silently losing an addressable agent."
              (proper-list-p reminders-data)
              (cl-every #'niwa-reminders--recipe-p reminders-data)
              (proper-list-p hook-rules) (niwa--plain-data-p hook-rules)
+             (booleanp context-editing)
              (proper-list-p locals-data))
       (niwa-agent-persistence--invalid
        "Invalid persisted agent configuration"))
@@ -442,7 +446,8 @@ succeed after silently losing an addressable agent."
                       (car entry) (cdr entry))))
              locals-data)))
       (niwa-agent-configuration--create
-       :agent agent :request-locals locals))))
+       :agent agent :request-locals locals
+       :context-editing-p context-editing))))
 
 (defun niwa-agent-persistence--deserialize-record
     (entry seen-paths seen-ids target)

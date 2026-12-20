@@ -71,6 +71,7 @@
 (declare-function niwa-goal-tool-result-budget-warnings "niwa-goal" (session fsm))
 
 ;; `niwa-working-context'
+(autoload 'niwa-working-context-buffer-p "niwa-working-context")
 (autoload 'niwa-working-context-failed-audit "niwa-working-context")
 
 ;; `niwa-reminders'
@@ -606,7 +607,7 @@ scan-free counterpart of the transcript the next batch is still extending."
                 ((not (plist-get info :niwa-native-isolated)))
                 (buffer (plist-get info :buffer))
                 ((buffer-live-p buffer))
-                ((eq t (buffer-local-value 'niwa-compaction buffer))))
+                ((niwa-working-context-buffer-p buffer)))
       (let ((old (plist-get info :niwa-native-edit-limit)))
         (setf (niwa-engine-info request)
               (plist-put info :niwa-native-edit-limit

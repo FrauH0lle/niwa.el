@@ -28,7 +28,10 @@
 (defvar gptel-cache)
 
 ;; `niwa-agents'
+(declare-function niwa-agent-configuration-context-editing-p "niwa-agents" (cl-x) t)
+(declare-function niwa-agent-configuration-p "niwa-agents" (cl-x))
 (declare-function niwa-agent-invocation-buffer "niwa-agents" (cl-x) t)
+(declare-function niwa-agent-invocation-frozen-configuration "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-p "niwa-agents" (cl-x))
 (declare-function niwa-agent-invocation-plan-read-only "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-runtime-fsm "niwa-agents" (cl-x) t)
@@ -64,6 +67,7 @@
 
 (defcustom niwa-compaction 'legacy
   "Context strategy for root sessions and eligible retained agents.
+A retained agent keeps the value from its launch.
 Set to t before opening a session to enable the experimental context meter
 and working selection with live Eval.  The meter fetches public API
 rates from models.dev in the background.  Claude Code can continue an edit
@@ -107,11 +111,22 @@ checks the actual payload and filtered roster."
                  gptel-ollama-p gptel-bedrock-p))
       'gptel))))
 
+(defun niwa-working-context-buffer-p (buffer)
+  "Return non-nil if BUFFER's strategy allows context editing.
+Roots read `niwa-compaction' live.  An agent keeps the setting frozen at launch
+with its prompt, so a later change cannot expose it to an unguided editor."
+  (if-let* ((invocation (buffer-local-value 'niwa--agent-invocation buffer)))
+      (and (niwa-agent-invocation-p invocation)
+           (let ((configuration (niwa-agent-invocation-frozen-configuration invocation)))
+             (and (niwa-agent-configuration-p configuration)
+                  (niwa-agent-configuration-context-editing-p configuration))))
+    (eq (buffer-local-value 'niwa-compaction buffer) t)))
+
 (defun niwa-working-context-enabled-p (&optional info native)
   "Return non-nil for an eligible transcript without isolated shared turns.
 With INFO, also require Niwa's live Eval in the filtered gptel roster.
 NATIVE allows Claude to check the same transcript boundary independently."
-  (and (eq niwa-compaction t) (bound-and-true-p niwa--session)
+  (and (niwa-working-context-buffer-p (current-buffer)) (bound-and-true-p niwa--session)
        (or (not niwa--agent-invocation)
            (and (niwa-agent-invocation-p niwa--agent-invocation)
                 (eq (current-buffer) (niwa-agent-invocation-buffer niwa--agent-invocation))

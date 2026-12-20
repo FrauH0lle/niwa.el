@@ -8,6 +8,7 @@
 (require 'niwa-engine-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-engine-test-support"))
+(require 'niwa-claude-code-history)
 (require 'niwa-claude-code-session)
 (require 'niwa-transcript-restore)
 (require 'niwa-view-audit)
@@ -33,6 +34,27 @@
         (should (niwa-tool-render-data-update
                  (current-buffer) "native" '(:status success :output "done"))))
       (should (equal keys (mapcar #'car (niwa-claude-code-history-groups)))))))
+
+(niwa-deftest niwa-claude-code-history-editable-p/agent-launch (:quiet t)
+  ,test
+  (test)
+  :doc "an agent keeps its launch strategy when the option changes afterwards"
+  (dolist (case '((legacy t t) (t nil nil)))
+    (niwa-engine-test--with-claude-session
+      (let* ((history (list :id "child" :state 'ready))
+             (owner (niwa-agent-invocation--create
+                     :path "/root/work" :parent-session session :buffer buffer
+                     :frozen-configuration
+                     (niwa-agent-configuration--create :context-editing-p (nth 1 case))
+                     :runtime-context
+                     (list :buffer buffer :external-history t :niwa-native-eval t
+                           :backend gptel-backend :niwa-claude-history history))))
+        (setq-local niwa--agent-invocation owner niwa-compaction (car case))
+        (setf (niwa-session-external-conversations session) (list (cons "/root/work" history)))
+        ;; The owner and engine checks have their own tests; this one is the option gate.
+        (cl-letf (((symbol-function 'niwa-claude-code-history-owner-p) #'always)
+                  ((symbol-function 'niwa-working-context-enabled-p) #'always))
+          (should (eq (nth 2 case) (and (niwa-claude-code-history-editable-p owner) t))))))))
 
 (niwa-deftest niwa-claude-code-history-commit-edit (:quiet t)
   (niwa-engine-test--with-claude-session

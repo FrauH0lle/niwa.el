@@ -132,7 +132,8 @@ If prompt preparation failed after opening RECORD, restore the prior history."
 
 (defun niwa-claude-code-history-editable-p (owner)
   "Return non-nil for the admitted OWNER in its own Claude history."
-  (and (eq t niwa-compaction) (niwa-claude-code-history-owner-p owner)
+  (and (niwa-working-context-buffer-p (current-buffer))
+       (niwa-claude-code-history-owner-p owner)
        (let* ((info (niwa-engine-info owner)) (history (plist-get info :niwa-claude-history))
               (scope (if (niwa-request-p owner) "root" (niwa-agent-invocation-require-path owner))))
          (and (plist-get info :external-history) (plist-get info :niwa-native-eval)
@@ -197,7 +198,7 @@ LIMIT excludes siblings in the current, still incomplete batch."
 
 (defun niwa-claude-code-history--evidence (ranges directory)
   "Project selected native exchanges in RANGES using tool results in DIRECTORY."
-  (let* ((segments (and (eq t niwa-compaction) (niwa-transcript-audit-buffer-spans 'native-selection)
+  (let* ((segments (and (niwa-transcript-audit-buffer-spans 'native-selection)
                         (niwa-working-context-enabled-p nil t) (niwa-transcript-segments (point-min) (point-max))))
          (groups (and segments (niwa-claude-code-history-groups segments)))
          (record (and groups (niwa-claude-code-history-selection groups))))

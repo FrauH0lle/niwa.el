@@ -70,6 +70,8 @@ input and does not disable Claude's own automatic compaction.
 If Claude compacts mid-turn, Niwa lets that turn continue natively without
 another context edit. On the next turn the model can edit again; a fresh
 conversation uses the retained summary and subsequent work, not the archive.
+A retained agent's eligibility is fixed at launch; a later change to
+`niwa-compaction` does not affect it.
 
 An unconfirmed stop does not trigger a new prompt. If Claude reports a hook
 stop but Niwa cannot confirm the handoff, the turn ends with an error. A
