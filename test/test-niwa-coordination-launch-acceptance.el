@@ -27,6 +27,10 @@ With ALL, return all matching params, newest first."
   (when (file-exists-p file)
     (with-temp-buffer
       (insert-file-contents file)
+      ;; The peer may still be writing its last line; parse complete ones.
+      (goto-char (point-max))
+      (skip-chars-backward "^\n")
+      (delete-region (point) (point-max))
       (let ((matches (cl-loop for line in (reverse (split-string (buffer-string) "\n" t))
                               for message = (json-parse-string line :object-type 'alist)
                               when (equal method (alist-get 'method message))
