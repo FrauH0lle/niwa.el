@@ -258,6 +258,9 @@
             (should (eq (get-text-property (cdr object) 'face (car object)) 'fringe))
             (should (zerop (car (posn-object-x-y header))))
             (should (= (car (posn-object-width-height header)) (nth 1 (window-fringes dock)))))
+        ;; A caret above the end adds Back to bottom even on a single page.
+        (set-window-point transcript (with-current-buffer view-buf (point-max)))
+        (redisplay t)
         (should (equal (niwa-view-composer-graphical--header dock)
                        (make-string (window-total-width dock) ?─)))))))
 
