@@ -2205,14 +2205,15 @@ SNAPSHOT is the exact Source composer state transferred on publication."
           (niwa-side-conversation-send)
         (niwa-view--send-root)))))
 
-(defun niwa-view--send-root (&optional steering-input)
+(defun niwa-view--send-root (&optional steering-input guest-keys reply)
   "Send the current composer text to the LLM via the data buffer.
 Extracts text from the input zone, plans all bound `$skill' mentions,
 renders the original text in the history region, and dispatches either
 one coherent request or one leading fork command.  Slash commands retain
 their local dispatch path.
 When STEERING-INPUT is non-nil, submit that text to the active root turn
-instead of the composer, preserving its draft."
+instead of the composer, preserving its draft.  GUEST-KEYS identifies
+literal browser steering; REPLY receives whether preparation queued it."
   (niwa-view--ensure-interactive-chat-view)
   (niwa-view--assert-live-tip t)
   (when niwa-view--pending-input-edit
@@ -2236,26 +2237,31 @@ instead of the composer, preserving its draft."
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "No active root turn to steer")))
   (let* ((session (buffer-local-value 'niwa--session
                                       niwa--data-buffer))
+         (steering-request (and steering-input (buffer-local-value 'niwa--current-request niwa--data-buffer)))
          (snapshot (and session (not steering-input)
                         (niwa-view--composer-snapshot session)))
          (input
-          (if steering-input
-              (with-current-buffer niwa--data-buffer
-                (string-trim
-                 (niwa-mentions-prepare-user-input
-                  (niwa-skills-input-prepare-user-input steering-input session)
-                  session)))
-            (if session
-                (niwa-view--bind-input-mentions session)
-              (niwa-view--input-text)))))
+          (cond
+           (guest-keys (niwa--normalize-message-text steering-input))
+           (steering-input
+            (with-current-buffer niwa--data-buffer
+              (string-trim
+               (niwa-mentions-prepare-user-input
+                (niwa-skills-input-prepare-user-input steering-input session)
+                session))))
+           (session (niwa-view--bind-input-mentions session))
+           (t (niwa-view--input-text)))))
     (when session
       (niwa-session-artifacts-assert-new-mutation-authority session))
     (when (string-empty-p input)
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Nothing to send"))
+    (when (and steering-input
+               (not (eq steering-request (buffer-local-value 'niwa--current-request niwa--data-buffer))))
+      (niwa-diagnostic-user-error (niwa-diagnostic-scope session) "The turn to steer has ended"))
     (when (and steering-input (niwa-skills-parse-slash-line input))
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Slash commands cannot be queued as steering"))
     (let* ((slash-parsed (niwa-skills-parse-slash-line input))
-             (fork-target niwa-view--armed-session-fork)
+             (fork-target (and (not steering-input) niwa-view--armed-session-fork))
              (active-request
               (buffer-local-value 'niwa--current-request
                                   niwa--data-buffer))
@@ -2320,13 +2326,15 @@ instead of the composer, preserving its draft."
                      input nil
                      (lambda ()
                        (funcall restore)
-                       (niwa-diagnostic-message (niwa-diagnostic-scope session)
-			"steering preparation failed; use C-c TAB"))
+                       (if reply (funcall reply nil)
+                         (niwa-diagnostic-message (niwa-diagnostic-scope session)
+                                                  "steering preparation failed; use C-c TAB")))
                      (lambda (submission)
-                       (unless
-                           (niwa-view--queue-prepared-steering
-                            submission active-request submitted-draft)
-			 (funcall restore))))
+                       (let ((entry (niwa-view--queue-prepared-steering
+                                     submission active-request submitted-draft guest-keys)))
+                         (unless entry (funcall restore))
+                         (when reply (funcall reply entry))))
+                     nil guest-keys)
                   (error
                    (funcall restore)
                    (niwa-diagnostic-user-error (niwa-diagnostic-scope session) "%s; use C-c TAB for a follow-up"

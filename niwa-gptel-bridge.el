@@ -42,7 +42,7 @@
 
 ;; `niwa-view-composer'
 (declare-function niwa-view--send-root
-                  "niwa-view-composer" (&optional steering-input))
+                  "niwa-view-composer" (&optional steering-input guest-keys reply))
 (autoload 'niwa-view--send-root "niwa-view-composer")
 (defvar niwa-view--side-conversation-p)
 

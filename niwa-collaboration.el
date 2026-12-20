@@ -1004,6 +1004,9 @@ room, and follows a rename, including an automatic title."
                                (outcome (niwa-session-last-outcome session)))
                      (symbol-name outcome))
           :busy (if busy t :json-false)
+          :steerTurn (when-let* ((request (and busy (buffer-local-value 'niwa--current-request data-buffer)))
+                                 ((niwa-request-p request)))
+                       (niwa-request-id request))
           ;; Plan is a mode the guest can enter from a button, so the
           ;; strip has to say when it is on.
           :plan (if (and (plist-get room :session)

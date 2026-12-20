@@ -1011,6 +1011,38 @@ test('late delivery is visible in a narrow room without disturbing a draft or re
   } finally { await browser.close(); }
 });
 
+test('Steer targets the displayed request and keeps refused or edited drafts', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const viewport of [{width: 1200, height: 800}, {width: 375, height: 629}]) {
+      const page = await liveRoom(browser, viewport);
+      const push = page.push[sessionRoom.id];
+      const input = page.locator('#composer-input');
+      const steer = page.locator('#steer-button');
+      assert.equal(await steer.isVisible(), false);
+      await push({t: 'status', busy: true, steerTurn: 'run'});
+      await input.fill('Keep this');
+      await steer.click();
+      await push({t: 'steer', ok: false});
+      await page.waitForFunction(() => !document.getElementById('steer-button').disabled);
+      assert.equal(await input.inputValue(), 'Keep this');
+      const sent = page.received.find(({frame}) => frame.t === 'steer').frame;
+      assert.equal(sent.steerTurn, 'run');
+      assert.equal(sent.text, 'Keep this');
+      await steer.click();
+      await input.fill('New draft');
+      await push({t: 'steer', ok: true});
+      await page.waitForFunction(() => !document.getElementById('steer-button').disabled);
+      assert.equal(await input.inputValue(), 'New draft');
+      await steer.click();
+      await push({t: 'steer', ok: true});
+      await page.waitForFunction(() => document.getElementById('composer-input').value === '');
+      assert.equal(page.received.some(({frame}) => frame.t === 'prompt'), false);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
 test('room composer keeps Enter for newlines and submits with Control or Command Enter', async () => {
   const browser = await chromium.launch();
   try {

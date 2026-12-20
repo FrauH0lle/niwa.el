@@ -31,6 +31,7 @@
   .composer.compact:not(.composing) textarea { height:44px; min-height:44px; max-height:44px; padding:9px 4px; line-height:26px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .composer.compact:not(.composing) #stop-button:not([hidden]) { display:inline-flex; align-items:center; justify-content:center; order:3; width:44px; height:44px; padding:0; font-size:0; }
   .composer.compact:not(.composing) #stop-button::before { content:''; display:block; width:12px; height:12px; border-radius:2px; background:var(--failed); }
+  .composer.compact:not(.composing) #steer-button { order:4; min-height:44px; padding:0 6px; font-size:14px; }
   .composer.compact:not(.composing) #send-button { order:4; min-width:64px; min-height:44px; font-size:14px; font-weight:600; }
   .composer-menu:not([hidden]) { display:block; position:absolute; left:-1px; bottom:calc(100% + 8px); z-index:2; width:min(260px, calc(100vw - 24px)); padding:4px 0; background:var(--surface); border:1px solid var(--line); border-radius:6px; box-shadow:var(--shadow); }
   .composer-menu button { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:0 14px; border:0; background:none; color:var(--ink); font:inherit; font-size:14px; text-align:left; white-space:nowrap; cursor:pointer; }

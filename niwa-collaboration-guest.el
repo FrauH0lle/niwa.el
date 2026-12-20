@@ -228,6 +228,7 @@
 (autoload 'niwa-view--abort-data-buffer "niwa-view")
 
 ;; `niwa-view-composer'
+(autoload 'niwa-view--send-root "niwa-view-composer")
 (defvar niwa-view--issue-context)
 (declare-function niwa-view-abort "niwa-view-composer" ())
 (declare-function niwa-view-invocation-kind
@@ -1274,6 +1275,30 @@ connected yet; an older viewer that subscribes again gets the
                 :active :json-false))))
      subscriptions)))
 
+(defun niwa-collaboration--handle-steer (room peer frame)
+  "Submit PEER's literal steering in FRAME only to the named turn of ROOM."
+  (when-let* ((guest (niwa-collaboration--guest room peer))
+              ((plist-get guest :writable)))
+    (let ((reply (lambda (accepted)
+                   (when (eq guest (niwa-collaboration--guest room peer))
+                     (niwa-collaboration--transport-send
+                      (plist-get room :transport) peer
+                      (list :t "steer" :ok (if accepted t :json-false)))))))
+      (if-let* ((text (niwa-collaboration--guest-text (plist-get frame :text)))
+                ((not (or (plist-get frame :images) (plist-get frame :skills) (plist-get frame :invoke))))
+                (buffer (niwa-collaboration--room-data-buffer room))
+                (view (buffer-local-value 'niwa--view-buffer buffer))
+                ((buffer-live-p view))
+                (request (buffer-local-value 'niwa--current-request buffer))
+                (id (niwa-request-id request))
+                ((equal id (plist-get frame :steerTurn))))
+          (with-current-buffer view
+            (condition-case err
+                (niwa-view--send-root text (niwa-collaboration--guest-follow-up-keys room guest) reply)
+              (user-error (funcall reply nil))
+              (error (funcall reply nil) (signal (car err) (cdr err)))))
+        (funcall reply nil)))))
+
 (cl-defun niwa-collaboration--handle-prompt (room peer frame)
   "Queue the prompt in FRAME from writable guest PEER as a follow-up.
 
@@ -1694,6 +1719,7 @@ returns; for the room's own types the value is unspecified."
     ((or "push-subscribe" "push-unsubscribe" "push-state")
      (niwa-collaboration--handle-push-subscription
       room peer frame))
+    ("steer" (niwa-collaboration--handle-steer room peer frame))
     ("prompt" (niwa-collaboration--handle-prompt room peer frame))
     ("abort" (niwa-collaboration--handle-abort room peer))
     ("background-stop"

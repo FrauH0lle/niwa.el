@@ -666,8 +666,9 @@ explicitly selected skills applied together, with the same admission recheck."
   "Return non-nil when REQUEST is a root turn that can still take steering."
   (and request (niwa-engine-steerable-p (niwa-engine-owner request))))
 
-(defun niwa-view--prepare-steering-entry (submission request)
+(defun niwa-view--prepare-steering-entry (submission request &optional guest-keys)
   "Return a validated steering entry for SUBMISSION and REQUEST.
+GUEST-KEYS marks literal browser text without local file grants.
 Return nil and leave the submission pending when the live request contract no
 longer accepts the prepared input."
   (let* ((session (niwa-view--session))
@@ -697,8 +698,8 @@ longer accepts the prepared input."
       (let* ((input
               (niwa-prompt-submission-display-text submission))
              (dropped-file-grants
-              (niwa-view--pop-dropped-file-grants-for-input
-               input session)))
+              (unless guest-keys
+                (niwa-view--pop-dropped-file-grants-for-input input session))))
         (niwa-prompt-submission-reserve submission)
         (list
          :input input
@@ -716,19 +717,21 @@ longer accepts the prepared input."
          (or (niwa-session-turn-count session) 0)))))))
 
 (defun niwa-view--queue-prepared-steering
-    (submission request &optional submitted-draft)
+    (submission request &optional submitted-draft guest-keys)
   "Queue accepted prompt SUBMISSION as steering for REQUEST.
+Recheck GUEST-KEYS after asynchronous hooks and preserve guest attribution.
 Clear SUBMITTED-DRAFT only if the composer still holds that exact text."
-  (when-let* ((prepared
-               (niwa-view--prepare-steering-entry submission request))
-              (session (niwa-view--session))
-              (entry
-               (niwa-session-enqueue-pending-input
-                session 'steering prepared)))
+  (when-let* ((session (niwa-view--session))
+              ((or (not guest-keys)
+                   (niwa-pending-inputs--room-admitted-p guest-keys session niwa--data-buffer)))
+              (prepared (niwa-view--prepare-steering-entry submission request guest-keys))
+              (entry (niwa-session-enqueue-pending-input
+                      session 'steering (if guest-keys (append guest-keys '(:inert-skills t) prepared)
+                                          prepared))))
     (setf (niwa-session-last-user-turn-at session) (plist-get entry :queued-at-time))
     (niwa-recovery-save session)
     (let ((input (plist-get entry :input)))
-      (niwa-view-history-add input)
+      (unless guest-keys (niwa-view-history-add input))
       (when submitted-draft
         (niwa-view--clear-submitted-input submitted-draft))
       (niwa-view--interaction-rebuild)
@@ -985,6 +988,11 @@ An unaccepted dispatch retains the combined entry for retry or retraction."
     (unless (or steering follow-ups) (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope) "No pending input to resume"))
     (dolist (entry (append steering follow-ups))
       (niwa-pending-inputs--assert-removable session entry))
+    (when (cl-some (lambda (entry)
+                     (not (niwa-pending-inputs--room-admitted-p entry session niwa--data-buffer)))
+                   steering)
+      (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope)
+                                  "Review guest steering whose room grant no longer holds before resuming"))
     (if (and (cl-some (lambda (entry) (plist-get entry :submission)) steering)
              (cl-some (lambda (entry) (not (plist-get entry :submission))) steering))
         (niwa-pending-inputs--prepare-restored-steering
@@ -2333,7 +2341,7 @@ again."
     :state 'pending)
    ;; Keep guest attribution, attachment ownership, and skill restrictions
    ;; when retrying retained input.
-   (cl-loop for key in niwa-recovery--input-keys
+   (cl-loop for key in (append '(:guest-room :guest-local :guest-invitation) niwa-recovery--input-keys)
             unless (memq key '(:id :category :input :dropped-file-grants
                                :queued-at-time :queued-at-goal-id
                                :queued-at-turn :state :request-id :blocked))

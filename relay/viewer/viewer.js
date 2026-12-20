@@ -13,6 +13,8 @@
   const composerInput = document.getElementById('composer-input');
   document.addEventListener('click', window.niwaTranscriptRenderer.messageAction);
   const queueState = document.getElementById('queue-state');
+  const steerButton = document.getElementById('steer-button');
+  let steeringDraft = null;
   const stopButton = document.getElementById('stop-button');
   const filterNav = document.getElementById('filter');
   const requests = document.getElementById('requests');
@@ -198,6 +200,8 @@
       const recoveryAuth = document.getElementById('recovery-auth');
       if (recoveryAuth) recoveryAuth.replaceChildren();
       state.busy = null;
+      steeringDraft = null;
+      state.steerTurn = null;
       editing.connection(false);
     }
     renderModeline();
@@ -1115,9 +1119,16 @@
     }
   }
 
+  function renderSteer() {
+    if (!steerButton) return;
+    steerButton.hidden = !state.connected || !state.busy || !state.steerTurn || state.readOnly
+      || state.armed.length > 0 || !['main', 'all'].includes(state.filter);
+    steerButton.disabled = steeringDraft !== null;
+  }
   // One home for session state, the way the Emacs mode line reports it,
   // instead of the same facts scattered across three corners.
   function renderModeline() {
+    renderSteer();
     stopButton.hidden = !state.connected || !state.busy;
     document.getElementById('assistant-working').hidden = !state.connected || !state.busy;
     if (!modeline) return;
@@ -1522,6 +1533,7 @@
 
   // Show the next send's invocation and audience without touching its draft.
   function renderComposerScope() {
+    renderSteer();
     if (!composerScope) return;
     composerScope.replaceChildren();
     const scoped = state.filter !== 'all' && state.filter !== 'main';
@@ -2113,6 +2125,7 @@
       // Once an owner has the detailed recovery frame, it owns the list.
       if (!state.owner || !recoverySignature) renderRecoveryIssues(frame.issues);
       state.busy = frame.busy === true;
+      state.steerTurn = frame.steerTurn;
       if (typeof frame.model === 'string') state.model = frame.model;
       state.plan = frame.plan === true;
       // The session's name heads the room and follows a rename, including
@@ -2248,6 +2261,14 @@
     } else if (frame.t === 'bye') {
       showTerminal('Session ended', 'The host has ended this shared session. '
                    + 'Ask the host for a new invitation to continue.');
+    } else if (frame.t === 'steer' && steeringDraft !== null) {
+      if (frame.ok && composerInput.value === steeringDraft) {
+        composerInput.value = '';
+        window.niwaComposer.setExpanded(composerInput, false);
+      }
+      flashNotice(frame.ok ? 'Steering queued for this turn.' : 'Could not steer this turn. Draft kept; use Send for a follow-up.');
+      steeringDraft = null;
+      renderSteer();
     } else if (frame.t === 'notice') {
       if (frame.kind === 'push-refused') {
         state.pushSubscribed = false;
@@ -2278,7 +2299,7 @@
     window.niwaComposer.bind(composerInput, document.getElementById('send-button'));
     composer.addEventListener('submit', async event => {
       event.preventDefault();
-      if (submitting) return;
+      if (submitting || steeringDraft !== null) return;
       submitting = true;
       const text = composerInput.value;
       const armed = state.armed;
@@ -2346,6 +2367,19 @@
     });
     // The Send button is type="submit", so the form's submit event already
     // covers it; a click handler here would double-send every prompt.
+    steerButton?.addEventListener('click', async () => {
+      if (submitting || steeringDraft !== null || !composerInput.value.trim()) return;
+      if (tray.items().length) return flashNotice('Steering is text only. Use Send for attachments.');
+      const text = composerInput.value;
+      if (new TextEncoder().encode(text).length > MAX_PROMPT_BYTES) return flashNotice('Prompt too large.');
+      steeringDraft = text;
+      renderSteer();
+      if (!await send({t: 'steer', text, steerTurn: state.steerTurn})) {
+        steeringDraft = null;
+        renderSteer();
+        flashNotice('Connection lost; draft kept.');
+      }
+    });
     stopButton.addEventListener('click', () => send({t: 'abort'}));
     window.niwaAttachments.bind(tray, {
       target: composer, input: composerInput, button: attachButton, picker: imageInput});

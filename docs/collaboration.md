@@ -573,6 +573,12 @@ pinning the task or follow-up prompt governing the top of their independently
 scrolling transcript and aligning with its content column; clicking it scrolls
 that panel, not the room behind it.
 
+During a running turn, **Steer** sends plain text from the main chat composer
+into that turn at the next steering boundary. Any writer can steer. **Send**
+still queues a follow-up; use it for attachments, commands or selected skills.
+A stale or refused steering message stays in the composer. The host checks
+that the request still matches the turn shown when **Steer** was pressed.
+
 Room and discussion message boxes use **Enter** for a newline and **Ctrl+Enter**
 or **⌘+Enter** to send. This applies to the room composer and new discussions
 and replies on HTML artifacts, whiteboards and documents. The sending shortcut
