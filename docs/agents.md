@@ -353,7 +353,8 @@ before reserving its path, mail does not start an idle agent, and a background
 root turn (Inbox, Router, schedule and agent-report wakes) is refused with
 reason `lag`. A waking `MAIL` or `RESULT` from a child agent bypasses
 this delay when the user is watching the root chat in Emacs. Returning to
-the chat also reoffers a report already waiting behind the gate.
+the chat also reoffers a report already waiting behind the gate. That turn
+reads only waking child reports; other mail and scheduled wakes keep waiting.
 Nothing is dropped: each waiter starts once when the gate
 reopens, or after at most five minutes. Root user turns, follow-ups and
 running turns are never delayed, and the per-tree capacity still applies; a

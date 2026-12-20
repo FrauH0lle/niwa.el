@@ -1488,6 +1488,12 @@ this mail together with its transcript repairs, not as a separate write."
             (niwa-agent-control--identify-record record)
             (push record (niwa-session-messages session))))))))
 
+(defun niwa-agent-control-waking-report-p (message)
+  "Return non-nil if root mailbox MESSAGE is a waking child agent report."
+  (and (plist-get message :wake)
+       (memq (plist-get message :type) '(MAIL RESULT))
+       (niwa-agent-path-p (plist-get message :sender))))
+
 (defun niwa-agent-control-wake-pending-p (session)
   "Return non-nil while SESSION's root mailbox holds an unread waking record.
 Reading the mailbox consumes the record, so a result the model already saw

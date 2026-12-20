@@ -54,6 +54,7 @@
                   "niwa-agent-control" (session))
 (declare-function niwa-agent-control-wake-root-user
                   "niwa-agent-control" (session))
+(declare-function niwa-agent-control-waking-report-p "niwa-agent-control" (message))
 (autoload 'niwa-agent-control-root-waiting-p "niwa-agent-control")
 (autoload 'niwa-agent-control-wake-root-user "niwa-agent-control")
 
@@ -140,7 +141,7 @@
 (autoload 'niwa--normalize-message-text "niwa-utilities")
 
 ;; `niwa-view'
-(declare-function niwa-view--window-attended-p "niwa-view" (window))
+(declare-function niwa-view--unattended-p "niwa-view" (&optional buffer))
 (defvar niwa-view--side-conversation-p)
 
 ;; `niwa-view-composer'
@@ -1590,6 +1591,16 @@ Return the eligible mailbox, held IDs and whether Inbox needs a retry."
                                  (niwa-agent-control-context-mailbox session))))
     (list :retry inbox-retry :held-wake-ids held :eligible-mailbox eligible)))
 
+(defun niwa-pending-inputs--event-wake-preflight (session reports-only &optional held)
+  "Limit SESSION's wake to agent reports if REPORTS-ONLY, else prune with HELD IDs."
+  (if (not reports-only)
+      (niwa-pending-inputs--prune-event-wakes session held)
+    (let (reports waiting)
+      (dolist (record (niwa-agent-control-context-mailbox session))
+        (cond ((niwa-agent-control-waking-report-p record) (push record reports))
+              ((plist-get record :wake) (setq waiting t))))
+      (list :eligible-mailbox (nreverse reports) :waiting waiting))))
+
 (define-error 'niwa-stale-event-wake "Background wake is no longer eligible")
 
 (defun niwa-pending-inputs-assert-event-wake-current (context)
@@ -1601,7 +1612,8 @@ Return the eligible mailbox, held IDs and whether Inbox needs a retry."
                  (eq session niwa--session)
                  (eq view-buffer (niwa-pending-inputs--event-wake-view data-buffer)))
       (signal 'niwa-stale-event-wake nil))
-    (let* ((preflight (niwa-pending-inputs--prune-event-wakes session (plist-get context :held-wake-ids)))
+    (let* ((preflight (niwa-pending-inputs--event-wake-preflight
+                       session (plist-get context :agent-reports-only) (plist-get context :held-wake-ids)))
            (retry (plist-get preflight :retry))
            (held (plist-get preflight :held-wake-ids))
            (eligible (plist-get preflight :eligible-mailbox)))
@@ -1619,14 +1631,14 @@ Return the eligible mailbox, held IDs and whether Inbox needs a retry."
         (signal 'niwa-stale-event-wake nil))
       (setf (plist-get context :held-wake-ids) held))))
 
-(defun niwa-pending-inputs--watched-agent-report-p (session view-buffer)
-  "Return non-nil if someone watches VIEW-BUFFER and an agent wakes SESSION."
-  (and (cl-some #'niwa-view--window-attended-p (niwa-view--windows 'visibility view-buffer))
-       (cl-some (lambda (record)
-                  (and (plist-get record :wake)
-                       (memq (plist-get record :type) '(MAIL RESULT))
-                       (niwa-agent-path-p (plist-get record :sender))))
-                (niwa-agent-control-context-mailbox session))))
+(defun niwa-pending-inputs-view-attended (data-buffer)
+  "Reoffer a lag-delayed report when DATA-BUFFER's chat becomes attended."
+  (when-let* (((buffer-live-p data-buffer))
+              ((eq 'lag (buffer-local-value 'niwa-pending-inputs--wake-refusal data-buffer)))
+              (session (buffer-local-value 'niwa--session data-buffer))
+              ((cl-some #'niwa-agent-control-waking-report-p
+                        (niwa-agent-control-context-mailbox session))))
+    (niwa-pending-inputs-offer-idle-work data-buffer)))
 
 (defun niwa-pending-inputs--wake-for-event (data-buffer)
   "Start one background-event turn in DATA-BUFFER when no hold remains.
@@ -1640,18 +1652,21 @@ runs in the current session."
               (view-buffer (niwa-pending-inputs--event-wake-view data-buffer))
               ((not (buffer-local-value 'niwa-pending-inputs--event-wake-reservation data-buffer)))
               (session (buffer-local-value 'niwa--session data-buffer))
-              ;; A hidden chat may already be queued when the user returns.
-              ((or (and (niwa-admission-closed-p)
-                        (niwa-pending-inputs--watched-agent-report-p session view-buffer)
-                        (progn (niwa-admission-cancel data-buffer) t))
-                   (niwa-admission-request
-                    data-buffer
-                    (lambda () (niwa-pending-inputs-offer-idle-work data-buffer)))
-                   (ignore (niwa-pending-inputs--note-wake-refusal
-                            session data-buffer 'lag)))))
+              (admission
+               (cond
+                ((and (niwa-admission-closed-p)
+                      (not (niwa-view--unattended-p view-buffer))
+                      (cl-some #'niwa-agent-control-waking-report-p
+                               (niwa-agent-control-context-mailbox session)))
+                 'reports)
+                ((niwa-admission-request
+                  data-buffer (lambda () (niwa-pending-inputs-offer-idle-work data-buffer)))
+                 'all)
+                (t (niwa-pending-inputs--note-wake-refusal session data-buffer 'lag) nil))))
     (niwa-session-durability-with-transaction
      (niwa-session-artifacts-assert-new-mutation-authority session)
-     (let* ((preflight (niwa-pending-inputs--prune-event-wakes session))
+     (let* ((reports-only (eq admission 'reports))
+            (preflight (niwa-pending-inputs--event-wake-preflight session reports-only))
             (retry (plist-get preflight :retry))
             (held (plist-get preflight :held-wake-ids))
             (eligible (plist-get preflight :eligible-mailbox)))
@@ -1661,6 +1676,9 @@ runs in the current session."
                   (eq session (buffer-local-value 'niwa--session data-buffer)))
          (when (or retry held) (niwa-pending-inputs--retry-event-wake data-buffer))
          (when (and (not retry) (cl-some (lambda (message) (plist-get message :wake)) eligible))
+           ;; Keep the original lag deadline for other waking mail.
+           (when (and reports-only (not (plist-get preflight :waiting)))
+             (niwa-admission-cancel data-buffer))
            (with-current-buffer data-buffer
              (when-let* ((context (niwa-schedule-wake-request-context eligible)))
                (setq-local niwa-skills--pending-request-context context))
@@ -1670,6 +1688,7 @@ runs in the current session."
                                 (niwa-coordination-event-attribution session))))
              (let* ((records (cl-remove-if-not (lambda (r) (eq 'WAKE_UP (plist-get r :type))) eligible))
                     (trigger (list :turn-trigger (if records 'scheduled-wake 'background-event)
+                                   :agent-reports-only reports-only
                                    :wake-runs records :held-wake-ids held
                                    :wake-reservation (list session view-buffer))))
                (unwind-protect

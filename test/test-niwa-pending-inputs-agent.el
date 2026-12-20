@@ -85,13 +85,12 @@ ON-SAVE can deliver a report inside the real settlement transaction."
                #'ignore)
               ((symbol-function 'niwa--gc-hold) #'ignore)
               ((symbol-function 'niwa-telemetry-record) #'ignore)
-              ((symbol-function 'niwa-view--begin-external-turn) #'ignore)
               ((symbol-function 'niwa--send-request)
-               (lambda (&optional _model-input _trigger)
+               (lambda (&optional _model-input trigger)
                  (let* ((new (niwa-request-begin session))
                         (machine
                          (gptel-make-fsm
-                          :info (list :buffer data-buf :backend nil
+                          :info (list :buffer data-buf :backend nil :context trigger
                                       :position (copy-marker (point-max) t)
                                       :niwa-request-id (niwa-request-id new)
                                       :data (list :messages [])))))
@@ -185,7 +184,7 @@ ON-SAVE can deliver a report inside the real settlement transaction."
   :doc "RESULT arriving after settlement starts a background turn"
   after RESULT)
 
-(niwa-deftest niwa-pending-inputs--watched-agent-report-p ()
+(niwa-deftest niwa-pending-inputs-view-attended ()
   (niwa-pending-agent-test--with-root
     (niwa--complete-turn fsm)
     (drain)
@@ -198,13 +197,23 @@ ON-SAVE can deliver a report inside the real settlement transaction."
                         session "/root" (list :type 'MAIL :sender "session:other"
                                               :recipient "/root" :payload "message"))
                      (niwa-pending-agent-test--report session ',type "report"))))
-      (drain)
+      (let ((noninteractive nil)) (drain))
       (should-not sent)
       (should (assq data-buf niwa-admission--waiters))
       (save-window-excursion
-        (set-window-buffer (selected-window) view-buf)
-        (niwa-view--resume-render-if-attended view-buf)
-        (drain)
+        (let ((window (selected-window)) (draft "> draft\nsecond line"))
+          (set-window-buffer window view-buf)
+          (with-current-buffer view-buf
+            (niwa-view-test--insert-composer-draft draft 3))
+          (select-window (niwa-view-composer-display window))
+          (cl-flet ((snapshot ()
+                      (list (selected-window) (point) (window-start) (window-start window)
+                            (niwa-view-composer-draft-text view-buf t))))
+            (let ((before (snapshot)))
+              (should (equal draft (car (last before))))
+              (niwa-view--resume-render-if-attended view-buf)
+              (drain)
+              (should (equal before (snapshot))))))
         (should (niwa-admission-closed-p))
         (if (eq ',type 'session-mail)
             (progn (should-not sent) (should (assq data-buf niwa-admission--waiters)))
@@ -217,6 +226,46 @@ ON-SAVE can deliver a report inside the real settlement transaction."
   MAIL
   :doc "A terminal result bypasses lag when the user returns to the chat"
   RESULT)
+
+(niwa-deftest niwa-pending-inputs--event-wake-preflight/mixed-lag ()
+  (niwa-pending-agent-test--with-root
+    (niwa--complete-turn fsm)
+    (drain)
+    (let* ((niwa-admission-lag-gate t)
+           (niwa-admission--closed-since (float-time))
+           (niwa-admission--noticed niwa-admission--closed-since)
+           (niwa-admission--waiters nil) (niwa-admission--grants nil))
+      (save-window-excursion
+        (set-window-buffer (selected-window) view-buf)
+        (niwa-agent-control-enqueue-wake-up session "Scheduled work" nil nil)
+        (niwa-pending-inputs-offer-root-event session data-buf)
+        (drain)
+        (should-not sent)
+        (let ((waiter (assq data-buf niwa-admission--waiters))
+              (wake (car (niwa-agent-control-context-mailbox session))))
+          (should waiter)
+          (niwa-pending-agent-test--report session 'RESULT "Child done")
+          (drain)
+          (should (= 1 (length sent)))
+          (let* ((info (gptel-fsm-info (car sent)))
+                 (context (plist-get info :context))
+                 (messages (plist-get (plist-get info :data) :messages)))
+            (should (eq 'background-event (plist-get context :turn-trigger)))
+            (should-not (plist-get context :wake-runs))
+            (should (= 1 (length messages)))
+            (should (string-search "Child done" (plist-get (aref messages 0) :content))))
+          (should (eq waiter (assq data-buf niwa-admission--waiters)))
+          (should (equal (list wake) (niwa-agent-control-context-mailbox session)))
+          (should (plist-get wake :wake))
+          (niwa--complete-turn (car sent))
+          (drain)
+          (should (= 1 (length sent)))
+          (setq niwa-admission--closed-since nil)
+          (funcall (nth 2 waiter))
+          (drain)
+          (should (= 2 (length sent)))
+          (should (equal (list wake) (plist-get (plist-get (gptel-fsm-info (car sent)) :context) :wake-runs)))
+          (should-not (niwa-agent-control-context-mailbox session)))))))
 
 (niwa-deftest niwa-pending-agent-coalesce ()
   ,test

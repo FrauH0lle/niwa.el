@@ -1049,8 +1049,11 @@ Router mail stays unread until its decision is durable."
   "Return non-nil when MESSAGE cannot dispatch for CONTEXT on turn OWNER."
   (or (when-let* ((owner) (turn (plist-get (niwa-engine-info owner) :context))
                   ((listp turn)))
-        ;; A repaired wake belongs to a later turn with its own settlement.
-        (member (plist-get message :id) (plist-get turn :held-wake-ids)))
+        ;; Apply the lag exemption at every injection, including late arrivals.
+        (or (and (plist-get turn :agent-reports-only)
+                 (not (niwa-agent-control-waking-report-p message)))
+            ;; A repaired wake belongs to a later turn with its own settlement.
+            (member (plist-get message :id) (plist-get turn :held-wake-ids))))
       (niwa-agent-control-discard-cancelled-wake context message)
       (and (niwa-agent-control-inbox-source message)
            (niwa-workspace-inbox-claim-dispatch context message))
