@@ -35,13 +35,15 @@
                  (equal (expand-file-name niwa-claude-code-directory)
                         (plist-get record :directory))))))
 
-(defun niwa-claude-code-history-assert-current (record)
-  "Reject native continuation of RECORD when it was edited or is foreign.
-Displayed evidence edited after receipt, or a native identity retained by
-another machine or installation directory, cannot be resumed."
+(defun niwa-claude-code-history-needs-excerpt-p (record)
+  "Refuse edits to RECORD, otherwise return whether it needs a local start."
   (when (eq 'diverged (plist-get record :state))
     (user-error "The transcript was edited after Claude received it; use M-x niwa-claude-code-recover-history before continuing"))
-  (when (niwa-claude-code-history-foreign-p record)
+  (niwa-claude-code-history-foreign-p record))
+
+(defun niwa-claude-code-history-assert-current (record)
+  "Reject native continuation of RECORD when it was edited or is foreign."
+  (when (niwa-claude-code-history-needs-excerpt-p record)
     (user-error "This Claude history belongs to another installation; its transcript remains readable.  Use M-x niwa-claude-code-recover-history to continue from it")))
 
 (defun niwa-claude-code-history-unresumable-p (record)
@@ -51,6 +53,14 @@ That is when it was refused as edited or foreign, or failed to start."
        (or (eq 'diverged (plist-get record :state))
            (niwa-claude-code-history-foreign-p record)
            (plist-get record :start-failed))))
+
+(defun niwa-claude-code-history-detached (history turn)
+  "Return a transcript continuation replacing HISTORY at TURN."
+  (let ((boundaries (unless (eq 'diverged (plist-get history :state))
+                      (cl-remove turn (copy-tree (plist-get history :boundaries))
+                                 :key (lambda (entry) (plist-get entry :turn))))))
+    (list :engine 'claude-code :state 'unstarted
+          :boundaries (append boundaries (list (list :turn turn :detached t))))))
 
 (defun niwa-claude-code-history-open (owner id &optional boundary prior-history)
   "Return OWNER's in-flight native record for conversation ID.

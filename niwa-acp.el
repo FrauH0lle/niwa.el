@@ -390,6 +390,11 @@ prompt starts, otherwise through the prompt's completion."
              (make (cond ((not id) #'acp-make-session-new-request)
                          (resume #'acp-make-session-resume-request)
                          (load-p #'acp-make-session-load-request))))
+        (when-let* ((missing (cl-find-if-not
+                              (lambda (key) (assq key (alist-get 'sessionCapabilities capabilities)))
+                              (plist-get launch :required-session-capabilities))))
+          (niwa-acp--fail connection (format "Agent lacks session %s capability" missing))
+          (cl-return-from niwa-acp--new-session nil))
         (if (not make)
             (niwa-acp--fail connection "Agent cannot resume this conversation")
           (niwa-acp--send
@@ -419,6 +424,7 @@ prompt starts, otherwise through the prompt's completion."
   "Open an external conversation described by LAUNCH.
 LAUNCH has :command, :args, absolute local :cwd, optional full :environment,
 :mcp server vector, agent-specific :meta, and optional :session-id to resume.
+:required-session-capabilities lists capabilities needed before creation.
 Optional :prepare-launch receives zero-argument READY and FAILURE callbacks and
 returns a canceller; FAILURE takes an error string and an optional CODE, as
 below.  It runs while the agent process starts,

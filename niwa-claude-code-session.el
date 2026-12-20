@@ -77,7 +77,7 @@ SETTLED updates the latest fork point during Retry preparation."
     (unless (niwa-session-artifacts-save session buffer settled t)
       (error "Native conversation history did not publish"))))
 
-(defun niwa-claude-code-release-history (session &optional scope at-turn child)
+(defun niwa-claude-code-release-history (session &optional scope at-turn child automatic)
   "Detach SESSION's native history in SCOPE for transcript continuation.
 SCOPE defaults to root; a child keeps an unstarted marker for excerpt recovery.
 Persist detachment before dispatch so returning to Claude cannot resume an
@@ -85,18 +85,21 @@ external conversation missing intervening gptel turns.  Selection alone does
 not call this operation.  Edited histories discard prior native coordinates.
 AT-TURN defaults to the active or next admitted turn; explicit recovery can
 detach immediately at the committed turn instead.  A live CHILD restart has
-already drained earlier writes and must publish its own selection atomically."
+already drained earlier writes and must publish its own selection atomically.
+AUTOMATIC requires unedited foreign history after draining earlier writes."
   (setq scope (or scope "root"))
+  (when (or (and child automatic)
+            (and (not child) (assoc scope (niwa-session-external-conversations session))))
+    (niwa-claude-code-history-barrier session))
   (when (and child (not (and (eq session (niwa-agent-invocation-parent-session child))
                              (equal scope (niwa-agent-invocation-require-path child))
                              (niwa-claude-code-history-owner-p child))))
     (error "Claude restart no longer owns this child conversation"))
-  (when (and (not child) (assoc scope (niwa-session-external-conversations session)))
-    (niwa-claude-code-history-barrier session))
   ;; A detachment marker retains fork coordinates, not an attached history.
   ;; Releasing it again would forget the new engine's delivery receipts.
   (when-let* ((history (alist-get scope (niwa-session-external-conversations session) nil nil #'equal))
-              ((plist-get history :id)))
+              ((plist-get history :id))
+              ((or (not automatic) (niwa-claude-code-history-needs-excerpt-p history))))
     (let* ((previous (niwa-session-external-conversations session))
            (head (plist-get (niwa-session-publication session) :head))
            (hashes (niwa-session-workspace-instruction-hashes session))
@@ -104,20 +107,20 @@ already drained earlier writes and must publish its own selection atomically."
            (reminder (cl-find 'plan-reference (niwa-session-reminders session)
                               :key #'niwa-reminder-type))
            (fired (and reminder (niwa-reminder-last-fired reminder)))
-           (turn (or at-turn (niwa-current-turn session)))
-           (boundaries (unless (eq 'diverged (plist-get history :state))
-                         (cl-remove turn (copy-tree (plist-get history :boundaries))
-                                    :key (lambda (entry) (plist-get entry :turn))))))
+           (turn (or at-turn (niwa-current-turn session))))
       (setf (niwa-session-external-conversations session)
-            (cons (list scope :engine 'claude-code :state 'unstarted
-                        :boundaries (append boundaries (list (list :turn turn :detached t))))
+            (cons (cons scope (niwa-claude-code-history-detached history turn))
                   (cl-remove scope previous :key #'car :test #'equal)))
       (if (equal scope "root")
           (niwa-claude-code-reset-root-delivery session)
         (niwa-claude-code--forget-instructions session scope))
       (condition-case err
-          (if (not child)
-              (niwa-claude-code-publish-history session (current-buffer))
+          (cond
+           ((not child) (niwa-claude-code-publish-history session (current-buffer)))
+           (automatic
+            ;; Unlike a working-context restart, no transcript edit accompanies detachment.
+            (niwa-session-artifacts-publish-sidecar-state session (niwa-session-root-buffer session)))
+           (t
             (let ((niwa-session-artifacts--terminal-sessions
                    (cons session niwa-session-artifacts--terminal-sessions)))
               (niwa-session-artifacts-call-with-checkpoint
@@ -128,7 +131,7 @@ already drained earlier writes and must publish its own selection atomically."
                    (unless (cdr artifacts)
                      (error "Missing child transcript for native restart"))
                    (niwa-session-publication-publish session artifacts t t)
-                   (funcall (plist-get save :finish)))))))
+                   (funcall (plist-get save :finish))))))))
         ((error quit)
          ;; A changed head or retained recovery precludes rollback, never authorizes dispatch.
          (when (and (equal head (plist-get (niwa-session-publication session) :head))
@@ -138,7 +141,8 @@ already drained earlier writes and must publish its own selection atomically."
                  (niwa-session-mentions-shown session) mentions)
            (when reminder (setf (niwa-reminder-last-fired reminder) fired)))
          (signal (car err) (cdr err)))))
-    (message "niwa: %s will continue from its retained transcript on the next send" scope)))
+    (unless automatic
+      (message "niwa: %s will continue from its retained transcript on the next send" scope))))
 
 (defun niwa-claude-code--command-session ()
   "Return the session of the current data, view or composer buffer, or nil."
@@ -322,18 +326,11 @@ TRIGGER names the initiator of an automatic root turn."
                                   nil nil #'equal)))
          ;; Another machine's unedited native history can only continue from
          ;; the transcript, so the admitted send detaches it instead of refusing.
-         (foreign (and history
-                       (not (eq 'diverged (plist-get history :state)))
-                       (niwa-claude-code-history-foreign-p history)))
-         (excerpt (progn
-                    (unless foreign
-                      (niwa-claude-code-history-assert-current history))
-                    (and (not isolated)
-                         (not foreign)
-                         (not prepared-input)
-                         (not (plist-get history :id))
-                         (niwa-engine-root-history-p session)
-                         (niwa-claude-code-history-excerpt session))))
+         (foreign (niwa-claude-code-history-needs-excerpt-p history))
+         (excerpt (and (not isolated) (not prepared-input)
+                       (not (plist-get history :id))
+                       (niwa-engine-root-history-p session)
+                       (niwa-claude-code-history-excerpt session)))
          (transcript-input (buffer-substring-no-properties
                             (niwa-transcript-prompt-transform-start) (point-max)))
          ;; A native restart projects history before this prompt, then
@@ -357,20 +354,10 @@ TRIGGER names the initiator of an automatic root turn."
                        (eq request niwa--current-request))
             (error "Subscription send lost its admitted request"))
           (when foreign
-            ;; Admission and the barrier can yield to an edit; decide on the
-            ;; drained history, since release would discard its divergence.
-            (niwa-claude-code-history-barrier session)
-            (let ((current (alist-get "root" (niwa-session-external-conversations session)
-                                      nil nil #'equal)))
-              (when (eq 'diverged (plist-get current :state))
-                (niwa-claude-code-history-assert-current current))
-              (when (niwa-claude-code-history-foreign-p current)
-                ;; Its "on the next send" notice is wrong for this send.
-                (let ((inhibit-message t) (message-log-max nil))
-                  (niwa-claude-code-release-history session))))
+            (niwa-claude-code-release-history session nil nil nil t)
             (setq history (alist-get "root" (niwa-session-external-conversations session)
                                      nil nil #'equal)
-                  excerpt (and (not prepared-input)
+                  excerpt (and (not (plist-get history :id))
                                (niwa-engine-root-history-p session)
                                (niwa-claude-code-history-excerpt session))))
           (when excerpt

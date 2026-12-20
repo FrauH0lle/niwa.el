@@ -28,6 +28,7 @@ COMPLETE receives the independent histories, an error string or nil, and an
 idempotent cleanup function deleting only the new forks.  Invoke cleanup when
 publication does not commit; source sessions are never deleted.  SESSION,
 when supplied, excludes root and child admission until COMPLETE returns.
+Foreign answers become detached transcript continuations.
 The operation is asynchronous and never sends a model prompt."
   (when (and session (memq session niwa-claude-code-fork--sessions))
     (user-error "Native history preparation is already pending"))
@@ -82,39 +83,43 @@ The operation is asynchronous and never sends a model prompt."
                                    (car entry)))
                      (setq record (plist-put record :host (plist-get answer :host))
                            record (plist-put record :directory (plist-get answer :directory)))
-                     (niwa-claude-code-history-assert-current record)
-                     (unless (buffer-live-p buffer)
-                       (user-error "Native history owner closed during preparation"))
-                     (let* ((launch (with-current-buffer buffer
-                                      (niwa-claude-code-launch
-                                       "Prepare native history boundary" [] "sonnet" nil)))
-                            (meta (copy-tree (plist-get launch :meta))))
-                       (setf (alist-get 'jetbrains meta)
-                             `((air . ((fork . ((version . 1)
-                                              (messageId . ,(plist-get answer :message-id))))))))
-                       (setq launch (plist-put launch :meta meta))
-                       (niwa-acp-session-operation
-                        launch 'fork (plist-get answer :id)
-                        (lambda (outcome)
-                          (cond
-                           ((not (eq 'success (plist-get outcome :status)))
-                            (deliver (format "Cannot fork native history for %s: %s"
-                                             (car entry) (plist-get outcome :message))))
-                           ((or (member (plist-get outcome :session-id) source-ids)
-                                (cl-find (plist-get outcome :session-id) created
-                                         :key #'cdr :test #'equal))
-                            (deliver (format "Native fork returned an existing session ID for %s" (car entry))))
-                           (t
-                            (push (cons launch (plist-get outcome :session-id)) created)
-                            (setq record (plist-put record :id (plist-get outcome :session-id))
-                                  record (plist-put record :state
-                                                    (if (eq 'uncertain (plist-get record :state))
-                                                        'uncertain 'ready))
-                                  record (plist-put record :start-failed nil)
-                                  record (plist-put record :input-boundary
-                                                    (copy-tree (plist-get answer :input-boundary))))
-                            (push (cons (car entry) record) result)
-                            (next)))))))))
+                     (if (niwa-claude-code-history-needs-excerpt-p record)
+                         (progn
+                           (push (cons (car entry) (niwa-claude-code-history-detached
+                                                    record (plist-get answer :turn))) result)
+                           (next))
+                       (unless (buffer-live-p buffer)
+                         (user-error "Native history owner closed during preparation"))
+                       (let* ((launch (with-current-buffer buffer
+                                        (niwa-claude-code-launch
+                                         "Prepare native history boundary" [] "sonnet" nil)))
+                              (meta (copy-tree (plist-get launch :meta))))
+                         (setf (alist-get 'jetbrains meta)
+                               `((air . ((fork . ((version . 1)
+                                                (messageId . ,(plist-get answer :message-id))))))))
+                         (setq launch (plist-put launch :meta meta))
+                         (niwa-acp-session-operation
+                          launch 'fork (plist-get answer :id)
+                          (lambda (outcome)
+                            (cond
+                             ((not (eq 'success (plist-get outcome :status)))
+                              (deliver (format "Cannot fork native history for %s: %s"
+                                               (car entry) (plist-get outcome :message))))
+                             ((or (member (plist-get outcome :session-id) source-ids)
+                                  (cl-find (plist-get outcome :session-id) created
+                                           :key #'cdr :test #'equal))
+                              (deliver (format "Native fork returned an existing session ID for %s" (car entry))))
+                             (t
+                              (push (cons launch (plist-get outcome :session-id)) created)
+                              (setq record (plist-put record :id (plist-get outcome :session-id))
+                                    record (plist-put record :state
+                                                      (if (eq 'uncertain (plist-get record :state))
+                                                          'uncertain 'ready))
+                                    record (plist-put record :start-failed nil)
+                                    record (plist-put record :input-boundary
+                                                      (copy-tree (plist-get answer :input-boundary))))
+                              (push (cons (car entry) record) result)
+                              (next))))))))))
              ((error quit) (deliver (error-message-string err))))))
       (next))
     :pending))

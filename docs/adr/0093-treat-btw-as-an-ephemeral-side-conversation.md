@@ -17,8 +17,10 @@ own one non-nested side conversation, which is discarded when closed or when
 its parent ends.
 
 Claude Code sides fork settled native history through ACP rather than copying
-the visible transcript. Fork, resume and delete capabilities are all required;
-there is no excerpt fallback. Each side turn resumes only the fork, bypassing
+the visible transcript. When takeover leaves that history on
+another installation, the side starts from a labelled transcript excerpt
+instead, without detaching the parent. Resume and delete are required, plus
+fork for local history. Each follow-up resumes only the side, bypassing
 normal root history publication and tool refresh. The fork survives successful
 answers for multi-turn use and is deleted on close, abort, error or orderly
 Emacs exit, after any writer has stopped. Failed cleanup remains visible and
@@ -59,6 +61,9 @@ contaminate the parent context.
 Native `/btw` was initially refused because a copied local transcript is not
 Claude's complete model history. The installed adapter's native fork/resume/
 delete operations provide independent stored history, removing that obstacle.
+The original prohibition on excerpts blocked side questions after a machine
+change even though the same transcript could restart the root conversation.
+Foreign history now uses that evidence without claiming an exact resume.
 The initial native boundary is settled history: the adapter forks its latest
 stored history, not niwa's in-flight transcript boundary. Retaining the fork
 until the side ends preserves the existing multi-turn capability without adding

@@ -252,7 +252,9 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
         (should-error (niwa-side-conversation-open) :type 'user-error))
       (plist-put record :state 'ready)
       (plist-put record :host "foreign.invalid")
+      (plist-put record :state 'diverged)
       (should-error (niwa-side-conversation-open) :type 'user-error)
+      (plist-put record :state 'ready)
       (plist-put record :host (system-name))
       (plist-put record :start-failed t)
       (should-error (niwa-side-conversation-open) :type 'user-error)
@@ -262,6 +264,43 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
       (niwa-request-end)
       (should-not launches)
       (should-not niwa-side-conversation--side-buffer))))
+
+(niwa-deftest niwa-claude-code-btw/foreign (:quiet t)
+  (niwa-test-btw--with-parent
+    (plist-put (cdar (niwa-session-external-conversations session)) :host "foreign.invalid")
+    (let ((original (copy-tree (niwa-session-external-conversations session))))
+      (with-temp-file fork-file (insert "[]"))
+      (setq overrides '(:meta ((fixtureSessionId . "fixture-fork"))))
+      (niwa-side-conversation-open "Side question")
+      (niwa-test--await 10 "Foreign side answer"
+        (and view (not (niwa-turn-busy-p (buffer-local-value 'niwa--data-buffer view)))))
+      (should-not (nth 4 (car launches)))
+      (with-current-buffer view
+        (should (string-search "Excerpt continuation" (buffer-string)))
+        (should (string-search "Visible answer" (buffer-string))))
+      (niwa-side-conversation-open "Second question")
+      (niwa-test--await 10 "Side follow-up"
+        (not (niwa-turn-busy-p (buffer-local-value 'niwa--data-buffer view))))
+      (should (equal "fixture-fork" (nth 4 (car launches))))
+      (with-temp-buffer
+        (insert-file-contents fork-file)
+        (should (= 1 (how-many "Excerpt continuation" (point-min) (point-max)))))
+      (kill-buffer view)
+      (niwa-test--await 10 "Side cleanup" (not (file-exists-p fork-file)))
+      (should (file-exists-p parent-file))
+      (should (equal original (niwa-session-external-conversations session))))))
+
+(niwa-deftest niwa-claude-code-btw/foreign-requires-cleanup (:quiet t)
+  (niwa-test-btw--with-parent
+    (plist-put (cdar (niwa-session-external-conversations session)) :host "foreign.invalid")
+    (setenv "NIWA_ACP_TEST_MISSING_CAP" "delete")
+    (niwa-side-conversation-open "Side question")
+    (let* ((side (buffer-local-value 'niwa--data-buffer view))
+           (owner (buffer-local-value 'niwa--current-request side)))
+      (niwa-test--await 10 "Side refusal" (not (niwa-turn-busy-p side)))
+      (should (string-search "lacks session delete capability"
+                             (format "%s" (plist-get (niwa-engine-info owner) :error))))
+      (should (file-exists-p parent-file)))))
 
 (niwa-deftest niwa-claude-code-btw-send (:quiet t)
   (niwa-test-btw--with-parent

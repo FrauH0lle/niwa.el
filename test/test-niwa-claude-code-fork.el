@@ -122,18 +122,26 @@
         (should (string-search "existing session ID" diagnosis))
         (should (equal '("root-new") deleted))))))
 
-(ert-deftest niwa-claude-code-fork/rejects-foreign-answer-on-local-record ()
+(ert-deftest niwa-claude-code-fork/detaches-foreign-answer-on-local-record ()
   (let* ((record (list :engine 'claude-code :id "local" :host (system-name)
                        :directory (expand-file-name niwa-claude-code-directory) :state 'ready
                        :boundaries '((:turn 1 :id "foreign" :message-id "foreign-a"
                                            :host "other-installation" :directory "/other/"))))
-         diagnosis)
+         result diagnosis)
     (cl-letf (((symbol-function 'niwa-acp-session-operation)
                (lambda (&rest _) (ert-fail "Must reject foreign source before native operation"))))
       (niwa-claude-code-fork-histories
        (list (cons "root" record))
+       (lambda (histories error _cleanup) (setq result histories diagnosis error)))
+      (should-not diagnosis)
+      (should (equal result '(("root" :engine claude-code :state unstarted
+                                      :boundaries ((:turn 1 :detached t))))))
+      (should (equal "local" (plist-get record :id)))
+      (plist-put record :state 'diverged)
+      (niwa-claude-code-fork-histories
+       (list (cons "root" record))
        (lambda (_histories error _cleanup) (setq diagnosis error)))
-      (should (string-search "another installation" diagnosis)))))
+      (should (string-search "edited" diagnosis)))))
 
 (provide 'test-niwa-claude-code-fork)
 ;;; test-niwa-claude-code-fork.el ends here

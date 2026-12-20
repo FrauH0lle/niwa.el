@@ -848,10 +848,12 @@ released for another request.
 Root history guards consult root references and completed ordinary prompt
 entries, including former directive turns in old sessions.
 Missing native history prevents continuation while leaving the transcript
-readable. A root history another machine or installation holds cannot resume
-either, so the next root send detaches it and continues from the transcript
-excerpt automatically; a retained child, `/btw` or fork still refuses with
-`niwa-claude-code-recover-history` as the next action.
+readable. A history another machine or installation holds cannot resume
+either. The next admitted root send or child follow-up detaches it and
+continues from that conversation's transcript excerpt automatically. A native
+answer-boundary fork detaches only the foreign scopes in its candidate;
+`/btw` uses the root excerpt without changing the parent. Edited histories
+still require explicit recovery.
 
 At startup, Claude Code deletes native transcripts under `~/.claude/projects/`
 older than `cleanupPeriodDays` (30 days by default). Raise this setting to

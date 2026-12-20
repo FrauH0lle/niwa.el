@@ -21,7 +21,7 @@
 (cl-defstruct (niwa-claude-code-btw--fork
                (:constructor niwa-claude-code-btw--make-fork))
   "One owned native fork, including late cleanup after its buffer dies."
-  buffer launch id closed deleting pending error diagnostic-scope)
+  buffer launch id prefix closed deleting pending error diagnostic-scope)
 
 (defvar niwa-claude-code-btw--forks nil
   "Native side forks not yet deleted, including pending fork replies.")
@@ -32,16 +32,19 @@
 
 (defun niwa-claude-code-btw-parent-history ()
   "Return a snapshot of this buffer's settled native history, or refuse."
-  (let ((history (alist-get "root" (niwa-session-external-conversations
-                                    niwa--session) nil nil #'equal)))
-    (niwa-claude-code-history-assert-current history)
+  (let* ((history (alist-get "root" (niwa-session-external-conversations
+                                    niwa--session) nil nil #'equal))
+         (foreign (niwa-claude-code-history-needs-excerpt-p history)))
     (unless (and (niwa-claude-code-backend-p gptel-backend)
                  (not (niwa-turn-busy-p))
                  (eq 'ready (plist-get history :state))
                  (plist-get history :id)
                  (not (plist-get history :start-failed)))
       (user-error "/btw needs settled, current Claude history; finish a parent turn first"))
-    (copy-tree history)))
+    (if foreign
+        (list :prefix (or (niwa-claude-code-history-excerpt niwa--session nil (point-max))
+                          (user-error "No retained Claude transcript for /btw")))
+      (copy-tree history))))
 
 (defun niwa-claude-code-btw--delete (fork)
   "Delete FORK once its last writer has stopped, retaining failed cleanup."
@@ -102,37 +105,40 @@ changes during startup, refuse rather than silently capture newer history."
                     (gptel--model-name gptel-model) nil)))
          (tick (buffer-chars-modified-tick parent))
          (fork (niwa-claude-code-btw--make-fork
-                :buffer side :launch launch :pending t
+                :buffer side :launch launch :pending (plist-get history :id)
+                :prefix (plist-get history :prefix)
                 :diagnostic-scope (niwa-diagnostic-scope parent))))
     (push fork niwa-claude-code-btw--forks)
     (with-current-buffer side
       (setq-local niwa-claude-code-btw--fork fork)
       (add-hook 'kill-buffer-hook #'niwa-claude-code-btw-close nil t))
     (condition-case err
-        (niwa-acp-session-operation
-         launch 'fork (plist-get history :id)
-         (lambda (outcome)
-           (setf (niwa-claude-code-btw--fork-pending fork) nil
-                 (niwa-claude-code-btw--fork-id fork) (plist-get outcome :session-id))
-           (condition-case failure
-               (progn
-                 (unless (eq 'success (plist-get outcome :status))
-                   (error "%s" (plist-get outcome :message)))
-                 (unless (and (buffer-live-p parent) (buffer-live-p side)
-                              (not (niwa-claude-code-btw--fork-closed fork)))
-                   (error "The /btw owner closed while forking"))
-                 (with-current-buffer parent
-                   (unless (and (= tick (buffer-chars-modified-tick))
-                                (equal history (niwa-claude-code-btw-parent-history)))
-                     (error "Parent history changed while opening /btw; try again")))
-                 (funcall ready))
-             ((error quit)
-              (setf (niwa-claude-code-btw--fork-closed fork) t)
-              (when (buffer-live-p side) (kill-buffer side))
-              (niwa-claude-code-btw--delete fork)
-              (niwa-diagnostic-warning
-               (niwa-claude-code-btw--fork-diagnostic-scope fork)
-               'niwa (error-message-string failure))))))
+        (if (not (plist-get history :id))
+            (funcall ready)
+          (niwa-acp-session-operation
+           launch 'fork (plist-get history :id)
+           (lambda (outcome)
+             (setf (niwa-claude-code-btw--fork-pending fork) nil
+                   (niwa-claude-code-btw--fork-id fork) (plist-get outcome :session-id))
+             (condition-case failure
+                 (progn
+                   (unless (eq 'success (plist-get outcome :status))
+                     (error "%s" (plist-get outcome :message)))
+                   (unless (and (buffer-live-p parent) (buffer-live-p side)
+                                (not (niwa-claude-code-btw--fork-closed fork)))
+                     (error "The /btw owner closed while forking"))
+                   (with-current-buffer parent
+                     (unless (and (= tick (buffer-chars-modified-tick))
+                                  (equal history (niwa-claude-code-btw-parent-history)))
+                       (error "Parent history changed while opening /btw; try again")))
+                   (funcall ready))
+               ((error quit)
+                (setf (niwa-claude-code-btw--fork-closed fork) t)
+                (when (buffer-live-p side) (kill-buffer side))
+                (niwa-claude-code-btw--delete fork)
+                (niwa-diagnostic-warning
+                 (niwa-claude-code-btw--fork-diagnostic-scope fork)
+                 'niwa (error-message-string failure)))))))
       ((error quit)
        (setf (niwa-claude-code-btw--fork-pending fork) nil
              (niwa-claude-code-btw--fork-closed fork) t)
@@ -142,11 +148,13 @@ changes during startup, refuse rather than silently capture newer history."
 (defun niwa-claude-code-btw--content (input model)
   "Expand side INPUT for MODEL, including frozen context and fresh mentions."
   (let* ((context niwa-side-conversation--frozen-context)
+         (prefix (and niwa-claude-code-btw--fork
+                      (niwa-claude-code-btw--fork-prefix niwa-claude-code-btw--fork)))
          (expansion (niwa-mentions-expand-user-input input niwa--session t model)))
     (vconcat
      (list `((type . "text")
              (text . ,(string-join
-                       (delq nil (append (list (plist-get context :text)
+                       (delq nil (append (list prefix (plist-get context :text)
                                                (plist-get expansion :text))
                                          (mapcar (lambda (item)
                                                    (niwa-reminders-format-block
@@ -162,7 +170,8 @@ changes during startup, refuse rather than silently capture newer history."
 (defun niwa-claude-code-btw-assert-open ()
   "Refuse a side whose native fork is not available for another turn."
   (let ((fork niwa-claude-code-btw--fork))
-    (unless (and fork (niwa-claude-code-btw--fork-id fork)
+    (unless (and fork (or (niwa-claude-code-btw--fork-id fork)
+                          (niwa-claude-code-btw--fork-prefix fork))
                  (not (niwa-claude-code-btw--fork-closed fork)))
       (user-error "This native /btw fork has ended; close it and open a new side conversation"))))
 
@@ -192,11 +201,12 @@ changes during startup, refuse rather than silently capture newer history."
 		 ;; Root context receipts and continuation hooks do not own a side.
 		 (dolist (key '(:check-context :complete-prompt :control :observe))
 		   (setq launch (plist-put launch key nil)))
-		 launch))
+                 (plist-put launch :required-session-capabilities '(resume delete))))
 	     (lambda () (niwa-claude-code-btw--content (or input "") model))
 	     (niwa-tools-native-roster request)
-	     nil
+             (lambda (id) (setf (niwa-claude-code-btw--fork-id fork) id))
 	     (lambda (outcome)
+               (setf (niwa-claude-code-btw--fork-prefix fork) nil)
                (let* ((info (niwa-engine-info request))
                       (status (plist-get outcome :status))
                       (error (plist-get info :error)))

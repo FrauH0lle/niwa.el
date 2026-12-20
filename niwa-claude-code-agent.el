@@ -56,8 +56,8 @@ its runtime canceller owns the transport without creating a gptel FSM."
          (scope (niwa-agent-invocation-require-path invocation))
          (history (alist-get scope (niwa-session-external-conversations session)
                              nil nil #'equal))
+         (foreign (niwa-claude-code-history-needs-excerpt-p history))
          record selected input restarted)
-    (niwa-claude-code-history-assert-current history)
     (niwa-agent-conversation-configure invocation buffer)
     (with-current-buffer buffer
       (unless (niwa-claude-code-backend-p gptel-backend)
@@ -72,8 +72,13 @@ its runtime canceller owns the transport without creating a gptel FSM."
             (append (niwa-engine-info invocation)
                     (list :buffer buffer :stream t :backend gptel-backend
                           :model gptel-model :external-history t
-                          :niwa-native-before-history (copy-tree history)
                           :niwa-agent-invocation invocation)))
+      (when foreign
+        (niwa-claude-code-release-history
+         session scope (niwa-agent-invocation-parent-turn invocation) invocation t)
+        (setq history (alist-get scope (niwa-session-external-conversations session) nil nil #'equal)))
+      (setf (niwa-engine-info invocation)
+            (plist-put (niwa-engine-info invocation) :niwa-native-before-history (copy-tree history)))
       (let ((model (gptel--model-name gptel-model))
             (effort gptel-reasoning-effort)
             (system (niwa-agent-system-prompt (niwa-agent-invocation-agent invocation)))

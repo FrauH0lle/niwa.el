@@ -1676,12 +1676,12 @@ merged. Synchronous and callback-style gptel context formatters are both
 materialized before the side accepts input.
 
 With Claude Code, `/btw` forks the adapter's native stored history, then resumes
-only the new identity for side turns. It requires settled, current history on
-this installation: finish a parent turn first, and recover edited, foreign or
-uncertain history before opening a side. A parent changed during fork startup
-causes refusal and cleanup instead of a silently newer snapshot. No transcript
-excerpt substitutes for a native fork. The adapter must advertise session fork,
-resume and delete; missing capabilities produce an explicit refusal. Claude Code
+only the new identity for side turns. For settled history on another
+installation it starts a private conversation from the labelled root excerpt
+instead. Finish a parent turn first, and recover edited or uncertain history
+before opening a side. A parent changed during fork startup
+causes refusal and cleanup instead of a silently newer snapshot. The adapter must advertise resume and delete,
+plus fork for local history; missing capabilities produce an explicit refusal. Claude Code
 is currently the only selectable ACP backend; the fork/delete transport itself
 uses the shared ACP session-operation path.
 
