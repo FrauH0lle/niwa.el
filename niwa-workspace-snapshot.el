@@ -33,8 +33,7 @@
 (defun niwa-workspace-snapshot--git (root store input &rest args)
   "Run Git in ROOT against STORE with INPUT and ARGS; return literal bytes.
 Nil STORE permits read-only access to the project repository and ignore rules."
-  (let ((default-directory root)
-        (process-environment
+  (let ((environment
          (append (when (and store niwa-workspace-snapshot--index)
                    (list (concat "GIT_INDEX_FILE=" niwa-workspace-snapshot--index)))
                  (when store (list "GIT_CONFIG_NOSYSTEM=1" (concat "GIT_CONFIG_GLOBAL=" null-device)))
@@ -55,14 +54,17 @@ Nil STORE permits read-only access to the project repository and ignore rules."
              proc)
         (unwind-protect
             (progn
-              (setq proc (make-process
-                          :name "niwa-workspace-snapshot" :buffer (current-buffer)
-                          :command (append (list "git" "-c" "core.fsmonitor=false")
-                                           (when store (list (concat "--git-dir=" store)
-                                                             (concat "--work-tree=" root)))
-                                           args)
-                          :connection-type 'pipe :coding 'no-conversion :sentinel #'ignore
-                          :stderr stderr :noquery t))
+              ;; Pipe writes and waits can dispatch unrelated commands using Git.
+              (let ((default-directory root)
+                    (process-environment environment))
+                (setq proc (make-process
+                            :name "niwa-workspace-snapshot" :buffer (current-buffer)
+                            :command (append (list "git" "-c" "core.fsmonitor=false")
+                                             (when store (list (concat "--git-dir=" store)
+                                                               (concat "--work-tree=" root)))
+                                             args)
+                            :connection-type 'pipe :coding 'no-conversion :sentinel #'ignore
+                            :stderr stderr :noquery t)))
               (when input (process-send-string proc input))
               (when (process-live-p proc) (process-send-eof proc))
               (while (process-live-p proc)

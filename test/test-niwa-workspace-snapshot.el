@@ -36,6 +36,26 @@
          (delete-directory project t)
          (delete-directory niwa-workspace-snapshot-directory t)))))
 
+(niwa-deftest niwa-workspace-snapshot--git
+  (:doc "Git reentered during a snapshot write sees the project's index and author")
+  (niwa-snapshot-test--with-repo
+    (write-region "tracked" nil "tracked.txt" nil 'silent)
+    (niwa-workspace-snapshot--git root nil nil "add" "tracked.txt")
+    (let ((process-environment (copy-sequence process-environment))
+          (send (symbol-function 'process-send-string))
+          observed)
+      (setenv "GIT_INDEX_FILE" nil)
+      (setenv "GIT_AUTHOR_NAME" "Project author")
+      ;; A full pipe dispatches callbacks here. Force that order even for tiny writes.
+      (cl-letf (((symbol-function 'process-send-string)
+                 (lambda (process text)
+                   (when (and niwa-workspace-snapshot--index (not observed))
+                     (setq observed (list (getenv "GIT_AUTHOR_NAME")
+                                          (process-lines "git" "ls-files"))))
+                   (funcall send process text))))
+        (should (niwa-workspace-snapshot-capture session)))
+      (should (equal observed '("Project author" ("tracked.txt")))))))
+
 (niwa-deftest niwa-workspace-snapshot-publish
   (:doc "Never write ignored or out-of-workspace receipt bytes as private Git objects")
   (niwa-snapshot-test--with-repo

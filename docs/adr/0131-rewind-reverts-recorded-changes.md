@@ -31,8 +31,10 @@ operation-proven in their snapshot entries. For both engines, Direct Chat also
 captures the saved workspace at request admission and turn settlement. The
 private Git store under Niwa's user state directory uses the project's index
 and ignore rules only to list eligible paths. It never writes the project's
-index or refs. Turn pairs are keyed by fork-point identity, so reusing a turn
-number cannot inherit a discarded checkpoint.
+index or refs. Only the snapshot Git child receives the private index and
+commit identity. Pipe writes and waits can dispatch unrelated commands that
+must keep their own Git environment. Turn pairs are keyed by fork-point
+identity, so reusing a turn number cannot inherit a discarded checkpoint.
 
 Workspace differences are unselected candidates, not evidence that Bash,
 Eval, or an agent authored them. Within a file, subtract a checked tool edit
