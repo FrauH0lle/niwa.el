@@ -9,10 +9,12 @@ import {basename, join, resolve} from 'node:path';
 import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from '../shared-editing/node_modules/playwright/index.mjs';
+import {viewerOpener} from './browser-viewer.mjs';
+import {easkElpa} from './browser-eask.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 
-test('installed /browser serves chat and HTML without Node and stops listening', async () => {
+test('installed /browser serves chat and HTML without Node and stops listening', async t => {
   const home = await mkdtemp(join(tmpdir(), 'niwa-installed-'));
   const env = {HOME: home, XDG_RUNTIME_DIR: home, PATH: process.env.PATH, LANG: 'C.UTF-8'};
   const options = {cwd: home, env, timeout: 120000, encoding: 'utf8', stdio: 'pipe'};
@@ -21,7 +23,7 @@ test('installed /browser serves chat and HTML without Node and stops listening',
     execFileSync('eask', ['package', home], {cwd: root, timeout: 60000, stdio: 'pipe'});
     const archives = (await readdir(home)).filter(name => /^niwa-.*\.tar$/.test(name));
     assert.equal(archives.length, 1);
-    await cp(join(root, '.eask/31.1/elpa'), join(home, '.emacs.d/elpa'), {
+    await cp(easkElpa(root), join(home, '.emacs.d/elpa'), {
       recursive: true, filter: path => !/^niwa-\d/.test(basename(path)),
     });
     execFileSync('emacs', ['-Q', '--batch', '--eval', `(progn
@@ -70,10 +72,10 @@ test('installed /browser serves chat and HTML without Node and stops listening',
       (require 'niwa-chat)
       (setq installed-chat (get-buffer-create " *installed chat*"))
       (defun installed-command (command)
-        (with-current-buffer installed-chat
-          (goto-char (point-max))
-          (insert command)
-          (cl-assert (eq 'local (niwa-skills--dispatch-slash-command)))))
+        (with-current-buffer (buffer-local-value 'niwa--view-buffer installed-chat)
+          (niwa-view-composer-insert command)
+          (with-current-buffer (niwa-view-composer-buffer)
+            (niwa-view-send))))
       (with-current-buffer installed-chat
         (niwa-chat-prepare-transcript-buffer)
         (setq-local niwa--session (niwa-session-create "Installed" (niwa-workspace)))
@@ -101,17 +103,14 @@ test('installed /browser serves chat and HTML without Node and stops listening',
       assert.ok(Buffer.from(await response.arrayBuffer()).equals(await readFile(join(viewer, asset))), asset);
     }
     browser = await chromium.launch();
-    const page = await browser.newPage();
-    page.setDefaultTimeout(15000);
-    await page.goto(link);
-    await page.locator('#connection.connected').waitFor({state: 'attached'});
+    const open = viewerOpener(t, browser);
+    const page = await open(link);
     await page.locator('#composer-input').fill('Installed chat');
     await page.locator('#send-button').click();
     await page.locator('#own-queue').getByText('Installed chat').waitFor();
     assert.match(evaluate(`(with-current-buffer installed-chat
       (plist-get (car (niwa-session-pending-inputs niwa--session 'follow-up)) :input))`), /Installed chat/);
-    const artifact = await browser.newPage();
-    await artifact.goto(`${link}?artifact=weather`);
+    const artifact = await open(`${link}?artifact=weather`);
     await artifact.frameLocator('#artifact-body iframe').getByText('Forecast').waitFor();
     evaluate('(installed-command "/browser stop")');
     await assert.rejects(fetch(new URL('/', link)), error => error.cause?.code === 'ECONNREFUSED');
@@ -120,11 +119,17 @@ test('installed /browser serves chat and HTML without Node and stops listening',
     if (log) console.error(log);
     throw error;
   } finally {
-    await browser?.close();
-    if (daemon?.pid && daemon.exitCode === null && daemon.signalCode === null) {
-      daemon.kill('SIGKILL');
-      await once(daemon, 'exit');
+    try {
+      await browser?.close();
+    } finally {
+      try {
+        if (daemon?.pid && daemon.exitCode === null && daemon.signalCode === null) {
+          daemon.kill('SIGKILL');
+          await once(daemon, 'exit');
+        }
+      } finally {
+        await rm(home, {recursive: true, force: true});
+      }
     }
-    await rm(home, {recursive: true, force: true});
   }
 });

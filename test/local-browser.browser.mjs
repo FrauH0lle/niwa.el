@@ -11,6 +11,8 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '../shared-editing/node_modules/playwright/index.mjs';
+import { easkElpa } from './browser-eask.mjs';
+import { viewerOpener } from './browser-viewer.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const people = 'body > .topbar .presence-chip';
@@ -40,8 +42,8 @@ function localBrowserTest(name, exercise) {
 function withLocalBrowser(exercise) {
   return async t => {
     const directory = await mkdtemp(join(tmpdir(), 'niwa-local-browser-'));
-    const logs = [], errors = [];
-    let host, browser, relay;
+    const logs = [];
+    let host, browser, relay, open;
 
     function response(name) {
       return until(name, async () => {
@@ -64,18 +66,6 @@ function withLocalBrowser(exercise) {
       assert.equal(reply.error, undefined, `${tool}: ${reply.error}`);
       if (reply.status) assert.equal(reply.status, 'success', reply.result);
       return reply;
-    }
-
-    async function open(link, page) {
-      page ??= await browser.newPage();
-      page.setDefaultTimeout(15000);
-      page.on('pageerror', error => errors.push(error.message));
-      page.on('console', message => {
-        if (message.type() === 'error') logs.push(message.text());
-      });
-      await page.goto(link);
-      await page.locator('#connection.connected').waitFor({ state: 'attached' });
-      return page;
     }
 
     // The host pauses follow-ups, so submissions cross the real admission
@@ -153,7 +143,7 @@ function withLocalBrowser(exercise) {
     }
 
     try {
-      const elpa = join(root, '.eask/31.1/elpa');
+      const elpa = easkElpa(root);
       const deps = (await readdir(elpa, { withFileTypes: true }))
         .filter(d => d.isDirectory()).flatMap(d => ['-L', join(elpa, d.name)]);
       const env = {
@@ -172,11 +162,11 @@ function withLocalBrowser(exercise) {
       const { local } = await response('links.json');
       assert.match(local, /^http:\/\/127\.0\.0\.1:\d+\/#/);
       browser = await chromium.launch();
+      open = viewerOpener(t, browser, logs);
       await exercise(t, { local, browser, open, startRelay, origin, send, queued, discuss, selectHeading,
                           create, editor, content });
-      assert.deepEqual(errors, []);
     } catch (error) {
-      throw new Error(`${error.stack}\n${errors.join('\n')}\n${logs.join('').slice(-10000)}`);
+      throw new Error(`${error.stack}\n${logs.join('').slice(-10000)}`);
     } finally {
       await browser?.close();
       if (host && host.exitCode === null) {

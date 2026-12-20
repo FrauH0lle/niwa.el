@@ -15,10 +15,21 @@ async function openAppearance(page) {
 const request={t:'ui-request',reqId:7,body:'Apply the proposed room layout?\nReview the changes before continuing.',bodyKind:'text',options:[{id:'apply',label:'Apply changes'},{id:'review',label:'Keep reviewing'}],allowFeedback:true};
 const directory=new URL('../../.scratch/design-integration/screenshots/',import.meta.url).pathname;
 
+async function answerDecision(page) {
+  const answer=page.getByRole('button',{name:'Keep reviewing',exact:true});
+  assert.ok(await answer.isVisible());
+  await answer.click();
+  assert.deepEqual(await page.evaluate(()=>window.sentTest.at(-1)),{t:'ui-response',reqId:7,option:'review'});
+}
+
+let fixture;
+test.before(async t => { fixture=await editorFixture(t); });
+
 // Exercise the packaged room DOM/renderers; deterministic frames replace the transport only.
 // The real encrypted relay and host are covered by room.browser.mjs.
 async function room(t,{closed=false}={}) {
-  const {browser,url}=await editorFixture(t),context=await browser.newContext();
+  const {browser,url}=fixture,context=await browser.newContext();
+  t.after(()=>context.close());
   const relayTransport = async route => {
     const source=await readFile(new URL('../../relay/viewer/transport.js',import.meta.url),'utf8');
     await route.fulfill({contentType:'text/javascript',body:source+`
@@ -91,6 +102,7 @@ test(`guest names follow open tabs and survive reload without losing a draft`, a
   await second.locator('#you-label').getByText(generatedName,{exact:true}).waitFor();
   // A browser with none of its tabs open is someone new.
   const elsewhere=await browser.newContext();
+  t.after(()=>elsewhere.close());
   await elsewhere.route('**/transport.js',relayTransport);
   await elsewhere.addInitScript(first=>{
     // Pick the family after the open tab's, so the names cannot match.
@@ -101,7 +113,6 @@ test(`guest names follow open tabs and survive reload without losing a draft`, a
   await stranger.goto(`${url}/room#designroom000001.${Buffer.alloc(64).toString('base64url')}`);
   await stranger.locator('#you-label').waitFor({state:'attached'});
   await stranger.waitForFunction(name=>document.getElementById('you-label').textContent&&document.getElementById('you-label').textContent!==name,generatedName);
-  await elsewhere.close();
 
   // A chosen name is kept by the browser, reaches the host at once and
   // follows into every open tab; clearing it returns to the random one.
@@ -155,12 +166,14 @@ test(`choosing a skill preserves the draft`, async t => {
 
 test(`pending decision keeps feedback through refresh and sends it`, async t => {
   const {page}=await room(t);
+  await page.locator('#composer-input').fill('Keep this unsent draft');
   await page.evaluate(frame=>window.receiveTest(frame),request);
   await page.locator('.decision-feedback > summary').click();await page.getByLabel('Feedback',{exact:true}).fill('Keep the wider sidebar.');
   await page.evaluate(frame=>window.receiveTest(frame),request);
   assert.equal(await page.getByLabel('Feedback',{exact:true}).inputValue(),'Keep the wider sidebar.');
   await page.getByRole('button',{name:'Send feedback',exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.sentTest.at(-1)),{t:'ui-response',reqId:7,feedback:'Keep the wider sidebar.'});
+  assert.equal(await page.locator('#composer-input').inputValue(),'Keep this unsent draft');
   await page.locator('.decision-feedback > summary').click();
 });
 
@@ -177,6 +190,7 @@ test(`palette changes reach other tabs without disturbing the draft`, async t =>
 });
 
 for(const [layout,width,indicator] of [['desktop',1600,'#assistant-working'],['phone',390,'#status-session .status-spin']]) {
+  const viewport=layout==='phone' ? {width:375,height:629} : {width,height:1000};
 
   test(`${layout} appearance fits above the busy composer and pending decision`, async t => {
     const {page}=await room(t);
@@ -212,25 +226,32 @@ for(const [layout,width,indicator] of [['desktop',1600,'#assistant-working'],['p
         assert.ok(working&&working.height>=24&&working.y+working.height<=composer.y,'working status is readable above the composer');
       }
     }
+    await answerDecision(page);
   });
 
-  test(`${layout} reconnect restores a pending decision and keeps the draft`, async t => {
+  test(`${layout} busy indicator disappears on disconnect`, async t => {
     const {page}=await room(t);
-    await page.locator('#composer-input').fill('Keep this unsent draft');
-    await page.evaluate(frame=>window.receiveTest(frame),request);
-    await page.setViewportSize({width,height:1000});
+    await page.setViewportSize(viewport);
     await page.evaluate(()=>window.receiveTest({t:'status',busy:false}));
     assert.equal(await page.locator(indicator).isVisible(),false);
     await page.evaluate(()=>window.receiveTest({t:'status',busy:true}));
     assert.equal(await page.locator(indicator).isVisible(),true);
     await page.evaluate(()=>window.connectionTest('Reconnecting','disconnected'));
     assert.equal(await page.locator(indicator).isVisible(),false);
+  });
+
+  test(`${layout} reconnect restores a pending decision and keeps the draft`, async t => {
+    const {page}=await room(t);
+    await page.setViewportSize(viewport);
+    await page.locator('#composer-input').fill('Keep this unsent draft');
+    await page.evaluate(frame=>window.receiveTest(frame),request);
+    await page.getByRole('button',{name:'Keep reviewing',exact:true}).waitFor();
+    await page.evaluate(()=>window.connectionTest('Reconnecting','disconnected'));
     await page.evaluate(()=>window.reconnectTest());
     assert.equal(await page.getByRole('button',{name:'Keep reviewing',exact:true}).count(),0);
     await page.evaluate(frame=>window.receiveTest(frame),request);
     assert.equal(await page.locator('#composer-input').inputValue(),'Keep this unsent draft');
-    await page.getByRole('button',{name:'Keep reviewing',exact:true}).click();
-    assert.deepEqual(await page.evaluate(()=>window.sentTest.at(-1)),{t:'ui-response',reqId:7,option:'review'});
+    await answerDecision(page);
   });
 
   test(`${layout} closed link explains recovery before welcome`, async t => {
@@ -257,8 +278,8 @@ for(const [layout,width,indicator] of [['desktop',1600,'#assistant-working'],['p
 
   test(`${layout} archive retry, collapse and reopening retain content and the draft`, async t => {
     const {page}=await room(t);
+    await page.setViewportSize(viewport);
     await page.locator('#composer-input').fill('Keep this unsent draft');
-    await page.setViewportSize({width:1600,height:1000});
     await page.evaluate(()=>{
       window.receiveTest({t:'history-index',currentSegment:2,records:[{kind:'chat',number:1,title:'Room design',firstSegment:1,lastSegment:2},{id:'history-1-artifact',artifact:'Workspace guide.html',size:2400}],final:true});
       window.receiveTest({t:'remove',ids:['person','reply','artifact']});
@@ -289,8 +310,7 @@ for(const [layout,width,indicator] of [['desktop',1600,'#assistant-working'],['p
     assert.equal(await page.getByText('Earlier conversation · Segment 1',{exact:true}).evaluate(el=>el===document.activeElement),true);
     await page.getByText('Earlier conversation · Segment 1',{exact:true}).click();
     assert.equal(await page.evaluate(()=>window.sentTest.filter(f=>f.t==='history-get').length),2,'reopening a loaded segment preserves its content');
-    await page.setViewportSize({width,height:1000});
-    if(process.env.NIWA_DESIGN_SCREENSHOTS) await page.screenshot({path:`${directory}/room-history-${width}.png`});
+    if(process.env.NIWA_DESIGN_SCREENSHOTS) await page.screenshot({path:`${directory}/room-history-${viewport.width}.png`});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   });
 }

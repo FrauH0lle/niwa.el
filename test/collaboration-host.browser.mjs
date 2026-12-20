@@ -10,6 +10,7 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {easkElpa} from './browser-eask.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const narrow = process.env.NIWA_NARROW === '1';
@@ -152,9 +153,7 @@ test('host publication is live; unshare closes inherited access but preserves a 
     execFileSync('go', ['build', '-o', join(dir, 'relay'), '.'], {cwd: join(root, 'relay')});
     relay = spawn(join(dir, 'relay'), ['-addr', address, '-vapid-key-file', join(dir, 'vapid.pem')]);
     relay.stderr.on('data', data => { logs += data; });
-    const version = execFileSync('emacs', ['-Q', '--batch', '--eval',
-      '(princ (format "%d.%d" emacs-major-version emacs-minor-version))'], {encoding: 'utf8'});
-    const elpa = join(root, '.eask', version, 'elpa');
+    const elpa = easkElpa(root);
     const deps = (await readdir(elpa, {withFileTypes: true})).filter(d => d.isDirectory())
       .flatMap(d => ['-L', join(elpa, d.name)]);
     host = spawn('emacs', ['-Q', '--batch', '-L', root, '-L', join(root, 'test'), ...deps, '--eval', fixture], {
