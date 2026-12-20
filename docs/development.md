@@ -762,8 +762,9 @@ It sends the child a real terminal focus-in report rather than stubbing
 warnings out of windows, so neither resizes the host between cases. The child
 selects the cases by ERT tag (`test/terminal-check.el`) from the composer and
 pair graphical suites. Unexpected results **or
-skipped tests** fail the command. It needs no display, compositor or
-tree-sitter grammar; `ert.log` is printed rather than kept.
+skipped tests** fail the command. It needs no display or compositor. The draft
+fontification cases require both Markdown grammars, discovered as in the
+[graphical check](#graphical-view-checks). `ert.log` is printed rather than kept.
 
 ### Instruction edit benchmark
 

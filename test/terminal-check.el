@@ -12,6 +12,7 @@
 
 (require 'cl-lib)
 (require 'ert)
+(require 'graphical-check)
 
 (defvar warning-minimum-level)
 
@@ -42,7 +43,8 @@
                 (when (file-exists-p temporary) (delete-directory temporary t))))
     (with-temp-file bootstrap
       (prin1 `(progn
-                (setq load-path ',load-path native-comp-jit-compilation nil)
+                (setq load-path ',load-path native-comp-jit-compilation nil
+                      treesit-extra-load-path ',(niwa-graphical-check--grammar-paths))
                 (load ,(file-name-concat niwa-terminal-check--root
                                          "test" "terminal-check.el")
                       nil t)
