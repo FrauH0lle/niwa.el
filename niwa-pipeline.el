@@ -83,7 +83,7 @@
                   "niwa-tool-patch" (patch &optional root))
 (declare-function niwa-tool-patch-resource-address-p "niwa-tool-patch" (value))
 (declare-function niwa-tool-patch-prepare-resources
-                  "niwa-tool-patch" (proposal))
+                  "niwa-tool-patch" (proposal &optional session))
 (defvar niwa-tool-patch-prepared-proposal)
 (autoload 'niwa-tool-patch-prepare-resources "niwa-tool-patch")
 
@@ -981,7 +981,8 @@ permission or handler work begins."
                  (or (plist-get context :patch-parse)
                      (niwa-tool-patch-parse
                       (plist-get args :patch)
-                      (plist-get context :default-directory))))))
+                      (plist-get context :default-directory)))
+                 (plist-get context :session))))
       (dolist (spec (niwa-tool-args tool))
         (let ((spec-operation (if (eq (niwa-tool-arg-access spec) 'read)
                                   'read

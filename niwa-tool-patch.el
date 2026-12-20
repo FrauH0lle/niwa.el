@@ -157,15 +157,17 @@ PROPOSAL is the prepared proposal whose physical fields are private."
      (file-name-concat (niwa-session-save-path session) "local") t)
     session))
 
-(defun niwa-tool-patch-prepare-resources (proposal)
+(defun niwa-tool-patch-prepare-resources (proposal &optional session)
   "Prepare resource operands in PROPOSAL once.
 
+SESSION owns the tool call; it defaults to the current buffer's session.
 The authored operands stay in the regular operation fields.  Resolved
 filesystem targets are kept in private fields consumed by the existing patch
 transaction, so review and result data continue to use authored addresses.
 Preparation leaves local sessions untouched until permission and plan checks
 have completed."
-  (let (operands remote local (session (bound-and-true-p niwa--session)) (session-only-p t))
+  (let (operands remote local (session (or session (bound-and-true-p niwa--session)))
+                 (session-only-p t))
     (dolist (operation (plist-get proposal :operations))
       (dolist (address (delq nil (list (plist-get operation :rel-path)
                                        (plist-get operation :move-rel-path))))

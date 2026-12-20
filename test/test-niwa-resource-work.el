@@ -166,6 +166,24 @@
 (niwa-deftest niwa-tool-patch-prepare-resources/shared-memory ()
   ,test
   (test)
+  :doc "resolves shared notes through the tool call's session from any buffer"
+  (let* ((root (make-temp-file "niwa-shared-session-" t))
+         (session (niwa-session--create
+                   :workspace (niwa-workspace--create :root root)))
+         (niwa-resource-attempts-cell (list nil)))
+    (unwind-protect
+        (with-temp-buffer
+          (should-not (bound-and-true-p niwa--session))
+          (should (equal (file-name-concat root ".niwa/shared/note.md")
+                         (plist-get (car (plist-get
+                                          (niwa-tool-patch-prepare-resources
+                                           (niwa-tool-patch-parse
+                                            "*** Begin Patch\n*** Add File: workspace://work/note.md\n+Note\n*** End Patch")
+                                           session)
+                                          :operations))
+                                    :permission-path))))
+      (niwa-resource-discard-attempts (car niwa-resource-attempts-cell))
+      (delete-directory root t)))
   :doc "memory is writable under the default protected paths"
   (let* ((root (make-temp-file "niwa-memory-write-" t))
          (workspace (niwa-workspace--create :root root))
