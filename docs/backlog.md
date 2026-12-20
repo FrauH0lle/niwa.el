@@ -584,6 +584,16 @@ ACP. Switch the default to model-directed context and retire Niwa's automatic
 summaries together only after acceptance. Preserve manual recovery and use
 one policy across model tiers.
 
+Deferred on 2026-12-20. The 2026-12-19 sweep gave no clean evidence: the Opus
+root trimmed four times with fresh conversations and compacted natively once
+at 365k of 367k, but gptel agents overflowed through two causes fixed since
+(estimator charging replayed `encrypted_content`, background-command render
+data breaking batch replay). Rerun a sweep-style session with retained agents
+on both engines and compare trims, refusals, automatic summaries, lost work
+and whole-run cost. A long `gpt-6.3-astra` session on 2026-12-19 (252k usable)
+edited only at about 78% of the limit, as the Freehand-style prompt allows.
+Judge that timing from evidence, not with a prompt threshold.
+
 ## Hook extensions
 
 ### Task transition events
