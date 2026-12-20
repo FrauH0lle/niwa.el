@@ -1816,6 +1816,12 @@ redisplay hooks reschedule it once someone can see the result."
         (niwa-view--start-spinner-timer t))
       (when (and (derived-mode-p 'niwa-view-mode)
                  (not (niwa-view--unattended-p)))
+        (when-let* (((buffer-live-p niwa--data-buffer))
+                    ((eq 'lag (buffer-local-value 'niwa-pending-inputs--wake-refusal
+                                                  niwa--data-buffer)))
+                    (session (buffer-local-value 'niwa--session niwa--data-buffer))
+                    ((niwa-pending-inputs--watched-agent-report-p session view-buffer)))
+          (niwa-pending-inputs-offer-idle-work niwa--data-buffer))
         (if niwa-view--pending-render-kind
             (when (and (buffer-live-p niwa-view--pending-render-data-buffer)
                        (not (niwa--timer-pending-p niwa-view--render-timer)))

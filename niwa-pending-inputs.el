@@ -140,6 +140,7 @@
 (autoload 'niwa--normalize-message-text "niwa-utilities")
 
 ;; `niwa-view'
+(declare-function niwa-view--window-attended-p "niwa-view" (window))
 (defvar niwa-view--side-conversation-p)
 
 ;; `niwa-view-composer'
@@ -1618,6 +1619,15 @@ Return the eligible mailbox, held IDs and whether Inbox needs a retry."
         (signal 'niwa-stale-event-wake nil))
       (setf (plist-get context :held-wake-ids) held))))
 
+(defun niwa-pending-inputs--watched-agent-report-p (session view-buffer)
+  "Return non-nil if someone watches VIEW-BUFFER and an agent wakes SESSION."
+  (and (cl-some #'niwa-view--window-attended-p (niwa-view--windows 'visibility view-buffer))
+       (cl-some (lambda (record)
+                  (and (plist-get record :wake)
+                       (memq (plist-get record :type) '(MAIL RESULT))
+                       (niwa-agent-path-p (plist-get record :sender))))
+                (niwa-agent-control-context-mailbox session))))
+
 (defun niwa-pending-inputs--wake-for-event (data-buffer)
   "Start one background-event turn in DATA-BUFFER when no hold remains.
 The holds are those of the follow-up drain, plus queued follow-ups, which
@@ -1630,8 +1640,11 @@ runs in the current session."
               (view-buffer (niwa-pending-inputs--event-wake-view data-buffer))
               ((not (buffer-local-value 'niwa-pending-inputs--event-wake-reservation data-buffer)))
               (session (buffer-local-value 'niwa--session data-buffer))
-              ;; Background turns share the lagging event loop; user turns never ask.
-              ((or (niwa-admission-request
+              ;; A hidden chat may already be queued when the user returns.
+              ((or (and (niwa-admission-closed-p)
+                        (niwa-pending-inputs--watched-agent-report-p session view-buffer)
+                        (progn (niwa-admission-cancel data-buffer) t))
+                   (niwa-admission-request
                     data-buffer
                     (lambda () (niwa-pending-inputs-offer-idle-work data-buffer)))
                    (ignore (niwa-pending-inputs--note-wake-refusal

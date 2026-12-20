@@ -22,7 +22,10 @@ every unattended worker session shares one Emacs event loop, so while recent
 event-loop stalls reach 10 s per minute, new non-root turns (spawns and mail
 starts) and background root turns wait. The gate reopens after a minute at no
 more than 3 s per minute. Waiters are never dropped: each starts once on
-reopening or after five minutes at most. Root user turns are never delayed.
+reopening or after five minutes at most. Root user turns and waking agent
+reports (`MAIL` or `RESULT` from a child) to an attended Emacs chat bypass
+this gate. Returning to the chat reoffers a waiting report. Other wake holds
+still apply.
 `niwa-admission-lag-gate` disables it.
 
 ## Rationale and consequences
@@ -41,6 +44,11 @@ open for at most five minutes, well below the MCP client idle timeout, and the
 wait cap trades lag relief for guaranteed progress.
 
 ## Decision history
+
+**December 2026: admit agent reports to watched chats.** Treating every
+report as background work left a user waiting up to five minutes for an
+answer already available in the root mailbox. Use the same window and
+frame attention test as chat rendering, not merely a live session buffer.
 
 **December 2026: delay new background work while Emacs lags.** Two weekly
 sweeps with many concurrent trees showed stalls of up to 17 s and, on

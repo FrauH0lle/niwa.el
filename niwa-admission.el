@@ -17,7 +17,8 @@
 New non-root agent turns and background root turns (schedules, Router,
 Inbox and agent reports) wait while the event loop stalled for at least
 10 s in the last minute, until it stays calm for a minute, at most five
-minutes each.  The signal comes from the telemetry heartbeat, so the gate
+minutes each.  Agent reports to a chat the user is watching bypass
+this delay.  The signal comes from the telemetry heartbeat, so the gate
 stays open while `niwa-telemetry-enabled' is nil."
   :type 'boolean :group 'niwa)
 

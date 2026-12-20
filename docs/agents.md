@@ -351,7 +351,10 @@ least 10 s in the last minute, the gate closes; it reopens after a full
 minute at no more than 3 s per minute. While closed, a new `agent-start` spawn waits
 before reserving its path, mail does not start an idle agent, and a background
 root turn (Inbox, Router, schedule and agent-report wakes) is refused with
-reason `lag`. Nothing is dropped: each waiter starts once when the gate
+reason `lag`. A waking `MAIL` or `RESULT` from a child agent bypasses
+this delay when the user is watching the root chat in Emacs. Returning to
+the chat also reoffers a report already waiting behind the gate.
+Nothing is dropped: each waiter starts once when the gate
 reopens, or after at most five minutes. Root user turns, follow-ups and
 running turns are never delayed, and the per-tree capacity still applies; a
 spawn the tree has no slot for fails at once as before. A delayed spawn's

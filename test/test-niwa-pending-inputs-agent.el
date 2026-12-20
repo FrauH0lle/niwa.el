@@ -185,6 +185,39 @@ ON-SAVE can deliver a report inside the real settlement transaction."
   :doc "RESULT arriving after settlement starts a background turn"
   after RESULT)
 
+(niwa-deftest niwa-pending-inputs--watched-agent-report-p ()
+  (niwa-pending-agent-test--with-root
+    (niwa--complete-turn fsm)
+    (drain)
+    (let* ((niwa-admission-lag-gate t)
+           (niwa-admission--closed-since (float-time))
+           (niwa-admission--noticed niwa-admission--closed-since)
+           (niwa-admission--waiters nil) (niwa-admission--grants nil)
+           (report (if (eq ',type 'session-mail)
+                       (niwa-agent-control--enqueue
+                        session "/root" (list :type 'MAIL :sender "session:other"
+                                              :recipient "/root" :payload "message"))
+                     (niwa-pending-agent-test--report session ',type "report"))))
+      (drain)
+      (should-not sent)
+      (should (assq data-buf niwa-admission--waiters))
+      (save-window-excursion
+        (set-window-buffer (selected-window) view-buf)
+        (niwa-view--resume-render-if-attended view-buf)
+        (drain)
+        (should (niwa-admission-closed-p))
+        (if (eq ',type 'session-mail)
+            (progn (should-not sent) (should (assq data-buf niwa-admission--waiters)))
+          (should-not (assq data-buf niwa-admission--waiters))
+          (niwa-pending-agent-test--assert-delivered session data-buf sent (list report))))))
+  (type)
+  :doc "Ordinary cross-session mail still waits in a watched chat"
+  session-mail
+  :doc "Child mail bypasses lag when the user returns to the chat"
+  MAIL
+  :doc "A terminal result bypasses lag when the user returns to the chat"
+  RESULT)
+
 (niwa-deftest niwa-pending-agent-coalesce ()
   ,test
   (test)
