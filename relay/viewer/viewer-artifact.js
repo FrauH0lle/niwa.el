@@ -4,8 +4,9 @@
 (() => {
   const MAX_BASE64 = 24 * 1024 * 1024;
   const TRANSFER_TIMEOUT_MS = 30000;
-  // The host drops a guest's artifact fetches closer together than a
-  // second; explicit opens and reloads share this window.
+  // niwa-collaboration-artifact.el measures one second from host admission,
+  // not browser send. The first reply confirms admission; if lost, fall
+  // back to send time so later opens and reloads are not blocked forever.
   const FETCH_SPACING_MS = 1100;
   const REVISION_BURST_MS = 100;
 
@@ -120,6 +121,7 @@
     const surfaces = new Set([view]); // The panel and each open tab, independently.
     let requestSequence = 0;
     let lastFetch = 0;
+    let awaitingFirstReply = null;
     // Each store artifact's revision, from the latest listing.
     let storeMarkers = new Map();
     let agentMarkers = new Map();
@@ -242,6 +244,7 @@
         if (wait > 0) transfer.timer = setTimeout(attempt, wait);
         else {
           lastFetch = Date.now();
+          awaitingFirstReply = transfer.reqId;
           start();
         }
       }
@@ -471,6 +474,10 @@
     }
 
     function handle(frame) {
+      if (awaitingFirstReply !== null && frame.reqId === awaitingFirstReply) {
+        lastFetch = Date.now();
+        awaitingFirstReply = null;
+      }
       const transfer = downloads.get(frame.reqId);
       if (transfer) {
         try {

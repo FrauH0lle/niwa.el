@@ -584,5 +584,21 @@ controller.close();
 flush();
 assert.equal(sent.length, afterRefresh + 2, 'closing cancels an unsent open');
 
+// Host admission can lag the browser send, especially during room startup.
+openAfterWindow({id: 'artifact:other'});
+const delayed = sent.at(-1).reqId;
+now += 400;
+controller.handle({reqId: delayed, mime: 'text/html', data: base64('old')});
+now += 300;
+controller.handle({reqId: delayed, final: true});
+controller.storeRows([{id: 'other', revision: 'v3'}]);
+flush(400);
+assert.equal(sent.at(-1).reqId, delayed, 'the send window elapsed but the host window did not');
+flush(400);
+assert.notEqual(sent.at(-1).reqId, delayed, 'only the first reply starts the window');
+controller.open({id: 'artifact:other', version: 4});
+flush();
+assert.equal(sent.at(-1).version, 4, 'a lost reply cannot block later opens');
+
 console.log('viewer artifact passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

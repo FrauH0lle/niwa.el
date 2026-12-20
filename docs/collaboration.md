@@ -2251,9 +2251,11 @@ time of its file, from the stat the listing or card already takes, so listing
 costs no more file reads; for a remote one the origin's last announced
 revision, null until it announces one. Store artifacts follow their row and
 cards follow their own file, including revisions received with a live agent
-transcript. The viewer combines rapid changes, waits out the
-host's one-second fetch window and keeps the previous content until the new
-bytes arrive. Each HTML frame restores its own last reported scroll position.
+transcript. The viewer combines rapid changes and keeps the previous content
+until the new bytes arrive. The host's one-second fetch window starts when
+it admits a request. The viewer waits from the first reply confirming that
+admission, falling back to send time if no reply arrives. Each HTML frame
+restores its own last reported scroll position.
 
 After form input, or while a control has focus, text is selected, or a
 discussion target or draft is active, the affected view instead offers
