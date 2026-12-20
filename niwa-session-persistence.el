@@ -860,22 +860,11 @@ cleared on the next successful save.  Surfaced by
 `niwa-session-persistence-header-segment' so the user has a
 visible cue in addition to the `display-warning'.")
 
-(defun niwa-session-persistence--failure-frames ()
-  "Return the innermost function symbols of the stack being signaled.
-Call from a `handler-bind' handler.  Only names, never arguments: those
-hold transcript text."
-  (let (frames)
-    (mapbacktrace
-     (lambda (_evald fun &rest _)
-       (when (and (symbolp fun) (< (length frames) 30))
-         (push fun frames))))
-    (nreverse frames)))
-
 (defun niwa-session-persistence--note-autosave-failure
     (buffer err &optional scope session before frames)
   "Mark BUFFER's auto-save failed with ERR and warn using captured SCOPE.
-FRAMES, from `niwa-session-persistence--failure-frames', is logged after
-the warning so the next occurrence names where ERR came from.
+FRAMES, or else `niwa-diagnostic-origin-frames', is logged after the
+warning so the next occurrence names where ERR came from.
 A refusal because publication is already pending only keeps the mark:
 recording that publication warned with its cause, and every later save
 meets the same refusal.  For synchronous saves compare SESSION's pending
@@ -895,7 +884,7 @@ record with BEFORE to recognize a newly retained quit."
              (if (buffer-live-p buffer) (buffer-name buffer) "buffer")
              (error-message-string err))
      :warning)
-    (when frames
+    (when-let* ((frames (or frames niwa-diagnostic-origin-frames)))
       (niwa-diagnostic-message (or scope (niwa-diagnostic-scope buffer))
        "Auto-save failure origin (innermost first): %S" frames))))
 
@@ -941,7 +930,7 @@ deferred save runs with its own."
               (handler-bind
                   ((error (lambda (_)
                             (setq frames
-                                  (niwa-session-persistence--failure-frames)))))
+                                  (niwa-diagnostic-signal-frames)))))
                 (let* ((agent niwa--agent-invocation)
                        (portable (niwa-session-codec-portable-authority-p
                                   niwa--session))

@@ -15,6 +15,7 @@
                            "niwa-session-publication-test-helpers"))
 (require 'niwa-agent-runtime)
 (require 'niwa-recovery)
+(require 'niwa-session-artifacts)
 (require 'niwa-session-codec)
 (require 'niwa-session-durability)
 (require 'niwa-session-persistence)
@@ -100,6 +101,11 @@ anew.  The result is a plist of :transcript, :turns, :latest and :mail IDs."
     (goto-char (point-max))
     (insert (propertize text 'gptel 'response))))
 
+(defun test-niwa-persistence-async--inner-prepare (text)
+  "Signal an out-of-range error while preparing a save of TEXT."
+  (ignore text)
+  (signal 'args-out-of-range '(7 7)))
+
 (niwa-deftest niwa-session-persistence-checkpoint-buffer (:quiet t)
   ,test
   (test)
@@ -116,6 +122,28 @@ anew.  The result is a plist of :transcript, :turns, :latest and :mail IDs."
                    "Checkpointed answer"
                    (test-niwa-persistence-async--disk
                     session test-niwa-persistence-async--root-transcript))))))
+
+  :doc "a failing background step logs the signaling function names without arguments"
+  ;; Preparation fails in `--schedule'; staging fails in a job phase.
+  (dolist (step '(niwa-session-artifacts-prepare-save
+                  niwa-session-publication--stage-artifacts))
+    (test-niwa-publication-async--fixture
+     (lambda (session buffer)
+       (let ((sentinel "PRIVATE-TRANSCRIPT-SENTINEL") captured)
+         (test-niwa-persistence-async--type buffer "Doomed answer\n")
+         (cl-letf (((symbol-function step)
+                    (lambda (&rest _)
+                      (test-niwa-persistence-async--inner-prepare sentinel))))
+           (niwa-test--with-captured-diagnostics captured
+             (niwa-session-persistence-checkpoint-buffer buffer)
+             (test-niwa-persistence-async--idle session)))
+         (should (buffer-local-value 'niwa-session--save-failed buffer))
+         (should (string-match-p "Could not auto-save .*Args out of range" captured))
+         (should (string-match-p
+                  "Auto-save failure origin.*test-niwa-persistence-async--inner-prepare"
+                  captured))
+         (should-not (string-search "niwa-diagnostic-signal-frames" captured))
+         (should-not (string-search sentinel captured))))))
 
   :doc "root and retained-agent checkpoints re-observe forgotten lease bytes"
   (test-niwa-publication-async--fixture

@@ -101,7 +101,9 @@
   ;; Raw frozen artifacts awaiting staging, the staged batch as first built,
   ;; and the optional selector run once digests are known.
   artifacts original selector eligible
-  (attempts 0) acknowledged-p success-p scheduled-p waiting-p)
+  (attempts 0) acknowledged-p success-p scheduled-p waiting-p
+  ;; Function names of the stack that signaled the failure, for its report.
+  failure-frames)
 
 (defun niwa-session-publication-busy-p (session)
   "Return non-nil when SESSION owns accepted asynchronous publication work.
@@ -135,10 +137,13 @@ before the recovery's claim still drains in its barrier."
       (and (niwa-session-publication-recovering-p session)
            (list 'niwa-session-publication-pending))))
 
-(defun niwa-session-publication--fail-preparation (session entry err)
-  "Decline queued ENTRY for SESSION with ERR, isolating its failure handler."
+(defun niwa-session-publication--fail-preparation (session entry err &optional frames)
+  "Decline queued ENTRY for SESSION with ERR, isolating its failure handler.
+FRAMES names the stack that signaled ERR."
   (condition-case handler-error
-      (if (cdr entry) (funcall (cdr entry) err)
+      (if (cdr entry)
+          (let ((niwa-diagnostic-origin-frames frames))
+            (funcall (cdr entry) err))
         (niwa-diagnostic-warning
          (niwa-diagnostic-scope session) 'niwa (error-message-string err) :warning))
     ((error quit)
@@ -171,12 +176,17 @@ before the recovery's claim still drains in its barrier."
                   (let ((token (list session)))
                     (setf (niwa-session-publication-preparation-token session) token)
                     (unwind-protect
-                        (condition-case err
-                            (if-let* ((refusal (niwa-session-publication--takeover-error session)))
-                                (signal (car refusal) (cdr refusal))
-                              (funcall (car entry) token))
-                          ((error quit)
-                           (niwa-session-publication--fail-preparation session entry err)))
+                        (let (frames)
+                          (condition-case err
+                              (handler-bind
+                                  ((error (lambda (_)
+                                            (setq frames (niwa-diagnostic-signal-frames)))))
+                                (if-let* ((refusal (niwa-session-publication--takeover-error session)))
+                                    (signal (car refusal) (cdr refusal))
+                                  (funcall (car entry) token)))
+                            ((error quit)
+                             (niwa-session-publication--fail-preparation
+                              session entry err frames))))
                       (setf (niwa-session-publication-preparation-token session) nil)
                       (when (and (not (niwa-session-publication-job session))
                                  (niwa-session-publication-preparations session))
@@ -381,7 +391,10 @@ ABANDONED explicitly discards recovery instead of retaining a failed checkpoint.
                 (niwa-session-durability-call-outside-transaction
                  (lambda ()
                    (condition-case callback-error
-                       (funcall (niwa-session-publication--job-acknowledge job) success err)
+                       (let ((niwa-diagnostic-origin-frames
+                              (niwa-session-publication--job-failure-frames job)))
+                         (funcall (niwa-session-publication--job-acknowledge job)
+                                  success err))
                      ((error quit)
                       (niwa-diagnostic-warning (niwa-diagnostic-scope session)
                        'niwa (format "Publication acknowledgement failed: %s"
@@ -522,7 +535,10 @@ Optional operations do not stop the program; skipped results follow its cause."
   (let ((session (niwa-session-publication--job-session job)))
     (when (eq job (niwa-session-publication-job session))
       (condition-case err
-          (progn
+          (handler-bind
+              ((error (lambda (_)
+                        (setf (niwa-session-publication--job-failure-frames job)
+                              (niwa-diagnostic-signal-frames)))))
             (unless (equal (niwa-session-save-path session)
                            (niwa-session-publication--job-path job))
               (error "Session path changed during publication"))

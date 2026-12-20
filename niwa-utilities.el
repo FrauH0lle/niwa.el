@@ -614,6 +614,24 @@ returned root before scheduling work that can outlive its buffer."
                     (buffer-local-value 'niwa--workspace data)))))))
    (t 'unavailable)))
 
+(defvar niwa-diagnostic-origin-frames nil
+  "Function names of the stack that signaled the failure being reported.
+Bound by code that reports an error after it has unwound.")
+
+(defun niwa-diagnostic-signal-frames ()
+  "Return the innermost 30 function symbols of the stack being signaled.
+Call from a `handler-bind' handler.  Only names, never arguments: those
+can hold private text."
+  (let (frames)
+    (mapbacktrace
+     (lambda (_evald fun &rest _)
+       (when (and (symbolp fun) (< (length frames) 30)
+                  (not (eq fun 'niwa-diagnostic-signal-frames)))
+         (push fun frames)))
+     ;; Start at this function, skipping the walk's own frames.
+     #'niwa-diagnostic-signal-frames)
+    (nreverse frames)))
+
 (defun niwa-diagnostic-format (scope format-string &rest args)
   "Attribute FORMAT-STRING and ARGS to explicit diagnostic SCOPE.
 SCOPE is a captured absolute root, `global' or `unavailable'.  Preserve root
