@@ -10,6 +10,7 @@
                            "niwa-engine-test-support"))
 (require 'niwa-claude-code-session)
 (require 'niwa-claude-code)
+(require 'niwa-turn)
 
 (niwa-deftest niwa-claude-code-history-assert-current ()
   (let ((niwa-claude-code-directory (make-temp-file "niwa-history-" t)))
@@ -126,6 +127,22 @@
         (let ((entry (assoc "root" (niwa-session-external-conversations session))))
           (should (plist-get (cdr entry) :id))
           (setcdr entry (plist-put (copy-sequence (cdr entry)) :host "other-machine")))
+        (let ((foreign (copy-tree (assoc "root" (niwa-session-external-conversations session)))))
+          ;; A refused admission leaves the foreign history attached.
+          (cl-letf (((symbol-function 'niwa-request-assert-target-ready)
+                     (lambda (_session) (user-error "Target not ready"))))
+            (goto-char (point-max))
+            (niwa--insert-user-turn "Refused question")
+            (should-error (niwa--send-request "Refused question") :type 'user-error))
+          (should (equal foreign (assoc "root" (niwa-session-external-conversations session))))
+          ;; Edited foreign history still refuses rather than losing the edit.
+          (setcdr (assoc "root" (niwa-session-external-conversations session))
+                  (plist-put (copy-sequence (cdr foreign)) :state 'diverged))
+          (should (string-search "edited"
+                                 (cadr (should-error (niwa--send-request "Refused question")
+                                                     :type 'user-error))))
+          (setcdr (assoc "root" (niwa-session-external-conversations session))
+                  (cdr foreign)))
         (goto-char (point-max))
         (niwa--insert-user-turn "Second question")
         (let ((request (niwa--send-request "Second question")))

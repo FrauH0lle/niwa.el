@@ -98,8 +98,8 @@ repeatedly clear attachment and instruction receipts.
 Same-machine resume retains native identity, including direct
 acquisition of a released or expired lease from an already open read-only view.
 Cooperative transfer and forced takeover from a live owner carry native
-identities the same way; the next send's installation check refuses history
-another machine or installation holds.
+identities the same way; the next root send continues unedited history another
+machine or installation holds from the transcript excerpt, after admission.
 Rewind and Redo use recorded root and retained-child answer boundaries to fork
 native histories before the existing publication transaction commits. The ACP
 bridge records the adapter's assistant `messageId`, whose persisted identity

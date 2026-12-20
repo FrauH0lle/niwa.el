@@ -318,18 +318,18 @@ TRIGGER names the initiator of an automatic root turn."
          ;; and their turns must not enter the root's native history.
          (isolated shared)
          (history (and (not isolated)
-                       (progn
-                         ;; Another machine's native history can only continue
-                         ;; from the transcript, so do that instead of refusing.
-                         (when (niwa-claude-code-history-foreign-p
-                                (alist-get "root" (niwa-session-external-conversations session)
-                                           nil nil #'equal))
-                           (niwa-claude-code-release-history session))
-                         (alist-get "root" (niwa-session-external-conversations session)
-                                    nil nil #'equal))))
+                       (alist-get "root" (niwa-session-external-conversations session)
+                                  nil nil #'equal)))
+         ;; Another machine's unedited native history can only continue from
+         ;; the transcript, so the admitted send detaches it instead of refusing.
+         (foreign (and history
+                       (not (eq 'diverged (plist-get history :state)))
+                       (niwa-claude-code-history-foreign-p history)))
          (excerpt (progn
-                    (niwa-claude-code-history-assert-current history)
+                    (unless foreign
+                      (niwa-claude-code-history-assert-current history))
                     (and (not isolated)
+                         (not foreign)
                          (not prepared-input)
                          (not (plist-get history :id))
                          (niwa-engine-root-history-p session)
@@ -356,6 +356,13 @@ TRIGGER names the initiator of an automatic root turn."
           (unless (and (eq session (niwa-request-session request))
                        (eq request niwa--current-request))
             (error "Subscription send lost its admitted request"))
+          (when foreign
+            (niwa-claude-code-release-history session)
+            (setq history (alist-get "root" (niwa-session-external-conversations session)
+                                     nil nil #'equal)
+                  excerpt (and (not prepared-input)
+                               (niwa-engine-root-history-p session)
+                               (niwa-claude-code-history-excerpt session))))
           (when excerpt
             (niwa-claude-code-reset-root-delivery session)
             (message "niwa: starting Claude with an excerpt continuation"))
