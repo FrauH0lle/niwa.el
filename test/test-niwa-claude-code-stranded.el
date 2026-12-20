@@ -10,6 +10,7 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-engine-test-support"))
 (require 'niwa-agent-control)
+(require 'niwa-agents)
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-session)
 (require 'niwa-resource)
@@ -215,7 +216,11 @@
   (niwa-engine-test--with-claude-session
     (let* ((file (file-name-concat root "evidence.txt"))
            (agent (symbol-function 'niwa-tool-ui--agent))
+           (niwa-agent--default (copy-niwa-agent (niwa-agent-default)))
            held spawn-reply lead helper)
+      ;; The lead spends its two samples on spawning and answering.  Without
+      ;; the cap its answer would park until the helper finishes.
+      (setf (niwa-agent-max-turns niwa-agent--default) 2)
       (write-region "EVIDENCE" nil file nil 'silent)
       (setq-local gptel-system-prompt "Stranded descendant fixture"
                   gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
@@ -240,7 +245,6 @@
                          . [[((name . "agent-start") (id . "spawn")
                               (args . ((task_name . "lead") (message . "Delegate and finish."))))]
                             [((name . "wait-for-mail") (id . "wait") (args . ((timeout_ms . 30000))))]])
-                        ;; The lead finishes without waiting for its helper.
                         ("/root/lead"
                          . [[((name . "agent-start") (id . "spawn")
                               (args . ((task_name . "helper") (message . "Read forever."))))]])

@@ -568,9 +568,15 @@ and render-data markers are runtime-only caches for cheap live updates."
   ;; Non-nil from dispatch until the started invocation is published; a
   ;; terminal callback in that window cannot settle it.
   (runtime-unpublished nil :type boolean)
+  ;; A string holds the interim answer of a parked provider turn.  A
+  ;; plist belongs to settlement and cannot start another provider request.
   runtime-pending-response
+  ;; A mutable invocation cannot itself key the transport's `equal' table.
+  (runtime-continuation-key (make-symbol "agent-continue") :read-only t)
   runtime-budget-timer
-  (runtime-execution-results nil :type list)
+  runtime-release-wait
+  ;; Cumulative input and output, nil once any request lacks a total.
+  (runtime-prior-usage 0 :type (or null integer))
   (runtime-settled-p nil :type boolean))
 
 (cl-defmethod niwa-engine-info ((owner niwa-agent-invocation))

@@ -26,33 +26,38 @@ message IDs, replay controls, or acknowledgements.
 
 Every settled child turn stages one terminal RESULT for its original spawn
 parent, including later turns initiated by a peer. An ordinary RESULT wakes an
-idle spawn parent, root or non-root, but does not broadcast.
-The RESULT of a turn ended because an ancestor finished
-([ADR 0036](0036-wait-for-agents-explicitly.md)) is committed but never wakes.
-Outcomes are completed, errored, or interrupted; payloads
-carry the final response, concise failure, or interruption reason with useful
-partial text. A workflow awaiting its child may consume that exact committed
-record through its result handler without waking the parent. Handler failure
-leaves it for ordinary waking mail.
-A yielded Bash completion that arrives while the child still works reaches the
-child itself, as `EXECUTION` mail read at its next provider request, like the
-root's own completions. Completions the child can no longer read, because they
-arrive after its final answer or remain unread at settlement, are committed
-alongside that result as separate `EXECUTION` records to the spawn parent, with
-the child as sender. They do not alter the final-response payload or the
-workflow result handler's input.
+idle spawn parent, root or non-root, but does not broadcast. The RESULT of a
+turn ended because an ancestor finished ([ADR
+0036](0036-wait-for-agents-explicitly.md)) is committed but never wakes.
+Outcomes are completed, errored, or interrupted; payloads carry the final
+response, concise failure, or interruption reason with useful partial text. A
+workflow awaiting its child may consume that exact committed record through its
+result handler without waking the parent. Handler failure leaves it for ordinary
+waking mail. A yielded Bash completion that arrives while the child still works
+reaches the child itself, as `EXECUTION` mail read at its next provider request,
+like the root's own completions. A child that answers while its commands run or
+its direct children are active keeps its turn unsettled. A completion that ended
+on its own, a child's RESULT or other waking mail, including one already unread
+at the answer, continues that turn instead of starting a new one, so the child's
+single RESULT can interpret it. Completions the child can no longer read,
+because they were stopped or remain unread when its turn ends without
+continuing, are committed alongside that result as separate `EXECUTION` records
+to the spawn parent, with the child as sender. They do not alter the
+final-response payload or the workflow result handler's input.
 
 Idle-root wakes share Monitor's scheduling order and holds. Non-root wakes are
-offered once a settlement ends, oldest waking mail first while capacity
-allows. Releasing a preparation reservation or rolling back a failed startup
-also reoffers waiting work. This includes mail arriving after the recipient's
-last sample and queued work waiting for a slot. No retained agent in a session
-starts while one of its settlements is running: settlement marks its agent idle
-before the RESULT commits, so a new turn could race its rollback or publication.
-Mail meanwhile waits for the offer that follows every settlement, whether it
-committed, rolled back, or failed. A delivery retry that runs after the agent's
-next turn started leaves that turn's buffer state alone. An active wait-for-mail
-resumes through its existing callback rather than starting another turn.
+offered once a settlement ends, oldest waking mail first while capacity allows.
+Releasing a preparation reservation or rolling back a failed startup also
+reoffers waiting work. This includes queued work waiting for a slot. Mail
+arriving after an agent's last sample, or while its answered turn waits,
+continues that turn instead, without needing a slot. No retained agent in a
+session starts while one of its settlements is running: settlement marks its
+agent idle before the RESULT commits, so a new turn could race its rollback or
+publication. Mail meanwhile waits for the offer that follows every settlement,
+whether it committed, rolled back, or failed. A delivery retry that runs after
+the agent's next turn started leaves that turn's buffer state alone. An active
+wait-for-mail resumes through its existing callback rather than starting another
+turn.
 
 Wakes use current session permissions and sticky Plan state, not authority from
 mail. MAIL sent under Plan additionally retains a runtime read-only stamp for
@@ -66,7 +71,8 @@ result arriving after its parent's interruption therefore restarts that parent.
 Errored settlement
 clears its marks to prevent automatic retries.
 Successful root turns likewise reoffer late mail; failed or aborted root turns
-do not automatically retry it. EXECUTION records never trigger agent wakes.
+do not automatically retry it. EXECUTION records never start an agent turn; an
+agent's own completion only continues its answered turn.
 
 Inline terminal previews use a 32,768-character head-and-tail budget and point
 to the persisted transcript when truncated. Complete settled results and
@@ -130,6 +136,12 @@ turning the model into a delivery-protocol participant.
   one plain-text message shape instead of speculative structured payloads.
 - **ADR 0047 kept acknowledgements minimal** because target/message metadata
   already exists in the call; failures remain visible.
+- **Mail continues an answered agent turn (2026-12-20).** After yielded
+  commands began continuing an answered child turn, the user chose the same for
+  child RESULTs and mail: a child waits for its active direct children, and mail
+  arriving during or after its final response continues that turn rather than
+  publishing a RESULT and starting a second turn. The spawn parent receives one
+  RESULT per assignment.
 - **ADR 0048 separated mail delivery from wait results**, using one FIFO delivery
   path for waiting, active, and later-resumed recipients. ADR 0049 made unread
   mail durable without adding model-side delivery bookkeeping.

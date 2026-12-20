@@ -1526,9 +1526,16 @@ Return `pending' while acknowledgement is outstanding, else nil."
              (niwa-diagnostic-warning
               (niwa-execution--diagnostic-scope record)
               'niwa
-              (format "Execution %s completion was not delivered: %s"
-                      (niwa-execution--record-execution-id record)
-                      (or error "unknown failure"))
+              (let ((owner (niwa-execution--origin-owner
+                            (niwa-execution--record-origin record))))
+                (format "Execution %s completion for %s was not delivered: %s%s"
+                        (niwa-execution--record-execution-id record)
+                        owner
+                        (or error "unknown failure")
+                        ;; A parked agent keeps waiting for it.
+                        (if (equal owner "/root")
+                            ""
+                          "; retry with M-x niwa-session-publication-retry")))
               :warning)
              (setf (niwa-execution--record-delivery-state record) nil
                    (niwa-execution--record-terminal-observation record)
@@ -1541,6 +1548,23 @@ Return `pending' while acknowledgement is outstanding, else nil."
     (setf (niwa-execution--record-observer record) nil
           (niwa-execution--record-observer-timer record) nil)
     (funcall callback (niwa-execution--observation record t))))
+
+(defun niwa-execution--deliver-acknowledged (record)
+  "Deliver yielded RECORD to its owner mailbox; return non-nil while pending.
+RECORD stays delivery-pending until the sink acknowledges, then a waiting
+poll receives the terminal observation."
+  (let (awaiting)
+    (unwind-protect
+        (setq awaiting
+              (niwa-execution--deliver-independent
+               record
+               (lambda (&rest _)
+                 (setf (niwa-execution--record-delivery-pending-p record) nil)
+                 (when (niwa-execution--record-observer record)
+                   (niwa-execution--deliver-observer record)))))
+      (unless awaiting
+        (setf (niwa-execution--record-delivery-pending-p record) nil)))
+    awaiting))
 
 (defun niwa-execution--cancel-observer (record callback)
   "Detach CALLBACK from RECORD without consuming unread output."
@@ -1558,7 +1582,15 @@ Return `pending' while acknowledgement is outstanding, else nil."
     (setf (niwa-execution--record-observer record) nil
           (niwa-execution--record-observer-timer record) nil)
     (condition-case err
-        (funcall callback (niwa-execution--observation record))
+        ;; A finished record's poll claims its result, so the queued mailbox
+        ;; delivery cannot repeat it as a wake.  Monitor events always belong
+        ;; to the mailbox, as in `niwa-execution--finish-managed'.
+        (funcall callback
+                 (niwa-execution--observation
+                  record (and (niwa-execution--record-finished-p record)
+                              (null (niwa-execution--record-delivery-state record))
+                              (not (eq (niwa-execution--record-kind record)
+                                       'monitor)))))
       (error
        (niwa--warn-once
         (niwa-execution--diagnostic-scope record)
@@ -1644,14 +1676,7 @@ returning: their callers expect the outcome settled."
       (niwa-execution--release-scheduler record)
       (let ((deliver
              (lambda ()
-               (let ((awaiting nil)
-                     (clear
-                      (lambda (&rest _)
-                        (setf (niwa-execution--record-delivery-pending-p
-                               record)
-                              nil)
-                        (when (niwa-execution--record-observer record)
-                          (niwa-execution--deliver-observer record)))))
+               (let ((awaiting nil))
                  ;; An independent delivery keeps the record pending until its
                  ;; sink acknowledges; every other path settles in place.
                  (unwind-protect
@@ -1665,8 +1690,8 @@ returning: their callers expect the outcome settled."
                                (niwa-execution--deliver-observer record)
                              (if niwa-execution-mailbox-delivery-function
                                  (setq awaiting
-                                       (niwa-execution--deliver-independent
-                                        record clear))
+                                       (niwa-execution--deliver-acknowledged
+                                        record))
                                (when (niwa-execution--record-observer record)
                                  (niwa-execution--deliver-observer record))))
                          (let ((callback
@@ -2338,18 +2363,55 @@ steps.  The snapshot does not observe output or settle jobs."
                (niwa-execution--state-records state)))
     records))
 
-(defun niwa-execution-owner-live-p (session owner)
-  "Return non-nil when OWNER has an unsettled execution in SESSION."
+(defun niwa-execution--owned-p (record owner invocation)
+  "Return non-nil when RECORD belongs to OWNER and, if non-nil, INVOCATION."
+  (let ((origin (niwa-execution--record-origin record)))
+    (and (equal owner (niwa-execution--origin-owner origin))
+         (or (null invocation)
+             (eq invocation (niwa-execution--origin-owner-context origin))))))
+
+(defun niwa-execution-owner-live-p (session owner &optional invocation)
+  "Return non-nil when OWNER has an unsettled execution in SESSION.
+A completion whose mailbox delivery awaits acknowledgement still counts.
+With INVOCATION, count only the executions that turn started."
   (when-let* ((state (and session
                           (niwa-session-execution-state session))))
     (let (live-p)
       (dolist (record (niwa-execution--state-record-list state))
-         (when (and (not (niwa-execution--record-delivery-state record))
-                    (equal (niwa-execution--origin-owner
-                            (niwa-execution--record-origin record))
-                           owner))
+         (when (and (or (not (niwa-execution--record-delivery-state record))
+                        (niwa-execution--mailbox-pending-p record))
+                    (niwa-execution--owned-p record owner invocation))
            (setq live-p t)))
       live-p)))
+
+(defun niwa-execution-retry-owner-deliveries (session owner &optional invocation)
+  "Retry OWNER's failed completion deliveries in SESSION; return their count.
+Each selected record finished and yielded, and its mailbox delivery failed,
+leaving its result unclaimed.  With INVOCATION, select only that turn's.
+Delivery runs only later from an idle transport, outside the caller's
+publication claim; discarding the record, as stopping its owner does,
+cancels it.  A disabled transport schedules nothing."
+  (let ((state (and session (niwa-session-execution-state session)))
+        (count 0))
+    (when (and state niwa-execution-mailbox-delivery-function)
+      (dolist (record (niwa-execution--state-record-list state))
+        (when (and (niwa-execution--record-finished-p record)
+                   (niwa-execution--record-yielded-p record)
+                   (not (niwa-execution--record-delivery-state record))
+                   (not (niwa-execution--record-delivery-pending-p record))
+                   (not (niwa-execution--record-observer record))
+                   (niwa-execution--owned-p record owner invocation))
+          (setf (niwa-execution--record-delivery-pending-p record) t)
+          (if (niwa-transport-run-when-idle
+               (list 'execution-delivery (niwa-execution--record-token record))
+               (niwa-execution--record-workdir record)
+               (lambda () (niwa-execution--deliver-acknowledged record))
+               (lambda ()
+                 (setf (niwa-execution--record-delivery-pending-p record) nil))
+               0)
+              (cl-incf count)
+            (setf (niwa-execution--record-delivery-pending-p record) nil)))))
+    count))
 
 (defun niwa-execution-session-live-p (session)
   "Return non-nil while SESSION owns a process or pending result delivery.
@@ -2506,13 +2568,7 @@ Return the number of executions selected."
         records)
     (when state
       (dolist (record (niwa-execution--state-record-list state))
-         (when (and (equal owner
-                           (niwa-execution--origin-owner
-                            (niwa-execution--record-origin record)))
-                    (or (null invocation)
-                        (eq invocation
-                            (niwa-execution--origin-owner-context
-                             (niwa-execution--record-origin record)))))
+         (when (niwa-execution--owned-p record owner invocation)
            (push record records)))
       (dolist (record records)
         (niwa-execution--discard-record record 'owner-stopped)))

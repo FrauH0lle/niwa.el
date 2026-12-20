@@ -474,7 +474,7 @@ A synchronous result must come with exactly one matching acknowledgement."
   :doc "an empty poll of a running command names the cheaper wait"
   (pcase-dolist (`(,owner ,output ,expected)
                  '(("/root" "" "wakes you without polling")
-                   ("/root/child" "" "longer yield_time_ms")
+                   ("/root/child" "" "final answer once your commands and agents finish")
                    ("/root" "delta" nil)))
     (let ((session (niwa-session--create :name "idle-poll"))
           result)
@@ -700,13 +700,13 @@ A synchronous result must come with exactly one matching acknowledgement."
             session)))
         (should (equal (list (current-buffer)) offered))
         (should (niwa-agent-control-wake-pending-p session)))))
-  :doc "an agent's completion is queued unchanged and never wakes the root"
+  :doc "an agent's completion is queued unchanged, wakes only its agent, never the root"
   (let ((session (niwa-session--create :name "test"))
         queued offered)
     (cl-letf (((symbol-function 'niwa-agent-runtime-queue-execution-completion)
                (lambda (&rest args)
                  (setq queued args)
-                 (funcall (nth 4 args) t nil)
+                 (funcall (nth 6 args) t nil)
                  t))
               ((symbol-function 'niwa-pending-inputs-offer-idle-work)
                (lambda (buffer) (push buffer offered))))
@@ -718,8 +718,9 @@ A synchronous result must come with exactly one matching acknowledgement."
         'invocation)))
     (should (equal '(invocation "/root/worker") (seq-take queued 2)))
     (should (string-prefix-p "done\n" (nth 2 queued)))
+    (should (equal '("exec-1" t) (seq-subseq queued 3 5)))
     (should (equal '(:execution-id "exec-1" :termination "exited")
-                   (nth 3 queued)))
+                   (nth 5 queued)))
     (should-not offered)
     (should-not (niwa-agent-control-context-mailbox session)))
   :doc "a failed save reports no delivery and offers no wake"

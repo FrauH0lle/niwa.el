@@ -1480,7 +1480,7 @@
            '(:timeout_ms 3600000)))
         (should (if bounded (< delay 100) (= delay 3600)))
         (apply (car scheduled) (cdr scheduled))
-        (should (eq bounded (and (string-search "Call wait-for-mail again"
+        (should (eq bounded (and (string-search "Call wait-for-mail again only"
                                                 (plist-get delivered :result))
                                  t)))
         (should-not (niwa-session-agent-root-waiter session)))))

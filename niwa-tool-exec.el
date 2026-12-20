@@ -421,8 +421,9 @@ run time and never wakes a session that is stopping."
   "Secure an independently delivered execution EVENT in its owner mailbox.
 ACKNOWLEDGEMENT, called with SUCCESS and ERROR exactly once, runs after the
 record is durable or has definitively failed.  Return `pending' when it will
-run later, else t after it ran.  A yielded root result that ended on its own
-wakes an idle model once secured; a stopped one does not."
+run later, else t after it ran.  A yielded result that ended on its own
+wakes an idle root, or continues its agent's answered turn, once secured; a
+stopped one does not."
   (pcase (plist-get event :type)
     ((and (or 'monitor-batch
               (and 'terminal (guard (eq (plist-get event :delivery) 'mailbox))))
@@ -452,18 +453,18 @@ wakes an idle model once secured; a stopped one does not."
                       (plist-put meta :kind "eval") meta))
             (root-p (and (niwa-session-p owner-context)
                          (equal (plist-get event :owner) "/root")))
-            (wake (and root-p
-                       (not (eq (plist-get facts :termination) 'stopped))))
+            (wake (not (eq (plist-get facts :termination) 'stopped)))
+            (root-wake (and root-p wake))
             (secured
              (niwa-tool-exec--secured-acknowledgement
               acknowledgement owner-context (plist-get event :data-buffer)
-              wake)))
+              root-wake)))
        (niwa-tool-exec--delivery-result
         (cond
          ((eq (plist-get facts :kind) 'monitor)
           (niwa-tool-exec--enqueue-monitor-lines
            owner-context facts (plist-get event :monitor-lines)
-           (or (plist-get event :monitor-omitted) 0) wake
+           (or (plist-get event :monitor-omitted) 0) root-wake
            (list (niwa-tool-exec--monitor-terminal-body event)
                  (niwa-tool-exec--facts-meta
                   facts :event-count :termination :outcome :exit-code)
@@ -477,7 +478,7 @@ wakes an idle model once secured; a stopped one does not."
             (niwa-tool-exec--observation-envelope
              observation (plist-get args :output-only-p))
             :result)
-           (plist-get facts :execution-id) wake meta secured))
+           (plist-get facts :execution-id) root-wake meta secured))
          (t
           (niwa-agent-runtime-queue-execution-completion
            owner-context
@@ -486,7 +487,7 @@ wakes an idle model once secured; a stopped one does not."
             (niwa-tool-exec--observation-envelope
              observation (plist-get args :output-only-p))
             :result)
-           meta secured))))))
+           (plist-get facts :execution-id) wake meta secured))))))
     (_
      (funcall acknowledgement nil "Unsupported mailbox event")
      nil)))
@@ -594,7 +595,7 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
   "Return how OWNER can wait for a running execution without re-polling."
   (if (equal owner "/root")
       "No new output. Its completion wakes you without polling; continue other work or end your turn."
-    "No new output. A longer yield_time_ms (up to 3600000) still returns as soon as it completes or mail arrives."))
+    "No new output. Its completion wakes you without polling; continue other work or end your turn. Your final answer once your commands and agents finish is your result."))
 
 (defun niwa-tool-exec--write-stdin (callback args)
   "Poll or write to one owner-scoped yielded execution from ARGS."

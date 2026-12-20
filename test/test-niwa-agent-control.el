@@ -802,7 +802,7 @@
       (should-not (plist-get result :wake))
       (should-not offered)))
 
-  :doc "marks agent mail and offers a wake only to an idle agent"
+  :doc "marks agent mail and offers a wake or continuation to any agent"
   (let* ((session (niwa-agent-control-test--session))
          (record (niwa-agent-record--create
                   :path "/root/worker" :activity 'running))
@@ -824,7 +824,27 @@
           (niwa-agent-control--deliver-mail session "/root/worker" own)
           (should (plist-get mail :wake))
           (should-not (plist-get own :wake)))))
-    (should (eql 1 scheduled))))
+    (should (eql 2 scheduled)))
+
+  :doc "marks agent mail at commit and does not re-arm a claimed mark"
+  (let* ((session (niwa-agent-control-test--session))
+         (record (niwa-agent-record--create
+                  :path "/root/worker" :activity 'waiting))
+         (mail (niwa-agent-control-test--mail "/root" "/root/worker" "hi"))
+         notify scheduled)
+    (setf (niwa-session-agent-registry session)
+          (list (cons "/root/worker" record))
+          (niwa-agent-record-mailbox record) (list mail))
+    (cl-letf (((symbol-function 'niwa-agent-control-notify)
+               (lambda (_session _key callback) (setq notify callback)))
+              ((symbol-function 'niwa-agent-control--schedule-agent-wakes)
+               (lambda (_) (setq scheduled t))))
+      (niwa-agent-control--deliver-mail session "/root/worker" mail)
+      (should (plist-get mail :wake))
+      (niwa-agent-control-claim-continuation session "/root/worker")
+      (funcall notify)
+      (should-not (plist-get mail :wake))
+      (should-not scheduled))))
 
 (niwa-deftest niwa-agent-control--publish-result ()
   ,test
@@ -943,11 +963,11 @@
 (niwa-deftest niwa-agent-control--settlement-mail-id ()
   ,test
   (test)
-  :doc "producer keys freeze distinct identities within one invocation"
+  :doc "the RESULT identity is frozen within one invocation"
   (let* ((invocation (niwa-agent-invocation-create (niwa-agent-default)))
-         (id (niwa-agent-control--settlement-mail-id invocation 'result)))
-    (should (equal id (niwa-agent-control--settlement-mail-id invocation 'result)))
-    (should-not (equal id (niwa-agent-control--settlement-mail-id invocation 'execution)))))
+         (id (niwa-agent-control--settlement-mail-id invocation)))
+    (should id)
+    (should (equal id (niwa-agent-control--settlement-mail-id invocation)))))
 
 (niwa-deftest niwa-agent-control--stage ()
   ,test
@@ -1015,15 +1035,20 @@
       (let* ((session (niwa-agent-control-test--session))
              (path (concat parent-path "/review"))
              (invocation (niwa-agent-invocation--create
-                          :path path :parent-session session
-                          :runtime-execution-results
-                          '(("second bash" :execution-id "e2") ("first bash"))))
+                          :path path :parent-session session))
              (parent (niwa-agent-record--create :path parent-path))
              (answer "{\"findings\": []}")
              delivered
              (record (niwa-agent-record--create
                       :path path :parent-path parent-path
                       :activity 'running :invocation invocation
+                      ;; Newest first, as queued; the newer one could still wake.
+                      :mailbox
+                      (list (list :id "x2" :type 'EXECUTION :sender path :recipient path
+                                  :payload "second bash" :meta '(:execution-id "e2")
+                                  :wake t)
+                            (list :id "x1" :type 'EXECUTION :sender path :recipient path
+                                  :payload "first bash"))
                       :result-handler
                       (and workflow-p
                            (lambda (result) (setq delivered result))))))
@@ -1042,8 +1067,10 @@
           (should (equal '(:execution-id "e2")
                          (plist-get (cadr messages) :meta)))
           (should-not (plist-get (car messages) :meta))
+          (should-not (niwa-agent-record-mailbox record))
           (dolist (message messages)
             (should (eq 'EXECUTION (plist-get message :type)))
+            (should-not (plist-get message :wake))
             (should (equal path (plist-get message :sender)))
             (should (equal parent-path (plist-get message :recipient))))))))
   :doc "settles once, releases capacity, and emits concise canonical RESULT"
@@ -1189,11 +1216,12 @@
   :doc "failed settlement retry preserves IDs but the next turn gets fresh IDs"
   (let* ((session (niwa-agent-control-test--session))
          (invocation (niwa-agent-invocation--create
-                      :path "/root/work" :parent-session session
-                      :runtime-execution-results '(("completion"))))
+                      :path "/root/work" :parent-session session))
          (record (niwa-agent-record--create
                   :path "/root/work" :parent-path "/root"
-                  :activity 'running :invocation invocation))
+                  :activity 'running :invocation invocation
+                  :mailbox (list (list :id "x1" :type 'EXECUTION :sender "/root/work"
+                                       :recipient "/root/work" :payload "completion"))))
          (transaction (niwa-agent-control-test--stage-settle session record invocation "answer"))
          (ids (mapcar (lambda (message) (plist-get message :id))
                       (niwa-session-messages session))))
@@ -1202,7 +1230,7 @@
     (should (equal ids (mapcar (lambda (message) (plist-get message :id))
                               (niwa-session-messages session))))
     (funcall (cdr transaction))
-    (should-not (plist-get (niwa-engine-info invocation) :niwa-settlement-mail-ids))
+    (should-not (plist-get (niwa-engine-info invocation) :niwa-settlement-mail-id))
     ;; Even reusing the same invocation and completion entry cannot retain
     ;; the previous turn's IDs.  An ordinary new turn allocates fresh ones.
     (setf (niwa-session-messages session) nil
@@ -1219,11 +1247,12 @@
   (with-temp-buffer
     (let* ((session (niwa-agent-control-test--session))
            (invocation (niwa-agent-invocation--create
-                        :path "/root/work" :parent-session session
-                        :runtime-execution-results '(("completion"))))
+                        :path "/root/work" :parent-session session))
            (record (niwa-agent-record--create
                     :path "/root/work" :parent-path "/root"
-                    :activity 'running :invocation invocation))
+                    :activity 'running :invocation invocation
+                    :mailbox (list (list :id "x1" :type 'EXECUTION :sender "/root/work"
+                                         :recipient "/root/work" :payload "completion"))))
            (data (list :messages []))
            (fsm (gptel-make-fsm :info (list :buffer (current-buffer) :backend nil :data data)))
            transaction)
@@ -1334,8 +1363,9 @@
           (niwa-agent-waiter--create
            :callback (lambda (reason) (push reason reasons)))
           (niwa-agent-invocation-transcript-status invocation) 'completed)
-    (setf (niwa-agent-invocation-runtime-execution-results invocation)
-          '(("bash output")))
+    (setf (niwa-agent-record-mailbox record)
+          (list (list :id "x1" :type 'EXECUTION :sender (niwa-agent-record-path record)
+                      :recipient (niwa-agent-record-path record) :payload "bash output")))
     (dolist (failure '(nil error))
       (cl-letf (((symbol-function
                   'niwa-session-persistence-save-agent-state)
@@ -2148,6 +2178,23 @@
 (niwa-deftest niwa-agent-control--schedule-agent-wakes ()
   ,test
   (test)
+  :doc "renaming a session and losing its root leave wake offers cancellable"
+  (with-temp-buffer
+    (let ((niwa-transport--enabled-p t)
+          (niwa-transport--pending (make-hash-table :test #'equal))
+          (session (niwa-agent-control-test--session)))
+      (setf (niwa-session-root-buffer session) (current-buffer))
+      (unwind-protect
+          (progn
+            (niwa-agent-control--schedule-agent-wakes session)
+            (setf (niwa-session-name session) "Renamed")
+            (niwa-agent-control--schedule-agent-wakes session)
+            (should (= 1 (hash-table-count niwa-transport--pending)))
+            (setf (niwa-session-root-buffer session) nil)
+            (niwa-agent-control-teardown-session session)
+            (should (hash-table-empty-p niwa-transport--pending)))
+        (niwa-transport-cancel-pending))))
+
   :doc "coalesces offers into one deferred run and does nothing without a root"
   (let ((session (niwa-agent-control-test--session))
         (buffer (generate-new-buffer " *agent-control-wake-root*"))
@@ -2162,8 +2209,28 @@
           (should-not scheduled)
           (setf (niwa-session-root-buffer session) buffer)
           (niwa-agent-control--schedule-agent-wakes session)
-          (should (equal (list (list (list 'agent-wake session) 0))
+          (should (equal (list (list (niwa-session-agent-wake-key session) 0))
                          scheduled)))
+      (kill-buffer buffer)))
+
+  :doc "offers every parked agent a continuation recheck, without capacity"
+  (let* ((session (niwa-agent-control-test--session))
+         (buffer (generate-new-buffer " *agent-control-wake-root*"))
+         (parked (niwa-agent-record--create :path "/root/a" :activity 'waiting
+                                            :invocation 'parked))
+         (running (niwa-agent-record--create :path "/root/b" :activity 'running
+                                             :invocation 'running))
+         offered)
+    (setf (niwa-session-root-buffer session) buffer
+          (niwa-session-agent-registry session)
+          (list (cons "/root/a" parked) (cons "/root/b" running)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa-transport-run-when-idle) #'ignore)
+                  ((symbol-function 'niwa-agent-control--capacity-p) #'ignore)
+                  ((symbol-function 'niwa-agent-runtime-offer-continuation)
+                   (lambda (invocation) (push invocation offered))))
+          (niwa-agent-control--schedule-agent-wakes session)
+          (should (equal '(parked) offered)))
       (kill-buffer buffer))))
 
 (niwa-deftest niwa-agent-control--offer-agent-wakes ()
@@ -3834,7 +3901,91 @@
     (niwa-agent-control-enqueue-execution-result
      session "/root" "one" "exec-1" t)
     (niwa-agent-control-clear-wake session "/root/child" "exec-1")
-    (should (niwa-agent-control-wake-pending-p session))))
+    (should (niwa-agent-control-wake-pending-p session)))
+  :doc "clears the named completion in an agent's own mailbox"
+  (let* ((session (niwa-agent-control-test--session))
+         (one (list :type 'EXECUTION :sender "/root/child" :recipient "/root/child"
+                    :execution-id "exec-1" :wake t))
+         (two (list :type 'EXECUTION :sender "/root/child" :recipient "/root/child"
+                    :execution-id "exec-2" :wake t))
+         (record (niwa-agent-record--create :path "/root/child" :mailbox (list two one))))
+    (setf (niwa-session-agent-registry session) (list (cons "/root/child" record)))
+    (niwa-agent-control-clear-wake session "/root/child" "exec-1")
+    (should-not (plist-get one :wake))
+    (should (plist-get two :wake))
+    (should (= 2 (length (niwa-agent-record-mailbox record))))))
+
+(niwa-deftest niwa-agent-control-continuation-pending-p ()
+  ,test
+  (test)
+  :doc "committed own completions and waking mail continue a turn"
+  (let* ((session (niwa-agent-control-test--session))
+         (path "/root/child")
+         (own (list :type 'EXECUTION :sender path :recipient path :wake t))
+         (record (niwa-agent-record--create :path path :activity 'idle
+                                            :mailbox (list own))))
+    (should-not (niwa-agent-control-continuation-pending-p session path))
+    (setf (niwa-session-agent-registry session) (list (cons path record)))
+    (should (niwa-agent-control-continuation-pending-p session path))
+    ;; Own completions never start a new turn.
+    (should-not (niwa-agent-control--waking-records record))
+    (should-not (niwa-agent-control--wake-pending-p record))
+    (plist-put own :uncommitted t)
+    (should-not (niwa-agent-control-continuation-pending-p session path))
+    (plist-put own :wake nil)
+    (cl-remf own :uncommitted)
+    (should-not (niwa-agent-control-continuation-pending-p session path))
+    (push (list :type 'RESULT :sender "/root/child/sub" :recipient path :wake t)
+          (niwa-agent-record-mailbox record))
+    (should (niwa-agent-control-continuation-pending-p session path)))
+  :doc "claiming clears committed marks only and keeps every record queued"
+  (let* ((session (niwa-agent-control-test--session))
+         (path "/root/child")
+         (own (list :type 'EXECUTION :sender path :recipient path :wake t))
+         (mail (list :type 'MAIL :sender "/root" :recipient path :wake t))
+         (staged (list :type 'MAIL :sender "/root" :recipient path :wake t
+                       :uncommitted t))
+         (record (niwa-agent-record--create :path path :activity 'waiting
+                                            :mailbox (list staged mail own))))
+    (setf (niwa-session-agent-registry session) (list (cons path record)))
+    (niwa-agent-control-claim-continuation session path)
+    (should-not (niwa-agent-control-continuation-pending-p session path))
+    (should (= 3 (length (niwa-agent-record-mailbox record))))
+    (should-not (plist-get mail :wake))
+    (should (plist-get staged :wake))))
+
+(niwa-deftest niwa-agent-control-active-child-p ()
+  ,test
+  (test)
+  :doc "counts slot-owning direct children and results still being published"
+  (let* ((session (niwa-agent-control-test--session))
+         (child (niwa-agent-record--create
+                 :path "/root/a/b" :parent-path "/root/a" :activity 'idle))
+         (grandchild (niwa-agent-record--create
+                      :path "/root/a/b/c" :parent-path "/root/a/b"
+                      :activity 'running)))
+    (setf (niwa-session-agent-registry session)
+          (list (cons "/root/a/b" child) (cons "/root/a/b/c" grandchild)))
+    ;; A grandchild is awaited through its own parent, and an idle child
+    ;; waiting for a slot does not hold its parent.
+    (should-not (niwa-agent-control-active-child-p session "/root/a"))
+    (should (niwa-agent-control-active-child-p session "/root/a/b"))
+    (dolist (activity '(starting running waiting permission-blocked
+                                 interaction-blocked))
+      (setf (niwa-agent-record-activity child) activity)
+      (should (niwa-agent-control-active-child-p session "/root/a")))
+    (setf (niwa-agent-record-activity child) 'idle
+          (niwa-agent-record-result-handler child) #'ignore)
+    (should (niwa-agent-control-active-child-p session "/root/a"))
+    (setf (niwa-agent-record-result-handler child) nil)
+    (let* ((result (list :type 'RESULT :sender "/root/a/b" :recipient "/root/a"
+                         :uncommitted t))
+           (parent (niwa-agent-record--create :path "/root/a" :activity 'waiting
+                                              :mailbox (list result))))
+      (push (cons "/root/a" parent) (niwa-session-agent-registry session))
+      (should (niwa-agent-control-active-child-p session "/root/a"))
+      (cl-remf result :uncommitted)
+      (should-not (niwa-agent-control-active-child-p session "/root/a")))))
 
 (niwa-deftest niwa-agent-control-monitor-unread-bytes ()
   ,test
@@ -3969,15 +4120,18 @@ order until BODY calls `niwa-agent-control--flush-notifications'."
       (should (niwa-agent-record-interrupt-requested helper))))
 
   :doc "a workflow-consumed RESULT ends descendants despite unread EXECUTION records"
-  (dolist (executions '(nil (("bash done"))))
+  (dolist (executions (list nil (list (list :id "x1" :type 'EXECUTION
+                                            :sender "/root/review"
+                                            :recipient "/root/review"
+                                            :payload "bash done"))))
     (let* ((session (niwa-agent-control-test--session))
            (buffer (generate-new-buffer " *workflow-root*"))
            (invocation (niwa-agent-invocation--create
-                        :path "/root/review" :parent-session session
-                        :runtime-execution-results executions))
+                        :path "/root/review" :parent-session session))
            (review (niwa-agent-record--create
                     :path "/root/review" :parent-path "/root"
                     :activity 'running :invocation invocation
+                    :mailbox executions
                     :result-handler #'ignore))
            (helper (niwa-agent-record--create
                     :path "/root/review/helper" :parent-path "/root/review"

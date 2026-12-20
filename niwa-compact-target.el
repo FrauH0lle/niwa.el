@@ -36,6 +36,9 @@
 (autoload 'niwa-agent-persistence-transcript-path-p
   "niwa-agent-persistence")
 
+;; `niwa-agent-runtime'
+(defvar niwa-agent-runtime--continuation-prompt)
+
 ;; `niwa-agents'
 (declare-function niwa-agent-invocation-buffer "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-p "niwa-agents" (cl-x))
@@ -43,6 +46,7 @@
                   "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-require-path
                   "niwa-agents" (invocation))
+(declare-function niwa-agent-invocation-runtime-context "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-transcript-relative-path
                   "niwa-agents" (cl-x) t)
 
@@ -313,7 +317,7 @@ the in-flight turn."
   "Return INVOCATION's latest assignment after START, verbatim.
 Direct idle follow-ups are task prompts; queued or in-flight steering is
 parent MAIL.  Inspect canonical segments, never quoted control text or
-inherited history.  A queued-mail wake prompt is not an assignment."
+inherited history.  Neither idle nor parked wake prompts are assignments."
   (let* ((session (niwa-agent-invocation-parent-session invocation))
          (path (niwa-agent-invocation-require-path invocation))
          (record (cdr (assoc path (niwa-session-agent-registry session))))
@@ -332,9 +336,10 @@ inherited history.  A queued-mail wake prompt is not an assignment."
                (let ((text (buffer-substring-no-properties begin end)))
                  (when (and (string-match
                              "\\`[ \t\n]*\\* Agent Task: [^\n]*\n" text)
-                            (not (equal
+                            (not (member
                                   (string-trim (substring text (match-end 0)))
-                                  niwa-agent-control--wake-prompt)))
+                                  (list niwa-agent-control--wake-prompt
+                                        niwa-agent-runtime--continuation-prompt))))
                    (setq latest text))))
               ('mailbox
                (goto-char begin)
@@ -488,9 +493,17 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
                             invocation (point-min)))))))
         (insert assignment)
         (unless (bolp) (insert "\n")))
-      (when tail-text (insert tail-text))
-      (when execution-archive-text (insert execution-archive-text))
-      (when pending-text (insert pending-text))
+      (let ((tail-start (point)))
+        (when tail-text (insert tail-text))
+        (when execution-archive-text (insert execution-archive-text))
+        (when pending-text (insert pending-text))
+        ;; Erasure collapses this marker to point-min.  ACP's tail is output
+        ;; streamed during compaction; gptel's may include previous answers.
+        (when-let* ((start (plist-get (niwa-agent-invocation-runtime-context invocation)
+                                      :niwa-agent-prompt-start))
+                    ((eq (current-buffer) (marker-buffer start))))
+          (set-marker start (if (plist-member target :native-history-record)
+                                tail-start (point-max)))))
       (set-buffer-modified-p t))
     ;; Native children reuse their canonical transcript.  Persist its rebased
     ;; submitted-input boundary together with the rewritten summary and tail.

@@ -505,10 +505,13 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
     (should (eq 'RESULT (plist-get (car clean) :type)))
     (should (eq 'EXECUTION (plist-get (cadr clean) :type)))
     (should (equal "hello" (plist-get (caddr clean) :payload))))
-  :doc "retains child execution deliveries to root and nested spawn parents"
+  :doc "retains an agent's own execution deliveries and its spawn children's"
   (dolist (parent '("/root" "/root/parent"))
     (let ((raw (list (list :id "child-execution" :type 'EXECUTION :sender (concat parent "/child")
                            :recipient parent :payload "bash output"
+                           :timestamp '(1 0 0 0))
+                     (list :id "own-execution" :type 'EXECUTION :sender parent
+                           :recipient parent :payload "own output"
                            :timestamp '(1 0 0 0)))))
       (should (equal raw (niwa-agent-persistence-sanitize-mailbox
                          raw parent)))))

@@ -17,5 +17,6 @@ Later parent turns aren't copied.
 `agent-start(task_name="parser_fix", message="Fix empty input in src/parser.ts and run the parser tests.")`
 
 The session tree shares one active-turn limit.
-The child's terminal RESULT wakes its idle parent; `wait-for-mail` waits within the current turn.
+You can end your turn while children run: their RESULT wakes you, and an agent's turn continues until its children finish.
+`wait-for-mail` waits within the current turn.
 See `niwa://docs/agents.md` for recovery.

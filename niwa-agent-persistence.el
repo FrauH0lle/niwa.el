@@ -83,7 +83,8 @@ fields such as a record's wake mark are not part of the canonical form."
             ('EXECUTION
              (and (niwa-agent-path-p sender)
                   (niwa-agent-path-p recipient)
-                  (or (and (equal sender "/root") (equal recipient "/root"))
+                  ;; An agent's own completion, or a spawn child's forwarded one.
+                  (or (equal sender recipient)
                       (string-match-p
                        (concat "\\`" (regexp-quote recipient) "/[^/]+\\'")
                        sender))))

@@ -3,7 +3,7 @@ Success means started or queued, not read or finished.
 Active recipients read queued mail in order before the next model response.
 
 Use a canonical path including `/root`, or a relative descendant path; see `sessions://current/agents/` for paths and activity.
-Mail can wake an idle recipient, subject to turn capacity and editor lag; self-mail never wakes you.
+Mail can wake an idle recipient, subject to turn capacity and editor lag, or continue an agent turn waiting on its commands or agents; self-mail never wakes you.
 Plan mail cannot steer a running non-Plan agent, and an agent turn it starts inherits Plan limits.
 The agent's final `RESULT` automatically goes to its original spawn parent, not necessarily the sender.
 

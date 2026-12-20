@@ -8,6 +8,8 @@
 ;;; Code:
 
 (require 'gptel-request)
+(require 'gptel-openai-oauth)
+(require 'niwa-tool-exec)
 (require 'niwa-agent-control)
 (require 'niwa-agent-exec)
 (require 'niwa-agent-persistence)
@@ -28,6 +30,7 @@
 (require 'niwa-tool-task)
 (require 'niwa-tool-permission)
 (require 'niwa-tools)
+(require 'niwa-transport)
 (require 'niwa-turn)
 (require 'niwa-view-agent)
 (require 'helpers
@@ -1276,378 +1279,398 @@ freezing and buffer configuration are the real ones."
            buffer (cons "xref-definitions"
                         (test-niwa-agent-runtime--catalog-names))))))))
 
-(niwa-deftest niwa-agent-runtime-queue-execution-completion
-  ()
-  ,test
-  (test)
-  :doc "keeps the terminal answer separate from bash output in either arrival order"
-  (dolist (response-first-p '(nil t))
-    (let* ((session (niwa-session--create))
-           (invocation (niwa-agent-runtime-test--invocation))
-           (record (niwa-agent-record--create
-                    :path "/root/explore" :parent-path "/root"
-                    :activity 'running :invocation invocation))
-           (live-p t)
-           finalizations)
-      (setf (niwa-session-agent-registry session)
-            (list (cons "/root/explore" record))
-            (niwa-agent-invocation-parent-session invocation) session)
-      (cl-letf (((symbol-function 'niwa-agent-runtime--execution-live-p)
-                 (lambda (_invocation) live-p))
-                ((symbol-function 'niwa-agent-runtime--finalize)
-                 (lambda (_invocation status &optional _token)
-                   (push status finalizations))))
-        (when response-first-p
-          (niwa-agent-runtime--handle-provider-result invocation "Agent answer")
-          (should (equal "Agent answer"
-                         (niwa-agent-invocation-runtime-pending-response
-                          invocation))))
-        (should-not
-         (niwa-agent-runtime-queue-execution-completion
-          invocation "/root/other" "wrong owner"))
-        (should
-         (niwa-agent-runtime-queue-execution-completion
-          invocation "/root/explore" "First bash exited with code 0"))
-        (should-not (niwa-session-messages session))
-        ;; A still-working agent reads its own completion first.
-        (should (equal (if response-first-p nil '(EXECUTION))
-                       (mapcar (lambda (msg) (plist-get msg :type))
-                               (niwa-agent-record-mailbox record))))
-        (should-not finalizations)
-        (setq live-p nil)
-        (should
-         (niwa-agent-runtime-queue-execution-completion
-          invocation "/root/explore" "Second bash exited with code 1"))
-        (unless response-first-p
-          (should-not (niwa-session-messages session))
-          (niwa-agent-runtime--handle-provider-result invocation "Agent answer"))
-        (let ((messages (niwa-agent-control-context-mailbox session)))
-          (should (equal '(RESULT EXECUTION EXECUTION)
-                         (mapcar (lambda (msg) (plist-get msg :type)) messages)))
-          (should (equal '("Agent answer" "First bash exited with code 0"
-                           "Second bash exited with code 1")
-                         (mapcar (lambda (msg) (plist-get msg :payload)) messages))))
-        (should (equal "Agent answer" (niwa-agent-record-settled-result record)))
-        (should-not (niwa-agent-record-mailbox record))
-        (should (equal '(completed) finalizations))
-        (should-not
-         (niwa-agent-runtime-queue-execution-completion
-          invocation "/root/explore" "duplicate"))))))
-
-(niwa-deftest niwa-agent-runtime-queue-execution-completion/meta
-  (:doc "forwards structural metadata to the working agent's mailbox record")
-  (let* ((session (niwa-session--create))
-         (invocation (niwa-agent-runtime-test--invocation))
-         (record (niwa-agent-record--create
-                  :path "/root/explore" :parent-path "/root"
-                  :activity 'running :invocation invocation)))
-    (setf (niwa-session-agent-registry session)
-          (list (cons "/root/explore" record))
-          (niwa-agent-invocation-parent-session invocation) session)
-    (should (niwa-agent-runtime-queue-execution-completion
-             invocation "/root/explore" "done"
-             '(:execution-id "e1" :termination "exited")))
-    (should (equal '(:execution-id "e1" :termination "exited")
-                   (plist-get (car (niwa-agent-record-mailbox record))
-                              :meta)))
-    ;; A held response keeps the metadata for settlement.
-    (setf (niwa-agent-invocation-runtime-pending-response invocation) "ans")
-    (cl-letf (((symbol-function 'niwa-agent-runtime--execution-live-p)
-               (lambda (_) t)))
-      (niwa-agent-runtime-queue-execution-completion
-       invocation "/root/explore" "held" '(:execution-id "e2")))
-    (should (equal '(("held" :execution-id "e2"))
-                   (niwa-agent-invocation-runtime-execution-results
-                    invocation)))))
-
-(niwa-deftest niwa-agent-runtime-queue-execution-completion/read
-  (:doc "does not forward a completion the working agent already read")
-  (let* ((session (niwa-session--create))
-         (invocation (niwa-agent-runtime-test--invocation))
-         (record (niwa-agent-record--create
-                  :path "/root/explore" :parent-path "/root"
-                  :activity 'running :invocation invocation)))
-    (setf (niwa-session-agent-registry session)
-          (list (cons "/root/explore" record))
-          (niwa-agent-invocation-parent-session invocation) session)
-    (cl-letf (((symbol-function 'niwa-agent-runtime--execution-live-p)
-               (lambda (_invocation) nil))
-              ((symbol-function 'niwa-agent-runtime--finalize) #'ignore))
-      (niwa-agent-runtime-queue-execution-completion
-       invocation "/root/explore" "Probe output")
-      ;; The agent's next WAIT delivers and clears its mailbox.
-      (should (niwa-agent-control-context-mailbox invocation))
-      (niwa-agent-control-clear-context-mailbox invocation)
-      (niwa-agent-runtime--handle-provider-result invocation "Agent answer"))
-    (should (equal '(RESULT)
-                   (mapcar (lambda (msg) (plist-get msg :type))
-                           (niwa-agent-control-context-mailbox session))))))
-
-(niwa-deftest niwa-agent-runtime-queue-execution-completion/acknowledgement
-  (:quiet t)
-  ,test
-  (test)
-  :doc "a rejected completion acknowledges failure once and returns nil"
-  (let ((invocation (niwa-agent-runtime-test--invocation))
-        acks)
-    (should-not
-     (niwa-agent-runtime-queue-execution-completion
-      invocation "/root/other" "wrong owner" nil
-      (lambda (success error) (push (list success error) acks))))
-    (should (equal '((nil "Execution owner no longer accepts results")) acks)))
-  :doc "a held response acknowledges success after the body joins its results"
-  (let ((invocation (niwa-agent-runtime-test--invocation))
-        acks)
-    (setf (niwa-agent-invocation-runtime-pending-response invocation) "ans")
-    (cl-letf (((symbol-function 'niwa-agent-runtime--execution-live-p)
-               (lambda (_) t)))
-      (should
-       (eq t (niwa-agent-runtime-queue-execution-completion
-              invocation (niwa-agent-invocation-require-path invocation)
-              "held" nil
-              (lambda (success error)
-                (push (list success error
-                            (length (niwa-agent-invocation-runtime-execution-results
-                                     invocation)))
-                      acks))))))
-    (should (equal '((t nil 1)) acks)))
-  :doc "the mailbox path forwards the acknowledgement and its pending marker"
-  (dolist (marker '(pending t))
-    (let* ((session (niwa-session--create))
-           (invocation (niwa-agent-runtime-test--invocation))
-           (path (niwa-agent-invocation-require-path invocation))
-           (ack (lambda (&rest _) nil))
-           captured)
-      (setf (niwa-agent-invocation-parent-session invocation) session)
-      (cl-letf (((symbol-function 'niwa-agent-control-enqueue-execution-result)
-                 (lambda (&rest args) (setq captured args) marker)))
-        (should (eq marker
-                    (niwa-agent-runtime-queue-execution-completion
-                     invocation path "body" '(:execution-id "e1") ack))))
-      (should (equal (list session path "body" nil nil '(:execution-id "e1"))
-                     (seq-take captured 6)))
-      (should (eq ack (nth 6 captured)))))
-  :doc "the last held completion waits for durable RESULT and transcript, including rollback retry"
-  (dolist (failure-mode '(nil before-commit after-commit))
-    (test-niwa-publication-async--fixture
-     (lambda (session parent)
-       (let* ((child (generate-new-buffer " *held-completion*"))
-              (invocation (niwa-agent-runtime-test--invocation child))
-              (record (niwa-agent-record--create
-                       :id "explorer--test" :role "explorer"
-                       :path "/root/explore" :parent-path "/root"
-                       :activity 'running :invocation invocation))
-              (publisher (symbol-function
-                          'niwa-session-artifacts-publish-agent-terminal-state))
-              (deliver (symbol-function 'niwa-agent-control--publish-result))
-              (fail (eq failure-mode 'before-commit))
-              (fail-delivery (eq failure-mode 'after-commit))
-              acks publication-called durable)
-         (setf (niwa-agent-invocation-parent-session invocation) session
-               (niwa-agent-invocation-parent-data-buffer invocation) parent
-               (niwa-agent-invocation-runtime-pending-response invocation) "answer"
-               (niwa-session-agent-registry session)
-               (list (cons "/root/explore" record)))
-         (setf (niwa-agent-invocation-frozen-configuration invocation)
-               (with-current-buffer parent
-                 (niwa-agent-exec-freeze-configuration
-                  "explorer" invocation (list :backend gptel-backend :model gptel-model)))
-               (niwa-agent-record-configuration record)
-               (niwa-agent-invocation-frozen-configuration invocation))
-         (with-current-buffer child
-           (org-mode)
-           (setq-local niwa--session session niwa--agent-invocation invocation)
-           (niwa-agent-runtime--setup-transcript invocation child)
-           (insert "* Agent Task: explore\n\nHeld durable response\n"))
-         (setf (niwa-agent-record-conversation-location record)
-               (niwa-agent-invocation-transcript-relative-path invocation))
-         ;; A real accepted preparation holds the gate before any publication
-         ;; or terminal-state capture; no fabricated token opens the gate.
-         (setf (niwa-session-publication-preparations session)
-               (list (cons #'ignore nil)))
-         (cl-letf (((symbol-function 'niwa-agent-runtime--execution-live-p)
-                    (lambda (_) nil))
-                   ((symbol-function 'niwa-session-artifacts-publish-agent-terminal-state)
-                    (lambda (&rest args)
-                      (setq publication-called t)
-                      (should-not acks)
-                      (when fail (error "Injected deferred settlement failure"))
-                      (prog1 (apply publisher args) (setq durable t))))
-                   ((symbol-function 'niwa-agent-control--publish-result)
-                    (lambda (&rest args)
-                      (when fail-delivery (error "Injected postcommit notification failure"))
-                      (apply deliver args))))
-           (let ((ack (lambda (success error)
-                        (when success
-                          (should durable)
-                          (should
-                           (equal '(RESULT EXECUTION)
-                                  (mapcar (lambda (mail) (plist-get mail :type))
-                                          (test-niwa-publication-async--restored-mail session))))
-                          (should
-                           (string-match-p
-                            "Held durable response"
-                            (niwa-session-artifacts-read-artifact
-                             session (niwa-agent-invocation-transcript-relative-path invocation)
-                             t))))
-                        (push (list success error) acks))))
-             (should
-              (eq 'pending
-                  (niwa-agent-runtime-queue-execution-completion
-                   invocation "/root/explore" "execution output" '(:execution-id "held") ack)))
-             (should-not acks)
-             (should-not publication-called)
-             (should-not (niwa-agent-invocation-runtime-settled-p invocation))
-             (should-not (test-niwa-publication-async--restored-mail session))
-             (niwa-session-publication-barrier session)
-             (should publication-called)
-             (should (= 1 (length acks)))
-             (when (eq failure-mode 'before-commit)
-               (should (equal '((nil "Injected deferred settlement failure")) acks))
-               (should-not (niwa-agent-invocation-runtime-settled-p invocation))
-               (should-not (niwa-agent-invocation-runtime-execution-results invocation))
-               (should-not (test-niwa-publication-async--mail session))
-               (should-not (test-niwa-publication-async--restored-mail session))
-               ;; The producer still owns the failed output.  Retry it through
-               ;; the same sink and verify it appears exactly once on disk.
-               (setq fail nil acks nil)
-               (should
-                (eq t (niwa-agent-runtime-queue-execution-completion
-                       invocation "/root/explore" "execution output"
-                       '(:execution-id "held") ack))))
-             (should (equal '((t nil)) acks))
-             (when fail-delivery
-               ;; Adoption already secured the result despite the notification
-               ;; error. Retrying cleanup must neither reconsume nor republish it.
-               (should-not (niwa-agent-invocation-runtime-settled-p invocation))
-               (setq fail-delivery nil)
-               (niwa-agent-control-settle invocation "answer"))
-             (should (niwa-agent-invocation-runtime-settled-p invocation))
-             (niwa-session-publication-barrier session)
-             (should (equal '((t nil)) acks))))))))
-  :doc "a rejected deferred preparation acknowledges failure once even if teardown repeats it"
-  (let* ((session (niwa-session--create))
-         (invocation (niwa-agent-runtime-test--invocation))
-         failure acks)
-    (setf (niwa-agent-invocation-parent-session invocation) session
-          (niwa-agent-invocation-runtime-pending-response invocation) "answer")
-    (cl-letf (((symbol-function 'niwa-agent-runtime--execution-live-p)
-               (lambda (_) nil))
-              ((symbol-function 'niwa-session-publication-defer)
-               (lambda (_session _preparation &optional handler _token)
-                 (setq failure handler) t)))
-      (should (eq 'pending
-                  (niwa-agent-runtime-queue-execution-completion
-                   invocation "/root/explore" "retained output" nil
-                   (lambda (success error) (push (list success error) acks)))))
-      (should-not acks)
-      (funcall failure '(error "Teardown rejected settlement"))
-      (funcall failure '(error "Teardown rejected settlement")))
-    (should (equal '((nil "Teardown rejected settlement")) acks))
-    (should-not (niwa-agent-invocation-runtime-execution-results invocation))
-    (should-not (niwa-agent-invocation-runtime-settled-p invocation)))
-  :doc "synchronous settlement errors and quits acknowledge failure once before propagating"
-  (dolist (condition '(error quit))
-    (let ((invocation (niwa-agent-runtime-test--invocation))
-          (siblings (list (cons "older second" nil) (cons "older first" nil)))
-          caught acks)
-      (setf (niwa-agent-invocation-runtime-pending-response invocation) "answer"
-            (niwa-agent-invocation-runtime-execution-results invocation) siblings)
-      (cl-letf (((symbol-function 'niwa-agent-runtime--execution-live-p)
-                 (lambda (_) nil))
-                ((symbol-function 'niwa-agent-control--settle-1)
-                 (lambda (&rest _) (signal condition '("Settlement failed")))))
-        (condition-case err
-            (niwa-agent-runtime-queue-execution-completion
-             invocation "/root/explore" "retained" nil
-             (lambda (success error) (push (list success error) acks)))
-          ((error quit) (setq caught err))))
-      (should (eq condition (car caught)))
-      (should (= 1 (length acks)))
-      (should-not (caar acks))
-      (should (stringp (cadar acks)))
-      (should (equal siblings (niwa-agent-invocation-runtime-execution-results invocation)))
-      (should-not (niwa-agent-invocation-runtime-settled-p invocation))))
-  :doc "a real yielded producer survives failed held settlement and retries once with its unread spool"
+(defun test-niwa-agent-runtime--continuation-fixture (body)
+  "Run BODY with a retained child in a durable session."
   (test-niwa-publication-async--fixture
    (lambda (session parent)
-     (let* ((child (generate-new-buffer " *held-real-producer*"))
+     (let* ((child (generate-new-buffer " *execution-child*"))
             (invocation (niwa-agent-runtime-test--invocation child))
             (record (niwa-agent-record--create
-                     :id "explorer--test" :role "explorer" :path "/root/explore"
-                     :parent-path "/root" :activity 'running :invocation invocation))
-            (root (niwa-workspace-root (niwa-session-workspace session)))
-            (go (file-name-concat root "go"))
-            (publisher (symbol-function 'niwa-session-artifacts-publish-agent-terminal-state))
-            (fail t)
-            acks execution id)
+                     :id "explorer--test" :role "explorer"
+                     :path "/root/explore" :parent-path "/root"
+                     :conversation-buffer child :activity 'running :invocation invocation)))
+       (setf (niwa-agent-invocation-parent-session invocation) session
+             (niwa-agent-invocation-parent-data-buffer invocation) parent
+             (niwa-session-agent-registry session) (list (cons "/root/explore" record))
+             (niwa-agent-invocation-frozen-configuration invocation)
+             (niwa-agent-exec-freeze-configuration
+              "explorer" invocation (list :backend gptel-backend :model gptel-model))
+             (niwa-agent-record-configuration record)
+             (niwa-agent-invocation-frozen-configuration invocation))
+       (with-current-buffer child
+         (org-mode)
+         (setq-local niwa--session session niwa--agent-invocation invocation)
+         (niwa-agent-runtime--setup-transcript invocation child)
+         (insert "* Agent Task: explore\n\n" (propertize "Held answer" 'gptel 'response) "\n"))
+       (setf (niwa-agent-record-conversation-location record)
+             (niwa-agent-invocation-transcript-relative-path invocation))
+       (funcall body session invocation record)))))
+
+(defun test-niwa-agent-runtime--spawn-helper (invocation &optional handler)
+  "Start a child of INVOCATION with result HANDLER, stubbing provider launch."
+  (with-current-buffer (niwa-agent-invocation-buffer invocation)
+    (let (outcome)
+      (cl-letf (((symbol-function 'niwa-agent-exec-run) (lambda (&rest _) t)))
+        (niwa-agent-control-spawn
+         niwa--session "helper" "Investigate this."
+         (lambda (value) (setq outcome value))
+         :agent (niwa-agent-runtime-test--agent) :result-handler handler))
+      (should (eq 'success (plist-get outcome :outcome)))
+      (niwa-agent-record-invocation (plist-get outcome :record)))))
+
+(niwa-deftest niwa-agent-runtime-offer-continuation (:quiet t)
+  ,test
+  (test)
+  :doc "offers coalesce and release cancels even as turn-count changes"
+  (with-temp-buffer
+    (let ((niwa-transport--enabled-p t)
+          (niwa-transport--pending (make-hash-table :test #'equal))
+          (invocation (niwa-agent-runtime-test--invocation)))
+      (setf (niwa-agent-invocation-parent-session invocation)
+            (niwa-session--create :root-buffer (current-buffer))
+            (niwa-agent-invocation-runtime-pending-response invocation) "Waiting")
+      (unwind-protect
+          (progn
+            (niwa-agent-runtime-offer-continuation invocation)
+            (cl-incf (niwa-agent-invocation-turn-count invocation))
+            (niwa-agent-runtime-offer-continuation invocation)
+            (should (= 1 (hash-table-count niwa-transport--pending)))
+            (cl-incf (niwa-agent-invocation-turn-count invocation))
+            (niwa-agent-runtime-release-turn invocation)
+            (should (hash-table-empty-p niwa-transport--pending)))
+        (niwa-transport-cancel-pending))))
+
+  :doc "a sub-agent RESULT either side of the answer continues the same turn"
+  (dolist (answer-first '(t nil))
+    (test-niwa-agent-runtime--continuation-fixture
+     (lambda (session invocation record)
+       (let ((helper (test-niwa-agent-runtime--spawn-helper invocation)) started)
+         (cl-letf (((symbol-function 'niwa-agent-exec-run)
+                    (lambda (_callback _role _task inv _buffer) (push inv started))))
+           (when answer-first
+             (niwa-agent-runtime--handle-provider-result invocation "Waiting for helper")
+             (should (eq 'waiting (niwa-agent-record-activity record)))
+             (should-not (niwa-session-messages session)))
+           (niwa-agent-runtime--handle-provider-result helper "Evidence")
+           (niwa-session-publication-barrier session)
+           (unless answer-first
+             (niwa-agent-runtime--handle-provider-result invocation "Waiting for helper"))
+           (test-niwa-publication-async--wait (lambda () started))
+           (should (equal (list invocation) started))
+           (should (eq 'running (niwa-agent-record-activity record)))
+           (should-not (niwa-session-messages session))
+           (let ((mail (niwa-agent-control-context-mailbox invocation)))
+             (should (equal '("Evidence") (mapcar (lambda (m) (plist-get m :payload)) mail)))
+             (should-not (plist-get (car mail) :wake))
+             (niwa-agent-control-acknowledge-mail invocation mail))
+           (niwa-agent-runtime--handle-provider-result invocation "Verified")
+           (niwa-session-publication-barrier session)
+           (should (equal '("Verified") (mapcar (lambda (m) (plist-get m :payload))
+                                                (test-niwa-publication-async--restored-mail session)))))))))
+
+  :doc "a consumed RESULT settles without an extra sample, even after parking"
+  (dolist (case '(workflow received))
+    (test-niwa-agent-runtime--continuation-fixture
+     (lambda (session invocation record)
+       (let* (received started
+              (helper (test-niwa-agent-runtime--spawn-helper
+                       invocation (and (eq case 'workflow) (lambda (m) (setq received m))))))
+         (cl-letf (((symbol-function 'niwa-agent-exec-run) (lambda (&rest _) (setq started t))))
+           (if (eq case 'workflow)
+               (progn
+                 (niwa-agent-runtime--handle-provider-result invocation "Done")
+                 (should (eq 'waiting (niwa-agent-record-activity record)))
+                 (niwa-agent-runtime--handle-provider-result helper "Evidence"))
+             (niwa-agent-runtime--handle-provider-result helper "Evidence")
+             (niwa-session-publication-barrier session)
+             (setq received (car (niwa-agent-control-context-mailbox invocation)))
+             (niwa-agent-control-acknowledge-mail invocation (list received))
+             (niwa-agent-runtime--handle-provider-result invocation "Done"))
+           (test-niwa-publication-async--wait
+            (lambda () (or started (niwa-agent-invocation-runtime-settled-p invocation))))
+           (should-not started)
+           (should (equal "Evidence" (plist-get received :payload)))
+           (should-not (niwa-agent-record-mailbox record))
+           (should (equal "Done" (niwa-agent-record-settled-result record))))))))
+
+  :doc "ordinary mail during the final answer continues even without live work"
+  (test-niwa-agent-runtime--continuation-fixture
+   (lambda (session invocation record)
+     (let (started)
+       (cl-letf (((symbol-function 'niwa-agent-exec-run)
+                  (lambda (_callback _role _task inv _buffer) (push inv started))))
+         (niwa-agent-control-send-message session "/root/explore" "Check this too")
+         (niwa-agent-runtime--handle-provider-result invocation "Not final")
+         (should (eq 'waiting (niwa-agent-record-activity record)))
+         (test-niwa-publication-async--wait (lambda () started))
+         (should (equal (list invocation) started))
+         (should-not (niwa-session-messages session))
+         (should (equal "Check this too" (plist-get (car (niwa-agent-record-mailbox record)) :payload)))
+         ;; A missing provider receipt retains the unread mail without a loop.
+         (niwa-agent-runtime--handle-provider-result invocation "Checked")
+         (should (eq 'idle (niwa-agent-record-activity record)))
+         (should-not (niwa-agent-control--waking-records record))
+         (should (niwa-agent-record-mailbox record))))))
+
+  :doc "a forced end with an active helper preserves descendant cleanup"
+  (test-niwa-agent-runtime--continuation-fixture
+   (lambda (session invocation record)
+     (let ((helper (test-niwa-agent-runtime--spawn-helper invocation)))
+       (setf (niwa-agent-max-turns (niwa-agent-invocation-agent invocation)) 1
+             (niwa-agent-invocation-turn-count invocation) 1)
+       (niwa-agent-runtime--handle-provider-result invocation "Reached limit")
+       (niwa-session-publication-barrier session)
+       (should (eq 'idle (niwa-agent-record-activity record)))
+       (should-not (niwa-agent-invocation-runtime-settled-p helper))
+       (niwa-agent-control-acknowledge-mail session (niwa-agent-control-context-mailbox session))
+       (test-niwa-publication-async--wait (lambda () (niwa-agent-invocation-runtime-settled-p helper)))
+       (let ((result (car (niwa-agent-record-mailbox record))))
+         (should (eq 'interrupted (plist-get result :outcome)))
+         (should (plist-get result :held))
+         (should-not (plist-get result :wake)))))))
+
+(niwa-deftest niwa-agent-runtime-turn-usage ()
+  ,test
+  (test)
+  :doc "incomplete counters on the last request cannot report a partial total"
+  (let ((invocation (niwa-agent-runtime-test--invocation)))
+    (setf (niwa-agent-invocation-runtime-prior-usage invocation) 25)
+    (dolist (info '((:niwa-usage-incomplete t)
+                    (:tokens-full (:input 4))
+                    (:tokens-full (:input 4 :output 0) :niwa-usage-incomplete t)
+                    (:tokens-full (:input 4 :output 0) :niwa-usage-pending t)))
+      (setf (niwa-engine-info invocation) info)
+      (should-not (niwa-agent-runtime-turn-usage invocation)))
+    (setf (niwa-engine-info invocation) '(:tokens-full (:input 4 :output 0)))
+    (should (= 29 (niwa-agent-runtime-turn-usage invocation)))))
+
+(niwa-deftest niwa-agent-runtime-queue-execution-completion (:quiet t)
+  ,test
+  (test)
+  :doc "committed output on either side of the answer enters the next gptel request"
+  (dolist (answer-first '(nil t))
+    (let* ((gptel--known-backends nil)
+           (gptel-backend (gptel-make-openai-oauth "Execution Codex"))
+           (gptel-model 'gpt-5.5)
+           (gptel--openai-oauth-token-file (make-temp-file "execution-token-")))
+      (unwind-protect
+          (progn
+            (with-temp-file gptel--openai-oauth-token-file
+              (prin1 (list :access_token "current" :expires_at (+ (float-time) 3600))
+                     (current-buffer)))
+            (test-niwa-agent-runtime--continuation-fixture
+             (lambda (session invocation record)
+               (let ((live t) sent acks)
+                 (setf (niwa-agent-invocation-runtime-fsm invocation)
+                       (gptel-make-fsm :info (list :tokens-full '(:input 20 :output 5))))
+                 (cl-letf (((symbol-function 'niwa-agent-runtime--execution-live-p)
+                            (lambda (_) live))
+                           ((symbol-function 'gptel--handle-wait)
+                            (lambda (fsm) (push (copy-tree (plist-get (gptel-fsm-info fsm) :data)) sent))))
+                   (when answer-first
+                     (niwa-agent-runtime--handle-provider-result invocation "Held answer")
+                     (should (eq 'waiting (niwa-agent-record-activity record))))
+                   ;; Hold the gate while both completions arrive.  Neither a
+                   ;; staged nor an acknowledged record may start a request inline.
+                   (setf (niwa-session-publication-preparations session) (list (cons #'ignore nil)))
+                   (dolist (id '("e1" "e2"))
+                     (should (eq 'pending
+                                 (niwa-agent-runtime-queue-execution-completion
+                                  invocation "/root/explore" (concat "OUTPUT-" id) id t
+                                  '(:termination "exited")
+                                  (lambda (success error) (push (list success error) acks))))))
+                   (should-not acks)
+                   (should-not sent)
+                   (niwa-session-publication-barrier session)
+                   (should (equal '((t nil) (t nil)) acks))
+                   (should-not (niwa-session-messages session))
+                   (unless answer-first
+                     (setq live nil)
+                     (niwa-agent-runtime--handle-provider-result invocation "Held answer")
+                     (should (eq 'waiting (niwa-agent-record-activity record)))
+                     (should-not sent))
+                   (test-niwa-publication-async--wait
+                    (lambda () (or sent (niwa-agent-invocation-runtime-settled-p invocation))))
+                   (ert-info ((format "%S" (niwa-agent-record-settled-result record)))
+                     (should (= 1 (length sent))))
+                   (let ((input (format "%S" (plist-get (car sent) :input))))
+                     (should (< (string-search "Held answer" input)
+                                (string-search "New messages follow" input)
+                                (string-search "OUTPUT-e1" input)
+                                (string-search "OUTPUT-e2" input))))
+                   (should (eq invocation (niwa-agent-record-invocation record)))
+                   (should (eq 'running (niwa-agent-record-activity record)))
+                   (should-not (niwa-agent-record-mailbox record))
+                   ;; An empty continuation cannot promote the held answer.
+                   (should-not (niwa-agent-conversation-final-response invocation))
+                   (when answer-first
+                     ;; A sibling still running did not delay this request;
+                     ;; a second interim answer waits on it in the same slot.
+                     (niwa-agent-runtime--handle-provider-result invocation "One more")
+                     (should (eq 'waiting (niwa-agent-record-activity record)))
+                     (should-not (niwa-session-messages session))
+                     (setq live nil)
+                     (niwa-agent-runtime-queue-execution-completion
+                      invocation "/root/explore" "OUTPUT-e3" "e3" t)
+                     (test-niwa-publication-async--wait (lambda () (= (length sent) 2)))
+                     (should (string-search "OUTPUT-e3" (format "%S" (plist-get (car sent) :input))))
+                     (should (eq 'running (niwa-agent-record-activity record))))
+                   (setf (niwa-engine-info invocation)
+                         (plist-put (niwa-engine-info invocation) :tokens-full '(:input 10 :output 2)))
+                   (niwa-agent-runtime--handle-provider-result invocation "Reviewed answer")
+                   (niwa-session-publication-barrier session)
+                   (let ((mail (test-niwa-publication-async--restored-mail session)))
+                     (should (equal '(RESULT) (mapcar (lambda (m) (plist-get m :type)) mail)))
+                     (should (equal "Reviewed answer" (plist-get (car mail) :payload))))
+                   (let ((result (car (niwa-session-messages session))))
+                     (if answer-first
+                         ;; The middle request reported no usage.
+                         (should-not (plist-member result :usage))
+                       (should (= 37 (plist-get result :usage))))))))))
+        (delete-file gptel--openai-oauth-token-file))))
+
+  :doc "stopped or observed output and forced ends drain without a new request"
+  (dolist (case '(stopped observed limit hook))
+    (test-niwa-agent-runtime--continuation-fixture
+     (lambda (session invocation record)
+       (let ((live t) started)
+         (cl-letf (((symbol-function 'niwa-agent-runtime--execution-live-p) (lambda (_) live))
+                   ((symbol-function 'niwa-agent-exec-run) (lambda (&rest _) (setq started t))))
+           (pcase case
+             ('limit (setf (niwa-agent-max-turns (niwa-agent-invocation-agent invocation)) 1
+                           (niwa-agent-invocation-turn-count invocation) 1))
+             ('hook (setf (niwa-engine-info invocation) '(:niwa-end-turn hook-stop))))
+           (unless (eq case 'observed)
+             (niwa-agent-runtime--handle-provider-result invocation "Held answer")
+             (should (eq 'waiting (niwa-agent-record-activity record))))
+           (setq live nil)
+           (niwa-agent-runtime-queue-execution-completion
+            invocation "/root/explore" "Unreviewed" "e1" (not (eq case 'stopped))
+            '(:description "A command"))
+           (niwa-session-publication-barrier session)
+           (when (eq case 'observed)
+             (niwa-agent-control-clear-wake session "/root/explore" "e1")
+             (niwa-agent-runtime--handle-provider-result invocation "Held answer"))
+           (test-niwa-publication-async--wait
+            (lambda () (or started (niwa-agent-invocation-runtime-settled-p invocation))))
+           (should-not started)
+           (let ((mail (test-niwa-publication-async--restored-mail session)))
+             (should (equal '(RESULT EXECUTION) (mapcar (lambda (m) (plist-get m :type)) mail)))
+             (should (equal '("Held answer" "Unreviewed") (mapcar (lambda (m) (plist-get m :payload)) mail)))
+             (should (equal '(:description "A command") (plist-get (cadr mail) :meta))))
+           (should-not (niwa-agent-record-mailbox record)))))))
+
+  :doc "a queued continuation cannot outlive an interrupt or superseding invocation"
+  (dolist (case '(interrupt supersede fence))
+    (test-niwa-agent-runtime--continuation-fixture
+     (lambda (session invocation record)
+       (let (started)
+         (cl-letf (((symbol-function 'niwa-agent-exec-run) (lambda (&rest _) (setq started t))))
+           (niwa-agent-runtime-queue-execution-completion invocation "/root/explore" "Output" "e1" t)
+           (niwa-session-publication-barrier session)
+           (niwa-agent-runtime--handle-provider-result invocation "Held answer")
+           (should (eq 'waiting (niwa-agent-record-activity record)))
+           (pcase case
+             ('interrupt (niwa-agent-runtime-interrupt invocation "stop"))
+             ('supersede (setf (niwa-agent-record-invocation record) (niwa-agent-runtime-test--invocation)))
+             ('fence (setf (niwa-agent-invocation-ownership-epoch invocation) 1
+                           (niwa-session-ownership-epoch session) 2)))
+           (test-niwa-publication-async--wait
+            (lambda ()
+              (not (gethash (niwa-agent-invocation-runtime-continuation-key invocation)
+                            niwa-transport--pending))))
+           (should-not started)
+           (when (eq case 'interrupt)
+             (should (eq 'interrupted (niwa-agent-record-settled-outcome record)))))))))
+
+  :doc "a failed launch settles once; its output is not lost"
+  (test-niwa-agent-runtime--continuation-fixture
+   (lambda (session invocation record)
+     (cl-letf (((symbol-function 'niwa-agent-exec-run) (lambda (&rest _) (error "Launch failed"))))
+       (niwa-agent-runtime-queue-execution-completion invocation "/root/explore" "Output" "e1" t)
+       (niwa-session-publication-barrier session)
+       (niwa-agent-runtime--handle-provider-result invocation "Held answer")
+       (test-niwa-publication-async--wait (lambda () (niwa-agent-invocation-runtime-settled-p invocation)))
+       (should (eq 'errored (niwa-agent-record-settled-outcome record)))
+       (should (equal "Launch failed" (niwa-agent-record-settled-result record)))
+       (should (equal '(RESULT EXECUTION) (mapcar (lambda (m) (plist-get m :type))
+                                                  (test-niwa-publication-async--restored-mail session)))))))
+
+  :doc "the active agent never forwards or reawakens for output it already read"
+  (test-niwa-agent-runtime--continuation-fixture
+   (lambda (session invocation _record)
+     (niwa-agent-runtime-queue-execution-completion invocation "/root/explore" "Output" "e1" t)
+     (niwa-session-publication-barrier session)
+     (should (niwa-agent-control-context-mailbox invocation))
+     (niwa-agent-control-clear-context-mailbox invocation)
+     (niwa-agent-runtime--handle-provider-result invocation "Agent answer")
+     (should (equal '(RESULT) (mapcar (lambda (msg) (plist-get msg :type))
+                                     (niwa-agent-control-context-mailbox session))))))
+
+  :doc "a rejected completion acknowledges failure once and returns nil"
+  (let ((invocation (niwa-agent-runtime-test--invocation)) acks)
+    (should-not
+     (niwa-agent-runtime-queue-execution-completion
+      invocation "/root/other" "wrong owner" "e1" t nil
+      (lambda (success error) (push (list success error) acks))))
+    (should (equal '((nil "Execution owner no longer accepts results")) acks)))
+
+  :doc "a failed delivery keeps the real producer's spool for publication retry"
+  (test-niwa-agent-runtime--continuation-fixture
+   (lambda (session invocation record)
+     (let* ((root (niwa-workspace-root (niwa-session-workspace session)))
+            (go (file-name-concat root "release"))
+            (submit (symbol-function 'niwa-session-publication-submit))
+            (fail t) acks execution id resumed
+            (niwa-execution-mailbox-delivery-function
+             (lambda (event context ack)
+               (niwa-tool-exec-handle-execution-event
+                event context
+                (lambda (success error)
+                  (push (list success error) acks)
+                  (funcall ack success error))))))
        (unwind-protect
-           (progn
-             (setf (niwa-agent-invocation-parent-session invocation) session
-                   (niwa-agent-invocation-parent-data-buffer invocation) parent
-                   (niwa-agent-invocation-runtime-pending-response invocation) "answer"
-                   (niwa-session-agent-registry session) (list (cons "/root/explore" record))
-                   (niwa-agent-invocation-frozen-configuration invocation)
-                   (with-current-buffer parent
-                     (niwa-agent-exec-freeze-configuration
-                      "explorer" invocation (list :backend gptel-backend :model gptel-model)))
-                   (niwa-agent-record-configuration record)
-                   (niwa-agent-invocation-frozen-configuration invocation))
-             (with-current-buffer child
-               (org-mode)
-               (setq-local niwa--session session niwa--agent-invocation invocation)
-               (niwa-agent-runtime--setup-transcript invocation child)
-               (insert "* Agent Task: explore\n\nHeld producer transcript\n"))
-             (setf (niwa-agent-record-conversation-location record)
-                   (niwa-agent-invocation-transcript-relative-path invocation))
-             (cl-letf (((symbol-function 'niwa-session-artifacts-publish-agent-terminal-state)
-                        (lambda (&rest args)
-                          (when fail (error "Injected terminal publication failure"))
-                          (apply publisher args))))
-               (let ((niwa-execution-mailbox-delivery-function
-                      (lambda (event context ack)
-                        (niwa-tool-exec-handle-execution-event
-                         event context
-                         (lambda (success error)
-                           (push (list success error) acks)
-                           (funcall ack success error))))))
-                 (let ((initial
-                        (test-niwa-execution--start-managed
-                         session root
-                         (list "sh" "-c"
-                               "while [ ! -e \"$1\" ]; do sleep .02; done; printf RETAIN-ME"
-                               "wait" go)
-                         :owner "/root/explore" :owner-context invocation)))
-                   (setq id (plist-get (plist-get initial :facts) :execution-id)
-                         execution (niwa-execution--owned-yielded-record
-                                    session "/root/explore" id)))
-                 (write-region "go" nil go nil 'silent)
-                 (test-niwa-execution--wait (lambda () acks))
-                 (should (equal '((nil "Injected terminal publication failure")) acks))
-                 (should (eq execution (niwa-execution--owned-yielded-record
-                                        session "/root/explore" id)))
-                 (should-not (niwa-execution--record-delivery-state execution))
-                 (should-not (niwa-execution--record-delivery-pending-p execution))
-                 (should-not (niwa-execution--record-retire-timer execution))
-                 (should (file-exists-p (niwa-execution--spool-path execution)))
-                 (should (equal "RETAIN-ME" (niwa-execution--read-output execution)))
-                 (should (= 0 (niwa-execution--record-read-offset execution)))
-                 (should-not (test-niwa-publication-async--restored-mail session))
-                 (setq fail nil)
-                 (niwa-execution--deliver-independent execution)
-                 (test-niwa-execution--wait (lambda () (= 2 (length acks))))
-                 (should (equal '((t nil) (nil "Injected terminal publication failure")) acks))
-                 (should (timerp (niwa-execution--record-retire-timer execution)))
-                 (let ((mail (test-niwa-publication-async--restored-mail session)))
-                   (should (equal '(RESULT EXECUTION)
-                                  (mapcar (lambda (entry) (plist-get entry :type)) mail)))
-                   (should (string-match-p "RETAIN-ME" (plist-get (cadr mail) :payload))))
-                 (should (string-match-p
-                          "RETAIN-ME"
-                          (plist-get (test-niwa-execution--observe
-                                      session id :owner "/root/explore" :wait-ms 0) :output)))
-                 (niwa-execution--deliver-independent execution)
-                 (should (= 2 (length acks))))))
+           (cl-letf (((symbol-function 'niwa-session-publication-submit)
+                      (lambda (owner prepare acknowledge &rest args)
+                        (if (and fail (car args))
+                            (funcall acknowledge nil "Injected publication failure")
+                          (apply submit owner prepare acknowledge args))))
+                     ((symbol-function 'niwa-agent-exec-run)
+                      (lambda (callback &rest _) (setq resumed callback))))
+             (let ((initial (test-niwa-execution--start-managed
+                             session root
+                             (list "sh" "-c" "while [ ! -e \"$1\" ]; do sleep .02; done; printf RETAIN-ME"
+                                   "wait" go)
+                             :owner "/root/explore" :owner-context invocation)))
+               (setq id (plist-get (plist-get initial :facts) :execution-id)
+                     execution (niwa-execution--owned-yielded-record session "/root/explore" id)))
+             (niwa-agent-runtime--handle-provider-result invocation "Held answer")
+             (write-region "go" nil go nil 'silent)
+             (test-niwa-execution--wait (lambda () acks))
+             (should (equal '((nil "Injected publication failure")) acks))
+             (should-not (niwa-execution--record-delivery-state execution))
+             (should-not (niwa-execution--record-delivery-pending-p execution))
+             (should-not (niwa-execution--record-retire-timer execution))
+             (should (file-exists-p (niwa-execution--spool-path execution)))
+             (should (equal "RETAIN-ME" (niwa-execution--read-output execution)))
+             (should (= 0 (niwa-execution--record-read-offset execution)))
+             (should-not (niwa-agent-record-mailbox record))
+             (should-not (test-niwa-publication-async--restored-mail session))
+             (should-not resumed)
+             (setq fail nil)
+             (should (niwa-session-publication-retry session))
+             (niwa-session-publication-barrier session)
+             (test-niwa-execution--wait (lambda () resumed))
+             (should (equal '((t nil) (nil "Injected publication failure")) acks))
+             (should (timerp (niwa-execution--record-retire-timer execution)))
+             ;; A provider that did not acknowledge the mail must not wake
+             ;; itself in a loop.  The unread result goes to its parent once.
+             (funcall resumed "Reviewed")
+             (niwa-session-publication-barrier session)
+             (let ((mail (test-niwa-publication-async--restored-mail session)))
+               (should (equal '(RESULT EXECUTION) (mapcar (lambda (m) (plist-get m :type)) mail)))
+               (should (string-match-p "RETAIN-ME" (plist-get (cadr mail) :payload))))
+             (should (= 2 (length acks))))
          (niwa-execution-teardown-session session))))))
 
 (defun test-niwa-agent-runtime--terminal-settlement-events (artifact-p)
@@ -1785,7 +1808,18 @@ ARTIFACT-P selects whether its sidecar counts as committed."
            (should (eq 'running (niwa-agent-record-activity record)))
            (should-not (test-niwa-publication-async--restored-mail session))
            (should (cl-some (lambda (w) (string-match-p "Settlement retry of /root/explore failed" w))
-                            warnings)))
+                            warnings))
+           ;; The adapter still owns its rejected handoff and retries the
+           ;; same answer.  New mail must not reopen this finalized turn.
+           (should (eq 'completed (niwa-agent-invocation-transcript-status invocation)))
+           (niwa-agent-control-send-message session "/root/explore" "Follow-up")
+           (should (niwa-agent-control-continuation-pending-p session "/root/explore"))
+           (niwa-agent-runtime--handle-provider-result invocation "Agent answer")
+           (should (niwa-agent-invocation-runtime-settled-p invocation))
+           (should-not (gethash (niwa-agent-invocation-runtime-continuation-key invocation)
+                                niwa-transport--pending))
+           (should (equal "Agent answer" (niwa-agent-record-settled-result record)))
+           (should (niwa-agent-control--waking-records record)))
          (should (= 2 attempts)))))))
 
 (niwa-deftest niwa-agent-runtime--retry-settlement
@@ -3045,6 +3079,30 @@ calls as (SAVES FINALIZES SETTLES) token lists, after the dispatch error."
                     (should (eq deleted (not (file-exists-p target)))))
                 (kill-buffer buffer)))))
       (delete-directory root t))))
+
+(niwa-deftest niwa-agent-runtime-retry-settlements ()
+  ,test
+  (test)
+  :doc "retries failed execution deliveries before the answer, never during settlement"
+  (let* ((session (niwa-session--create :name "main"))
+         (invocation (niwa-agent-runtime-test--invocation))
+         (record (niwa-agent-record--create
+                  :path "/root/explore" :activity 'running :invocation invocation))
+         calls)
+    (setf (niwa-session-agent-registry session) (list (cons "/root/explore" record)))
+    (cl-letf (((symbol-function 'niwa-execution-retry-owner-deliveries)
+               (lambda (_session owner context) (push (list owner context) calls) 1))
+              ((symbol-function 'niwa-agent-runtime--retry-settlement) #'ignore))
+      ;; Still sampling: no answer is pending yet.
+      (should (niwa-agent-runtime-retry-settlements session))
+      (should (equal (list (list "/root/explore" invocation)) calls))
+      (setf (niwa-agent-invocation-runtime-pending-response invocation) "interim")
+      (should (niwa-agent-runtime-retry-settlements session))
+      (should (= 2 (length calls)))
+      (setf (niwa-agent-invocation-runtime-pending-response invocation)
+            (list :response "final"))
+      (should-not (niwa-agent-runtime-retry-settlements session))
+      (should (= 2 (length calls))))))
 
 (provide 'test-niwa-agent-runtime)
 

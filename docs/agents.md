@@ -193,8 +193,9 @@ turn count. A native child admits an ordinary request in its own conversation
 buffer for pipeline and interaction ownership. Its invocation still
 owns native history and terminal publication; no gptel state machine is created.
 Interruption drains that request's cancellers and queued prompts, including
-while its parent is waiting. Final prompt usage is attached to the RESULT and charged to the
-owning Goal once. Adapter failures settle as errors; interrupted/failed native
+while its parent is waiting. Each request charges the owning Goal once, even
+when incomplete usage prevents reporting a total in the RESULT.
+Adapter failures settle as errors; interrupted/failed native
 histories retain an uncertain marker. Follow-up recovery guidance requires the
 native user-message echo before tools continue. A lost turn restores as
 uncertain and requires acknowledged reconciliation before more tools.
@@ -380,7 +381,9 @@ A Goal runs in the root session conversation rather than through a special
 agent or phase machine. Child-agent turns are not Goal turns, but agents started
 from a Goal turn, nested agents included, charge their usage to that Goal as
 they work and receive its budget crossings ([Goals](goals.md#token-budget)).
-The RESULT's `:usage` field reports the settled request's usage.
+The RESULT's `:usage` field sums input and output tokens across all requests in
+the turn, excluding cached input. If any request lacks complete counters, the
+field is omitted.
 Each active root turn receives current Goal facts through retained context delivery, while the existing
 agent tree and capacity remain unchanged. Queued user
 messages steer the Goal before its next automatic continuation.
@@ -471,17 +474,18 @@ invocation keeps only its latest few activity items. Settlement drops the
 retained buffer's last request payload and audit decoding memo: an idle agent
 otherwise kept about as much Lisp data alive as its transcript, and a
 continuation builds a fresh request. A caller that needs to wait within its
-current turn invokes `wait-for-mail`; a caller may instead finish while descendants
-keep running. An ordinary terminal result to `/root` can then start a Background
-event turn, and one to an idle non-root parent starts that parent's next turn.
-A non-root agent has finished once its spawn parent has consumed its terminal
-RESULT (through the mailbox or a workflow result handler) and no waking mail
-is queued for it. Its still-running descendants then end: each active turn is
+current turn invokes `wait-for-mail`; a caller may instead end its turn while
+descendants keep running. An ordinary terminal result to `/root` can then start
+a Background event turn. A non-root caller's answered turn instead waits for its
+active children and continues on their results, as described for owned commands
+below; a result to an idle non-root parent starts that parent's next turn. A
+non-root agent has finished once its spawn parent has consumed its terminal
+RESULT (through the mailbox or a workflow result handler) and no waking mail is
+queued for it. Its still-running descendants then end: each active turn is
 interrupted, every descendant stops waiting for a slot, and their interrupted
 RESULTs are committed unread but non-waking, so the finished agent does not
 start again for them. The root is exempt: its children keep running after its
-turn ends.
-`/review`, `/verify`, and fork-skill workflows may keep their owning
+turn ends. `/review`, `/verify`, and fork-skill workflows may keep their owning
 interaction open until a leaf result arrives, but that awaiting behavior does
 not create another agent execution mode.
 
@@ -578,9 +582,10 @@ The tool result never duplicates the message body.
 
 After a non-root settlement ends, the harness offers idle recipients
 with waking mail a turn, oldest waking mail first while capacity allows. MAIL
-and ordinary RESULT from another sender wake non-root recipients, including
-results delivered to an idle spawn parent and mail arriving during a final
-response. Workflow-consumed results and EXECUTION records do not wake them.
+and ordinary RESULT from another sender wake non-root recipients: an idle one
+gets a new turn, and one whose answered turn waits, or that answers while such
+mail is unread, continues that turn instead. Workflow-consumed results and
+EXECUTION records do not start their turns.
 Preparation cancellation and failed-start rollback also reoffer capacity waits.
 While a settlement in the session runs, no retained agent starts, even with
 free capacity: the settling agent already reads idle, but its RESULT may still
@@ -627,23 +632,41 @@ tool arguments are rejected, and timeout is a successful outcome. Its result
 contains only the wake reason. Over MCP, the server sends progress notifications
 for pending calls whose client supplied a progress token, so clients that abort
 silent calls keep waiting. When the client supplied none, a single wait ends
-before `niwa-mcp-client-idle-timeout` (default 1800 seconds) and asks the
-agent to call `wait-for-mail` again. The view renders `Waiting for agents` while the
-tool is pending. Settled waits render `wait-for-mail: agents (OUTCOME)`;
+before `niwa-mcp-client-idle-timeout` (default 1800 seconds) and tells the
+agent to end its turn to keep waiting, since mail still wakes it, calling
+`wait-for-mail` again only for a reply needed in that turn. The view renders
+`Waiting for agents` while the tool is pending. Settled waits render
+`wait-for-mail: agents (OUTCOME)`;
 consecutive calls coalesce into the final row with a count while every
 canonical call remains in the transcript.
 
 Independently completed yielded bash executions use the session or invocation
-object captured for their fixed owner when bash starts. A retained invocation
-holds its terminal response while an owned execution is live. A completion that
-arrives while the agent still works goes to the agent's own mailbox, read at its
-next provider request as for the root. Settlement publishes the unchanged final
-answer as `RESULT`, and each completion the agent could not read (arrived after
-its answer or still unread) as a separate `EXECUTION` record to the spawn parent,
-attributed to the agent. These records commit together; workflow result
-handlers consume only the `RESULT`. A completion can release its active owner's
-`wait-for-mail`, but does not release the parent's wait before settlement or itself
-start a new request. An ordinary terminal `RESULT` can wake the root spawn parent.
+object captured for their fixed owner when bash starts. Each completion goes to
+the agent's own mailbox, read at its next provider request as for the root. An
+agent's answer does not settle its turn while work is outstanding: an owned
+command still runs, or a direct child agent is active or still publishing its
+RESULT. The turn then shows `waiting`, keeping its slot and that answer. A child
+waits only for its direct children, each of which waits for its own; idle
+children waiting for a slot do not hold it. Waking input continues the same
+turn: the completion of a command that ended on its own, a child's RESULT or
+other waking mail, also when it was already unread at the answer. The
+continuation is a fresh provider request in the same invocation, with a fixed
+continuation prompt and no start or prompt hooks, which reads that input; it
+needs no free slot. A later answer settles the turn once nothing is outstanding
+and no such input is unread. A stopped command, or one whose result
+`execution-io` or `execution-stop` already returned, does not continue the turn;
+when the last outstanding work ends without waking input, the kept answer
+settles. A turn forced to end, by its request cap or a Stop-hook stop, does not
+continue: it still waits for its commands but not for its children, and waking
+input then starts a new turn after settlement. Settlement publishes the final
+answer as `RESULT` (earlier answers stay in the agent's transcript), and each
+completion the agent could not read as a separate `EXECUTION` record to the
+spawn parent, attributed to the agent. These records commit together;
+workflow result handlers consume only the `RESULT`. A completion can release
+its active owner's `wait-for-mail`, but does not release the parent's wait
+before settlement. A completion whose delivery failed stays unclaimed, and
+`niwa-session-publication-retry` offers it again. An ordinary terminal `RESULT`
+can wake the root spawn parent.
 
 The root's own completions differ: a root `EXECUTION` record from a command
 that ended on its own, and a root `MONITOR` event batch or terminal notice

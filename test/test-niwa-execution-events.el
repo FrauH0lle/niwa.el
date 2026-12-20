@@ -906,6 +906,41 @@
           (should-not (niwa-execution-owner-live-p session owner)))
        (niwa-execution-teardown-session session)
        (delete-directory root t))))
+  :doc "an owner stays live through a pending or failed delivery until a retry lands"
+  (let* ((root (make-temp-file "niwa-managed-mailbox-retry-" t))
+         (session (test-niwa-execution--session root))
+         (owner "/root/retry")
+         (accept nil)
+         attempts live-during-delivery delivered)
+    (niwa-test--with-captured-diagnostics nil
+     (unwind-protect
+        (let ((niwa-execution-mailbox-delivery-function
+               (lambda (event _context ack)
+                 (push (niwa-execution-owner-live-p session owner) live-during-delivery)
+                 (setq attempts (1+ (or attempts 0)))
+                 (if accept
+                     (progn (setq delivered event) (funcall ack t nil))
+                   (funcall ack nil "Rejected"))
+                 nil)))
+          (test-niwa-execution--start-managed
+           session root '("sh" "-c" "sleep .05; printf retried")
+           :owner owner)
+          (test-niwa-execution--wait (lambda () attempts))
+          (should (equal '(t) live-during-delivery))
+          (should (niwa-execution-owner-live-p session owner))
+          (should (= 0 (niwa-execution-retry-owner-deliveries session "/root/other")))
+          (setq accept t)
+          (should (= 1 (niwa-execution-retry-owner-deliveries session owner)))
+          ;; Queued, not repeated: a second retry finds it already pending.
+          (should (= 0 (niwa-execution-retry-owner-deliveries session owner)))
+          (test-niwa-execution--wait (lambda () (= 2 attempts)))
+          (should (= 2 attempts))
+          (should (string-match-p "retried"
+                                  (plist-get (plist-get delivered :observation) :output)))
+          (should-not (niwa-execution-owner-live-p session owner))
+          (should (= 0 (niwa-execution-retry-owner-deliveries session owner))))
+       (niwa-execution-teardown-session session)
+       (delete-directory root t))))
   :doc "a reentrant mailbox observer cannot claim or redeliver the terminal result"
   (let* ((root (make-temp-file "niwa-managed-reentrant-claim-" t))
          (session (test-niwa-execution--session root))

@@ -173,6 +173,8 @@ workspace."
   agent-reservations ; transient alist of unpublished agent records
   (agent-root-activity 'idle) ; root roster activity: running or idle
   agent-root-waiter ; transient async wait-for-mail callback and timer
+  ;; Transient transport key, stable across renames and root-buffer loss.
+  (agent-wake-key (make-symbol "agent-wake") :read-only t)
   (agent-turn-capacity 10) ; maximum active non-root turns in this session tree
   pending-steering ; durable unsent steering; restored for explicit review
   pending-follow-ups ; durable FIFO of prompts awaiting separate root turns

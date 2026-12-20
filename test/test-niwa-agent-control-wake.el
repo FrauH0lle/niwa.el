@@ -87,7 +87,7 @@
              (niwa-agent-invocation-runtime-fsm (niwa-agent-record-invocation record)))
             (with-current-buffer child
               (should (= 1 (length (niwa-transcript-audit-buffer-spans 'mailbox-receipt)))))))
-      (niwa-transport-cancel-pending (list 'agent-wake session))
+      (niwa-transport-cancel-pending (niwa-session-agent-wake-key session))
       (delete-file gptel--openai-oauth-token-file)
       (kill-buffer child)
       (kill-buffer root))))

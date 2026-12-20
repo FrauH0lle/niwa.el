@@ -396,12 +396,19 @@
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
                       (lambda (_system mcp _model _effort &optional id _hook)
-                        (list :meta '((compactionEvents .
-                                                        [((sessionUpdate . "agent_message_chunk")
-                                                          (content . ((type . "text") (text . "CHILD OLD RESPONSE\n"))))
-                                                         ((sessionUpdate . "compaction_update") (compactionId . "child")
-                                                          (status . "completed")
-                                                          (summary . [((type . "text") (text . "CHILD RETAINED SUMMARY"))]))])))))))
+                        (let ((key (if id "follow-up" "child")))
+                          (list :meta
+                                `((responseText . ,(unless id ""))
+                                  (compactionEvents .
+                                   [((sessionUpdate . "agent_message_chunk")
+                                     (content . ((type . "text") (text . "CHILD OLD RESPONSE\n"))))
+                                    ((sessionUpdate . "compaction_update") (compactionId . ,key)
+                                     (status . "in_progress"))
+                                    ((sessionUpdate . "agent_message_chunk")
+                                     (content . ((type . "text") (text . "CHILD ANSWER\n"))))
+                                    ((sessionUpdate . "compaction_update") (compactionId . ,key)
+                                     (status . "completed")
+                                     (summary . [((type . "text") (text . "CHILD RETAINED SUMMARY"))]))]))))))))
             (niwa-agent-control-spawn
              session "compact_child" "Remember the child task."
              (lambda (value) (setq record (plist-get value :record)))
@@ -414,7 +421,11 @@
             (with-current-buffer (niwa-agent-record-conversation-buffer record)
               (should (string-search "CHILD RETAINED SUMMARY" (buffer-string)))
               (should-not (string-search "CHILD OLD RESPONSE" (buffer-string)))
+              (should (string-search "CHILD ANSWER" (buffer-string)))
               (should (string-search "Remember the child task" (buffer-string))))
+            ;; The only answer streamed while compaction was in progress.
+            (should (string-suffix-p "CHILD ANSWER"
+                                     (plist-get (car (niwa-session-messages session)) :payload)))
             ;; The next native compaction must not leave only the spawn task.
             (niwa-agent-control-send-message
              session "/root/compact_child" "Freeze the old task. Inspect only the new checkout.")
@@ -424,6 +435,7 @@
             (should (eq 'completed (niwa-agent-record-settled-outcome record)))
             (with-current-buffer (niwa-agent-record-conversation-buffer record)
               (goto-char (point-min))
+              (should-not (string-search "CHILD OLD RESPONSE" (buffer-string)))
               ;; A fixture response echo is not a retained assignment.
               (should (re-search-forward
                        "^Freeze the old task\\. Inspect only the new checkout\\.$"

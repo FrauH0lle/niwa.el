@@ -575,7 +575,8 @@ For a persisted agent, the original `* Agent Task:` block remains verbatim.
 The latest direct follow-up task or delivered MAIL from its immediate parent
 also survives verbatim outside the generated summary. The harness selects it
 from canonical transcript spans after the agent's own task marker, not from
-inherited context, peer mail, quoted control text, or a queued-mail wake prompt.
+inherited context, peer mail, quoted control text, or synthetic prompts that
+wake an idle agent or continue a parked turn.
 If the preserved tail or pending text already contains it, no extra copy is
 inserted. This survives repeated compaction and transcript restoration without
 another persisted state field. Native child compaction uses the same local

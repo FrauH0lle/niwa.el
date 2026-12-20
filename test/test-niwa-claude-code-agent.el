@@ -11,6 +11,64 @@
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-agent)
 (require 'niwa-claude-code-session)
+(require 'niwa-tool-exec)
+
+(niwa-deftest niwa-agent-control-spawn/claude-execution-wake (:quiet t)
+  (niwa-engine-test--with-claude-session
+    (let* ((go (file-name-concat root "release"))
+           (command (format "while [ ! -f %s ]; do sleep .02; done; printf 'OUTPUT-%%s' 893"
+                            (shell-quote-argument go)))
+           (niwa-execution-mailbox-delivery-function #'niwa-tool-exec-handle-execution-event)
+           launches invocation record woke)
+      (niwa-tool-ensure "bash")
+      (setf (niwa-session-agent-turn-capacity session) 1)
+      (unwind-protect
+          (cl-letf (((symbol-function 'niwa-claude-code-launch)
+                     (niwa-engine-test--claude-launch
+                      (lambda (_system _mcp _model _effort &optional id _hook)
+                        (push id launches)
+                        (if id (list :meta '((echoAllText . t)))
+                          (list :meta `((responseText . "Waiting for output")
+                                        (toolBatches . [[((name . "bash") (id . "child-bash")
+                                                          (args . ((description . "Run a test")
+                                                                   (command . ,command)
+                                                                   (yield_time_ms . 1))))]]))))))))
+            (niwa-agent-control-spawn
+             session "runner" "Run the test."
+             (lambda (value) (setq record (plist-get value :record)))
+             :agent (niwa-agent--create :name "runner" :description "Run a test"
+                                        :tools '((:tool ("niwa" "bash"))) :system-prompt "Run tests")
+             :on-invocation (lambda (value) (setq invocation value)))
+            (niwa-agent-control-wait session (lambda (reason) (setq woke reason)) 20000)
+            (niwa-test--await 8 "Child did not return its first answer"
+              (or (niwa-agent-invocation-runtime-pending-response invocation)
+                  (niwa-agent-invocation-runtime-settled-p invocation)))
+            (should (eq 'waiting (niwa-agent-record-activity record)))
+            (should-not woke)
+            (should-not (niwa-session-messages session))
+            (should-error (niwa-agent-control-spawn session "overflow" "No capacity." #'ignore)
+                          :type 'user-error)
+            ;; Mail can resume the same native turn at capacity; the pending
+            ;; command parks it again, without waking the waiting root.
+            (niwa-agent-control-send-message session "/root/runner" "MAIL-271")
+            (niwa-test--await 8 "Mail did not resume and re-park the child"
+              (and (= 2 (length launches))
+                   (niwa-agent-invocation-runtime-pending-response invocation)))
+            (should (string-search "MAIL-271" (niwa-agent-invocation-runtime-pending-response invocation)))
+            (should (eq 'waiting (niwa-agent-record-activity record)))
+            (should-not (niwa-agent-record-mailbox record))
+            (should-not woke)
+            (write-region "go" nil go nil 'silent)
+            (niwa-test--await 8 "Resumed child did not settle"
+              (and woke (niwa-agent-invocation-runtime-settled-p invocation)))
+            (should (equal '("fixture-session" "fixture-session" nil) launches))
+            (should (= 4 (niwa-agent-invocation-turn-count invocation)))
+            (should (eq 'completed (niwa-agent-record-settled-outcome record)))
+            (should (string-search "OUTPUT-893" (niwa-agent-record-settled-result record)))
+            (should-not (niwa-agent-record-mailbox record))
+            (should (equal '(RESULT) (mapcar (lambda (m) (plist-get m :type))
+                                            (niwa-session-messages session)))))
+        (niwa-agent-control-teardown-session session)))))
 
 (niwa-deftest niwa-agent-control-spawn/claude-sample-limit (:quiet t)
   (dolist (limit '(1 3 8 nil))

@@ -683,13 +683,18 @@ When SUPPRESS-RERENDER is non-nil, do not schedule a parent view refresh."
         found)))
 
 (defun niwa-agent-conversation-final-response (invocation)
-  "Return INVOCATION's final assistant response from its conversation."
+  "Return INVOCATION's final assistant response since its current prompt."
   (when-let* (((niwa-agent-invocation-p invocation))
               (buffer (niwa-agent-invocation-buffer invocation))
               ((buffer-live-p buffer)))
     (with-current-buffer buffer
-      (let ((position (point-min))
-            start end)
+      (let* ((prompt (plist-get (niwa-agent-invocation-runtime-context invocation)
+                                :niwa-agent-prompt-start))
+             ;; An empty continuation must not return a previous answer.
+             (position (if (and prompt (eq buffer (marker-buffer prompt)))
+                           (max (point-min) (marker-position prompt))
+                         (point-min)))
+             start end)
         (while (< position (point-max))
           (let* ((property (get-text-property position 'gptel))
                  (next (or (next-single-property-change

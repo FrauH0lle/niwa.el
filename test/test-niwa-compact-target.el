@@ -318,6 +318,8 @@
         (niwa-agent-runtime--insert-prompt
          invocation agent-buffer "wake" niwa-agent-control--wake-prompt nil t)
         (insert (propertize "Wake response.\n" 'gptel 'response))
+        (niwa-agent-runtime--insert-prompt
+         invocation agent-buffer "continue" niwa-agent-runtime--continuation-prompt nil t)
         ;; More recent peer mail must not displace the parent's assignment.
         (insert (niwa-tools--message-delivery-block
                  (list :type 'MAIL :sender "/root/peer" :recipient path
@@ -447,6 +449,27 @@
 (niwa-deftest niwa-compact-target--agent-apply (:quiet t)
   ,test
   (test)
+  :doc "does not promote a retained interim answer on an empty continuation"
+  (test-niwa-compact--with-persisted-agent
+      (agent-buffer invocation session canonical-path parent-buffer)
+    (test-niwa-compact--insert-agent-task invocation "inspect" "Check the build.")
+    (let ((tail-start (point)))
+      (insert (propertize "Still waiting.\n" 'gptel 'response))
+      (let ((start (niwa-agent-runtime--insert-prompt
+                    invocation agent-buffer "inspect"
+                    niwa-agent-runtime--continuation-prompt nil t)))
+        (setf (niwa-agent-invocation-runtime-context invocation)
+              (list :niwa-agent-prompt-start start))
+        (should-not (niwa-agent-conversation-final-response invocation))
+        (niwa-compact-target--agent-apply
+         (niwa-compact-target-agent-target invocation) "Summary"
+         (buffer-substring tail-start start) (buffer-substring start (point-max)) nil)
+        (should (string-search "Still waiting." (buffer-string)))
+        (should-not (niwa-agent-conversation-final-response invocation))
+        (goto-char (point-max))
+        (insert (propertize "Build passed.\n" 'gptel 'response))
+        (should (equal "Build passed." (niwa-agent-conversation-final-response invocation))))))
+
   :doc "archives the full canonical transcript before rewriting it"
   (test-niwa-compact--with-persisted-agent
       (agent-buffer invocation session canonical-path parent-buffer)

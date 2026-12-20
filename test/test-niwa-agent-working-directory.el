@@ -193,8 +193,18 @@
                   (should (string-search "does not exist" result))
                   (should (= before (length launches)))
                   (should-not (assoc "/root/child/invalid" (niwa-session-agent-registry session))))))
-            (dolist (launch launches)
-              (funcall (plist-get launch :callback) "Directory inspected."))
+            ;; A child continues its answered turn for its sub-agents' RESULTs,
+            ;; so answer each continuation too until every turn settles.
+            (let (answered)
+              (niwa-test--await 8 "The delegated turns did not settle"
+                (progn
+                  (dolist (launch launches)
+                    (unless (memq launch answered)
+                      (push launch answered)
+                      (funcall (plist-get launch :callback) "Directory inspected.")))
+                  (cl-every (lambda (entry)
+                              (eq 'idle (niwa-agent-record-activity (cdr entry))))
+                            (niwa-session-agent-registry session)))))
             (let* ((record (cdr (assoc "/root/child" (niwa-session-agent-registry session))))
                    (child (niwa-agent-record-conversation-buffer record))
                    (sibling (niwa-agent-record-conversation-buffer

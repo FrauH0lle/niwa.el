@@ -307,7 +307,7 @@ The wait stays within `niwa-agent-control-wait-limit'."
                      callback
                      (list :result
                            (if (and cut (eq reason 'timeout))
-                               "Still waiting: the MCP client's idle limit ended this call. Call wait-for-mail again to keep waiting."
+                               "Still waiting: the MCP client's idle limit ended this call. End your turn to keep waiting: mail still wakes you. Call wait-for-mail again only if you need a reply in this turn."
                              (niwa-tool-ui--wait-summary reason))
                            :render-data
                            (list :kind 'collaboration-event

@@ -517,8 +517,8 @@ A draft changes that directory, not access to the original checkout. \
 Shell backgrounding (`&`) is rejected. Output combines stdout and stderr; \
 exceeding the output limit (64 MiB by default) stops the command. \
 Follow the log link for omitted output. After `yield_time_ms` a running \
-command returns an `execution_id`, not a timeout. Root-owned completions \
-wake an idle root. \
+command returns an `execution_id`, not a timeout. Its completion wakes \
+you, so you can end your turn while it runs. \
 Use `execution-io` for output or input, `execution-stop` to stop, and the \
 shell command `timeout` for a deadline. Manual: niwa://docs/tools/execution.md."
   "Short bash description for the built-in presets.")

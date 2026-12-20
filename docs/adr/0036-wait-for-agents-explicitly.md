@@ -16,8 +16,10 @@ reconnect; neither may retain the old registration or clear a successor.
 Callback failure does not consume mail. Durable mailbox delivery, not retention
 of the callback, protects unread messages, and a later wait sees them immediately.
 
-A caller need not wait: it may settle while its descendants continue, and a
-non-root caller may stay idle until its helpers' RESULTs wake it. A non-root
+A caller need not wait. The root may end its turn while its descendants
+continue; their RESULTs wake it. A non-root caller's answered turn stays
+unsettled while a direct child is active and continues on its RESULT
+([ADR 0035](0035-separate-agent-messages-from-follow-up-work.md)). A non-root
 agent has finished once its spawn parent consumes its terminal RESULT and no
 waking mail is queued for it. Its still-running descendants then end; their
 interrupted RESULTs are committed without waking, so the finished agent stays
@@ -34,14 +36,22 @@ does not prove sender completion; RESULT identifies terminal settlement.
 
 ## Rationale and consequences
 
-Explicit waiting lets the caller choose whether it needs another result. A
-caller may settle while descendants continue, but a finished non-root agent
-leaves no running descendants behind. Delegators receive wait-for-mail with
-their control bundle; communicating leaves do not. A bounded successful timeout
-prevents a missed notification from parking a turn indefinitely without claiming
-the delegated task failed.
+Explicit waiting lets the caller choose whether it needs another result within
+the current request. Ending the turn instead needs no timeout and is the default
+for long waits. A finished non-root agent leaves no running descendants behind.
+Delegators receive wait-for-mail with their control bundle; communicating leaves
+do not. A bounded successful timeout prevents a missed notification from parking
+a turn indefinitely without claiming the delegated task failed.
 
 ## Decision history
+
+**December 2026: a non-root turn waits for its children.** A child that ended
+its turn while its own children ran published an early RESULT; once its parent
+consumed it, those children were stopped, and their later RESULTs would have
+started a second turn with a second RESULT. The user chose to let an answered
+child turn wait for its active direct children and continue on their results,
+as it already did for its commands, so that ending a turn is safe for every
+agent. Tool guidance now prefers ending the turn over `wait-for-mail`.
 
 **December 2026: a finished agent ends its descendants.** A nested reviewer
 stayed `running` for about eleven hours after its parent had reported, holding

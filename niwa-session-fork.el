@@ -281,7 +281,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
     pending-reminders
     tool-catalog tool-inspections
     messages agent-registry agent-reservations
-    agent-root-activity agent-root-waiter agent-turn-capacity pending-steering
+    agent-root-activity agent-root-waiter agent-wake-key agent-turn-capacity pending-steering
     pending-follow-ups pending-input-next-id pending-input-paused
     pending-input-failure-paused dropped-file-grants active-dropped-file-grants
     mentions-shown workspace-instruction-hashes skills hook-rules hook-log
@@ -405,6 +405,7 @@ NATIVE-CANDIDATE supplies independent histories for `plan-origin' only."
            :agent-reservations nil
            :agent-root-activity 'idle
            :agent-root-waiter nil
+           ;; The constructor allocates an independent agent-wake-key.
            :agent-turn-capacity
            (niwa-session-agent-turn-capacity session)
            :pending-steering nil

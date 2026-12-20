@@ -1322,13 +1322,12 @@ completions while idle start one turn. The wake starts a new request and keeps
 sticky Plan. It waits like a queued follow-up (see [view](view.md) for the idle-work order and
 holds); a failed save means no wake, and a wake that cannot start leaves the
 mail unread for the next turn. After a restart the result is still delivered
-but no longer wakes. Agent-owned
-completion is captured by the retained invocation instead: it does not wake
-`wait-for-mail`, and once the provider has produced its terminal response the
-harness settles the turn directly in either arrival order. Each captured completion
-is published to the spawn parent as a separate `EXECUTION` record alongside the
-unchanged agent `RESULT`. This starts no model request. Passive progress/view
-subscribers cannot acknowledge delivery, and finished records never appear in
+but no longer wakes. An agent's own completion goes to its own mailbox
+instead. If the agent already answered, a completion that ended on its own
+continues that unsettled turn with a fresh request, in either arrival order; see
+[agents](agents.md). Completions it never read are published to the spawn parent
+as separate `EXECUTION` records alongside its final `RESULT`. Passive
+progress/view subscribers cannot acknowledge delivery, and finished records never appear in
 live execution listings.
 
 Only commands that actually yielded produce a completion breadcrumb. The

@@ -79,12 +79,13 @@ record unconsumed so it can be delivered again. A root wake never turns a
 secured delivery into a failure, and none is offered once the session is
 stopping.
 
-When an agent has already answered but still owns yielded commands, a non-last
-completion keeps the existing held-result semantics.  Its last completion
-instead waits for terminal settlement to publish the RESULT, forwarded output,
-and transcript.  A busy publication gate queues that settlement, not its
-acknowledgement: failure acknowledges failure and removes only that completion's
-tentative held entry, so the producer retains output for a duplicate-free retry.
+When an agent has already answered but still owns yielded commands, its turn
+waits unsettled.  Every completion is secured in the agent's own mailbox.  One
+that ended on its own continues the same invocation with a fresh provider
+request once secured; a stopped or already-observed one does not, and when the
+last command ends without such a continuation the kept answer settles with the
+unread output forwarded.  A failed delivery leaves the output with the producer,
+and publication retry offers it again.
 Post-commit notification failure cannot undo the successful acknowledgement.
 Agent owner finalization leaves a finished execution with an in-flight mailbox
 acknowledgement registered, with its unread spool intact: success retires it and
@@ -169,6 +170,18 @@ on elapsed time or on whether a view happened to be open. Distinct executions
 of the same command remain independently navigable.
 
 ## Decision history
+
+- **Continue an agent's answered turn on completion (2026-12).** An agent that
+  answered while its command ran used to settle that answer as its RESULT
+  once the command ended, forwarding raw output it had never read; to
+  interpret it, the agent had to keep its turn open with long `execution-io`
+  polls. A completion that ended on its own now continues the same turn in
+  the same invocation and slot, so the RESULT stays the agent's single final
+  answer and the parent's wait is not released early. Starting a new turn
+  instead would have delivered a premature RESULT to the parent, its
+  workflow handlers and descendant cleanup. The same continuation now also
+  covers child RESULTs and mail
+  ([ADR 0035](0035-separate-agent-messages-from-follow-up-work.md)).
 
 - **Keep streaming responses intact (2026-12).** Appending completions at
   transcript end once stacked twelve notices from eighty minutes of work

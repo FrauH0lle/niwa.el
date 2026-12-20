@@ -4,7 +4,7 @@
 
 ;; Provider boundary for retained Agent V2 conversations.  The durable tree,
 ;; admission, addressing, mailboxes, waits and turn settlement live in
-;; `niwa-agent-control'.  This module starts one asynchronous provider turn,
+;; `niwa-agent-control'.  This module runs a turn across provider requests,
 ;; persists its transcript, ends the provider turn when control settles it,
 ;; and interrupts it by canonical invocation.
 
@@ -44,8 +44,12 @@
 (defvar gptel--request-alist)
 
 ;; `niwa-agent-control'
+(declare-function niwa-agent-control-active-child-p "niwa-agent-control" (session path))
+(declare-function niwa-agent-control-block-turn "niwa-agent-control" (session path activity))
+(declare-function niwa-agent-control-claim-continuation "niwa-agent-control" (session path))
 (declare-function niwa-agent-control-clear-agent-wakes
                   "niwa-agent-control" (session path))
+(declare-function niwa-agent-control-continuation-pending-p "niwa-agent-control" (session path))
 (declare-function niwa-agent-control-defer-until-gate
                   "niwa-agent-control"
                   (invocation what function &optional token failure))
@@ -53,13 +57,19 @@
                   "niwa-agent-control"
                   (session owner body &optional execution-id wake meta
                            acknowledgement))
+(declare-function niwa-agent-control-notify "niwa-agent-control" (session key function))
 (declare-function niwa-agent-control-settle
                   "niwa-agent-control"
                   (invocation response &optional event token acknowledgement))
 (declare-function niwa-agent-record-invocation "niwa-agent-control" (cl-x) t)
+(autoload 'niwa-agent-control-active-child-p "niwa-agent-control")
+(autoload 'niwa-agent-control-block-turn "niwa-agent-control")
+(autoload 'niwa-agent-control-claim-continuation "niwa-agent-control")
 (autoload 'niwa-agent-control-clear-agent-wakes "niwa-agent-control")
+(autoload 'niwa-agent-control-continuation-pending-p "niwa-agent-control")
 (autoload 'niwa-agent-control-defer-until-gate "niwa-agent-control")
 (autoload 'niwa-agent-control-enqueue-execution-result "niwa-agent-control")
+(autoload 'niwa-agent-control-notify "niwa-agent-control")
 (autoload 'niwa-agent-control-settle "niwa-agent-control")
 
 ;; `niwa-agent-conversation'
@@ -119,10 +129,13 @@
 
 ;; `niwa-execution'
 (declare-function niwa-execution-owner-live-p
-                  "niwa-execution" (session owner))
+                  "niwa-execution" (session owner &optional invocation))
+(declare-function niwa-execution-retry-owner-deliveries
+                  "niwa-execution" (session owner &optional invocation))
 (declare-function niwa-execution-stop-owner
                   "niwa-execution" (session owner &optional invocation))
 (autoload 'niwa-execution-owner-live-p "niwa-execution")
+(autoload 'niwa-execution-retry-owner-deliveries "niwa-execution")
 (autoload 'niwa-execution-stop-owner "niwa-execution")
 
 ;; `niwa-goal'
@@ -200,6 +213,7 @@
 (defvar niwa-transcript-audit--buffer-records)
 
 ;; `niwa-transport'
+(autoload 'niwa-transport-cancel-pending "niwa-transport")
 (autoload 'niwa-transport-run-when-idle "niwa-transport")
 
 ;; `niwa-turn'
@@ -358,12 +372,25 @@ When none can be created, record why as INVOCATION's persistence failure."
 ;;
 ;;; Terminal settlement
 
+(defun niwa-agent-runtime-turn-usage (invocation)
+  "Return INVOCATION's cumulative token count, or nil if unknown.
+Count normalized input and output across requests, excluding cached input."
+  (let* ((prior (niwa-agent-invocation-runtime-prior-usage invocation))
+         (info (niwa-engine-info invocation))
+         (tokens (plist-get info :tokens-full))
+         (input (plist-get tokens :input))
+         (output (plist-get tokens :output)))
+    (when (and prior (natnump input) (natnump output)
+               (not (plist-get info :niwa-usage-incomplete))
+               (not (plist-get info :niwa-usage-pending)))
+      (+ prior input output))))
+
 (defun niwa-agent-runtime--execution-live-p (invocation)
   "Return non-nil when INVOCATION still owns an execution."
   (when-let* ((session
                (niwa-agent-invocation-parent-session invocation)))
     (niwa-execution-owner-live-p
-     session (niwa-agent-invocation-require-path invocation))))
+     session (niwa-agent-invocation-require-path invocation) invocation)))
 
 (defun niwa-agent-runtime--transcript-path (invocation)
   "Return INVOCATION's qualified logical transcript path when published."
@@ -554,6 +581,8 @@ caller's publication gate ownership, handed to gated writers."
 
 (defun niwa-agent-runtime-release-turn (invocation)
   "Release settled INVOCATION's provider handles, budget and spare memory."
+  (niwa-transport-cancel-pending
+   (niwa-agent-invocation-runtime-continuation-key invocation))
   ;; A synchronous callback can release the payload before DONE runs.
   (when-let* ((fsm (niwa-agent-invocation-runtime-fsm invocation))
               ((gptel-fsm-p fsm))
@@ -566,6 +595,7 @@ caller's publication gate ownership, handed to gated writers."
      invocation 'token-baseline (lambda () (niwa-compact-estimation-record-token-baseline fsm))))
   (niwa-agent-runtime--release-settled-state invocation)
   (setf (niwa-agent-invocation-runtime-fsm invocation) nil
+        (niwa-agent-invocation-runtime-release-wait invocation) nil
         (niwa-agent-invocation-runtime-cancel invocation) nil)
   (when-let* ((timer (niwa-agent-invocation-runtime-budget-timer invocation)))
     (cancel-timer timer)
@@ -618,20 +648,58 @@ next turn started in the same buffer; that turn's state is left alone."
                      invocation seconds))
   invocation)
 
+(defun niwa-agent-runtime--may-continue-p (invocation)
+  "Return non-nil if INVOCATION may take another provider sample."
+  ;; Native agents enforce their cap at the next tool boundary.  A
+  ;; request that ended with text has no such boundary.
+  (let* ((agent (niwa-agent-invocation-agent invocation))
+         (limit (and agent (niwa-agent-max-turns agent)))
+         (info (niwa-engine-info invocation)))
+    (and (not (plist-get info :niwa-end-turn))
+         (not (plist-get info :niwa-agent-stop-note))
+         (or (not limit) (< (niwa-agent-invocation-turn-count invocation) limit)))))
+
+(defun niwa-agent-runtime--answer-action (invocation)
+  "Return `continue', `wait' or `settle' for INVOCATION's answer.
+A forced end cannot answer a sub-agent, but must drain its own commands
+so settlement can forward their output."
+  (let* ((session (niwa-agent-invocation-parent-session invocation))
+         (path (niwa-agent-invocation-require-path invocation))
+         (wake (niwa-agent-control-continuation-pending-p session path)))
+    (cond
+     ((and (or wake (niwa-agent-control-active-child-p session path))
+           (niwa-agent-runtime--may-continue-p invocation))
+      (if wake 'continue 'wait))
+     ((niwa-agent-runtime--execution-live-p invocation) 'wait)
+     (t 'settle))))
+
 (defun niwa-agent-runtime--handle-provider-result (invocation response)
-  "Settle INVOCATION from provider RESPONSE, or hold for yielded bash.
-A settlement that fails before commit is retried once after this callback
-unwinds, so a transient write failure does not hold the turn's slot."
-  (if (and (stringp response)
-           (niwa-agent-runtime--execution-live-p invocation))
-      (setf (niwa-agent-invocation-runtime-pending-response invocation)
-            response)
-    (let ((event (and (listp response) response)))
-      (niwa-agent-control-settle
-       invocation response event nil
-       (lambda (success _error)
-         (unless success
-           (niwa-agent-runtime--retry-settlement invocation response event)))))))
+  "Settle INVOCATION from provider RESPONSE, or park its interim answer.
+A message that arrived after the last sample also needs a continuation."
+  (let ((action (and (stringp response)
+                     ;; A callback retry must finish the existing settlement.
+                     (not (consp (niwa-agent-invocation-runtime-pending-response invocation)))
+                     (niwa-agent-runtime--current-p invocation)
+                     (niwa-agent-runtime--answer-action invocation))))
+    (if (memq action '(continue wait))
+        (progn
+          (setf (niwa-agent-invocation-runtime-pending-response invocation) response
+                (niwa-agent-invocation-runtime-release-wait invocation)
+                (niwa-agent-control-block-turn
+                 (niwa-agent-invocation-parent-session invocation)
+                 (niwa-agent-invocation-require-path invocation) 'waiting))
+          (when (eq action 'continue) (niwa-agent-runtime-offer-continuation invocation)))
+      (niwa-agent-runtime--settle-response invocation response))))
+
+(defun niwa-agent-runtime--settle-response (invocation response)
+  "Publish INVOCATION's RESPONSE, retrying once after this callback unwinds.
+A transient write failure should not hold the turn's slot."
+  (let ((event (and (listp response) response)))
+    (niwa-agent-control-settle
+     invocation response event nil
+     (lambda (success _error)
+       (unless success
+         (niwa-agent-runtime--retry-settlement invocation response event))))))
 
 (defun niwa-agent-runtime--retry-settlement (invocation response event)
   "Retry INVOCATION's failed settlement with RESPONSE and EVENT once, later."
@@ -659,67 +727,91 @@ unwinds, so a transient write failure does not hold the turn's slot."
 
 (defun niwa-agent-runtime-retry-settlements (session)
   "Re-arm SESSION's pending terminal deliveries and return non-nil if any.
-Only a staged terminal response needs settlement.  A string still waits
-for yielded execution, and a committed transaction already owns delivery."
+Retry a staged settlement, or else the turn's failed execution deliveries,
+whether or not it has answered yet.  A committed transaction already owns
+delivery."
   (let (scheduled)
     (dolist (entry (niwa-session-agent-registry session) scheduled)
-      (when-let* ((invocation (niwa-agent-record-invocation (cdr entry)))
-                  (pending (niwa-agent-invocation-runtime-pending-response invocation))
-                  ((and (listp pending) (plist-member pending :response))))
-        (when (niwa-agent-runtime--retry-settlement
-               invocation (plist-get pending :response) (plist-get pending :event))
+      (when-let* ((invocation (niwa-agent-record-invocation (cdr entry))))
+        (when (let ((pending (niwa-agent-invocation-runtime-pending-response invocation)))
+                (if (consp pending)
+                    (and (plist-member pending :response)
+                         (niwa-agent-runtime--retry-settlement
+                          invocation (plist-get pending :response) (plist-get pending :event)))
+                  (> (niwa-execution-retry-owner-deliveries session (car entry) invocation) 0)))
           (setq scheduled t))))))
 
 (defun niwa-agent-runtime-queue-execution-completion
-    (context owner body &optional meta acknowledgement)
-  "Secure yielded bash BODY for invocation CONTEXT owned by OWNER.
-META carries structural facts for the delivered record's opening tag.
-While the agent still works, BODY goes to its own mailbox and reaches it at
-its next provider request.  Once it has answered, BODY goes to its caller with
-the result, and a held response settles after its last owned execution.
-ACKNOWLEDGEMENT, called with SUCCESS and ERROR exactly once, runs when the
-mailbox secures BODY or definitively fails; a held response with other live
-executions acknowledges after BODY joins its results, while the last execution
-waits for durable terminal settlement.  Return `pending' when acknowledgement
-runs later, t when it already ran, and nil, after acknowledging failure,
-when CONTEXT no longer accepts BODY."
+    (context owner body &optional execution-id wake meta acknowledgement)
+  "Queue yielded EXECUTION-ID's BODY and META for its OWNER invocation CONTEXT.
+ACKNOWLEDGEMENT receives (SUCCESS ERROR) after mailbox commit or failure.
+WAKE allows the committed record to resume a held provider turn.  Return
+`pending' when the acknowledgement runs later, t when handled, nil for a
+rejected owner."
   (if (not (and (niwa-agent-invocation-p context)
                 (equal owner (niwa-agent-invocation-require-path context))
                 (stringp body)
-                (not (niwa-agent-invocation-runtime-settled-p context))))
+                (niwa-agent-runtime--current-p context)))
       (progn
         (when acknowledgement
           (funcall acknowledgement nil "Execution owner no longer accepts results"))
         nil)
-    (if-let* ((response
-               (niwa-agent-invocation-runtime-pending-response context)))
-        (let ((entry (cons body meta)) acknowledged)
-          (push entry
-                (niwa-agent-invocation-runtime-execution-results context))
-          (if (niwa-agent-runtime--execution-live-p context)
-              (progn
-                (when acknowledgement (funcall acknowledgement t nil))
-                t)
-            (niwa-agent-control-settle
-             context response nil nil
+    (if (eq (niwa-agent-control-enqueue-execution-result
+             (niwa-agent-invocation-parent-session context) owner body
+             execution-id wake meta
              (lambda (success error)
-               (unless acknowledged
-                 (setq acknowledged t)
-                 (unless success
-                   ;; Retry must stage this output only once, without removing
-                   ;; a sibling completion retained by the held response.
-                   (setf (niwa-agent-invocation-runtime-execution-results context)
-                         (delq entry (niwa-agent-invocation-runtime-execution-results
-                                      context))))
-                 (when acknowledgement
-                   (funcall acknowledgement success error)))))
-            (if acknowledged t 'pending)))
-      (if (eq (niwa-agent-control-enqueue-execution-result
-               (niwa-agent-invocation-parent-session context) owner body
-               nil nil meta acknowledgement)
-              'pending)
-          'pending
-        t))))
+               (when acknowledgement (funcall acknowledgement success error))
+               (when success (niwa-agent-runtime-offer-continuation context))))
+            'pending)
+        'pending
+      t)))
+
+(defun niwa-agent-runtime-offer-continuation (invocation)
+  "Recheck held INVOCATION after both provider and mailbox callbacks unwind.
+The provider's terminal callback can run before DONE and request cleanup."
+  (when-let* (invocation
+              ((stringp (niwa-agent-invocation-runtime-pending-response invocation)))
+              (session (niwa-agent-invocation-parent-session invocation))
+              (root (niwa-session-root-buffer session))
+              ((buffer-live-p root))
+              (key (niwa-agent-invocation-runtime-continuation-key invocation)))
+    (niwa-transport-run-when-idle
+     key (buffer-local-value 'default-directory root)
+     (lambda ()
+       (when (and (buffer-live-p root) (eq session (buffer-local-value 'niwa--session root)))
+         (niwa-agent-control-notify
+          session key (lambda () (niwa-agent-runtime--resolve-answer invocation)))))
+     nil 0)))
+
+(defun niwa-agent-runtime--current-p (invocation)
+  "Return non-nil while INVOCATION still owns its retained turn."
+  (when-let* ((session (niwa-agent-invocation-parent-session invocation))
+              (record (cdr (assoc (niwa-agent-invocation-path invocation)
+                                  (niwa-session-agent-registry session)))))
+    (and (eq invocation (niwa-agent-record-invocation record))
+         (not (niwa-agent-invocation-runtime-settled-p invocation))
+         (not (niwa-agent-conversation-fenced-p invocation)))))
+
+(defun niwa-agent-runtime--resolve-answer (invocation)
+  "Resume held INVOCATION once, or settle if nothing is left to wait for."
+  (when-let* ((response (niwa-agent-invocation-runtime-pending-response invocation))
+              ((stringp response))
+              ((niwa-agent-runtime--current-p invocation)))
+    (pcase (niwa-agent-runtime--answer-action invocation)
+      ('continue
+       ;; Claim the wake, not the mail.  A missing native receipt must
+       ;; leave the record unread without starting a loop of new requests.
+       (setf (niwa-agent-invocation-runtime-pending-response invocation) nil)
+       (niwa-agent-control-claim-continuation
+        (niwa-agent-invocation-parent-session invocation)
+        (niwa-agent-invocation-require-path invocation))
+       (condition-case err
+           (niwa-agent-runtime--continue-turn invocation)
+         ((error quit)
+          (niwa-agent-runtime--handle-provider-result
+           invocation (list :niwa-agent-terminal-status 'error
+                            :error-details (error-message-string err))))))
+      ('settle (niwa-agent-runtime--settle-response invocation response)))))
 
 
 ;;
@@ -1051,6 +1143,46 @@ Return a marker at the start of the turn's Agent Task heading."
              invocation))))
       heading)))
 
+(defun niwa-agent-runtime--start-request (invocation)
+  "Run INVOCATION's next provider request on its retained conversation."
+  (unless (niwa-agent-exec-run
+           (apply-partially #'niwa-agent-runtime--handle-provider-result invocation)
+           (niwa-agent-name (niwa-agent-invocation-agent invocation))
+           (niwa-agent-invocation-description invocation) invocation
+           (niwa-agent-invocation-buffer invocation))
+    (error "Agent provider request did not start")))
+
+(defconst niwa-agent-runtime--continuation-prompt
+  (concat "New messages follow. They come from your commands or other agents, "
+          "not from the user. Review them and continue your task.")
+  "Fixed prompt for resuming a parked agent turn, not a new assignment.")
+
+(defun niwa-agent-runtime--continue-turn (invocation)
+  "Start another request for INVOCATION without ending its admitted turn."
+  (let ((buffer (niwa-agent-invocation-buffer invocation))
+        (prompt niwa-agent-runtime--continuation-prompt))
+    (with-current-buffer buffer (niwa-request-end))
+    (when (niwa-agent-runtime--current-p invocation)
+      (when-let* ((release (niwa-agent-invocation-runtime-release-wait invocation)))
+        (funcall release))
+      (setf (niwa-agent-invocation-runtime-prior-usage invocation)
+            (niwa-agent-runtime-turn-usage invocation))
+      (niwa-agent-runtime--release-settled-state invocation)
+      (setf (niwa-agent-invocation-runtime-release-wait invocation) nil
+            (niwa-agent-invocation-progress-at invocation) (float-time)
+            (niwa-agent-invocation-runtime-fsm invocation) nil
+            (niwa-agent-invocation-runtime-cancel invocation) nil
+            (niwa-agent-invocation-runtime-context invocation) nil)
+      (let ((start (niwa-agent-runtime--insert-prompt
+                    invocation buffer (niwa-agent-invocation-description invocation)
+                    prompt nil t)))
+        ;; Saving the prompt can yield to an interrupt.
+        (when (niwa-agent-runtime--current-p invocation)
+          (setf (niwa-engine-info invocation)
+                (list :niwa-agent-prompt prompt :niwa-agent-prompt-start start))
+          (with-current-buffer (niwa-agent-invocation-parent-data-buffer invocation)
+            (niwa-agent-runtime--start-request invocation)))))))
+
 (cl-defun niwa-agent-runtime-dispatch
     (agent description prompt
            &key context-snapshot model-policy
@@ -1226,14 +1358,8 @@ conversation's optional execution directory, never a resource grant."
                        (or (niwa-agent-invocation-persistence-failure
                             invocation)
                            "first transcript save did not complete")))
-              (let ((fsm
-                     (niwa-agent-exec-run
-                      (apply-partially
-                       #'niwa-agent-runtime--handle-provider-result
-                       invocation)
-                      agent-type description invocation buffer)))
-                (unless fsm
-                  (error "Agent provider request did not start"))
+              (progn
+                (niwa-agent-runtime--start-request invocation)
                 (when on-invocation
                   (funcall on-invocation invocation))
                 (when (fboundp 'niwa-view-agent-live-transcript-start)

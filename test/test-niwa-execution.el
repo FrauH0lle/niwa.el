@@ -946,6 +946,57 @@
           (niwa-execution-teardown-session session)
           (delete-directory root t))))))
 
+(niwa-deftest niwa-execution-end-poll/finished
+  (:doc "a poll ended after natural completion claims the result before queued delivery")
+  (let* ((root (make-temp-file "niwa-end-poll-claim-" t))
+         (session (test-niwa-execution--session root))
+         (release (file-name-concat root "release"))
+         (finish (symbol-function 'niwa-execution--finish-managed))
+         observation polled flushed mail id
+         (niwa-execution-mailbox-delivery-function
+          (lambda (_event _context ack) (setq mail t) (funcall ack t nil) t)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa-execution--finish-managed)
+                   (lambda (record &optional defer)
+                     (funcall finish record defer)
+                     ;; Mail ends the long poll while delivery is still queued.
+                     (when defer
+                       (niwa-execution-end-poll session "main" id)
+                       (setq flushed t)))))
+          (niwa-execution-start-bash
+           (lambda (value) (setq observation value))
+           :session session :owner "main" :owner-context session
+           :command (list "sh" "-c"
+                          "while [ ! -e \"$1\" ]; do sleep 0.01; done; printf done"
+                          "wait-for-release" release)
+           :workdir root :artifact-directory root :yield-time-ms 1)
+          (test-niwa-execution--wait (lambda () observation))
+          (setq id (plist-get (plist-get observation :facts) :execution-id))
+          (niwa-execution-observe session "main" id (lambda (value) (setq polled value))
+                                  :wait-ms 3600000)
+          (write-region "" nil release nil 'silent)
+          (test-niwa-execution--wait (lambda () flushed))
+          (should (eq 'completed (plist-get (plist-get polled :facts) :state)))
+          (should (equal "done" (plist-get polled :output)))
+          (accept-process-output nil 0.1)
+          (should-not mail))
+      (niwa-execution-teardown-session session)
+      (delete-directory root t))))
+
+(niwa-deftest niwa-execution--flush-observer/monitor
+  (:doc "a finished monitor's ended poll leaves its events to the mailbox")
+  (let (claims)
+    (cl-letf (((symbol-function 'niwa-execution--observation)
+               (lambda (_record &optional claim) (push claim claims) nil)))
+      (dolist (kind '(monitor bash))
+        (niwa-execution--flush-observer
+         (niwa-execution--record-create
+          :kind kind :finished-p t :observer #'ignore
+          :origin (niwa-execution--origin-create)))))
+    ;; Pushed in reverse: bash claims, the monitor does not.
+    (should (car claims))
+    (should-not (cadr claims))))
+
 (niwa-deftest niwa-execution--finish-managed/no-mailbox
   (:doc "forced completion without a mailbox clears delivery work but stays pollable")
   (let* ((root (make-temp-file "niwa-stopped-no-mailbox-" t))

@@ -64,20 +64,26 @@
                   (invocation status event retire publish-later &optional token))
 (declare-function niwa-agent-runtime-interrupt
                   "niwa-agent-runtime" (invocation reason))
+(declare-function niwa-agent-runtime-offer-continuation
+                  "niwa-agent-runtime" (invocation))
 (declare-function niwa-agent-runtime-prepare-task
                   "niwa-agent-runtime" t t)
 (declare-function niwa-agent-runtime-release-turn
                   "niwa-agent-runtime" (invocation))
 (declare-function niwa-agent-runtime-task-background
                   "niwa-agent-runtime" (summary))
+(declare-function niwa-agent-runtime-turn-usage
+                  "niwa-agent-runtime" (invocation))
 (autoload 'niwa-agent-runtime-abandon-persistence
   "niwa-agent-runtime")
 (autoload 'niwa-agent-runtime-dispatch "niwa-agent-runtime")
 (autoload 'niwa-agent-runtime-end-turn "niwa-agent-runtime")
 (autoload 'niwa-agent-runtime-interrupt "niwa-agent-runtime")
+(autoload 'niwa-agent-runtime-offer-continuation "niwa-agent-runtime")
 (autoload 'niwa-agent-runtime-prepare-task "niwa-agent-runtime")
 (autoload 'niwa-agent-runtime-release-turn "niwa-agent-runtime")
 (autoload 'niwa-agent-runtime-task-background "niwa-agent-runtime")
+(autoload 'niwa-agent-runtime-turn-usage "niwa-agent-runtime")
 
 ;; `niwa-agents'
 (declare-function copy-niwa-agent "niwa-agents" (cl-x))
@@ -100,6 +106,8 @@
                   "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-progress-at
                   "niwa-agents" (cl-x) t)
+(declare-function niwa-agent-invocation-runtime-continuation-key
+                  "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-terminal-reason
                   "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-transcript-relative-path
@@ -121,6 +129,7 @@
 (autoload 'niwa-agent-invocation-parent-session "niwa-agents")
 (autoload 'niwa-agent-invocation-path "niwa-agents")
 (autoload 'niwa-agent-invocation-plan-read-only "niwa-agents")
+(autoload 'niwa-agent-invocation-runtime-continuation-key "niwa-agents")
 (autoload 'niwa-agent-invocation-terminal-reason "niwa-agents")
 (autoload 'niwa-agent-invocation-transcript-relative-path "niwa-agents")
 (autoload 'niwa-agent-invocation-transcript-status "niwa-agents")
@@ -634,7 +643,11 @@ Return non-nil if any non-root turn is active.  Leaves the watch timer alone."
     (niwa-session-persistence-cancel-deferred-agent-save session)
     (niwa-agent-control--cancel-notifications session)
     (niwa-agent-control--cancel-stall-watch session)
-    (niwa-transport-cancel-pending (list 'agent-wake session))
+    (niwa-transport-cancel-pending (niwa-session-agent-wake-key session))
+    (dolist (entry (niwa-session-agent-registry session))
+      (when-let* ((invocation (niwa-agent-record-invocation (cdr entry))))
+        (niwa-transport-cancel-pending
+         (niwa-agent-invocation-runtime-continuation-key invocation))))
     (niwa-session--set-agent-reservations session nil)
     (niwa-agent-control-cancel-wait session "/root")
     (dolist (entry (niwa-session-agent-registry session))
@@ -1015,30 +1028,35 @@ the retained offers if the close proceeds instead."
     (session recipient record &optional wake-reason)
   "Notify RECIPIENT of committed RECORD in SESSION.
 MAIL and RESULT from another sender are marked to wake their recipient: an
-idle root gets a background-event turn and an idle agent its next turn.
-Mark before releasing a waiter: its callback can synchronously consume mail.
+idle root gets a background-event turn, an idle agent its next turn and a
+parked agent the continuation of its answered turn.  An agent's mark is set
+at commit, so an answer before the deferred notification sees it, and a
+mark cleared since is not re-armed.  The root's mark is set before releasing
+a waiter: its callback can synchronously consume mail.
 Recovery repairs neither mark records nor release waits."
   (unless niwa-agent-control--suppress-persistence
-    (let ((notify
-           (lambda ()
-             (let ((waking
-                    (and (memq (plist-get record :type) '(MAIL REPORT REQUEST RESULT))
-                         (not (equal (plist-get record :sender) recipient))
-                         (not (plist-get record :held))
-                         (memq record (niwa-agent-control--mailbox-queue session recipient)))))
-               (when waking
-                 (plist-put record :wake t))
-               (niwa-agent-control--wake session recipient (or wake-reason 'mailbox))
-               (when (and waking
-                          (memq record (niwa-agent-control--mailbox-queue session recipient)))
-                 (cond
-                  ((equal recipient "/root")
-                   (niwa-pending-inputs-offer-root-event session))
-                  ;; An active recipient reads it at its next boundary, or its
-                  ;; settlement offers the wake.
-                  ((not (niwa-agent-control--active-p
-                         (niwa-agent-control--record-at-path session recipient)))
-                   (niwa-agent-control--schedule-agent-wakes session))))))))
+    (let* ((root (equal recipient "/root"))
+           (eligible
+            (lambda ()
+              (and (memq (plist-get record :type) '(MAIL REPORT REQUEST RESULT))
+                   (not (equal (plist-get record :sender) recipient))
+                   (not (plist-get record :held))
+                   (memq record (niwa-agent-control--mailbox-queue session recipient)))))
+           (notify
+            (lambda ()
+              (let ((waking (if root
+                                (and (funcall eligible) (plist-put record :wake t))
+                              (plist-get record :wake))))
+                (niwa-agent-control--wake session recipient (or wake-reason 'mailbox))
+                (when (and waking
+                           (memq record (niwa-agent-control--mailbox-queue session recipient)))
+                  (if root
+                      (niwa-pending-inputs-offer-root-event session)
+                    ;; An idle agent gets a turn; a parked one its continuation.
+                    ;; A running agent reads it at its next boundary.
+                    (niwa-agent-control--schedule-agent-wakes session)))))))
+      (when (and (not root) (funcall eligible))
+        (plist-put record :wake t))
       (niwa-agent-control-notify
        session (list recipient (plist-get record :id) wake-reason) notify))))
 
@@ -1316,12 +1334,12 @@ agent whose last turn overflowed its context has a smaller transcript."
   "Queue yielded execution BODY for its OWNER in SESSION.
 The owner reads it at its next provider request, like the root does.
 EXECUTION-ID correlates the record with its execution while Emacs runs.
-WAKE marks a root record that should start a turn when the model is idle;
-the mark is runtime state and never persisted.  META is a plist of
-structural facts (strings and integers) that the delivery block carries
-as opening-tag attributes.  ACKNOWLEDGE receives (SUCCESS ERROR) exactly once
-when delivery is secured or definitively fails; output ownership stays with
-the producer until this acknowledgement."
+WAKE marks a record that should start an idle root's turn, or continue an
+agent's answered turn; the mark is runtime state and never persisted.
+META is a plist of structural facts (strings and integers) that the delivery
+block carries as opening-tag attributes.  ACKNOWLEDGE receives (SUCCESS ERROR)
+exactly once when delivery is secured or definitively fails; output ownership
+stays with the producer until this acknowledgement."
   (unless (and (niwa-agent-path-p owner) (stringp body))
     (error "Invalid execution result"))
   (niwa-agent-control--enqueue-records
@@ -1482,11 +1500,24 @@ never wakes it."
 (defun niwa-agent-control-clear-wake (session owner execution-id)
   "Stop OWNER's unread records for EXECUTION-ID in SESSION from waking.
 The model already received that result through another path."
-  (when (and session (equal owner "/root") execution-id)
-    (dolist (record (niwa-session-messages session))
+  (when (and session owner execution-id)
+    (dolist (record (if (equal owner "/root")
+                        (niwa-session-messages session)
+                      (when-let* ((agent (cdr (assoc owner (niwa-session-agent-registry
+                                                            session)))))
+                        (niwa-agent-record-mailbox agent))))
       (when (and (plist-get record :wake)
                  (equal (plist-get record :execution-id) execution-id))
         (plist-put record :wake nil)))))
+
+(defun niwa-agent-control-claim-continuation (session path)
+  "Stop PATH's committed unread input in SESSION from continuing its turn again.
+The records stay queued for the continued request; mail committed later wakes
+it again."
+  (when-let* ((record (cdr (assoc path (niwa-session-agent-registry session)))))
+    (dolist (message (niwa-agent-record-mailbox record))
+      (when (niwa-agent-control--committed-wake-p message)
+        (plist-put message :wake nil)))))
 
 (defun niwa-agent-control-monitor-unread-bytes (session execution-id)
   "Return the payload bytes of EXECUTION-ID's unread monitor records in SESSION."
@@ -1817,16 +1848,15 @@ already committed RESULT."
             :warning)
            (niwa-agent-control--deliver-mail session recipient result)))))))
 
-(defun niwa-agent-control--settlement-mail-id (invocation key)
-  "Return INVOCATION's outgoing message ID for logical completion KEY.
-Keep IDs through failed settlement reconstruction, not only publisher retry.
+(defun niwa-agent-control--settlement-mail-id (invocation)
+  "Return INVOCATION's RESULT message ID.
+Keep it through failed settlement reconstruction, not only publisher retry.
 The delivery closure releases this bounded producer state on success."
-  (let* ((info (niwa-engine-info invocation))
-         (ids (plist-get info :niwa-settlement-mail-ids)))
-    (or (cdr (assq key ids))
+  (let ((info (niwa-engine-info invocation)))
+    (or (plist-get info :niwa-settlement-mail-id)
         (let ((id (plist-get (niwa-agent-control--identify-record (list :id nil)) :id)))
           (setf (niwa-engine-info invocation)
-                (plist-put info :niwa-settlement-mail-ids (cons (cons key id) ids)))
+                (plist-put info :niwa-settlement-mail-id id))
           id))))
 
 (defun niwa-agent-control--stage
@@ -1892,12 +1922,7 @@ longer runs INVOCATION."
                  (and (eq (plist-get item :type) 'EXECUTION)
                       (equal (plist-get item :sender) own-path)))
                own-queue))
-             ;; Normalized input plus output, excluding cached input, while the
-             ;; child engine context is still attached.  Callers may charge it elsewhere.
-             (usage
-              (when-let* ((tokens (plist-get (niwa-engine-info invocation) :tokens-full)))
-                (+ (or (plist-get tokens :input) 0)
-                   (or (plist-get tokens :output) 0))))
+             (usage (niwa-agent-runtime-turn-usage invocation))
              result staged-records turn-closed)
         (cl-labels
             ((rollback ()
@@ -1934,7 +1959,7 @@ longer runs INVOCATION."
                 session record result t)
                (setf (niwa-engine-info invocation)
                      (plist-put (niwa-engine-info invocation)
-                                :niwa-settlement-mail-ids nil))))
+                                :niwa-settlement-mail-id nil))))
           (setq payload
                 (niwa-agent-control--record-settled-result
                  record outcome payload))
@@ -1945,7 +1970,7 @@ longer runs INVOCATION."
           (niwa-agent-control--stall-watch-settled session)
           (setq result
                 (niwa-agent-control--identify-record
-                 (list :id (niwa-agent-control--settlement-mail-id invocation 'result)
+                 (list :id (niwa-agent-control--settlement-mail-id invocation)
                        :type 'RESULT
                        :sender (niwa-agent-record-path record)
                        :recipient recipient
@@ -1960,21 +1985,11 @@ longer runs INVOCATION."
             (setq result (append result (list :usage usage))))
           (setq staged-records
                 (append
-                 (mapcar
-                  (lambda (entry)
-                    (niwa-agent-control--identify-record
-                     (append
-                      (list :id (niwa-agent-control--settlement-mail-id invocation entry)
-                            :type 'EXECUTION
-                            :sender (niwa-agent-record-path record)
-                            :recipient recipient :payload (car entry)
-                            :timestamp (current-time))
-                      (and (cdr entry) (list :meta (cdr entry))))))
-                  ;; Completions after the answer are newer.  Runtime entries have
-                  ;; no identity yet; queued completions retain theirs.
-                  (niwa-agent-invocation-runtime-execution-results invocation))
+                 ;; Forwarded with the RESULT, which already wakes the caller.
                  (mapcar (lambda (item)
-                           (plist-put (copy-sequence item) :recipient recipient))
+                           (plist-put (plist-put (copy-sequence item)
+                                                 :recipient recipient)
+                                      :wake nil))
                          unread-executions)
                  (list result)))
           (dolist (message staged-records) (plist-put message :uncommitted t))
@@ -2494,16 +2509,54 @@ RESULT id is gone, so the cleanup does not run."
 
 (defun niwa-agent-control--wake-pending-p (record)
   "Return non-nil when RECORD's unread mail wakes it or soon will.
-Delivery marks waking mail from a deferred callback, so committed mail it has
-not reached yet counts too.  Held mail and mail whose wake was cleared do not."
+Marks are not persisted, so recovered mail that would wake counts while it is
+still unmarked.  Held mail and mail whose wake was cleared do not,
+nor does the agent's own completion, which only continues its running turn."
   (let ((path (niwa-agent-record-path record)))
     (cl-some (lambda (message)
-               (if (plist-member message :wake)
-                   (plist-get message :wake)
-                 (and (memq (plist-get message :type) '(MAIL REPORT REQUEST RESULT))
-                      (not (equal (plist-get message :sender) path))
-                      (not (plist-get message :held)))))
+               (and (not (niwa-agent-control--self-execution-p message path))
+                    (if (plist-member message :wake)
+                        (plist-get message :wake)
+                      (and (memq (plist-get message :type) '(MAIL REPORT REQUEST RESULT))
+                           (not (equal (plist-get message :sender) path))
+                           (not (plist-get message :held))))))
              (niwa-agent-record-mailbox record))))
+
+(defun niwa-agent-control--committed-wake-p (message)
+  "Return non-nil when committed MESSAGE still carries its wake mark."
+  (and (plist-get message :wake)
+       (not (plist-get message :uncommitted))))
+
+(defun niwa-agent-control--self-execution-p (message path)
+  "Return non-nil when MESSAGE is the completion of PATH's own command."
+  (and (eq (plist-get message :type) 'EXECUTION)
+       (equal (plist-get message :sender) path)))
+
+(defun niwa-agent-control-continuation-pending-p (session path)
+  "Return non-nil when PATH's committed unread input should continue its turn.
+That is its own command's completion or waking mail, including a child's
+RESULT.  It continues PATH's answered but unsettled turn in SESSION."
+  (when-let* ((record (cdr (assoc path (niwa-session-agent-registry session)))))
+    (cl-some #'niwa-agent-control--committed-wake-p
+             (niwa-agent-record-mailbox record))))
+
+(defun niwa-agent-control-active-child-p (session path)
+  "Return non-nil while a direct child of PATH in SESSION may still answer it.
+A child owning a slot counts, and so does one whose RESULT is still being
+published: staged but uncommitted, or awaiting its workflow handler.  Idle
+children waiting for a slot do not count; a parked parent holding the last
+slot would otherwise wait for them forever."
+  (or (cl-some (lambda (entry)
+                 (let ((record (cdr entry)))
+                   (and (equal path (niwa-agent-record-parent-path record))
+                        (or (niwa-agent-control--active-p record)
+                            (niwa-agent-record-result-handler record)))))
+               (niwa-session-agent-registry session))
+      (when-let* ((record (cdr (assoc path (niwa-session-agent-registry session)))))
+        (cl-some (lambda (message)
+                   (and (eq (plist-get message :type) 'RESULT)
+                        (plist-get message :uncommitted)))
+                 (niwa-agent-record-mailbox record)))))
 
 
 ;;;; Waking idle agents
@@ -2516,12 +2569,14 @@ The mail itself reaches the model as mailbox records at the turn's first
 boundary, never as this prompt, so its text cannot pose as the user.")
 
 (defun niwa-agent-control--waking-records (record)
-  "Return RECORD's committed unread records that should wake it."
-  (cl-remove-if-not
-   (lambda (message)
-     (and (plist-get message :wake)
-          (not (plist-get message :uncommitted))))
-   (niwa-agent-record-mailbox record)))
+  "Return RECORD's committed unread records that should start its next turn.
+Its own completions only continue a running turn, so they are excluded."
+  (let ((path (niwa-agent-record-path record)))
+    (cl-remove-if-not
+     (lambda (message)
+       (and (niwa-agent-control--committed-wake-p message)
+            (not (niwa-agent-control--self-execution-p message path))))
+     (niwa-agent-record-mailbox record))))
 
 (defun niwa-agent-control-clear-agent-wakes (session path)
   "Stop PATH's unread mail in SESSION from starting another turn.
@@ -2535,12 +2590,17 @@ again, so stopping an agent does not make it deaf."
 
 (defun niwa-agent-control--schedule-agent-wakes (session)
   "Offer SESSION's idle agents turns for their waking mail.
+Parked agents get their continuation rechecked, regardless of capacity.
 The offer runs from a timer once the transport is idle, after the current
 callback (often a settlement) has unwound.  Repeated offers coalesce."
   (when-let* ((buffer (niwa-session-root-buffer session))
               ((buffer-live-p buffer)))
+    (dolist (entry (niwa-session-agent-registry session))
+      (when-let* (((eq (niwa-agent-record-activity (cdr entry)) 'waiting))
+                  (invocation (niwa-agent-record-invocation (cdr entry))))
+        (niwa-agent-runtime-offer-continuation invocation)))
     (niwa-transport-run-when-idle
-     (list 'agent-wake session)
+     (niwa-session-agent-wake-key session)
      (buffer-local-value 'default-directory buffer)
      (lambda () (niwa-agent-control--offer-agent-wakes session))
      nil 0)))
