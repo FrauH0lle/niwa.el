@@ -95,7 +95,9 @@ const fixture = `(progn
                                                    "from hello import VERSION; assert VERSION == 2"))
                                     (error "Version test failed"))
                                   (niwa-tool-outbox--handle #'ignore
-                                    (list :operation "pull_request" :connection connection :thread_id "pr:2" :update_of (plist-get record :id)
+                                    (list :operation "pull_request"
+                                          :thread (niwa-resource-inbox-address connection "threads" "pr:2")
+                                          :update_of (plist-get record :id)
                                           :title "Review fix" :body (concat "Use board " revision)
                                           :tests "python3: VERSION == 2 passed"))
                                   (niwa-coordination-report session "Review fix staged" 'progress nil)))))))))
