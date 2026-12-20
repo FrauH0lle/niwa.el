@@ -142,9 +142,8 @@
     if (!followingLive || liveFrame !== null || settleTimer !== null) return;
     liveFrame = window.requestAnimationFrame(() => {
       liveFrame = null;
-      // A user can scroll away between an update and this frame, and a
-      // lobby shown since then is a list read from its top.
-      if (!followingLive || lobby.active()) return;
+      // The reader can scroll away or switch to a list before this frame.
+      if (!followingLive || lobby.active() || hostView.active()) return;
       const wait = touching ? SCROLL_SETTLE_MS
         : lastUserScroll + SCROLL_SETTLE_MS - Date.now();
       if (wait > 0) {

@@ -231,17 +231,21 @@ command first ([Checking a draft](commits.md#checking-a-draft)).
 
 #### Installed browser acceptance
 
-From the repository root, with `eask`, Emacs and `emacsclient` on `PATH`,
-the Eask dependencies installed, and [Playwright Chromium](shared-editing.md#checks)
-in `shared-editing/node_modules`, run:
+Put `eask`, Emacs and `emacsclient` on `PATH` and install the Eask dependencies.
+Install [Playwright Chromium](shared-editing.md#checks) in `shared-editing/node_modules`.
+During setup, run `eask package` once from the repository root to cache
+`package-build` for this Emacs version. Without that cache the check stops
+with `Run eask package once to cache package-build before offline acceptance`.
+Run the check from the repository root:
 
 ```bash
 node --test test/installed-browser.browser.mjs
 ```
 
-The test builds the Eask archive, installs it with `package.el` in a temporary
-home alongside copies of the Eask dependencies, then starts a fresh Emacs
-daemon there. Node drives Chromium but is absent from the daemon's `PATH`.
+The test copies the cached builder into a temporary home and builds the Eask
+archive offline. It installs the archive there with `package.el` alongside
+copies of the Eask dependencies, then starts a fresh Emacs daemon.
+Node drives Chromium but is absent from the daemon's `PATH`.
 The test dispatches `/browser` through the installed autoload, compares the
 served viewer assets with the checkout, checks that a chat prompt reaches
 the paused host queue without contacting a provider, opens an HTML artifact,

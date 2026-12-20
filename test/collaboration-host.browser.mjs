@@ -213,7 +213,10 @@ test('host publication is live; unshare closes inherited access but preserves a 
     await signIn.click();
     const panel = admin.locator('.host-account-panel');
     await panel.waitFor();
-    assert.ok(await fits(panel), 'sign-in panel is clipped');
+    // The usage reply replaces the panel; let the resulting resize and scroll frame run.
+    await panel.getByRole('button', {name: 'Updating…'}).waitFor({state: 'hidden'});
+    await admin.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.ok(await fits(panel, true), 'sign-in panel is clipped');
     await signIn.click();
     await panel.waitFor({state: 'detached'});
     await guest.locator('#host-empty').waitFor();

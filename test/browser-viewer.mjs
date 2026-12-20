@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 
 export function viewerOpener(t, browser, logs) {
   const errors = [];
-  t.after(() => assert.deepEqual(errors, []));
+  t.after(() => {
+    // Node reports only the body failure when both the body and teardown fail.
+    if (errors.length) t.diagnostic(`Viewer errors: ${errors.join('\n')}`);
+    assert.deepEqual(errors, []);
+  });
   return async function open(link, page) {
     page ??= await browser.newPage();
     page.setDefaultTimeout(15000);

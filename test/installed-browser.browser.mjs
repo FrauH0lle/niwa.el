@@ -4,7 +4,7 @@ import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync} from 'node:fs';
 import {cp, mkdir, mkdtemp, readdir, readFile, rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {homedir, tmpdir} from 'node:os';
 import {basename, join, resolve} from 'node:path';
 import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -20,10 +20,19 @@ test('installed /browser serves chat and HTML without Node and stops listening',
   const options = {cwd: home, env, timeout: 120000, encoding: 'utf8', stdio: 'pipe'};
   let daemon, browser, log = '';
   try {
-    execFileSync('eask', ['package', home], {cwd: root, timeout: 60000, stdio: 'pipe'});
+    // Eask otherwise installs its own package-build from the archives on demand.
+    const elpa = easkElpa('.');
+    const cache = join(homedir(), elpa);
+    const builders = (existsSync(cache) ? await readdir(cache) : [])
+      .filter(name => /^package-build-\d/.test(name));
+    assert.ok(builders.length, 'Run eask package once to cache package-build before offline acceptance');
+    for (const name of builders) {
+      await cp(join(cache, name), join(home, elpa, name), {recursive: true});
+    }
+    execFileSync('eask', ['package', home, '--quick', '--proxy', '127.0.0.1:1'], {...options, cwd: root});
     const archives = (await readdir(home)).filter(name => /^niwa-.*\.tar$/.test(name));
     assert.equal(archives.length, 1);
-    await cp(easkElpa(root), join(home, '.emacs.d/elpa'), {
+    await cp(join(root, elpa), join(home, '.emacs.d/elpa'), {
       recursive: true, filter: path => !/^niwa-\d/.test(basename(path)),
     });
     execFileSync('emacs', ['-Q', '--batch', '--eval', `(progn
@@ -102,7 +111,7 @@ test('installed /browser serves chat and HTML without Node and stops listening',
       assert.equal(response.status, 200, asset);
       assert.ok(Buffer.from(await response.arrayBuffer()).equals(await readFile(join(viewer, asset))), asset);
     }
-    browser = await chromium.launch();
+    browser = await chromium.launch({env});
     const open = viewerOpener(t, browser);
     const page = await open(link);
     await page.locator('#composer-input').fill('Installed chat');
