@@ -276,6 +276,7 @@
               (unwind-protect
                   (cl-letf (((symbol-function 'display-buffer) (lambda (buf &rest _) (setq preview buf)))
                             ((symbol-function 'display-images-p) (lambda (&rest _) t))
+                            ((symbol-function 'image-size) (lambda (&rest _) '(1 . 1)))
                             ((symbol-function 'create-image)
                              (lambda (data _type data-p &rest _) (and data-p (list 'image :data data)))))
                     (niwa-view--visit-resource link t)

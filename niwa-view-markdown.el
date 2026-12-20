@@ -428,12 +428,16 @@ Resolution waits for the click, so a redraw does no note lookup."
 
 (defun niwa-view--resource-image (view window)
   "Return a display string for VIEW's embedded image in WINDOW."
-  (unless (display-images-p (and window (window-frame window)))
-    (error "Image preview requires a graphical display"))
-  (let* ((bytes (or (plist-get view :bytes) (base64-decode-string (plist-get view :data))))
-         (image (create-image bytes nil t :max-width (window-body-width window t))))
-    (unless image (error "Image format not supported by this Emacs"))
-    (propertize (format "[%s]" (or (plist-get view :mime) "image")) 'display image)))
+  (let ((frame (and window (window-frame window))))
+    (unless (display-images-p frame) (error "Image preview requires a graphical display"))
+    (let* ((bytes (or (plist-get view :bytes) (base64-decode-string (plist-get view :data))))
+           (image (create-image bytes nil t :max-width (window-body-width window t))))
+      (unless image (error "Image format not supported by this Emacs"))
+      ;; Emacs's 30x30 decode-error placeholder ignores margins; a real 30x30 image grows.
+      (when (and (equal (image-size image t frame) '(30 . 30))
+                 (equal (image-size (append image '(:margin 1)) t frame) '(30 . 30)))
+        (error "Emacs could not decode the image"))
+      (propertize (format "[%s]" (or (plist-get view :mime) "image")) 'display image))))
 
 (defun niwa-view--display-resource (address &optional line)
   "Return a file buffer for ADDRESS, or preview a virtual result at LINE."
