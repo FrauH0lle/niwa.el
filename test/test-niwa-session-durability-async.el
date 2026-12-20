@@ -866,7 +866,7 @@ run while it is pending."
                  (niwa-session-lease session))))
         (should (equal '(nil (user-error "Portable session has a live control-transfer request"))
                        (test-niwa-durability-async--call
-                        #'niwa-session-durability-admit-async session)))))))
+                        #'niwa-session-durability-admit-async session))))))
   :doc "admits past a request from a round the lease has left"
   (test-niwa-durability-async--with-lease (root session)
     (let ((directory (niwa-session-durability--lease-path root))
@@ -890,7 +890,7 @@ run while it is pending."
                          :generation next)))
       (should (equal '(t nil)
                      (test-niwa-durability-async--call
-                      #'niwa-session-durability-admit-async session)))))
+                      #'niwa-session-durability-admit-async session))))))
 
 (defmacro test-niwa-durability-async--gated (session gated &rest body)
   "Run BODY with the publication barrier stubbed to record its arguments.
