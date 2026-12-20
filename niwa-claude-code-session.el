@@ -140,6 +140,12 @@ already drained earlier writes and must publish its own selection atomically."
          (signal (car err) (cdr err)))))
     (message "niwa: %s will continue from its retained transcript on the next send" scope)))
 
+(defun niwa-claude-code--command-session ()
+  "Return the session of the current data, view or composer buffer, or nil."
+  (or (bound-and-true-p niwa--session)
+      (and (buffer-live-p (bound-and-true-p niwa--data-buffer))
+           (buffer-local-value 'niwa--session niwa--data-buffer))))
+
 ;;;###autoload
 (defun niwa-claude-code-recover-history (&optional scope)
   "Recover SCOPE from its retained transcript on the next send.
@@ -150,15 +156,16 @@ The next Claude turn starts a labelled excerpt continuation, rather than
 an exact resume.
 This command does not start a model request or resume a paused Goal."
   (interactive
-   (list (completing-read "Recover Claude conversation: "
-                          (and (bound-and-true-p niwa--session)
-                               (cl-loop for (scope . _) in (niwa-session-external-conversations niwa--session)
-                                        when (or (equal scope "root")
-                                                 (assoc scope (niwa-session-agent-registry niwa--session)))
-                                        collect scope))
-                          nil t nil nil "root")))
+   (let ((session (niwa-claude-code--command-session)))
+     (list (completing-read "Recover Claude conversation: "
+                            (and session
+                                 (cl-loop for (scope . _) in (niwa-session-external-conversations session)
+                                          when (or (equal scope "root")
+                                                   (assoc scope (niwa-session-agent-registry session)))
+                                          collect scope))
+                            nil t nil nil "root"))))
   (setq scope (or scope "root"))
-  (let* ((session (bound-and-true-p niwa--session))
+  (let* ((session (niwa-claude-code--command-session))
          (buffer (and session (niwa-session-root-buffer session))))
     (unless (buffer-live-p buffer) (user-error "No live niwa session here"))
     (with-current-buffer buffer
@@ -311,8 +318,15 @@ TRIGGER names the initiator of an automatic root turn."
          ;; and their turns must not enter the root's native history.
          (isolated shared)
          (history (and (not isolated)
-                       (alist-get "root" (niwa-session-external-conversations session)
-                                  nil nil #'equal)))
+                       (progn
+                         ;; Another machine's native history can only continue
+                         ;; from the transcript, so do that instead of refusing.
+                         (when (niwa-claude-code-history-foreign-p
+                                (alist-get "root" (niwa-session-external-conversations session)
+                                           nil nil #'equal))
+                           (niwa-claude-code-release-history session))
+                         (alist-get "root" (niwa-session-external-conversations session)
+                                    nil nil #'equal))))
          (excerpt (progn
                     (niwa-claude-code-history-assert-current history)
                     (and (not isolated)

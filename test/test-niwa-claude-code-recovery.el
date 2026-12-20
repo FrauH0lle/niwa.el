@@ -111,6 +111,33 @@
         (should (string-search "answer:Excerpt continuation" (buffer-string)))
         (should (string-search "provenance: assistant ---\nPrior API answer" (buffer-string)))))))
 
+(niwa-deftest niwa-claude-code-send/foreign-history
+  (:quiet t :doc "continues another installation's history from the transcript")
+  (niwa-engine-test--with-claude-session
+    (let (ids)
+      (cl-letf (((symbol-function 'niwa-claude-code-launch)
+                 (niwa-engine-test--claude-launch
+                  (lambda (_system _mcp _model _effort &optional id _hook)
+                    (push id ids)
+                    '(:meta ((echoAllText . t)))))))
+        (niwa--insert-user-turn "First question")
+        (niwa--send-request "First question")
+        (niwa-test--await 8 "First send did not settle" (not (niwa-turn-busy-p buffer)))
+        (let ((entry (assoc "root" (niwa-session-external-conversations session))))
+          (should (plist-get (cdr entry) :id))
+          (setcdr entry (plist-put (copy-sequence (cdr entry)) :host "other-machine")))
+        (goto-char (point-max))
+        (niwa--insert-user-turn "Second question")
+        (let ((request (niwa--send-request "Second question")))
+          (niwa-test--await 8 "Foreign send did not settle" (not (niwa-turn-busy-p buffer)))
+          (should-not (plist-get (niwa-engine-info request) :error)))
+        ;; The second launch starts a new native conversation, not a resume.
+        (should (equal ids '(nil nil)))
+        (should (string-search "answer:Excerpt continuation" (buffer-string)))
+        (should (equal (system-name)
+                       (plist-get (cdr (assoc "root" (niwa-session-external-conversations session)))
+                                  :host)))))))
+
 (niwa-deftest niwa-claude-code-recover-history/root (:quiet t)
   (niwa-engine-test--with-claude-session
     (let ((view (generate-new-buffer " *claude-recovery*"))
@@ -147,7 +174,10 @@
               (should (string-search "niwa-claude-code-recover-history" (plist-get (niwa-engine-info request) :error)))
               (should (string-search "RETAINED TOOL EVIDENCE" (buffer-string)))
               (let ((before (buffer-string)))
-                (with-current-buffer view (niwa-claude-code-recover-history))
+                ;; The composer reaches its session only through the data buffer.
+                (with-temp-buffer
+                  (setq-local niwa--data-buffer buffer)
+                  (niwa-claude-code-recover-history))
                 (should (equal before (buffer-string))))
               (should-not (plist-get (cdr (assoc "root" (niwa-session-external-conversations session))) :id))
               (let ((metadata (niwa-session-codec-read

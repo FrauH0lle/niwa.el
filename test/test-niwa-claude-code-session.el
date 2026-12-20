@@ -1083,11 +1083,11 @@
 
 (niwa-deftest niwa--send-request/claude-foreign-history-after-adoption (:quiet t)
   ;; Control transfer adopts another machine's native identity; the next root
-  ;; send must refuse it before any adapter launch.
+  ;; send continues from the transcript in a new native conversation.
   (niwa-engine-test--with-claude-session
     (let ((launches 0)
           (dir (niwa-session-save-path session))
-          refusal)
+          refusal resumed)
       (setf (niwa-session-external-conversations session)
             (list (list "root" :engine 'claude-code :id "desktop-native"
                         :host "other-machine" :directory "/other/claude"
@@ -1107,7 +1107,8 @@
                                                     session)))
                                 :id)))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
-                 (lambda (&rest _) (cl-incf launches) (error "Adapter reached"))))
+                 (lambda (_system _mcp _model _effort &optional id &rest _)
+                   (cl-incf launches) (setq resumed id) (error "Adapter reached"))))
         (goto-char (point-max))
         (insert "Continue")
         (condition-case err
@@ -1116,10 +1117,10 @@
               (niwa-test--await 5 "Refused turn did not settle"
                 (not (niwa-turn-busy-p buffer))))
           (user-error (setq refusal (error-message-string err)))))
-      (should (= 0 launches))
-      (ert-info ((format "refusal=%S info=%S" refusal (and request (niwa-engine-info request))))
-        (should (or (and refusal (string-search "another installation" refusal))
-                    (string-search "another installation" (buffer-string))))))))
+      (should (= 1 launches))
+      (should-not resumed)
+      (should-not refusal)
+      (should-not (string-search "another installation" (buffer-string))))))
 
 (niwa-deftest niwa--send-request/claude-initial-reminder-after-fork-point (:quiet t)
   (niwa-engine-test--with-claude-session

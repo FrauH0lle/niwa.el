@@ -27,7 +27,7 @@
 (declare-function niwa-agent-invocation-require-path "niwa-agents" (invocation))
 (declare-function niwa-agent-invocation-runtime-settled-p "niwa-agents" (invocation))
 
-(defun niwa-claude-code-history--foreign-p (record)
+(defun niwa-claude-code-history-foreign-p (record)
   "Return non-nil when another machine or installation retained RECORD."
   (and (plist-get record :id)
        (not (and (eq 'claude-code (plist-get record :engine))
@@ -41,7 +41,7 @@ Displayed evidence edited after receipt, or a native identity retained by
 another machine or installation directory, cannot be resumed."
   (when (eq 'diverged (plist-get record :state))
     (user-error "The transcript was edited after Claude received it; use M-x niwa-claude-code-recover-history before continuing"))
-  (when (niwa-claude-code-history--foreign-p record)
+  (when (niwa-claude-code-history-foreign-p record)
     (user-error "This Claude history belongs to another installation; its transcript remains readable.  Use M-x niwa-claude-code-recover-history to continue from it")))
 
 (defun niwa-claude-code-history-unresumable-p (record)
@@ -49,7 +49,7 @@ another machine or installation directory, cannot be resumed."
 That is when it was refused as edited or foreign, or failed to start."
   (and (plist-get record :id)
        (or (eq 'diverged (plist-get record :state))
-           (niwa-claude-code-history--foreign-p record)
+           (niwa-claude-code-history-foreign-p record)
            (plist-get record :start-failed))))
 
 (defun niwa-claude-code-history-open (owner id &optional boundary prior-history)

@@ -847,8 +847,11 @@ released for another request.
 
 Root history guards consult root references and completed ordinary prompt
 entries, including former directive turns in old sessions.
-An installation/machine mismatch or missing native history prevents
-continuation while leaving the transcript readable.
+Missing native history prevents continuation while leaving the transcript
+readable. A root history another machine or installation holds cannot resume
+either, so the next root send detaches it and continues from the transcript
+excerpt automatically; a retained child, `/btw` or fork still refuses with
+`niwa-claude-code-recover-history` as the next action.
 
 At startup, Claude Code deletes native transcripts under `~/.claude/projects/`
 older than `cleanupPeriodDays` (30 days by default). Raise this setting to
@@ -948,7 +951,7 @@ whether it acquires an unheld or expired lease, takes over a live holder, or
 completes a cooperative request the owner granted after draining its work. The
 next send checks the native installation and history: on the same machine and
 installation it resumes, and history another machine or installation holds
-refuses with `niwa-claude-code-recover-history` as the next action. Recovery
+continues from the transcript excerpt (see above). Recovery
 after an Emacs crash therefore does not require copying or discarding native
 history. Read-only following remains available.
 For adapter crashes, diagnostic logs default to `~/.niwa/claude-agent-logs`
