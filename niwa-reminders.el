@@ -1094,7 +1094,8 @@ Normalized input includes cache writes but excludes cached reads."
                   ((not (niwa-engine-external-p gptel-backend))))
         ;; Measure against the current model, also right after a model switch.
         (niwa-reminders-context-meter-format
-         (append (list :window (niwa-compact-estimation-meter-window)) sum))))))
+         (append (list :window (niwa-compact-estimation-meter-window)
+                       :context (or (plist-get sum :context) 0)) sum))))))
 
 (defun niwa-reminders--group (n)
   "Format N with thousands separators."

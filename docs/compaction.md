@@ -206,7 +206,9 @@ turn that cannot start, for example on a held model, switches at once and
 leaves no prompt when readiness refuses it. Another switch while the trim
 runs replaces the waiting one. A browser change asks only the owner connection
 that made it, through a [remote interaction](collaboration.md#narrowed-interactions).
-After two minutes without an answer it follows the batch Emacs default:
+A newer selection in Emacs or the browser dismisses that question. If the
+owner cannot be asked, the host refuses the change. After two minutes without
+an answer to a presented question it follows the batch Emacs default:
 trim when available and otherwise switch at once. A switch
 that fits, one during another running turn and new agents or scheduled
 sessions proceed without a question or extra turn. When trimming falls short,

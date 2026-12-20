@@ -185,6 +185,23 @@ any valid record."
            (list :type 'steering :length (length text) :digest (secure-hash 'sha256 text)))
           text))
 
+(defun niwa-transcript-audit-guest-record (entry)
+  "Return the guest attribution for pending ENTRY, or nil for host input."
+  (when (or (plist-get entry :guest-local) (plist-get entry :guest-name))
+    (append (list :type 'guest-prompt :role (plist-get entry :guest-role)
+                  :room (plist-get entry :guest-room))
+            (if (plist-get entry :guest-local) '(:local t)
+              (list :name (plist-get entry :guest-name)))
+            (when-let* ((shared (plist-get entry :shared-question)))
+              (list :shared shared)))))
+
+(defun niwa-transcript-audit-steering-entry (entry)
+  "Render pending steering ENTRY with its authored text and attribution."
+  (concat (niwa-transcript-audit-steering
+           (or (plist-get entry :transcript-payload) (plist-get entry :input)))
+          (when-let* ((guest (niwa-transcript-audit-guest-record entry)))
+            (niwa--format-hook-audit-record guest))))
+
 (defun niwa-transcript-audit-steering-end (start)
   "Return the end of a verified steering input immediately at START."
   (save-excursion

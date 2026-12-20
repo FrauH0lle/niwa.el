@@ -127,6 +127,7 @@
 (autoload 'niwa-memory-pass-schedule "niwa-memory-pass")
 
 ;; `niwa-pending-inputs'
+(autoload 'niwa-pending-inputs-admitted-steering "niwa-pending-inputs")
 (autoload 'niwa-pending-inputs-assert-event-wake-current "niwa-pending-inputs")
 (autoload 'niwa-pending-inputs-release-event-wake "niwa-pending-inputs")
 (declare-function niwa-pending-inputs-cockpit-holds-p
@@ -447,7 +448,7 @@ from another session, a failed turn, or an open Pending Inputs cockpit."
                      entry
                    (plist-put (copy-sequence entry) :request-id
                               (niwa-request-id request))))
-               (niwa-session-pending-steering session)))
+               (niwa-pending-inputs-admitted-steering session nil)))
       (niwa-session-set-pending-input-paused session nil))))
 
 (autoload 'niwa-workspace-snapshot-capture "niwa-workspace-snapshot")

@@ -119,8 +119,8 @@ per million tokens.  Unlisted routes remain unpriced.")
                             "Cannot refresh API rates; retry with M-x niwa-context-meter-refresh-pricing")))
        nil (lambda () (niwa-meter-pricing--parse file))))))
 
-(defun niwa-meter-pricing-prepare ()
-  "Load fresh rates or start a background refresh at metered chat setup."
+(defun niwa-meter-pricing-prepare (&optional cache-only)
+  "Load fresh rates or start a background refresh unless CACHE-ONLY."
   (unless (or niwa-context-meter-pricing niwa-meter-pricing--refreshing)
     (let* ((file (niwa-meter-pricing--file))
            (attrs (file-attributes file))
@@ -130,7 +130,7 @@ per million tokens.  Unlisted routes remain unpriced.")
                        (niwa--read-data-file file))))
       (if (niwa-meter-pricing--complete-p table)
           (setq niwa-meter-pricing--table table)
-        (niwa-context-meter-refresh-pricing)))))
+        (unless cache-only (niwa-context-meter-refresh-pricing))))))
 
 (defun niwa-meter-pricing-rates (backend model)
   "Return pinned or cached token rates for BACKEND and MODEL, or nil."

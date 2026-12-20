@@ -628,8 +628,8 @@ mutation lease."
     (require 'niwa-models)
     (niwa-model-apply-session-policy niwa--session buf)
     (niwa-reminders-install-defaults niwa--session)
-    (when (and (not inspection-p) (eq niwa-compaction t))
-      (niwa-meter-pricing-prepare))
+    (unless inspection-p
+      (niwa-meter-pricing-prepare (not (eq niwa-compaction t))))
     (when (equal source "resume")
       (niwa--queue-reconciliation-reminder niwa--session)
       (when (and (not inspection-p)

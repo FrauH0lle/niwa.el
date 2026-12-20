@@ -2369,6 +2369,10 @@
     // covers it; a click handler here would double-send every prompt.
     steerButton?.addEventListener('click', async () => {
       if (submitting || steeringDraft !== null || !composerInput.value.trim()) return;
+      const turn = state.steerTurn;
+      submitting = true;
+      try { await tray.settled(); } finally { submitting = false; }
+      if (turn !== state.steerTurn || steerButton.hidden || !composerInput.value.trim()) return;
       if (tray.items().length) return flashNotice('Steering is text only. Use Send for attachments.');
       const text = composerInput.value;
       if (new TextEncoder().encode(text).length > MAX_PROMPT_BYTES) return flashNotice('Prompt too large.');

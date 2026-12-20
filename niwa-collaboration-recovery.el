@@ -14,6 +14,7 @@
 (require 'niwa-presets)
 (require 'niwa-claude-code-maintenance)
 (require 'niwa-pending-inputs)
+(require 'niwa-meter-pricing)
 
 ;; `gptel'
 (defvar gptel-reasoning-effort)
@@ -25,14 +26,8 @@
 (declare-function niwa-claude-code-history-unresumable-p "niwa-claude-code-history" (record))
 (autoload 'niwa-claude-code-history-unresumable-p "niwa-claude-code-history")
 
-;; `niwa-coordination'
-(declare-function niwa-coordination-approve-assignment-model
-                  "niwa-coordination" (session provider))
-(autoload 'niwa-coordination-approve-assignment-model "niwa-coordination")
-(declare-function niwa-model-switch "niwa-model-switch" (buffer provider switch &optional unattended))
-(declare-function niwa-model-switch-preset-provider "niwa-model-switch" (name))
-(autoload 'niwa-model-switch "niwa-model-switch")
-(autoload 'niwa-model-switch-preset-provider "niwa-model-switch")
+;; `niwa-claude-code-usage'
+(autoload 'niwa-claude-code-usage-meter-snapshot "niwa-claude-code-usage")
 
 ;; `niwa-collaboration'
 (declare-function niwa-collaboration--guest-grant-valid-p "niwa-collaboration" (entry session data-buffer))
@@ -42,26 +37,37 @@
 (declare-function niwa-collaboration--room-data-buffer "niwa-collaboration" (room))
 (declare-function niwa-collaboration--room-for-buffer "niwa-collaboration" (data-buffer))
 (defvar niwa-collaboration--rooms)
+(defvar niwa-collaboration-remote-interactions)
 
 ;; `niwa-collaboration-guest'
 (autoload 'niwa-collaboration--guest-follow-up-keys "niwa-collaboration-guest")
+(autoload 'niwa-collaboration--audience-peers-for "niwa-collaboration-guest")
 (autoload 'niwa-collaboration--present-prompt "niwa-collaboration-guest")
 
-;; `niwa-interaction-prompt'
-(autoload 'niwa--prompt--settle "niwa-interaction-prompt")
+;; `niwa-collaboration-host-account'
+(autoload 'niwa-collaboration-host-account-usage "niwa-collaboration-host-account")
 
 ;; `niwa-collaboration-transport'
 (declare-function niwa-collaboration--transport-send "niwa-collaboration-transport" (transport peer frame))
-
-;; `niwa-claude-code-usage'
-(autoload 'niwa-claude-code-usage-meter-snapshot "niwa-claude-code-usage")
 
 ;; `niwa-compact-estimation'
 (autoload 'niwa-compact-estimation-meter-window "niwa-compact-estimation")
 (defvar niwa-compact-estimation--usage-totals)
 
-;; `niwa-collaboration-host-account'
-(autoload 'niwa-collaboration-host-account-usage "niwa-collaboration-host-account")
+;; `niwa-coordination'
+(declare-function niwa-coordination-approve-assignment-model
+                  "niwa-coordination" (session provider))
+(autoload 'niwa-coordination-approve-assignment-model "niwa-coordination")
+
+;; `niwa-interaction-prompt'
+(autoload 'niwa--prompt--settle "niwa-interaction-prompt")
+
+;; `niwa-model-switch'
+(defvar niwa-model-switch--cancel-question)
+(declare-function niwa-model-switch "niwa-model-switch" (buffer provider switch &optional unattended))
+(declare-function niwa-model-switch-preset-provider "niwa-model-switch" (name))
+(autoload 'niwa-model-switch "niwa-model-switch")
+(autoload 'niwa-model-switch-preset-provider "niwa-model-switch")
 
 ;; `niwa-session-naming'
 (declare-function niwa-session-naming-rename "niwa-session-naming" (session buffer name &optional current-p))
@@ -178,6 +184,7 @@ A nil BACKEND refreshes every owner."
                    (user-error "An owner link is required for usage"))))
     (with-current-buffer (or (niwa-collaboration--room-data-buffer room)
                              (user-error "Session is unavailable"))
+      (unless niwa-meter-pricing--table (niwa-meter-pricing-prepare))
       (let* ((native (niwa-engine-external-p gptel-backend))
              (meter (if native (niwa-claude-code-usage-meter-snapshot)
                       (bound-and-true-p niwa-compact-estimation--usage-totals)))
@@ -230,19 +237,23 @@ A nil BACKEND refreshes every owner."
   "Offer PROMPT and CHOICES only to ROOM's initiating PEER, then call ANSWER."
   (let* ((buffer (current-buffer))
          (guest (niwa-collaboration--owner room peer))
+         (audience (cons 'requester guest))
          (grant (niwa-collaboration--guest-follow-up-keys room guest))
          (session (plist-get room :session))
          (model gptel-model) (backend gptel-backend)
          (turn (niwa-session-turn-count session))
+         (_ (unless (and niwa-collaboration-remote-interactions guest
+                         (memq peer (niwa-collaboration--audience-peers-for room audience)))
+              (user-error "Cannot ask about the context limit; enable remote interactions or switch in Emacs")))
          ;; Only the browser gets a decision surface.  The zero-width overlay
          ;; gives it the usual replay, authority and exactly-once settlement.
          (overlay (make-overlay (point-min) (point-min)))
          (timer (run-at-time 120 nil #'niwa-collaboration-recovery--timeout overlay)))
-    (plist-put room :cancel-switch (lambda () (niwa--prompt--settle overlay ?q)))
+    (setq niwa-model-switch--cancel-question (lambda () (niwa--prompt--settle overlay ?q)))
     (overlay-put overlay 'niwa--callback
                  (lambda (key)
                    (cancel-timer timer)
-                   (plist-put room :cancel-switch nil)
+                   (setq niwa-model-switch--cancel-question nil)
                    (when (and (not (eq key ?q))
                               (eq room (niwa-collaboration--room-for-buffer buffer))
                               (eq session niwa--session) (eq model gptel-model) (eq backend gptel-backend)
@@ -252,7 +263,7 @@ A nil BACKEND refreshes every owner."
                      (funcall answer key)
                      (niwa-collaboration-recovery--publish room peer t))))
     (overlay-put overlay 'niwa--remote
-                 (list :audience (cons 'requester guest)
+                 (list :audience audience
                        :body (concat prompt "\n\n"
                                      (mapconcat (lambda (choice) (format "%s: %s" (nth 1 choice) (nth 2 choice)))
                                                 choices "\n")
@@ -260,7 +271,11 @@ A nil BACKEND refreshes every owner."
                                        "\nAfter two minutes without an answer, switch without trimming."))
                        :options (mapcar (lambda (choice) (cons (car choice) (capitalize (nth 1 choice))))
                                         choices)))
-    (niwa-collaboration--present-prompt room overlay)))
+    (let (sent)
+      (unwind-protect
+          (unless (setq sent (niwa-collaboration--present-prompt room overlay))
+            (user-error "Cannot deliver the context question; reconnect or switch in Emacs"))
+        (unless sent (niwa--prompt--settle overlay ?q))))))
 
 (defun niwa-collaboration-recovery-handle (room peer frame)
   "Apply the closed recovery action in FRAME for an authenticated ROOM owner."
@@ -287,9 +302,6 @@ A nil BACKEND refreshes every owner."
                    (member action '("status" "login" "login-code" "cancel-login")))
           (unless (and backend (niwa-auth-supported-p backend))
             (user-error "Provider does not support browser sign-in")))
-        (when-let* (((member action '("model" "preset")))
-                    (cancel (plist-get room :cancel-switch)))
-          (funcall cancel))
         (pcase action
           ("status" nil)
           ("rename"
@@ -333,13 +345,9 @@ A nil BACKEND refreshes every owner."
                                  :key (lambda (row) (plist-get row :id)))))
              (unless (and entry (eq 'failed-turn (plist-get entry :state)))
                (user-error "Retained input is no longer awaiting review"))
-             (niwa-pending-inputs--discard (list entry))
-             (let ((replacement (and (equal action "input-requeue")
-                                     (append (list :category 'follow-up)
-                                             (cl-loop for key in niwa-recovery--input-keys
-                                                      when (and (not (memq key '(:category :state :request-id)))
-                                                                (plist-member entry key))
-                                                      append (list key (copy-tree (plist-get entry key))))))))
+             (let ((replacement (if (equal action "input-requeue")
+                                    (niwa-pending-inputs--as-follow-up session entry)
+                                  (niwa-pending-inputs--discard (list entry)) nil)))
                (niwa-pending-inputs--set-queues
                 session 'steering (remq entry (niwa-session-pending-steering session))
                 'follow-up (append (remq entry (niwa-session-pending-follow-ups session))
@@ -367,7 +375,7 @@ A nil BACKEND refreshes every owner."
         (when (and (plist-get frame :provider)
                    (member action '("status" "login" "login-code" "cancel-login")))
           (plist-put (niwa-collaboration--owner room peer) :recovery-backend backend))
-        (unless (and (member action '("model" "preset")) (plist-get room :cancel-switch))
+        (unless (and (member action '("model" "preset")) (bound-and-true-p niwa-model-switch--cancel-question))
           (niwa-collaboration-recovery--publish room peer session-action))))))
 
 (provide 'niwa-collaboration-recovery)

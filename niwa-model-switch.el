@@ -41,6 +41,9 @@ to bring your working context below %d tokens: remove or shorten what is no \
 longer needed and keep what open work depends on.  Do nothing else this turn."
   "Instruction for the outgoing model's trim turn.")
 
+(defvar-local niwa-model-switch--cancel-question nil
+  "Dismiss the remote question superseded by the next selection.")
+
 (defvar-local niwa-model-switch--pending nil
   "Switch to run when this buffer's trim turn settles.")
 
@@ -113,6 +116,7 @@ receives the prompt, choices and an answer callback taking a choice key or
 turn replaces the waiting one; another busy BUFFER switches at once.
 The first request's overflow summary stays the fallback."
   (with-current-buffer buffer
+    (when niwa-model-switch--cancel-question (funcall niwa-model-switch--cancel-question))
     (if niwa-model-switch--pending
         (progn (setq niwa-model-switch--pending switch)
                (message "niwa: the model changes when the trim turn ends"))

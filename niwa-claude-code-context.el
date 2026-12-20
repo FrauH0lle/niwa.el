@@ -329,8 +329,7 @@ each entry."
                                 (plist-get expansion :media-contexts)
                                 (plist-get info :model)))
                 transcript (concat transcript
-                                   (niwa-transcript-audit-steering
-                                    (or (plist-get entry :transcript-payload) (plist-get entry :input)))
+                                   (niwa-transcript-audit-steering-entry entry)
                                    "\n"
                                    (mapconcat #'niwa--format-hook-audit-record
                                               (plist-get entry :hook-audits) "")))

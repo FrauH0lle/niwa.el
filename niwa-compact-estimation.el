@@ -83,7 +83,7 @@ The :started time is in seconds; :usd is nil once any cost is unknown.")
 
 (defun niwa-compact-estimation-record-summary-usage (result)
   "Charge a compaction RESULT without advancing the root turn or context."
-  (when (and (eq niwa-compaction t) niwa-compact-estimation--usage-totals)
+  (when niwa-compact-estimation--usage-totals
     (niwa-compact-estimation--add-usage
      (plist-get result :backend) (plist-get result :model)
      (list :input (plist-get result :input-tokens) :cached (plist-get result :cached-tokens)
@@ -92,7 +92,8 @@ The :started time is in seconds; :usd is nil once any cost is unknown.")
 (defun niwa-compact-estimation--accumulate-usage (info model input)
   "Record INFO's response for MODEL with measured prompt size INPUT.
 TPRE and DONE can observe the same usage object; count it once."
-  (when (and (niwa-working-context-buffer-p (current-buffer))
+  (when (and (or (and (not niwa--agent-invocation) (niwa-request-p (plist-get info :niwa-request)))
+                 (niwa-working-context-buffer-p (current-buffer)))
              (or (not niwa--agent-invocation)
                  (and (eq niwa--agent-invocation (plist-get info :niwa-agent-invocation))
                       (niwa-working-context-enabled-p info))))
@@ -111,7 +112,7 @@ TPRE and DONE can observe the same usage object; count it once."
                                                   (niwa-request-started-at request)))))))
         (niwa-compact-estimation--add-usage (plist-get info :backend) model usage)
         (cl-incf (plist-get niwa-compact-estimation--usage-totals :turn))
-        (setf (plist-get niwa-compact-estimation--usage-totals :context) (or input 0)
+        (setf (plist-get niwa-compact-estimation--usage-totals :context) input
               (plist-get niwa-compact-estimation--usage-totals :window)
               (niwa-compact-estimation-meter-window (plist-get info :backend) model))))))
 

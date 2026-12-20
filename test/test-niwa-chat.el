@@ -911,7 +911,9 @@
 				     'niwa-reminders-install-defaults)
 				    #'ignore)
 				   ((symbol-function 'niwa-meter-pricing-prepare)
-				    (lambda () (setq pricing-buffer (current-buffer))))
+				    (lambda (&optional cache-only)
+                                      (should-not cache-only)
+                                      (setq pricing-buffer (current-buffer))))
 				   ((symbol-function
 				     'niwa-preset--build-handlers)
 				    #'identity)

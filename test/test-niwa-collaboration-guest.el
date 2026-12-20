@@ -973,6 +973,92 @@
         (with-current-buffer view-buf
           (should (equal "> unfinished\ndraft" (niwa-view-composer-draft-text nil t))))))))
 
+(niwa-deftest niwa-collaboration--handle-steer/delivery (:quiet t)
+  (progn
+    (require 'niwa-claude-code-context)
+    (require 'niwa-collaboration-invitation)
+    (require 'niwa-collaboration-recovery)
+    (require 'niwa-tools)
+    (require 'niwa-turn)
+    (dolist (native '(nil t))
+      (niwa-view-test--with-buffers
+        (let* ((niwa-collaboration-host--room nil)
+               (niwa-collaboration-relay-url "wss://relay.example")
+               (niwa-collaboration-invitation--cache nil)
+               (invitation (car (niwa-collaboration-invitation-create :scope 'host :tier 'full)))
+               (workspace (niwa-workspace--create :type 'project :root niwa-user-dir :id niwa-user-dir))
+               (session (niwa-session--create :name "steer" :workspace workspace :authority-mode 'portable))
+               (guests (make-hash-table :test #'eql))
+               (room (list :room-id "relay" :guests guests :data-buffer data-buf :session session))
+               (niwa-collaboration--rooms (niwa-test-room-registry room))
+               (request (niwa-request--create :session session :id "run"))
+               (owner (if native request (gptel-make-fsm :state 'TOOL)))
+               (data (list :messages [(:role "user" :content "Original")])) sent)
+          (niwa-session-set-root-buffer session data-buf)
+          (puthash 1 (list :writable t :name "Phone" :guest-id "writer" :invitation invitation) guests)
+          (with-current-buffer view-buf (setq-local niwa-view--pending-input-edit '(:id 99)))
+          (with-current-buffer data-buf
+            (setq-local niwa--session session niwa--current-request request)
+            (insert "Original\n\n" (propertize "Started" 'gptel 'response) "\n\n")
+            (unless native (setf (niwa-request-fsm request) owner))
+            (setf (niwa-engine-info owner)
+                  (list :buffer data-buf :external-history native :niwa-request-id "run"
+                        :position (point-max-marker) :backend (gptel--make-openai) :data data))
+            (when native (niwa-claude-code-context-system request "sys"))
+            (cl-letf (((symbol-function 'niwa-session-artifacts-assert-new-mutation-authority) #'ignore)
+                      ((symbol-function 'niwa-collaboration--transport-send)
+                       (lambda (_ peer reply) (push (cons peer reply) sent))))
+              (niwa-collaboration--dispatch-frame room 1 '(:t "steer" :text "New direction" :steerTurn "run"))
+              (should (eq t (plist-get (cdar sent) :ok)))
+              (should (niwa-session-pending-steering session))
+              ,test))))))
+  (test)
+  :doc "revocation after acceptance drops the message at either engine boundary"
+  (progn
+    (should (niwa-collaboration-invitation-revoke invitation))
+    (if native (should-not (niwa-claude-code-context-next-prompt request))
+      (niwa-tools--handle-steering-inject owner t)
+      (should (= 1 (length (plist-get data :messages)))))
+    (should-not (niwa-session-pending-steering session))
+    (should-not (string-search "New direction" (buffer-string))))
+  :doc "the next explicit turn cannot rebind revoked interrupted steering"
+  (progn
+    (niwa--turn-fail-pending-input owner 'aborted)
+    (should-not (plist-get (car (niwa-session-pending-steering session)) :request-id))
+    (plist-put room :room-id "replaced")
+    (niwa--turn-resume-pending-input (niwa-request--create :session session :id "next"))
+    (should-not (niwa-session-pending-steering session)))
+  :doc "a failed turn requeued in the browser retains the live grant"
+  (progn
+    (niwa--turn-fail-pending-input owner 'error)
+    (setq-local niwa--current-request nil)
+    (puthash 2 (list :owner t :writable t) guests)
+    (cl-letf (((symbol-function 'niwa-collaboration--publish-status) #'ignore)
+              ((symbol-function 'niwa-collaboration--publish-queue) #'ignore)
+              ((symbol-function 'niwa-collaboration-recovery-send) #'ignore))
+      (niwa-collaboration-recovery-handle room 2 '(:action "input-requeue" :value 1)))
+    (let ((entry (niwa-view--next-follow-up session data-buf)))
+      (should (equal "Phone" (plist-get entry :guest-name)))
+      (should (equal "relay" (plist-get entry :guest-room)))
+      (should (equal invitation (plist-get entry :guest-invitation)))
+      (should (plist-get entry :inert-skills))))
+  :doc "delivery writes the guest audit and projects the badge on the steering text"
+  (progn
+    (if native
+        (let ((content (niwa-claude-code-context-next-prompt request)))
+          (should content)
+          (niwa-claude-code-context-observe
+           request `((method . "_claude/sdkMessage")
+                     (params (message (type . "user") (message (role . "user") (content . ,content)))))))
+      (niwa-tools--handle-steering-inject owner t)
+      (should (equal "New direction" (plist-get (aref (plist-get data :messages) 1) :content))))
+    (should-not (niwa-session-pending-steering session))
+    (should (equal "Phone" (plist-get (cdar (niwa-transcript-audit-guest-prompts)) :name)))
+    (let ((records (niwa-collaboration--canonical-records data-buf)))
+      (ert-info ((format "records=%S" records))
+        (should (equal "New direction" (plist-get (cl-find "Phone" records :test #'equal
+                                                         :key (lambda (row) (plist-get row :guest))) :text)))))))
+
 (niwa-deftest niwa-collaboration--handle-prompt
   (:doc "queues a writable guest prompt and ignores unauthorized or invalid ones")
   (let* ((guests (make-hash-table :test #'eql))

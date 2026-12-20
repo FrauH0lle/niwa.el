@@ -1038,6 +1038,18 @@ test('Steer targets the displayed request and keeps refused or edited drafts', a
       await push({t: 'steer', ok: true});
       await page.waitForFunction(() => document.getElementById('composer-input').value === '');
       assert.equal(page.received.some(({frame}) => frame.t === 'prompt'), false);
+      await input.fill('With attachment');
+      await page.evaluate(() => {
+        const read = File.prototype.arrayBuffer;
+        const gate = new Promise(resolve => { window.releaseFile = resolve; });
+        File.prototype.arrayBuffer = async function () { await gate; return read.call(this); };
+      });
+      await page.locator('#image-input').setInputFiles({name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('ok')});
+      await steer.click();
+      await page.evaluate(() => window.releaseFile());
+      await page.getByText('Steering is text only.', {exact: false}).waitFor();
+      assert.equal(page.received.filter(({frame}) => frame.t === 'steer').length, 3);
+      assert.equal(await input.inputValue(), 'With attachment');
       await page.close();
     }
   } finally { await browser.close(); }

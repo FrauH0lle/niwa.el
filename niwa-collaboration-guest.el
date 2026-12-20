@@ -228,7 +228,7 @@
 (autoload 'niwa-view--abort-data-buffer "niwa-view")
 
 ;; `niwa-view-composer'
-(autoload 'niwa-view--send-root "niwa-view-composer")
+(autoload 'niwa-view-submit-steering "niwa-view-composer")
 (defvar niwa-view--issue-context)
 (declare-function niwa-view-abort "niwa-view-composer" ())
 (declare-function niwa-view-invocation-kind
@@ -824,7 +824,7 @@ guest sees one card updated in place instead of an accumulating pile."
     (niwa-collaboration--present-prompt room overlay)))
 
 (defun niwa-collaboration--present-prompt (room overlay)
-  "Present prompt OVERLAY to ROOM's audience."
+  "Present prompt OVERLAY to ROOM's audience, returning non-nil on delivery."
   (when-let* ((remote (overlay-get overlay 'niwa--remote)))
     (when niwa-collaboration-remote-interactions
       (let* ((requests (plist-get room :ui-requests))
@@ -846,13 +846,13 @@ guest sees one card updated in place instead of an accumulating pile."
              (request-id
               (or existing-id
                   (cl-incf niwa-collaboration--ui-request-counter)))
-             (peers (niwa-collaboration--audience-peers room overlay)))
+             (peers (niwa-collaboration--audience-peers room overlay)) sent)
         (puthash request-id overlay requests)
         (let ((frame (niwa-collaboration--ui-request-frame
                       request-id overlay room)))
           (dolist (peer peers)
-            (niwa-collaboration--transport-send
-             (plist-get room :transport) peer frame)))
+            (when (niwa-collaboration--transport-send (plist-get room :transport) peer frame)
+              (setq sent t))))
         ;; A requester is already present; its browser id can span other tabs.
         (unless (or existing-id (eq (car-safe (plist-get remote :audience)) 'requester))
           ;; Waking a guest for a decision it is not shown is noise, so
@@ -868,7 +868,8 @@ guest sees one card updated in place instead of an accumulating pile."
                                      :guest-id))
                                   peers)))
             (niwa-collaboration--push-writable-guests
-             room (overlay-get overlay 'niwa-lobby-woken))))))))
+             room (overlay-get overlay 'niwa-lobby-woken))))
+        sent))))
 
 (defun niwa-collaboration--on-prompt-settled (overlay)
   "Dismiss OVERLAY's ui-request from every guest surface.
@@ -1297,7 +1298,8 @@ connected yet; an older viewer that subscribes again gets the
                 ((equal id (plist-get frame :steerTurn))))
           (with-current-buffer view
             (condition-case err
-                (niwa-view--send-root text (niwa-collaboration--guest-follow-up-keys room guest) reply)
+                (niwa-view-submit-steering (niwa--normalize-message-text text) request reply
+                                           (niwa-collaboration--guest-follow-up-keys room guest))
               (user-error (funcall reply nil))
               (error (funcall reply nil) (signal (car err) (cdr err)))))
         (funcall reply nil)))))

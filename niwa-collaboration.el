@@ -229,6 +229,9 @@
 
 (autoload 'niwa-tool-render-data-compound-kind "niwa-tool-render-data")
 
+;; `niwa-model-switch'
+(defvar niwa-model-switch--cancel-question)
+
 ;; `niwa-plan-mode'
 (declare-function niwa-plan-mode-active-p "niwa-plan-mode"
                   (&optional session))
@@ -1148,7 +1151,10 @@ request or prompt transaction."
     ;; Clear the authority before any teardown operation can signal.  The
     ;; local ROOM still supplies the transport and timers to close below.
     (remhash (plist-get room :data-buffer) niwa-collaboration--rooms)
-    (when-let* ((cancel (plist-get room :cancel-switch))) (funcall cancel))
+    (when-let* ((buffer (niwa-collaboration--room-data-buffer room)))
+      (with-current-buffer buffer
+        (when (bound-and-true-p niwa-model-switch--cancel-question)
+          (funcall niwa-model-switch--cancel-question))))
     (when (hash-table-p (plist-get room :guests))
       (maphash (lambda (peer _guest)
                  (condition-case nil (niwa-collaboration-editing-depart room peer)

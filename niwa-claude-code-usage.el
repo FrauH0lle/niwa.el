@@ -5,7 +5,7 @@
 ;; Keep message identities so streamed and consolidated duplicates do not add
 ;; cost twice.  The adapter's final prompt total remains terminal authority.
 ;;
-;; The opt-in meter reuses the latest sample's input counters.  ACP reports
+;; The session meter reuses the latest sample's input counters.  ACP reports
 ;; capacity, not when Claude will compact.  Only the same sample's resolved
 ;; SDK policy supplies the denominator.  Price each sample at its own
 ;; reported model's rates, never at the configured alias.
@@ -35,7 +35,8 @@ Isolated native workloads never participate."
     (when-let* (((not (plist-get info :niwa-native-isolated)))
                 (buffer (plist-get info :buffer))
                 ((buffer-live-p buffer))
-                ((niwa-working-context-buffer-p buffer))
+                ((or (and (niwa-request-p owner) (plist-get info :external-history))
+                     (niwa-working-context-buffer-p buffer)))
                 ((or (niwa-request-p owner)
                      (and (plist-get info :niwa-native-eval)
                           (eq owner (buffer-local-value 'niwa--agent-invocation buffer))
@@ -138,7 +139,7 @@ Return non-nil to request sampling on the new or resumed query."
     (setf (plist-get meter :policy-key) nil
           (plist-get meter :threshold) nil
           (plist-get meter :capacity) nil)
-    t))
+    (niwa-working-context-buffer-p (current-buffer))))
 
 (defun niwa-claude-code-usage--threshold (params)
   "Return a resolved auto-compaction threshold from PARAMS, or nil."
@@ -185,7 +186,8 @@ new measured sample since the last delivery.  Totals are omitted, never
 guessed, once any request's counters were incomplete or a price was unknown."
   (niwa-claude-code-usage--with-meter owner
     (let ((turn (plist-get meter :turn)))
-      (when (and (> turn (or (plist-get meter :delivered) 0))
+      (when (and (niwa-working-context-buffer-p (current-buffer))
+                 (> turn (or (plist-get meter :delivered) 0))
                  (natnump (plist-get meter :context)))
         (cons turn (niwa-claude-code-usage-meter-snapshot))))))
 

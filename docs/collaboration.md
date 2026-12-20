@@ -247,8 +247,13 @@ than through the command allowlist:
 - **Usage** in the chat header (under **More** on phones) requests the latest
   session context meter and estimated cost, plus fresh account-wide quota
   windows for configured subscription backends. Only the requesting session
-  owner receives the meter; account-wide quotas also require host authority. Unknown readings stay unavailable. This does not start a
-  turn or expose provider account identifiers.
+  owner receives the meter; account-wide quotas also require host authority.
+  Both engines record root usage even without model-directed compaction.
+  Missing readings stay unavailable. Opening Usage without cached or pinned
+  rates starts a background [price refresh](reminders.md#context-meter-opt-in)
+  from models.dev. It sends no prompt or usage data. A call without a price
+  leaves the conversation total unknown; new conversations can use the refreshed
+  rates. Opening Usage does not start a turn or expose account identifiers.
 - `recovery` exposes selection among the offered models, reasoning efforts and
   registered presets, session rename, native-history recovery, retained-input
   retry, reviewed input requeue/discard,
@@ -318,6 +323,7 @@ because waking someone for a decision they are not shown is noise.
 A model or preset change that exceeds the new context limit offers the same
 trim (when available), compact and cancel choices as Emacs. Only the initiating
 connection sees the question and its dismissal or can answer; it needs no push.
+If remote interactions are disabled, the host refuses the change and explains why.
 After two minutes without an answer, the host trims if possible, otherwise
 switches directly. A newer selection replaces the question. A stopped share,
 revoked grant or changed source turn invalidates the pending switch.
@@ -586,6 +592,8 @@ into that turn at the next steering boundary. Any writer can steer. **Send**
 still queues a follow-up; use it for attachments, commands or selected skills.
 A stale or refused steering message stays in the composer. The host checks
 that the request still matches the turn shown when **Steer** was pressed.
+It checks the room grant again at delivery and drops revoked steering with a
+host diagnostic. Delivered steering carries the same guest badge as a prompt.
 
 Room and discussion message boxes use **Enter** for a newline and **Ctrl+Enter**
 or **⌘+Enter** to send. This applies to the room composer and new discussions

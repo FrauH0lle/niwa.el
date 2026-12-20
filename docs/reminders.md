@@ -298,7 +298,10 @@ A switch to a model with a smaller window instead lets the current model
 
 ### Context meter (opt-in)
 
-Set `niwa-compaction` to `t` before opening a chat to enable the meter.
+Set `niwa-compaction` to `t` before opening a chat to send meter reminders to
+models. The browser's read-only [Usage view](collaboration.md) also works
+without reminders. Other chats load fresh cached rates without fetching them
+until an owner opens Usage.
 Its denominator is the usable input limit the request size check enforces
 (window minus response reserve), shown when the model declares a window or
 `niwa-model-context-limit` is set. On gptel it follows the current model, so

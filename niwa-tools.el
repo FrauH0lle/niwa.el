@@ -94,6 +94,7 @@
 
 ;; `niwa-pending-inputs'
 (autoload 'niwa-pending-inputs-mail-eligible-p "niwa-pending-inputs")
+(autoload 'niwa-pending-inputs-admitted-steering "niwa-pending-inputs")
 
 ;; `niwa-prompt-overrides'
 (declare-function niwa-prompt-overrides-snapshot "niwa-prompt-overrides" (workspace))
@@ -1156,10 +1157,10 @@ sync with what the model actually saw.  Return non-nil on successful insertion."
 
 (defun niwa-tools-steering-entries (session request-id)
   "Return SESSION's pending steering for REQUEST-ID in FIFO order."
-  (and session request-id
+  (and session request-id (niwa-session-pending-steering session)
        (cl-remove-if-not
         (lambda (entry) (equal request-id (plist-get entry :request-id)))
-        (niwa-session-pending-steering session))))
+        (niwa-pending-inputs-admitted-steering session request-id))))
 
 (defun niwa-tools-steering-claim (session entries)
   "Reserve SESSION's steering ENTRIES before expansion or native delivery.
@@ -1315,8 +1316,7 @@ SKIP-COMPACTION-GATE avoids repeating a completed automatic compaction gate."
                   (niwa-tools--insert-session-injected-prompt
                    session fsm
                    (plist-put (copy-sequence entry) :transcript-payload
-                              (niwa-transcript-audit-steering
-                               (or (plist-get entry :transcript-payload) (plist-get entry :input))))
+                              (niwa-transcript-audit-steering-entry entry))
                    (plist-get entry :input))
                   ;; The steering prompt is already in the payload, so
                   ;; the dedup commit may run directly.

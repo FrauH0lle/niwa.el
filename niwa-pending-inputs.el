@@ -21,6 +21,7 @@
 ;;; Code:
 
 (require 'niwa-telemetry)
+(require 'niwa-transcript-audit)
 (require 'niwa-admission)
 (require 'niwa-utilities)
 
@@ -303,6 +304,26 @@ Persist and notify guests once, and only when a queue changed."
     (not (and (or (plist-get entry :guest-id) (plist-get entry :guest-name))
               (niwa-coordination-reserved-p (niwa-session-workspace session)
                                             (niwa-session-session-id session))))))
+
+(defun niwa-pending-inputs-admitted-steering (session request-id)
+  "Drop revoked steering for SESSION's REQUEST-ID and return the live queue.
+A nil REQUEST-ID checks detached entries before a new root takes them."
+  (let ((revoked (cl-loop for entry in (niwa-session-pending-steering session)
+                          when (and (equal request-id (plist-get entry :request-id))
+                                    (not (plist-get entry :delivering))
+                                    (not (eq 'failed-turn (plist-get entry :state)))
+                                    (not (niwa-pending-inputs--room-admitted-p
+                                          entry session (niwa-session-root-buffer session))))
+                          collect entry)))
+    (when revoked
+      (niwa-session-set-pending-inputs
+       session 'steering (cl-remove-if (lambda (entry) (memq entry revoked))
+                                       (niwa-session-pending-steering session)))
+      (niwa-pending-inputs--discard revoked)
+      (niwa-recovery-save session)
+      (niwa-diagnostic-message (niwa-diagnostic-scope session)
+                               "Dropped browser steering: the room grant no longer holds"))
+    (niwa-session-pending-steering session)))
 
 (defun niwa-view--next-follow-up (session &optional data-buffer)
   "Return SESSION's first follow-up admitted to DATA-BUFFER, its root by default."
@@ -717,10 +738,9 @@ longer accepts the prepared input."
          (or (niwa-session-turn-count session) 0)))))))
 
 (defun niwa-view--queue-prepared-steering
-    (submission request &optional submitted-draft guest-keys)
+    (submission request &optional guest-keys)
   "Queue accepted prompt SUBMISSION as steering for REQUEST.
-Recheck GUEST-KEYS after asynchronous hooks and preserve guest attribution.
-Clear SUBMITTED-DRAFT only if the composer still holds that exact text."
+Recheck GUEST-KEYS after asynchronous hooks and preserve guest attribution."
   (when-let* ((session (niwa-view--session))
               ((or (not guest-keys)
                    (niwa-pending-inputs--room-admitted-p guest-keys session niwa--data-buffer)))
@@ -730,15 +750,11 @@ Clear SUBMITTED-DRAFT only if the composer still holds that exact text."
                                           prepared))))
     (setf (niwa-session-last-user-turn-at session) (plist-get entry :queued-at-time))
     (niwa-recovery-save session)
-    (let ((input (plist-get entry :input)))
-      (unless guest-keys (niwa-view-history-add input))
-      (when submitted-draft
-        (niwa-view--clear-submitted-input submitted-draft))
-      (niwa-view--interaction-rebuild)
-      (when (niwa-agent-control-root-waiting-p session)
-        (niwa-agent-control-wake-root-user session))
-      (message "niwa: queued steering for this turn")
-      entry)))
+    (niwa-view--interaction-rebuild)
+    (when (niwa-agent-control-root-waiting-p session)
+      (niwa-agent-control-wake-root-user session))
+    (message "niwa: queued steering for this turn")
+    entry))
 
 (defun niwa-pending-inputs--assert-removable (session entry)
   "Refuse removal of SESSION's ENTRY when delivery or editing owns it."
@@ -1202,14 +1218,7 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                             dropped-file-grants session)
                            (with-current-buffer data-buffer
                              (setq niwa-view--pending-guest-attribution
-                                   (when (or (plist-get entry :guest-local) (plist-get entry :guest-name))
-                                     (append (list :type 'guest-prompt
-                                                   :role (plist-get entry :guest-role)
-                                                   :room (plist-get entry :guest-room))
-                                             (if (plist-get entry :guest-local) '(:local t)
-                                               (list :name (plist-get entry :guest-name)))
-                                             (when-let* ((shared (plist-get entry :shared-question)))
-                                               (list :shared shared))))))))
+                                   (niwa-transcript-audit-guest-record entry)))))
                         ;; The entry needs its grant active to expand its own
                         ;; mentions, so an attempt that never reaches the
                         ;; transcript gives that authority back.  Once the
