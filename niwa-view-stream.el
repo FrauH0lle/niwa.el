@@ -1857,7 +1857,7 @@ The settled result remains visible if the control operation fails."
          (equal (or (plist-get args :chars) "") "")
          (or (not (plist-member args :yield_time_ms))
              (let ((wait (plist-get args :yield_time_ms)))
-               (and (integerp wait) (<= 250 wait 300000)))))))
+               (and (integerp wait) (<= 250 wait 3600000)))))))
 
 (defun niwa-view--pending-tool-fingerprint (info)
   "Return the pending-tool fingerprint for tool INFO.

@@ -147,6 +147,9 @@
 ;; `niwa-engine'
 (declare-function niwa-engine-info "niwa-engine" (owner))
 
+;; `niwa-mcp'
+(defvar niwa-mcp-client-idle-timeout)
+
 ;; `niwa-models'
 (declare-function niwa-model-parse-effort "niwa-models" (value))
 (declare-function niwa-model-parse-selector "niwa-models" (value))
@@ -228,6 +231,9 @@
 (autoload 'niwa-session-publication-defer "niwa-session-publication")
 (autoload 'niwa-session-publication-enqueue "niwa-session-publication")
 (autoload 'niwa-session-publication-submit "niwa-session-publication")
+
+;; `niwa-tools'
+(defvar niwa-tools--current-engine)
 
 ;; `niwa-transcript-audit'
 (declare-function niwa--format-hook-audit-record
@@ -835,6 +841,16 @@ REASON is the wake outcome, or `cancelled' when omitted."
   "Wake PATH for timeout if WAITER is still current in SESSION."
   (when (eq waiter (niwa-agent-control--waiter session path))
     (niwa-agent-control--wake session path 'timeout)))
+
+(defun niwa-agent-control-wait-limit (requested-ms)
+  "Return REQUESTED-MS, shortened for the current tool call's MCP client.
+A client that accepts no progress notifications aborts a call after
+`niwa-mcp-client-idle-timeout', so its waits end before that."
+  (if (and niwa-tools--current-engine
+           (plist-get (niwa-engine-info niwa-tools--current-engine)
+                      :niwa-mcp-idle-bounded))
+      (min requested-ms (floor (* 900 niwa-mcp-client-idle-timeout)))
+    requested-ms))
 
 (defun niwa-agent-control-wait (session callback &optional timeout-ms)
   "Suspend SESSION's current caller until mail, steering, or TIMEOUT-MS.

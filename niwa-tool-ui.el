@@ -21,9 +21,6 @@
 ;; `niwa-engine'
 (declare-function niwa-engine-info "niwa-engine" (owner))
 
-;; `niwa-mcp'
-(defvar niwa-mcp-client-idle-timeout)
-
 ;; `niwa-pipeline'
 (declare-function niwa-pipeline-active-tool-use-id
                   "niwa-pipeline" ())
@@ -63,9 +60,6 @@
 
 ;; `niwa-tool-ask'
 (declare-function niwa-tool-ask-register "niwa-tool-ask" ())
-
-;; `niwa-tools'
-(defvar niwa-tools--current-engine)
 
 ;; `niwa-view-agent'
 (declare-function niwa-view-agent-model-details
@@ -300,15 +294,11 @@ OBSERVE-SIDECAR receives catalog data before admission, never proof of access."
 
 (defun niwa-tool-ui--wait-agent (callback args)
   "Suspend wait-for-mail ARGS and report the wake reason through CALLBACK.
-When the owning turn's MCP client accepts no progress notifications, the wait
-ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
+The wait stays within `niwa-agent-control-wait-limit'."
   (let* ((requested (or (plist-get args :timeout_ms)
                         niwa-agent-control--wait-default-ms))
-         (limit (and niwa-tools--current-engine
-                     (plist-get (niwa-engine-info niwa-tools--current-engine)
-                                :niwa-mcp-idle-bounded)
-                     (floor (* 900 niwa-mcp-client-idle-timeout))))
-         (cut (and limit (< limit requested))))
+         (limit (niwa-agent-control-wait-limit requested))
+         (cut (< limit requested)))
     (when-let* ((path
                  (niwa-agent-control-wait
                   niwa--session
@@ -323,7 +313,7 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
                            (list :kind 'collaboration-event
                                  :event 'finished-waiting
                                  :reason reason))))
-                  (if cut limit requested))))
+                  limit)))
       (let* ((session niwa--session)
              (waiter (niwa-agent-control--waiter session path))
              (cancel (lambda ()

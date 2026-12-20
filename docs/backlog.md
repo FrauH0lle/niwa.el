@@ -15,6 +15,13 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 - **Steer from the browser.** Let the browser send a steering message to a
   running turn, as Emacs can.
+- **Wake idle child agents on command completion.** A finished command wakes
+  an idle root, but not an idle child (`docs/agents.md`), because a child's
+  turn end is its result to the parent. A child must therefore keep its turn
+  open with a long `execution-io` poll. Supporting "end the turn while a
+  command runs" would need a child state that is idle but not yet settled,
+  with result and settlement rules to match. That would bring children closer
+  to the root's capabilities.
 - **`/btw` during a running Claude Code turn.** `/btw` forks settled native
   history, so while the parent turn runs it refuses with "/btw needs settled,
   current Claude history; finish a parent turn first"

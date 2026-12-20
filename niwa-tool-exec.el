@@ -81,12 +81,12 @@ handler policy."
   "Return the observation wait from INPUT and CHARS.
 The input-repair pipeline enforces the declared union range.  The
 mode-dependent bounds stay here because they depend on CHARS: input
-writes use 250-30000ms and pure polls use 5000-300000ms."
+writes use 250-30000ms and pure polls use 5000-3600000ms."
   (let ((input-p (and (stringp chars) (not (string-empty-p chars)))))
     (niwa--clamped-integer (plist-get input :yield_time_ms)
                               (if input-p 250 5000)
                               (if input-p 250 5000)
-                              (if input-p 30000 300000))))
+                              (if input-p 30000 3600000))))
 
 (defun niwa-tool-exec--execution-artifact-directory (session read-only-p)
   "Return SESSION's retained execution artifact directory, if available.
@@ -594,7 +594,7 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
   "Return how OWNER can wait for a running execution without re-polling."
   (if (equal owner "/root")
       "No new output. Its completion wakes you without polling; continue other work or end your turn."
-    "No new output. A longer yield_time_ms (up to 300000) still returns as soon as it completes."))
+    "No new output. A longer yield_time_ms (up to 3600000) still returns as soon as it completes or mail arrives."))
 
 (defun niwa-tool-exec--write-stdin (callback args)
   "Poll or write to one owner-scoped yielded execution from ARGS."
@@ -603,7 +603,9 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
          (requested-yield-time-ms (plist-get args :yield_time_ms))
          (session (niwa-queue--current-session))
          (owner (niwa-current-origin))
-         (wait-ms (niwa-tool-exec--write-wait-time-ms args chars)))
+         (wait-ms (niwa-agent-control-wait-limit
+                   (niwa-tool-exec--write-wait-time-ms args chars)))
+         path waiter woken)
     (unless (and (stringp execution-id) (not (string-empty-p execution-id)))
       (error "Parameter execution_id is required"))
     (unless (stringp chars)
@@ -617,45 +619,74 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
      :input-p (not (string-empty-p chars))
      :requested-yield-time-ms requested-yield-time-ms
      :effective-wait-ms wait-ms)
-    (niwa-execution-observe
-     session owner execution-id
-     (lambda (observation)
-       ;; The model now holds the terminal result; its mailbox copy must
-       ;; not wake it again.
-       (when (eq (plist-get (plist-get observation :facts) :state) 'completed)
-         (niwa-agent-control-clear-wake session owner execution-id))
-       (let* ((envelope
-               ;; Keep the model-visible tool status unchanged.  Presentation
-               ;; separately distinguishes a collected command failure from
-               ;; a failed control operation.
-               (niwa-tool-exec--observation-envelope observation))
-              (render-data
-               (copy-sequence (plist-get envelope :render-data))))
-         ;; Empty polls of a running command were most repeated checks in
-         ;; real sessions; name the cheaper way to wait.
-         (when (and (string-empty-p chars)
-                    (not (plist-get observation :error))
-                    (not (eq (plist-get (plist-get observation :facts) :state)
-                             'completed))
-                    (string-empty-p (or (plist-get observation :output) "")))
-           (setq envelope
-                 (plist-put envelope :result
-                            (concat (plist-get envelope :result) "\n\n"
-                                    (niwa-tool-exec--idle-poll-hint owner)))))
-         (setq render-data
-               (plist-put render-data :execution-control
-                          (if (string-empty-p chars) 'poll 'input)))
-         (setq render-data
-               (plist-put
-                render-data :observation-output-p
-                (not (string-empty-p (or (plist-get observation :output)
-                                         "")))))
-         (setq render-data
-               (plist-put render-data :control-succeeded-p
-                          (not (plist-get observation :error))))
-         (funcall callback
-                  (plist-put envelope :render-data render-data))))
-     :chars chars :wait-ms wait-ms :request niwa--current-request)))
+    ;; Mail, agent results and root steering end a long poll early, as in
+    ;; wait-for-mail.  Mail already unread at the start does not.
+    (when (and (string-empty-p chars)
+               (not (niwa-agent-control--waiter
+                     session (niwa-agent-control-current-path session))))
+      (setq path (niwa-agent-control-wait
+                  session
+                  (lambda (reason)
+                    (when (and path (not (eq reason 'timeout)))
+                      (setq woken t)
+                      (niwa-execution-end-poll session owner execution-id)))
+                  wait-ms)
+            waiter (and path (niwa-agent-control--waiter session path)))
+      (when (and waiter niwa--current-request)
+        (niwa-request-push-canceller
+         niwa--current-request
+         (lambda () (niwa-tool-exec--end-wait session path waiter)))))
+    (condition-case err
+        (niwa-execution-observe
+         session owner execution-id
+         (lambda (observation)
+           (niwa-tool-exec--end-wait session path waiter)
+           ;; The model now holds the terminal result; its mailbox copy must
+           ;; not wake it again.
+           (when (eq (plist-get (plist-get observation :facts) :state) 'completed)
+             (niwa-agent-control-clear-wake session owner execution-id))
+           (let* ((envelope
+                   ;; Keep the model-visible tool status unchanged.  Presentation
+                   ;; separately distinguishes a collected command failure from
+                   ;; a failed control operation.
+                   (niwa-tool-exec--observation-envelope observation))
+                  (render-data
+                   (copy-sequence (plist-get envelope :render-data))))
+             ;; Empty polls of a running command were most repeated checks in
+             ;; real sessions; name the cheaper way to wait.
+             (when (and (string-empty-p chars)
+                        (not (plist-get observation :error))
+                        (not (eq (plist-get (plist-get observation :facts) :state)
+                                 'completed))
+                        (string-empty-p (or (plist-get observation :output) "")))
+               (setq envelope
+                     (plist-put envelope :result
+                                (concat (plist-get envelope :result) "\n\n"
+                                        (if woken
+                                            "Ended early: mail or a message arrived; the command is still running."
+                                          (niwa-tool-exec--idle-poll-hint owner))))))
+             (setq render-data
+                   (plist-put render-data :execution-control
+                              (if (string-empty-p chars) 'poll 'input)))
+             (setq render-data
+                   (plist-put
+                    render-data :observation-output-p
+                    (not (string-empty-p (or (plist-get observation :output)
+                                             "")))))
+             (setq render-data
+                   (plist-put render-data :control-succeeded-p
+                              (not (plist-get observation :error))))
+             (funcall callback
+                      (plist-put envelope :render-data render-data))))
+         :chars chars :wait-ms wait-ms :request niwa--current-request)
+      (error
+       (niwa-tool-exec--end-wait session path waiter)
+       (signal (car err) (cdr err))))))
+
+(defun niwa-tool-exec--end-wait (session path waiter)
+  "Retire WAITER for PATH in SESSION if it is still current."
+  (when (and waiter (eq waiter (niwa-agent-control--waiter session path)))
+    (niwa-agent-control-cancel-wait session path)))
 
 (defun niwa-tool-exec--stop-execution (callback args)
   "Stop one owner-scoped yielded execution named by ARGS."

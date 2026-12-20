@@ -14,8 +14,10 @@ bash and batch eval have no automatic execution timeout; the shell command `time
 Shell backgrounding (`&`) is rejected; lower `yield_time_ms` to yield earlier.
 
 For `execution-io`, omit `chars` or send an empty string to poll.
-`yield_time_ms` accepts 250–300000 and limits only this observation.
+`yield_time_ms` accepts 250–3600000 and limits only this observation.
 Polls default to 5000 ms and shorter waits round up to 5000 ms.
+A poll returns at completion, or early when new mail, an agent result or, for
+root, user steering arrives, so one poll can cover a long wait.
 Input defaults to 250 ms and longer waits cap at 30000 ms.
 A quiet interval does not establish completion.
 

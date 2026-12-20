@@ -66,8 +66,8 @@
           (chars string :optional
                  "Omit or pass an empty string to poll. Send text to a bash PTY or a single Ctrl-C to request a bash or monitor interrupt (not on Windows). Batch eval only accepts polls.")
           (yield_time_ms integer :optional
-                         "Wait in milliseconds (250-300000). Polls default to 5000 with a 5000 minimum; input defaults to 250 with a 30000 maximum."
-                         :minimum 250 :maximum 300000))
+                         "Wait in milliseconds (250-3600000). Polls default to 5000 with a 5000 minimum and return early at completion or on mail; input defaults to 250 with a 30000 maximum."
+                         :minimum 250 :maximum 3600000))
    :async-p t
    :max-result-size 50000
    :groups (eval)

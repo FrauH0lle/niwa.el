@@ -109,12 +109,12 @@ A synchronous result must come with exactly one matching acknowledgement."
                (niwa-tool-exec--write-wait-time-ms
                 (list :yield_time_ms value) ""))))
   :doc "accepts the inclusive poll and input bounds"
-  (dolist (case '((5000 "") (300000 "") (250 "x") (30000 "x")))
+  (dolist (case '((5000 "") (3600000 "") (250 "x") (30000 "x")))
     (should (= (car case)
                (niwa-tool-exec--write-wait-time-ms
                 (list :yield_time_ms (car case)) (cadr case)))))
   :doc "clamps to the distinct poll and input ranges without erroring"
-  (dolist (case '((-1 . 5000) (0 . 5000) (300001 . 300000)
+  (dolist (case '((-1 . 5000) (0 . 5000) (3600001 . 3600000)
                   (1.5 . 5000) ("5000" . 5000) ("abc" . 5000)))
     (should (= (cdr case)
                (niwa-tool-exec--write-wait-time-ms
@@ -426,10 +426,9 @@ A synchronous result must come with exactly one matching acknowledgement."
     (should (= 30000 (plist-get (nthcdr 4 captured) :wait-ms)))
     (should
      (equal
-      '(execution-observe-requested
-        :execution-id "exec-1" :owner "/root" :input-p nil
+      '(:execution-id "exec-1" :owner "/root" :input-p nil
         :requested-yield-time-ms 30000 :effective-wait-ms 30000)
-      (car events)))
+      (alist-get 'execution-observe-requested events)))
     (should (string-prefix-p "delta" (plist-get result :result)))
     (should (eq 'poll
                 (plist-get (plist-get result :render-data)
@@ -438,6 +437,40 @@ A synchronous result must come with exactly one matching acknowledgement."
                        :control-succeeded-p))
     (should (plist-get (plist-get result :render-data)
                        :observation-output-p)))
+  :doc "new mail ends a pending poll early; unread mail and completion do not leave a waiter"
+  (pcase-dolist (`(,unread ,wake ,expected)
+                 '((nil mailbox "Ended early") (t mailbox nil) (nil nil nil)))
+    (let ((session (niwa-session--create :name "early-poll"))
+          observer result)
+      (when unread
+        (niwa-agent-control-enqueue-execution-result
+         session "/root" "done" "exec-0" t))
+      (let ((niwa--session session)
+            (niwa--current-request nil)
+            (niwa--agent-invocation nil))
+        (cl-letf (((symbol-function 'niwa-execution-observe)
+                   (lambda (_session _owner _id callback &rest _)
+                     (setq observer callback)))
+                  ((symbol-function 'niwa-execution-end-poll)
+                   (lambda (&rest _)
+                     (funcall observer
+                              '(:output "" :facts (:execution-id "exec-1"
+                                                   :state running)))))
+                  ((symbol-function 'niwa-telemetry-record) #'ignore))
+          (niwa-tool-exec--write-stdin
+           (lambda (value) (setq result value))
+           '(:execution_id "exec-1" :yield_time_ms 3600000))
+          (should (eq (not unread)
+                      (and (niwa-agent-control--waiter session "/root") t)))
+          (if wake
+              (niwa-agent-control--wake session "/root" wake)
+            (funcall observer '(:output "" :facts (:execution-id "exec-1"
+                                                   :state completed))))
+          (should-not (niwa-agent-control--waiter session "/root"))
+          (if (and wake (not unread))
+              (should (string-match-p expected (plist-get result :result)))
+            (should-not (and result (string-match-p "Ended early"
+                                                    (plist-get result :result)))))))))
   :doc "an empty poll of a running command names the cheaper wait"
   (pcase-dolist (`(,owner ,output ,expected)
                  '(("/root" "" "wakes you without polling")

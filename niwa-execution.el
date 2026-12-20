@@ -2161,6 +2161,14 @@ after WAIT-MS while the process remains live."
            (niwa-execution--cancel-observer record callback))))))
     nil))
 
+(defun niwa-execution-end-poll (session owner execution-id)
+  "Return OWNER's pending poll of EXECUTION-ID in SESSION now, if any."
+  (when-let* ((record (condition-case nil
+                          (niwa-execution--owned-yielded-record
+                           session owner execution-id)
+                        (niwa-execution-not-found nil))))
+    (niwa-execution--flush-observer record)))
+
 (defun niwa-execution-list (session owner)
   "Return immutable fact snapshots for OWNER's yielded SESSION executions."
   (let ((state (niwa-execution--state-for-session session))

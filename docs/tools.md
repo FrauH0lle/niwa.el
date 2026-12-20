@@ -1223,8 +1223,10 @@ PTY and Interrupt requests there; Stop remains available for the direct child.
 If the managed spool cannot be written, niwa records the file error,
 settles with `output-write-failed`, and starts the same bounded TERM/KILL path;
 unwritten chunks never advance output counters or previews.
-execution-io advertises a static 250-300000ms union range. Empty polls default
-to 5000ms and use 5000-300000ms; input writes default to 250ms and use
+execution-io advertises a static 250-3600000ms union range. Empty polls default
+to 5000ms and use 5000-3600000ms, shortened below the MCP client idle limit
+where `wait-for-mail` is; mail, agent results and root steering end them early,
+while mail already unread at the start does not. Input writes default to 250ms and use
 250-30000ms. These mode-dependent bounds remain handler policy because they
 depend on `chars`. `execution-io` sends ordinary input only to
 PTYs. Ctrl-C is written through a PTY or signals the pipe-mode process group.

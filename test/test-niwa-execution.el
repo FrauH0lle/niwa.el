@@ -772,6 +772,33 @@
            (niwa-execution-owner-live-p session "agent--owner")))
       (delete-directory root t))))
 
+(niwa-deftest niwa-execution-end-poll ()
+  ,test
+  (test)
+  :doc "returns a pending long poll now and ignores unknown executions"
+  (let* ((root (make-temp-file "niwa-managed-end-poll-" t))
+         (session (test-niwa-execution--session root))
+         (niwa-execution-process--child-kill-delay 0.05)
+         initial polled stopped id)
+    (skip-unless (not (eq system-type 'windows-nt)))
+    (unwind-protect
+        (progn
+          (setq initial
+                (test-niwa-execution--start-managed
+                 session root (list "sleep" "30")))
+          (setq id (plist-get (plist-get initial :facts) :execution-id))
+          (niwa-execution-observe
+           session "main" id (lambda (value) (setq polled value))
+           :wait-ms 3600000)
+          (should-not polled)
+          (niwa-execution-end-poll session "main" id)
+          (should (eq 'running (plist-get (plist-get polled :facts) :state)))
+          (should-not (niwa-execution-end-poll session "main" "missing"))
+          (niwa-execution-stop
+           session "main" id (lambda (value) (setq stopped value)))
+          (test-niwa-execution--wait (lambda () stopped)))
+      (delete-directory root t))))
+
 (niwa-deftest niwa-execution-stop ()
   ,test
   (test)
