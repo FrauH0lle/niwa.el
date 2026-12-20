@@ -479,10 +479,29 @@ Deliver the outcome to CALLBACK."
            (error (list :result (concat "Error: " (error-message-string err))
                         :status 'error)))))))))
 
+(defun niwa-tool-editing--render (name args result _data)
+  "Show NAME's action from ARGS and the changed items recorded in RESULT."
+  (if-let* ((record (niwa-tool-receipt result))
+            (title (gethash "title" record)) ((stringp title)))
+      (let ((address (plist-get args :artifact))
+            (count (cl-loop for field in '("changed" "changedHashes" "deleted")
+                            for items = (gethash field record)
+                            when (vectorp items) sum (length items))))
+        (niwa-tool-render-receipt
+         name (concat (niwa--truncate-display title 35 "…")
+                      " · " (or (plist-get args :action) (plist-get args :kind) "create")
+                      (when (> count 0)
+                        (format " · %d %s" count (if (= count 1) "change" "changes")))
+                      (when (stringp address)
+                        (concat " · " (niwa--truncate-display address 26 "…"))))
+         record))
+    (niwa-tool-render-text name args result nil)))
+
 (defun niwa-tool-editing--register ()
   "Register shared content tools."
   (niwa-define-tool
    :name "artifact-create" :handler #'niwa-tool-editing--create
+   :renderer '((success . niwa-tool-editing--render))
    :display-arg :title
    :summary "Create a shared whiteboard or document and attach it to this session."
    :description "Open a new named collaborative whiteboard or document in the project's artifact store, readable at the artifact:// address the result names, and attach it to this session. It appears under Shared work in every room of the project. All full/owner participants and agents can edit concurrently."
@@ -491,6 +510,7 @@ Deliver the outcome to CALLBACK."
    :async-p t :groups (edit))
   (niwa-define-tool
    :name "artifact-edit" :handler #'niwa-tool-editing--edit
+   :renderer '((success . niwa-tool-editing--render))
    :summary "Draw on a shared whiteboard or edit a shared document."
    :description "Edit a shared whiteboard or document. Use current hashes for existing targets. The artifact://ID overview shows HASH then each element's or block's JSON. patch: changes are {id,hash,set?,unset?,after?}; set merges fields and unset removes them, after replaces the whole element or block and null deletes it; a new element has no hash. A stale hash rejects the whole patch and returns current lines; unrelated edits survive. Whiteboards hold Excalidraw elements {id,type,x,y,width,height,...} of type rectangle/diamond/ellipse/text/arrow/line/freedraw/image/stickynote/frame, with Excalidraw's field names and values. Absent fields take Excalidraw defaults (strokeColor #1e1e1e, backgroundColor transparent, fillStyle solid, strokeWidth 2, roughness 1, opacity 100); omit version, versionNonce, updated, isDeleted and boundElements, which are derived. Label a shape or arrow with a text element whose containerId is that element; the label wraps and centres inside it. Connect shapes with an arrow whose startBinding/endBinding are {elementId,fixedPoint:[0.5,0.5],mode:\"orbit\"}; bound ends follow their shapes. Line, arrow and freedraw points are relative to x,y and stored at 0.1 units. Elements draw in fractional index order; new ones without an index go on top in the order listed. Existing images are referenced by fileId. image adds a new one from source: a file path, or a sessions://current/executions/output/, workspace://work/, sessions://current/work/ or artifact:// address (artifact://ID/images/KEY or artifact://ID/view.png) the model can read. PNG, JPEG, WebP or SVG up to 4.7 MB; an SVG is rasterized. A board image goes at x,y (default below the content) and a document image after afterId (default the end); width sets its display width and alt describes a document image. insert places a library item (ref from artifact://ID/library/; a remote whiteboard uses its origin's, from artifact://ID/library) with its top-left at x,y as new elements. A document is a list of top-level ProseMirror blocks, each with a unique attrs.id (nested nodes get theirs); a new block goes after afterId, default the end. Blocks: paragraph, heading (attrs.level 1-6), blockquote, codeBlock (attrs.language), horizontalRule, image, bulletList or orderedList (attrs.start) of listItem (a paragraph, then blocks), table of tableRow of tableHeader or tableCell (each holds blocks). Inline content is {type:\"text\",text,marks} and hardBreak; marks: bold, italic, underline, strike, code, link (attrs.href http(s), mailto or #). Images keep their artifact://ID/images/KEY src. rename uses title. background sets a whiteboard's canvas colour (#rrggbb; empty for the room theme). revert uses a contribution ID from artifact://ID/history and refuses if its targets changed. All mutations are attributed and committed on the host. Results list the stored lines of changed elements; whiteboard edits also return the resulting PNG."
    :args ((artifact string :required "Current artifact://ID of the board or document, using its alias here for a remote item.")
@@ -509,6 +529,7 @@ Deliver the outcome to CALLBACK."
    :async-p t :groups (edit))
   (niwa-define-tool
    :name "artifact-save-image" :handler #'niwa-tool-editing--save-image
+   :renderer '((success . niwa-tool-render-text))
    :display-arg :file_path
    :summary "Save an image from a shared whiteboard or document to a new file."
    :description "Write an image from a shared item to a new file. source is artifact://ID/images/KEY for an embedded image (a board file by its fileId, a document image by the key its src shows) or artifact://ID/view.png for the board as drawn. The file keeps the image's own format, so name it accordingly (.png, .jpg or .webp). Refuses an existing file; choose a new name or remove the old file first. Copy ordinary files with bash."

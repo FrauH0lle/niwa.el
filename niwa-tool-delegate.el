@@ -118,6 +118,15 @@
     (funcall callback (list :result (json-serialize result :null-object nil)))
     nil))
 
+(defun niwa-tool-delegate--render (name args result _data)
+  "Show NAME's action from ARGS with the recorded task and state in RESULT."
+  (when-let* ((record (niwa-tool-receipt result))
+              (task (gethash "task_session" record)) ((stringp task))
+              (state (or (gethash "state" record) (gethash "status" record)))
+              ((stringp state)))
+    (niwa-tool-render-receipt
+     name (format "%s · %s · %s" (plist-get args :action) state task) record)))
+
 (defun niwa-tool-delegate--register ()
   "Register the Delegate tool."
   (niwa-define-tool
@@ -131,6 +140,7 @@
                                                            (or (plist-get args :thread) (plist-get args :task_session)
                                                                (plist-get args :event_ref) "")))))
    :handler #'niwa-tool-delegate--handle
+   :renderer '((success . niwa-tool-delegate--render))
    :async-p t
    :args ((action string :required "What to do."
                   :enum ["start" "report"])

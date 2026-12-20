@@ -455,21 +455,25 @@ addresses."
 (defun niwa-tool-fs-search-render-grep (name args result render-data)
   "Rendering plist for the grep tool.
 NAME is \"grep\".  ARGS carries `:pattern' (the search regex).  RESULT
-is the raw matches output.  Header shows the pattern and match count
-\(one line per match); body fontifies as `grep-mode' for file:line
-coloring.  `grep-mode' is autoloaded; `niwa-view--fontify-as' falls
-back to text verbatim if activation fails."
+is the raw output.  Prefer a recorded count from RENDER-DATA.  Content
+includes headings and context, so its lines are not a match count."
   (when (stringp result)
     (let* ((pattern (or (plist-get args :pattern) ""))
-           (visible (niwa-tool-fs-strip-system-reminders result))
-           (matches (or (plist-get render-data :count)
-                        (if (or (string-prefix-p "No matches found" visible)
-                                (string-prefix-p "Error:" visible))
-                            0
-                          (length (seq-filter (lambda (l) (not (string-empty-p l)))
-                                              (split-string visible "\n")))))))
-      (list :header (format "%s: %s (%d matches)"
-                            (or name "grep") pattern matches)
+           (mode (plist-get args :output_mode))
+           (count (plist-get render-data :count))
+           (visible (unless count (niwa-tool-fs-strip-system-reminders result)))
+           (label
+            (cond
+             (count (format "%d %s" count (if (= count 1) "match" "matches")))
+             ((or (string-prefix-p "No matches found" visible)
+                  (string-prefix-p "Error:" visible)) "0 matches")
+             ((equal mode "count") "counts by file")
+             (t (let ((lines (length (split-string visible "\n" t))))
+                  (format "%d %s%s" lines
+                          (if (or (equal mode "content") (string-search "... Results truncated" visible))
+                              "output line" "matching file")
+                          (if (= lines 1) "" "s")))))))
+      (list :header (format "%s: %s (%s)" (or name "grep") pattern label)
             :body result
             :body-mode 'grep-mode
             :initially-collapsed-p t))))
@@ -480,8 +484,7 @@ NAME is \"glob\".  ARGS carries `:pattern'.  RESULT is a newline-separated
 list of matching files.  Header shows pattern and file count."
   (when (stringp result)
     (let* ((pattern (or (plist-get args :pattern) ""))
-           (lines (seq-filter (lambda (l) (not (string-empty-p l)))
-                              (split-string result "\n")))
+           (lines (unless (plist-get render-data :count) (split-string result "\n" t)))
            (files (or (plist-get render-data :count)
                       (if (or (string-prefix-p "No files found" result)
                               (string-prefix-p "Error:" result))
@@ -490,8 +493,8 @@ list of matching files.  Header shows pattern and file count."
                                  (lambda (line)
                                    (not (string-prefix-p "... Results truncated" line)))
                                  lines))))))
-      (list :header (format "%s: %s (%d files)"
-                            (or name "glob") pattern files)
+      (list :header (format "%s: %s (%d file%s)"
+                            (or name "glob") pattern files (if (= files 1) "" "s"))
             :body result
             :body-mode nil
             :initially-collapsed-p t))))

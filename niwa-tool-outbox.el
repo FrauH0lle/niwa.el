@@ -243,13 +243,12 @@ blocks enter the transcript only at the next model input boundary."
 
 (defun niwa-tool-outbox--render (name args result _data)
   "Show NAME's operation in ARGS and recorded RESULT, never the reply text."
-  (when-let* ((record (and (stringp result)
-                           (condition-case nil (json-parse-string result :object-type 'plist)
-                             (json-error nil))))
-              (status (plist-get record :status)))
-    (list :header (format "%s: %s · %s · %s" name (plist-get args :operation) status
-                          (or (plist-get record :thread) (plist-get args :connection)))
-          :body result :initially-collapsed-p t)))
+  (when-let* ((record (niwa-tool-receipt result))
+              (status (gethash "status" record)) ((stringp status)))
+    (niwa-tool-render-receipt
+     name (format "%s · %s · %s" (plist-get args :operation) status
+                  (or (gethash "thread" record) (plist-get args :connection)))
+     record)))
 
 (defun niwa-tool-outbox--register ()
   "Register the Outbox tool."

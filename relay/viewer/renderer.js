@@ -387,13 +387,17 @@
 
   function renderToolPresentation(presentation, disclosures, path) {
     const status = presentation.status || 'completed';
-    const details = el('details', `tool ${status}`);
+    const expandable = presentation.body || presentation.diff || presentation.truncated
+      || presentation.children?.length || presentation.attachments?.length;
+    const details = el(expandable ? 'details' : 'div', `tool ${status}`);
     if (presentation.sourceId && presentation.sourceId !== 'root') details.dataset.toolUseId = presentation.sourceId;
-    details.open = presentation.collapsed === false;
-    disclosures.set(path, details);
-    const summary = el('summary');
+    if (expandable) {
+      details.open = presentation.collapsed === false;
+      disclosures.set(path, details);
+    }
+    const summary = el(expandable ? 'summary' : 'div', 'tool-heading');
     const glyph = {completed: '\u2713', failed: '\u2715', denied: '\u2715',
-      cancelled: '\u2715', warning: '!', running: '\u25cf'}[status] || '\u00b7';
+      cancelled: '–', warning: '!', running: '\u25cf'}[status] || '\u00b7';
     const mark = el('span', `st ${status}`, glyph);
     mark.setAttribute('role', 'img');
     mark.setAttribute('aria-label', status);
@@ -401,8 +405,9 @@
     const name = presentation.name || 'Tool';
     summary.append(el('span', 'tname', name));
     const header = presentation.header || '';
-    const target = header.startsWith(`${name}: `) ? header.slice(name.length + 2)
-      : presentation.detail || (header !== name ? header : '');
+    const target = !header || header === name ? presentation.detail || ''
+      : header.startsWith(`${name}: `) ? header.slice(name.length + 2)
+      : header.startsWith(`${name} `) ? header.slice(name.length + 1) : header;
     summary.append(el('span', 'targ', target));
     if (typeof presentation.approval === 'string') {
       const approval = el('span', 'tool-approval', 'Auto-approved · once');
@@ -410,6 +415,7 @@
       summary.append(approval);
     }
     details.append(summary);
+    if (!expandable) return details;
     if (presentation.diff) {
       const diff = renderDiff(presentation.diff);
       diff.className = 'result diff';

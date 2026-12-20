@@ -306,6 +306,25 @@ own Goal turn before continuation.  The rejection that reaches
                                               (niwa-tool-goal--report outcome)))))))))))))
        'goal-review))))
 
+(defun niwa-tool-goal--render (name _args result _data)
+  "Show NAME's recorded objective and token budget from RESULT."
+  (when-let* ((record (niwa-tool-receipt result))
+              ((= 1 (hash-table-count record)))
+              (goal (gethash "goal" record)) ((hash-table-p goal))
+              (objective (gethash "objective" goal)) ((stringp objective)))
+    (niwa-tool-render-receipt name objective goal)))
+
+(defun niwa-tool-goal--render-update (name _args result _data)
+  "Show NAME's RESULT, not the status requested before verification."
+  (when (stringp result)
+    (when-let* ((label (cond ((equal result "Goal complete") "complete")
+                             ((equal result "Goal blocked") "blocked")
+                             ((string-prefix-p "Goal complete.\n\n" result)
+                              "complete · partial verification")
+                             ((string-prefix-p "Goal remains active:" result) "verification rejected")
+                             ((string-prefix-p "Goal blocked:" result) "blocked after verification"))))
+      (niwa-tool-render-receipt name label result))))
+
 (defun niwa-tool-goal--register ()
   "Register Goal creation and completion tools."
   (niwa-define-tool
@@ -313,6 +332,7 @@ own Goal turn before continuation.  The rejection that reaches
    :description "Start a persistent Goal that continues across turns, only when explicitly requested."
    :prompt-file "prompts/tools/goal-create.md"
    :handler #'niwa-tool-goal--handle-create
+   :renderer '((success . niwa-tool-goal--render))
    :args ((objective string :required "Full requested outcome, nonblank.")
           (token_budget integer :optional "Positive token limit, only when explicitly requested. Omit for the configured default."))
    :read-only-p t
@@ -322,6 +342,7 @@ own Goal turn before continuation.  The rejection that reaches
    :description "Mark the active goal blocked, or request independently verified completion."
    :prompt-file "prompts/tools/goal-update.md"
    :handler #'niwa-tool-goal--handle-update
+   :renderer #'niwa-tool-goal--render-update
    :async-p t
    :args ((status string :required
                   "Request completion verification or immediately record a blocker."

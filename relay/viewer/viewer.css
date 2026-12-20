@@ -345,22 +345,24 @@ body:not([data-owner-link]) .owner-message-action { display: none; }
   background: none;
   margin: 0;
 }
-.tool > summary {
+.tool-heading {
   list-style: none;
   display: flex;
   align-items: baseline;
   gap: .55rem;
   padding: .12rem 0;
-  cursor: pointer;
   font-size: .86rem;
 }
+.tool > summary { cursor: pointer; }
+.tool > summary::after { content: '▸'; color: var(--muted); }
+.tool[open] > summary::after { content: '▾'; }
 .tool > summary::-webkit-details-marker { display: none; }
-.tool > summary .st {
+.tool-heading .st {
   width: .7rem;
   flex-shrink: 0;
   font-size: .78rem;
 }
-.tool > summary .st.completed { color: var(--ok); }
+.tool-heading .st.completed { color: var(--ok); }
 .execution-breadcrumb { display: flex; align-items: baseline; flex-wrap: wrap; gap: .3rem; font-size: .9rem; color: var(--muted); }
 /* Reasoning stays separate from tool activity, with a quiet collapsed label. */
 .thinking > summary {
@@ -404,11 +406,11 @@ div.request-summary::after, .request-summary > summary::after {
 .execution-result-dialog { width: min(850px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; background: var(--surface); color: var(--ink); border: 1px solid var(--rule-strong); border-radius: 6px; }
 .execution-result-dialog::backdrop { background: #0006; }
 .execution-result-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.tool > summary .st.failed { color: var(--failed); }
-.tool > summary .st.running { color: var(--running); }
+.tool-heading .st.failed { color: var(--failed); }
+.tool-heading .st.running { color: var(--running); }
 .tool > summary:hover .tname { text-decoration: underline; }
-.tool .tname { font-weight: 600; white-space: nowrap; color: var(--fn); }
-.tool-approval { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+.tool .tname { font-weight: 600; overflow-wrap: anywhere; max-width: 46%; color: var(--fn); }
+.tool-approval { color: var(--muted); font-size: .8rem; }
 .tool .targ {
   color: var(--muted);
   overflow: hidden;
@@ -427,7 +429,11 @@ div.request-summary::after, .request-summary > summary::after {
   line-height: 1.55;
   max-height: 24rem;
 }
-.tool.failed .result { color: var(--failed); }
+.tool[open] > summary .targ, div.tool > .tool-heading .targ {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tool > pre.result { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Structure inside a tool result: line-number gutters and the
    path:line prefix grep puts in front of every match. These are
    scaffolding, so they recede and let the source carry the colour. */
@@ -960,7 +966,8 @@ div.request-summary::after, .request-summary > summary::after {
   margin: .5rem 0;
 }
 .st.warning { color: #a66b00; }
-.st.denied, .st.cancelled { color: var(--failed); }
+.st.denied { color: var(--failed); }
+.st.cancelled { color: var(--muted); }
 
 .shared-context { margin-top: 10px; font: 13px system-ui; }
 .shared-context > summary { cursor: pointer; color: var(--muted); }

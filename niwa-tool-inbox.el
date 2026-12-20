@@ -96,6 +96,16 @@
                                          (plist-put result :thread (niwa-resource-inbox-address connection "threads" thread))
                                          :null-object nil)))))))
 
+(defun niwa-tool-inbox--render (name args result _data)
+  "Show NAME's routing action from ARGS and the thread recorded in RESULT."
+  (if (equal (plist-get args :action) "hand_back")
+      (niwa-tool-render-text name args result nil)
+    (when-let* ((record (niwa-tool-receipt result))
+                (thread (gethash "thread" record)) ((stringp thread)))
+      (niwa-tool-render-receipt
+       name (format "%s %s" (plist-get args :action)
+                    (string-remove-prefix "workspace://inbox/" thread)) record))))
+
 (defun niwa-tool-inbox--register ()
   "Register the Inbox tool."
   (niwa-define-tool
@@ -106,6 +116,7 @@
                   (format "%s %s" (plist-get args :action)
                           (string-remove-prefix "workspace://inbox/" (or (plist-get args :thread) ""))))
    :handler #'niwa-tool-inbox--handle
+   :renderer '((success . niwa-tool-inbox--render))
    :async-p t
    :args ((action string :required "Thread action: bind, hand_back, subscribe or unsubscribe, subject to connection support.")
           (thread string :required "Exact thread link from mail or a stored record.")

@@ -580,7 +580,7 @@ NAME is needed when no registered tool exists for a historical row."
                  nil))))))))))
 
 (defun niwa-view--tool-result-line-count (result)
-  "Return the number of non-empty lines in RESULT."
+  "Count lines in RESULT including interior blank lines."
   (if (not (stringp result))
       0
     (let ((pos 0)
@@ -588,8 +588,7 @@ NAME is needed when no registered tool exists for a historical row."
           (len (length result)))
       (while (< pos len)
         (let ((next (or (string-search "\n" result pos) len)))
-          (unless (= pos next)
-            (cl-incf lines))
+          (cl-incf lines)
           (setq pos (1+ next))))
       lines)))
 
@@ -606,16 +605,16 @@ RENDER-DATA may carry the pipeline's structured `:status'."
                            (niwa-tool-display-string
                             tool-name args (niwa-diagnostic-scope niwa--data-buffer))
                          (error nil))))
-         (lines (niwa-view--tool-result-line-count result))
-         (status (niwa-view--tool-render-status result render-data))
-         (metadata (if (eq status 'error)
-                       "error"
-                     (format "%d %s" lines
-                             (if (= lines 1) "line" "lines"))))
+         (status (if (memq (plist-get render-data :status) '(cancelled running))
+                     (plist-get render-data :status)
+                   (niwa-view--tool-render-status result render-data)))
+         (metadata (cond ((memq status '(cancelled running error)) (symbol-name status))
+                         (t (pcase (niwa-view--tool-result-line-count result)
+                              (0 "no output") (1 "1 line") (n (format "%d lines" n))))))
          (header (concat tool-name
                          (when (and primary
                                     (not (string-empty-p primary)))
-                           (concat ": " primary))
+                           (concat ": " (replace-regexp-in-string "[[:cntrl:]]+" " " primary)))
                          (format " (%s)" metadata))))
     (list :header header
           :body (and (not collapsed-only) (stringp result) result)

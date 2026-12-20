@@ -950,6 +950,13 @@ Well-formed tool segments always render through a registered renderer
 or the generic fallback. Malformed or unparseable tool segments keep the
 safe raw-text fallback.
 
+Every built-in registers a renderer. For receipt-style results, use
+`niwa-tool-receipt` to decode a small JSON object and check the fields that
+identify the outcome. `niwa-tool-render-receipt` pairs a short summary with
+labelled result fields or plain text. It skips body formatting on summary-only
+passes. Return nil for an unrecognized receipt so the original result remains
+inspectable. Never infer a successful action from its requested arguments.
+
 Renderers that remove appended system reminders from
 their display body must strip only an explicit trailing appended block.
 Tool output may legitimately contain marker-shaped text, especially read

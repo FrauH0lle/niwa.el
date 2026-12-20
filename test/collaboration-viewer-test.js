@@ -3240,7 +3240,7 @@ async function main() {
       id: 'root', name: 'ToolCall', status: 'running', collapsed: true,
       children: [{id: 'child', name: 'read', status: 'running', collapsed: true,
         body: 'retained body', approval: 'Safe <inspection>'},
-        {id: 'sibling', name: 'read', status: 'running', collapsed: true}],
+        {id: 'sibling', sourceId: 'sibling', name: 'read', status: 'running', collapsed: true}],
     }};
   await deliverTo(sockets[1], {t: 'record', record: approvedRecord});
   let approvedTurn = findByRecordId(nodes.transcript, approvedRecord.id);
@@ -3249,7 +3249,9 @@ async function main() {
   const hint = findByClass(approvedTurn.disclosures.get('root/child'), 'tool-approval');
   assert.equal(textOf(hint), 'Auto-approved · once');
   assert.equal(hint.attributes.title, 'Safe <inspection>');
-  assert.equal(findByClass(approvedTurn.disclosures.get('root/sibling'), 'tool-approval'), null);
+  assert.equal(approvedTurn.disclosures.has('root/sibling'), false);
+  const sibling = elements(approvedTurn.disclosures.get('root')).find(n => n.dataset.toolUseId === 'sibling');
+  assert.equal(findByClass(sibling, 'tool-approval'), null);
   approvedTurn.disclosures.get('root').open = true;
   approvedTurn.disclosures.get('root/child').open = true;
   const failedApproved = {...approvedRecord, revision: 1, status: 'failed', presentation: {

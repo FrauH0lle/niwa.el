@@ -2102,8 +2102,12 @@ The host applies the menu rules at receipt and queued delivery, checking
 the original grant, tier and invitation, current policy, session eligibility,
 invocation kind and arguments. Losing one skill rejects the whole selection.
 
-Browser tool rows use the host's bounded semantic presentation tree. `eval` rows
-show nested tool calls and returned output. Skill bodies render as safe
+Browser tool rows use the host's bounded semantic presentation tree. The
+host's header takes precedence over the operand preview. Rows without content
+have no disclosure control. Expand a receipt to see labelled results, not
+the full input arguments. A successful literal `eval` call with one matching
+direct child shows that tool's row; other `eval` rows show nested tool calls
+and returned output. Skill bodies render as safe
 Markdown, with delivered dependencies in separate collapsed foldouts. Missing
 historical dependency bodies are labelled unavailable rather than reread from
 current files. Raw model-facing reminder wrappers are not the display body.

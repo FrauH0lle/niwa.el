@@ -252,6 +252,47 @@ Intended for testing and cleanup."
 ;;
 ;;; Display
 
+(defun niwa-tool-receipt (result)
+  "Decode a small JSON object RESULT for display, or return nil."
+  (when (and (stringp result) (<= (length result) 50000))
+    (let ((object (condition-case nil (json-parse-string result) (json-error nil))))
+      (and (hash-table-p object) object))))
+
+(defun niwa-tool--receipt-value (value)
+  "Display a decoded receipt VALUE, preserving structured values as JSON."
+  (if (stringp value) value (json-serialize value)))
+
+(defun niwa-tool--receipt-lines (object)
+  "Label the non-null fields of receipt OBJECT, preserving nested values."
+  (let (lines)
+    (maphash
+     (lambda (key value)
+       (unless (eq value :null)
+         (push (concat (replace-regexp-in-string
+                        "\\bId\\b" "ID" (capitalize (string-replace "_" " " key)) t)
+                       (if (vectorp value)
+                           (concat ":\n" (mapconcat #'niwa-tool--receipt-value value "\n"))
+                         (concat ": " (niwa-tool--receipt-value value))))
+               lines)))
+     object)
+    (string-join (nreverse lines) "\n")))
+
+(defun niwa-tool-render-receipt (name summary receipt)
+  "Render NAME with a one-line SUMMARY and a text or JSON RECEIPT."
+  (list :header (concat name ": " (niwa--truncate-display
+                                    (replace-regexp-in-string "[[:cntrl:]]+" " "
+                                                              (niwa-tool-web-summary summary))
+                                    100 "…"))
+        :body (unless niwa-tool-render-summary-only
+                (if (stringp receipt) receipt (niwa-tool--receipt-lines receipt)))
+        :initially-collapsed-p t))
+
+(defun niwa-tool-render-text (name args result _data)
+  "Pair NAME's display operand from ARGS with its plain RESULT."
+  (when-let* (((stringp result)) ((not (string-empty-p result)))
+              (label (niwa-tool-display-string name args)))
+    (niwa-tool-render-receipt name label result)))
+
 (defun niwa-tool--first-required-arg (tool)
   "Return the keyword for TOOL's first required arg, or nil."
   (let ((args (niwa-tool-args tool)))

@@ -76,6 +76,14 @@ An active workspace schedule run shares its schedule's file instead."
         (niwa-workspace-schedule-record-notice))
       (list :result (concat "Notified: " text)))))
 
+(defun niwa-tool-notify--render (name args result _data)
+  "Pair NAME's notice in ARGS with its recorded delivery RESULT."
+  (when-let* (((stringp result))
+              (outcome (cond ((equal result "Duplicate notice suppressed.") "duplicate suppressed")
+                             ((string-prefix-p "Notified: " result) "delivered"))))
+    (let ((label (niwa-tool-display-string name args)))
+      (niwa-tool-render-receipt name (if label (concat label " · " outcome) outcome) result))))
+
 (defun niwa-tool-notify-register ()
   "Register the root notification tool."
   (niwa-define-tool
@@ -83,6 +91,7 @@ An active workspace schedule run shares its schedule's file instead."
    :description "Send the user one short deliberate notice, not an ordinary reply. Identical text is suppressed for 24 hours."
    :args ((text string :required "A single nonblank line, at most 240 characters."))
    :handler #'niwa-tool-notify--handle
+   :renderer '((success . niwa-tool-notify--render))
    :read-only-p t))
 
 (provide 'niwa-tool-notify)

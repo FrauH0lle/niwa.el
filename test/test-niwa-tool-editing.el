@@ -40,7 +40,7 @@
     ;; Headers abbreviate long arguments; the result retains the exact link.
     (should (string-search (substring address 0 24) (plist-get row :header)))
     (should (string-search address (plist-get row :body)))
-    (should (string-search "Published" (plist-get row :body)))))
+    (should (string-search "Title: Published" (plist-get row :body)))))
 
 (niwa-deftest niwa-tool-editing-turn
   (:quiet t :doc "Create, inspect and edit an artifact through the offered routes")
@@ -97,7 +97,7 @@
               (with-current-buffer view
                 (niwa-view--full-rerender)
                 (goto-char (niwa-view-transcript-tail))
-                (search-backward "artifact-edit: artifact://")
+                (search-backward "artifact-edit: Published · rename · artifact://")
                 (search-backward "artifact-create: Draft"))
               (let* ((file (file-name-concat (niwa-session-working-directory session) "board.png"))
                      (args (list :source (concat address "/view.png") :file_path file)))

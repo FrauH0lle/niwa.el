@@ -38,7 +38,9 @@ test('Schedule activity has a visible label with the room styles at desktop and 
       for (const [index, detail] of ['create', 'create', 'change'].entries()) {
         target.append(renderer.renderRecord({id: `schedule-${index}`, kind: 'tool',
           activity: {id: 'schedule-0', summary, running: 0, status: 'completed'},
-          presentation: {name: 'schedule', detail, body: 'ok', collapsed: true}}));
+          presentation: {name: 'schedule', detail, status: 'completed',
+            header: `schedule: ${detail}d session wake-up · 14:30`,
+            body: `Time: 14:30\nRepeat: daily\nNote: Review ${'a'.repeat(90)}`, collapsed: true}}));
       }
       renderer.groupActivity(target);
     }, summary);
@@ -49,6 +51,18 @@ test('Schedule activity has a visible label with the room styles at desktop and 
     assert.equal(await label.isVisible(), true);
     assert.equal(await label.evaluate(node => getComputedStyle(node).textTransform), 'none',
                  'the phone activity sheet must not restyle the transcript label');
+    await label.click();
+    const first = page.locator('#transcript .tool').first();
+    await first.locator('summary').press('Enter');
+    for (const [width, height] of [[375, 629], [1200, 800]]) {
+      await page.setViewportSize({width, height});
+      assert.equal(await first.locator('.targ').innerText(), 'created session wake-up · 14:30');
+      assert.equal(await first.locator('.result').isVisible(), true);
+      for (const selector of ['.targ', '.result']) {
+        assert.ok(await first.locator(selector).evaluate(node => node.scrollWidth <= node.clientWidth));
+      }
+      await capture(page, `tool-receipt-${width}`);
+    }
   } finally { await browser.close(); }
 });
 

@@ -27,11 +27,6 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   and mobile. Let the owner preview and approve the exact before/after images
   and reply text before any upload or post. Respect attachment access controls
   and verify that the screenshots render for the intended audience.
-- **Tool rendering: a pretty header and body for every tool call.** A
-  specialist called through live Eval should show its own result when safe,
-  as in `web-fetch: <host>`. Give every tool a readable header
-  and a readable expanded body. A few plain exceptions, such as `wait-for-mail`,
-  may stay.
 - **Browser-first onboarding: live rehearsal.** The host lobby, scoped
   invitations, owner sign-in, GitHub App onboarding, reviewed replies and
   draft PRs, and the browser guide ([Getting started in the

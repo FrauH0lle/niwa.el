@@ -268,7 +268,11 @@ breadcrumb. Model-facing mailbox payloads and agent settlement are unchanged.
 Targeted tool-progress refreshes replace only the tool row and its nested
 calls, leaving separate completion and hook-audit rows untouched.
 
-A tool row's header shows a shortened operand. Expanding the row, including a
+A tool row's header summarizes the action, target and recorded outcome where
+available. For example, a schedule shows the wake-up time; its expanded body
+includes the note and recurrence. A successful literal `niwa-call-tool` in
+Eval shows the matching specialist's row. Computed or compound calls keep
+Eval's returned value and nested calls. Expanding a row, including a
 nested call row, adds a collapsed `◇ input` line below its result; `TAB` there
 shows every argument in full, one `name: value` entry each, with a one-line eval
 expression pretty-printed. Its fold is remembered by tool call, across turn

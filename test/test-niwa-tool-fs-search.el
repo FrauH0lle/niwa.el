@@ -1691,12 +1691,12 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
   :doc "returns nil for non-string result"
   (should (null (niwa-tool-fs-search-render-grep "grep" '(:pattern "p") nil nil)))
 
-  :doc "header includes pattern and match count; body-mode is grep-mode"
+  :doc "header includes pattern and output line count; body-mode is grep-mode"
   (let* ((body "file1.el:10:match1\nfile1.el:22:match2\nfile2.el:3:match3\n")
          (plist (niwa-tool-fs-search-render-grep
-                 "grep" '(:pattern "foo") body nil)))
+                 "grep" '(:pattern "foo" :output_mode "content") body nil)))
     (should (string-match-p "\\`grep: foo " (plist-get plist :header)))
-    (should (string-match-p "3 matches" (plist-get plist :header)))
+    (should (string-match-p "3 output lines" (plist-get plist :header)))
     (should (eq 'grep-mode (plist-get plist :body-mode))))
 
   :doc "no matches sentinel shows 0 matches, not 1"
@@ -1709,17 +1709,17 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
                  "grep" '(:pattern "foo") "Error: search failed (exit code 2)\n\n" nil)))
     (should (string-match-p "0 matches" (plist-get plist :header))))
 
-  :doc "match count ignores appended system reminders"
+  :doc "output line count ignores appended system reminders"
   (let* ((body "file.el:1:foo\n\n<system-reminder>\nuse xref\n</system-reminder>")
          (plist (niwa-tool-fs-search-render-grep
-                 "grep" '(:pattern "foo") body nil)))
-    (should (string-match-p "1 match" (plist-get plist :header))))
+                 "grep" '(:pattern "foo" :output_mode "content") body nil)))
+    (should (string-match-p "1 output line" (plist-get plist :header))))
 
-  :doc "match count preserves literal system reminder content"
+  :doc "output line count preserves literal system reminder content"
   (let* ((body "file.el:1:<system-reminder>\nfile.el:2:sample\nfile.el:3:</system-reminder>")
          (plist (niwa-tool-fs-search-render-grep
-                 "grep" '(:pattern "system-reminder") body nil)))
-    (should (string-match-p "3 matches" (plist-get plist :header)))))
+                 "grep" '(:pattern "system-reminder" :output_mode "content") body nil)))
+    (should (string-match-p "3 output lines" (plist-get plist :header)))))
 
 (niwa-deftest niwa-tool-fs-search-render-glob ()
   ,test

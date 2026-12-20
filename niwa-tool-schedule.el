@@ -174,6 +174,26 @@ PREVIOUS is the existing schedule when changing one."
       (action (user-error "Unknown schedule action: %S" action)))
     nil))
 
+(defun niwa-tool-schedule--render (name _args result _data)
+  "Show NAME's recorded operation and time from RESULT."
+  (when-let* ((receipt (niwa-tool-receipt result))
+              ((= (hash-table-count receipt) (if (stringp (gethash "now" receipt)) 2 1)))
+              (action (cl-find-if (lambda (key) (hash-table-p (gethash key receipt)))
+                                  '("created" "changed" "cancelled")))
+              (entry (gethash action receipt))
+              (target (gethash "target" entry))
+              ((member target '("session" "workspace"))))
+    (when-let* ((now (gethash "now" receipt))) (puthash "now" now entry))
+    (let ((time (gethash "time" entry))
+          (id (gethash "id" entry)))
+      (niwa-tool-render-receipt
+       name (concat (if (and (stringp id) (not (equal action "created")))
+                        (concat (if (equal action "changed") "change " "cancel ") id " ·")
+                      action)
+                    (if (equal target "session") " session wake-up" " workspace job")
+                    (when (stringp time) (concat " · " time)))
+       entry))))
+
 (defun niwa-tool-schedule--register ()
   "Register the schedule tool."
   (niwa-define-tool
@@ -181,6 +201,7 @@ PREVIOUS is the existing schedule when changing one."
    :description "Schedule future turns. Canceling a workspace job deletes its run history."
    :prompt-file "prompts/tools/schedule.md"
    :handler #'niwa-tool-schedule--handle
+   :renderer '((success . niwa-tool-schedule--render))
    :display-arg (lambda (args)
                   (let* ((action (plist-get args :action))
                          (target (if (equal action "create") (or (plist-get args :target) "session")

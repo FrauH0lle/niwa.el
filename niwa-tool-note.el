@@ -20,6 +20,15 @@
                (format "create %s:%s" (file-name-nondirectory file) (plist-get op :start_line))))
             ((plist-get op :note) (format "%s %s" (plist-get op :action) (plist-get op :note)))))))
 
+(defun niwa-tool-note--render (name args result _data)
+  "Summarize NAME's recorded creates, or show the operation in ARGS and RESULT."
+  (let ((count (length (plist-get args :operations))))
+    (if (and (> count 1) (stringp result)
+             (string-match-p "\\`create Note #[^\n]+\\(?:\ncreate Note #[^\n]+\\)*\\'" result)
+             (= count (1+ (cl-count ?\n result))))
+        (niwa-tool-render-receipt name (format "%d notes created" count) result)
+      (niwa-tool-render-text name args result nil))))
+
 (defun niwa-tool-note-register ()
   "Register the model's workspace note tool."
   (niwa-define-tool
@@ -35,6 +44,7 @@ Do not close or send notes unless the user asks.
 Close marks a note complete; send starts or reuses a note conversation without opening a view.
 A batch failure reports completed effects; do not repeat them on retry."
     :handler #'niwa-tool-note-write
+    :renderer '((success . niwa-tool-note--render))
     :display-arg #'niwa-tool-note--target
     :args ((operations array :required "One or more operations in order, with sends dispatched together last."
                        :items (:type object

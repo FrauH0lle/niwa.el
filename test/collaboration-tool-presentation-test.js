@@ -13,6 +13,15 @@ const document = {createElement(tag) {
 load('relay/viewer/renderer.js', {window, document});
 const href = navigation({window, document});
 const renderer = window.niwaTranscriptRenderer;
+const watch = renderer.renderRecord({kind: 'tool', presentation: {
+  name: 'monitor', detail: 'tail -f file', header: 'Watching: build · watching',
+  status: 'running', body: 'output', collapsed: true}});
+assert.match(textOf(watch), /build · watching/);
+assert.doesNotMatch(textOf(watch), /tail -f/);
+const wait = renderer.renderRecord({kind: 'tool', presentation: {
+  name: 'wait-for-mail', header: 'wait-for-mail: agents (timeout)', status: 'completed'}});
+assert.match(textOf(wait), /agents \(timeout\)/);
+assert.equal(wait.disclosures.size, 0);
 const record = {id: 'tool-envelope', kind: 'tool', name: 'ToolCall', status: 'completed',
   result: '<system-reminder>Raw dependency</system-reminder>',
   presentation: {id: 'root', name: 'Skill', detail: 'artifact-dashboard',
