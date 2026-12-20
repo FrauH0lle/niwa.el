@@ -12,9 +12,12 @@ async function openAppearance(page) {
   await page.locator('#appearance-menu > summary').click();
 }
 
+const request={t:'ui-request',reqId:7,body:'Apply the proposed room layout?\nReview the changes before continuing.',bodyKind:'text',options:[{id:'apply',label:'Apply changes'},{id:'review',label:'Keep reviewing'}],allowFeedback:true};
+const directory=new URL('../../.scratch/design-integration/screenshots/',import.meta.url).pathname;
+
 // Exercise the packaged room DOM/renderers; deterministic frames replace the transport only.
 // The real encrypted relay and host are covered by room.browser.mjs.
-test('room appearance, navigation and decisions preserve work', async t => {
+async function room(t,{closed=false}={}) {
   const {browser,url}=await editorFixture(t),context=await browser.newContext();
   const relayTransport = async route => {
     const source=await readFile(new URL('../../relay/viewer/transport.js',import.meta.url),'utf8');
@@ -60,8 +63,18 @@ test('room appearance, navigation and decisions preserve work', async t => {
   await context.route('**/transport.js',relayTransport);
   const page=await context.newPage();page.setDefaultTimeout(7000);
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  t.after(()=>assert.deepEqual(errors,[]));
+  if(process.env.NIWA_DESIGN_SCREENSHOTS) await mkdir(directory,{recursive:true});
+  if(closed) await page.addInitScript(()=>{window.closedRoomTest=true;});
   await page.goto(`${url}/room#designroom000001.${Buffer.alloc(64).toString('base64url')}`);
-  await page.locator('#editing-status').getByText('Shared editing is ready.',{exact:true}).waitFor();
+  if(!closed) {
+    await page.locator('#editing-status').getByText('Shared editing is ready.',{exact:true}).waitFor();
+  }
+  return {page,context,browser,url,relayTransport};
+}
+
+test(`guest names follow open tabs and survive reload without losing a draft`, async t => {
+  const {page,context,browser,url,relayTransport}=await room(t);
   const label=page.locator('#you-label');
   const generatedName = await label.innerText();
   assert.match(generatedName,/^[A-Z][a-z]+ [A-Z][a-z]+$/);
@@ -127,6 +140,10 @@ test('room appearance, navigation and decisions preserve work', async t => {
   await page.reload();
   await page.locator('#editing-status').getByText('Shared editing is ready.',{exact:true}).waitFor();
   assert.equal(await label.innerText(),fresh);
+});
+
+test(`choosing a skill preserves the draft`, async t => {
+  const {page}=await room(t);
   await page.locator('#composer-input').fill('Keep this unsent draft');
   await page.locator('#skills-button').click();await page.locator('#skill-search').fill('review');
   assert.equal(await page.locator('.skill-chip:visible').count(),1);
@@ -134,7 +151,10 @@ test('room appearance, navigation and decisions preserve work', async t => {
   assert.equal(await page.locator('.skill-chip:visible').getAttribute('aria-pressed'),'true');
   assert.equal(await page.locator('#composer-input').inputValue(),'Keep this unsent draft');
   await page.locator('#commands-box > summary').click();
-  const request={t:'ui-request',reqId:7,body:'Apply the proposed room layout?\nReview the changes before continuing.',bodyKind:'text',options:[{id:'apply',label:'Apply changes'},{id:'review',label:'Keep reviewing'}],allowFeedback:true};
+});
+
+test(`pending decision keeps feedback through refresh and sends it`, async t => {
+  const {page}=await room(t);
   await page.evaluate(frame=>window.receiveTest(frame),request);
   await page.locator('.decision-feedback > summary').click();await page.getByLabel('Feedback',{exact:true}).fill('Keep the wider sidebar.');
   await page.evaluate(frame=>window.receiveTest(frame),request);
@@ -142,39 +162,62 @@ test('room appearance, navigation and decisions preserve work', async t => {
   await page.getByRole('button',{name:'Send feedback',exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.sentTest.at(-1)),{t:'ui-response',reqId:7,feedback:'Keep the wider sidebar.'});
   await page.locator('.decision-feedback > summary').click();
-  const directory=new URL('../../.scratch/design-integration/screenshots/',import.meta.url).pathname;
-  if(process.env.NIWA_DESIGN_SCREENSHOTS) await mkdir(directory,{recursive:true});
-  await page.evaluate(()=>window.receiveTest({t:'status',busy:true,model:'Test model',mode:'ask'}));
-  for(const width of [1600,390]) for(const palette of ['cool','warm']) for(const theme of ['light','dark']) {
-    await page.setViewportSize({width,height:1000});
-    await openAppearance(page);
-    await page.locator('#palette').selectOption(palette);await page.locator('#appearance').selectOption(theme);
-    const menu=await page.locator('.appearance-body').boundingBox();
-    assert.ok(menu.x>=0&&menu.x+menu.width<=width,JSON.stringify({width,palette,theme,menu}));
-    assert.equal(await page.locator('#palette').evaluate(node=>{const b=node.getBoundingClientRect();return document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===node;}),true,'appearance sits above sidebar and dock');
-    for(const accents of ['minimal','selective']) {
-      await page.locator('#accents').selectOption(accents);
-      const color=await page.locator('#session-box').evaluate(node=>getComputedStyle(node).scrollbarColor);
-      assert.notEqual(color,'auto');
+});
+
+test(`palette changes reach other tabs without disturbing the draft`, async t => {
+  const {page,context,url}=await room(t);
+  await page.locator('#composer-input').fill('Keep this unsent draft');
+  await openAppearance(page);await page.locator('#palette').selectOption('warm');
+  await page.keyboard.press('Escape');
+  const other=await context.newPage();await other.goto(`${url}/room`);
+  await openAppearance(page);await page.locator('#palette').selectOption('cool');
+  await other.waitForFunction(()=>document.documentElement.dataset.palette==='cool');
+  assert.equal(await page.locator('#composer-input').inputValue(),'Keep this unsent draft');
+  await page.locator('#appearance-menu > summary').click();
+});
+
+for(const [layout,width,indicator] of [['desktop',1600,'#assistant-working'],['phone',390,'#status-session .status-spin']]) {
+
+  test(`${layout} appearance fits above the busy composer and pending decision`, async t => {
+    const {page}=await room(t);
+    await page.locator('#composer-input').fill('Keep this unsent draft');
+    await page.evaluate(frame=>window.receiveTest(frame),request);
+    await page.evaluate(()=>window.receiveTest({t:'status',busy:true,model:'Test model',mode:'ask'}));
+    for(const palette of ['cool','warm']) for(const theme of ['light','dark']) {
+      await page.setViewportSize({width,height:1000});
+      await openAppearance(page);
+      await page.locator('#palette').selectOption(palette);await page.locator('#appearance').selectOption(theme);
+      const menu=await page.locator('.appearance-body').boundingBox();
+      assert.ok(menu.x>=0&&menu.x+menu.width<=width,JSON.stringify({width,palette,theme,menu}));
+      assert.equal(await page.locator('#palette').evaluate(node=>{const b=node.getBoundingClientRect();return document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===node;}),true,'appearance sits above sidebar and dock');
+      for(const accents of ['minimal','selective']) {
+        await page.locator('#accents').selectOption(accents);
+        const color=await page.locator('#session-box').evaluate(node=>getComputedStyle(node).scrollbarColor);
+        assert.notEqual(color,'auto');
+      }
+      assert.equal(await page.locator('#composer-input').inputValue(),'Keep this unsent draft');
+      if(process.env.NIWA_DESIGN_SCREENSHOTS) await page.screenshot({path:`${directory}/room-${palette}-${theme}-${width}.png`});
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#appearance-menu').getAttribute('open'),null);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      const send=await page.locator('#send-button').boundingBox();
+      assert.ok(send.y+send.height<=1000,'composer stays in reach');
+      const working=await page.locator('#assistant-working').boundingBox();
+      if(width===390) {
+        assert.equal(working,null,'the phone uses the status line instead of a separate row');
+        assert.ok(await page.locator('#status-session .status-spin').isVisible());
+        assert.ok(await page.locator('#stop-button').isVisible());
+      } else {
+        const composer=await page.locator('#composer').boundingBox();
+        assert.ok(working&&working.height>=24&&working.y+working.height<=composer.y,'working status is readable above the composer');
+      }
     }
-    assert.equal(await page.locator('#composer-input').inputValue(),'Keep this unsent draft');
-    if(process.env.NIWA_DESIGN_SCREENSHOTS) await page.screenshot({path:`${directory}/room-${palette}-${theme}-${width}.png`});
-    await page.keyboard.press('Escape');
-    assert.equal(await page.locator('#appearance-menu').getAttribute('open'),null);
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    const send=await page.locator('#send-button').boundingBox();
-    assert.ok(send.y+send.height<=1000,'composer stays in reach');
-    const working=await page.locator('#assistant-working').boundingBox();
-    if(width===390) {
-      assert.equal(working,null,'the phone uses the status line instead of a separate row');
-      assert.ok(await page.locator('#status-session .status-spin').isVisible());
-      assert.ok(await page.locator('#stop-button').isVisible());
-    } else {
-      const composer=await page.locator('#composer').boundingBox();
-      assert.ok(working&&working.height>=24&&working.y+working.height<=composer.y,'working status is readable above the composer');
-    }
-  }
-  for(const [width,indicator] of [[1600,'#assistant-working'],[390,'#status-session .status-spin']]) {
+  });
+
+  test(`${layout} reconnect restores a pending decision and keeps the draft`, async t => {
+    const {page}=await room(t);
+    await page.locator('#composer-input').fill('Keep this unsent draft');
+    await page.evaluate(frame=>window.receiveTest(frame),request);
     await page.setViewportSize({width,height:1000});
     await page.evaluate(()=>window.receiveTest({t:'status',busy:false}));
     assert.equal(await page.locator(indicator).isVisible(),false);
@@ -182,53 +225,78 @@ test('room appearance, navigation and decisions preserve work', async t => {
     assert.equal(await page.locator(indicator).isVisible(),true);
     await page.evaluate(()=>window.connectionTest('Reconnecting','disconnected'));
     assert.equal(await page.locator(indicator).isVisible(),false);
-    // Welcome clears the old decisions; the host sends the pending one again.
-    await page.evaluate(async frame=>{await window.reconnectTest();window.receiveTest(frame);},request);
-  }
-  const other=await context.newPage();await other.goto(`${url}/room`);
-  await openAppearance(page);await page.locator('#palette').selectOption('cool');
-  await other.waitForFunction(()=>document.documentElement.dataset.palette==='cool');
-  assert.equal(await page.locator('#composer-input').inputValue(),'Keep this unsent draft');
-  await page.locator('#appearance-menu > summary').click();
-  await page.getByRole('button',{name:'Keep reviewing',exact:true}).click();
-  assert.deepEqual(await page.evaluate(()=>window.sentTest.at(-1)),{t:'ui-response',reqId:7,option:'review'});
-
-  await page.setViewportSize({width:1600,height:1000});
-  await page.evaluate(()=>{
-    window.receiveTest({t:'history-index',currentSegment:2,records:[{kind:'chat',number:1,title:'Room design',firstSegment:1,lastSegment:2},{id:'history-1-artifact',artifact:'Workspace guide.html',size:2400}],final:true});
-    window.receiveTest({t:'remove',ids:['person','reply','artifact']});
-    window.receiveTest({t:'record',record:{id:'after-compaction',kind:'assistant',text:'Continuing with compacted context.'}});
+    await page.evaluate(()=>window.reconnectTest());
+    assert.equal(await page.getByRole('button',{name:'Keep reviewing',exact:true}).count(),0);
+    await page.evaluate(frame=>window.receiveTest(frame),request);
+    assert.equal(await page.locator('#composer-input').inputValue(),'Keep this unsent draft');
+    await page.getByRole('button',{name:'Keep reviewing',exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>window.sentTest.at(-1)),{t:'ui-response',reqId:7,option:'review'});
   });
-  assert.equal(await page.locator('#artifacts .dock-chip').count(),1,'archived artifact remains in sidebar');
-  assert.equal(await page.evaluate(()=>window.sentTest.filter(f=>f.t==='history-get').length),0,'archive is loaded on demand');
-  await page.evaluate(()=>{window.historyFailureTest=true;});
-  await page.getByText('Earlier conversation · Segment 1',{exact:true}).click();
-  await page.locator('#history').getByText('Archive temporarily unavailable.').waitFor();
-  await page.evaluate(()=>{window.historyFailureTest=false;});
-  await page.locator('#history').getByRole('button',{name:'Retry',exact:true}).click();
-  await page.getByText('The archived answer remains readable.').waitFor();
-  for (const id of ['history-1-tool','history-1-tool-2']) {
-    const tool=page.locator(`#history [data-record-id="${id}"]`);
-    assert.equal(await tool.locator('.who').isVisible(),false,'archived tools continue the assistant turn without repeated labels');
-    assert.equal(await tool.locator('.glyph').isVisible(),false,'archived tools do not repeat the assistant avatar');
-  }
-  assert.equal(await page.locator('#history [data-record-id="history-1-answer"] .who').isVisible(),true,'a user message starts a new assistant group');
-  await page.locator('#history [data-record-id="history-1-tool"] summary').click();
-  assert.equal(await page.getByText('Archived tool output',{exact:true}).isVisible(),true,'grouped tool output still expands');
-  assert.equal(await page.locator('#composer-input').inputValue(),'Keep this unsent draft');
-  const collapse=page.getByRole('button',{name:'Collapse segment 1',exact:true});
-  const rail=await collapse.boundingBox(),segment=await page.locator('.history-segment').boundingBox();
-  assert.ok(rail.height>=segment.height-4,'collapse rail spans the full segment');
-  await collapse.click({position:{x:10,y:200}});
-  assert.equal(await page.locator('.history-segment').getAttribute('open'),null);
-  assert.equal(await page.getByText('Earlier conversation · Segment 1',{exact:true}).evaluate(el=>el===document.activeElement),true);
-  await page.getByText('Earlier conversation · Segment 1',{exact:true}).click();
-  assert.equal(await page.evaluate(()=>window.sentTest.filter(f=>f.t==='history-get').length),2,'reopening a loaded segment preserves its content');
-  for(const width of [1600,390]) {
+
+  test(`${layout} closed link explains recovery before welcome`, async t => {
+    const {page:closed}=await room(t,{closed:true});
+    // Before welcome, a closed link could be local or shared. Explain both recovery paths.
+    await closed.getByRole('heading',{name:'Room closed',exact:true}).waitFor();
+    const recovery=await closed.locator('#terminal-message').innerText();
+    assert.match(recovery,/\/browser in Emacs/);
+    assert.match(recovery,/ask the host for a new link/);
+    for(const palette of ['cool','warm']) for(const theme of ['light','dark']) {
+      await closed.setViewportSize({width,height:900});
+      await openAppearance(closed);
+      await closed.locator('#palette').selectOption(palette);
+      await closed.locator('#appearance').selectOption(theme);
+      await closed.keyboard.press('Escape');
+      const panel=await closed.locator('#terminal-state').boundingBox();
+      assert.ok(panel.x>=0&&panel.x+panel.width<=width,'closed-room panel fits the viewport');
+      assert.ok(Math.abs(panel.y+panel.height/2-450)<80,'closed-room notice sits near the center');
+      assert.ok(await closed.locator('#terminal-title').evaluate(node=>parseFloat(getComputedStyle(node).fontSize)>=24),'terminal heading is prominent');
+      assert.ok(await closed.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(process.env.NIWA_DESIGN_SCREENSHOTS) await closed.screenshot({path:`${directory}/room-closed-${palette}-${theme}-${width}.png`});
+    }
+  });
+
+  test(`${layout} archive retry, collapse and reopening retain content and the draft`, async t => {
+    const {page}=await room(t);
+    await page.locator('#composer-input').fill('Keep this unsent draft');
+    await page.setViewportSize({width:1600,height:1000});
+    await page.evaluate(()=>{
+      window.receiveTest({t:'history-index',currentSegment:2,records:[{kind:'chat',number:1,title:'Room design',firstSegment:1,lastSegment:2},{id:'history-1-artifact',artifact:'Workspace guide.html',size:2400}],final:true});
+      window.receiveTest({t:'remove',ids:['person','reply','artifact']});
+      window.receiveTest({t:'record',record:{id:'after-compaction',kind:'assistant',text:'Continuing with compacted context.'}});
+    });
+    assert.equal(await page.locator('#artifacts .dock-chip').count(),1,'archived artifact remains in sidebar');
+    assert.equal(await page.evaluate(()=>window.sentTest.filter(f=>f.t==='history-get').length),0,'archive is loaded on demand');
+    await page.evaluate(()=>{window.historyFailureTest=true;});
+    await page.getByText('Earlier conversation · Segment 1',{exact:true}).click();
+    await page.locator('#history').getByText('Archive temporarily unavailable.').waitFor();
+    await page.evaluate(()=>{window.historyFailureTest=false;});
+    await page.locator('#history').getByRole('button',{name:'Retry',exact:true}).click();
+    await page.getByText('The archived answer remains readable.').waitFor();
+    for (const id of ['history-1-tool','history-1-tool-2']) {
+      const tool=page.locator(`#history [data-record-id="${id}"]`);
+      assert.equal(await tool.locator('.who').isVisible(),false,'archived tools continue the assistant turn without repeated labels');
+      assert.equal(await tool.locator('.glyph').isVisible(),false,'archived tools do not repeat the assistant avatar');
+    }
+    assert.equal(await page.locator('#history [data-record-id="history-1-answer"] .who').isVisible(),true,'a user message starts a new assistant group');
+    await page.locator('#history [data-record-id="history-1-tool"] summary').click();
+    assert.equal(await page.getByText('Archived tool output',{exact:true}).isVisible(),true,'grouped tool output still expands');
+    assert.equal(await page.locator('#composer-input').inputValue(),'Keep this unsent draft');
+    const collapse=page.getByRole('button',{name:'Collapse segment 1',exact:true});
+    const rail=await collapse.boundingBox(),segment=await page.locator('.history-segment').boundingBox();
+    assert.ok(rail.height>=segment.height-4,'collapse rail spans the full segment');
+    await collapse.click({position:{x:10,y:200}});
+    assert.equal(await page.locator('.history-segment').getAttribute('open'),null);
+    assert.equal(await page.getByText('Earlier conversation · Segment 1',{exact:true}).evaluate(el=>el===document.activeElement),true);
+    await page.getByText('Earlier conversation · Segment 1',{exact:true}).click();
+    assert.equal(await page.evaluate(()=>window.sentTest.filter(f=>f.t==='history-get').length),2,'reopening a loaded segment preserves its content');
     await page.setViewportSize({width,height:1000});
     if(process.env.NIWA_DESIGN_SCREENSHOTS) await page.screenshot({path:`${directory}/room-history-${width}.png`});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  }
+  });
+}
+
+test(`closing a live room preserves the transcript`, async t => {
+  const {page}=await room(t);
   const conversation=await page.locator('#transcript').innerText();
   await page.evaluate(()=>window.giveUpTest());
   await page.getByRole('heading',{name:'Room closed',exact:true}).waitFor();
@@ -236,29 +304,4 @@ test('room appearance, navigation and decisions preserve work', async t => {
   assert.equal(await page.locator('#composer').isVisible(),false);
   assert.equal(await page.locator('#transcript').innerText(),conversation,'ending the room preserves the transcript');
   assert.equal(await page.evaluate(()=>scrollY),0,'the terminal notice is brought into view');
-
-  // Before welcome, a closed link could be local or shared. Explain both recovery paths.
-  const closed=await context.newPage();
-  closed.on('pageerror',error=>errors.push(error.message));
-  await closed.addInitScript(()=>{window.closedRoomTest=true;});
-  await closed.goto(`${url}/room#closedroom000001.${Buffer.alloc(64).toString('base64url')}`);
-  await closed.getByRole('heading',{name:'Room closed',exact:true}).waitFor();
-  const recovery=await closed.locator('#terminal-message').innerText();
-  assert.match(recovery,/\/browser in Emacs/);
-  assert.match(recovery,/ask the host for a new link/);
-  for(const width of [1600,390]) for(const palette of ['cool','warm']) for(const theme of ['light','dark']) {
-    await closed.setViewportSize({width,height:900});
-    await openAppearance(closed);
-    await closed.locator('#palette').selectOption(palette);
-    await closed.locator('#appearance').selectOption(theme);
-    await closed.keyboard.press('Escape');
-    const panel=await closed.locator('#terminal-state').boundingBox();
-    assert.ok(panel.x>=0&&panel.x+panel.width<=width,'closed-room panel fits the viewport');
-    assert.ok(Math.abs(panel.y+panel.height/2-450)<80,'closed-room notice sits near the center');
-    assert.ok(await closed.locator('#terminal-title').evaluate(node=>parseFloat(getComputedStyle(node).fontSize)>=24),'terminal heading is prominent');
-    assert.ok(await closed.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    if(process.env.NIWA_DESIGN_SCREENSHOTS) await closed.screenshot({path:`${directory}/room-closed-${palette}-${theme}-${width}.png`});
-  }
-  assert.deepEqual(errors,[]);
-  await context.close();
 });
