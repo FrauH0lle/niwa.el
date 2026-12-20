@@ -357,7 +357,17 @@ TRIGGER names the initiator of an automatic root turn."
                        (eq request niwa--current-request))
             (error "Subscription send lost its admitted request"))
           (when foreign
-            (niwa-claude-code-release-history session)
+            ;; Admission and the barrier can yield to an edit; decide on the
+            ;; drained history, since release would discard its divergence.
+            (niwa-claude-code-history-barrier session)
+            (let ((current (alist-get "root" (niwa-session-external-conversations session)
+                                      nil nil #'equal)))
+              (when (eq 'diverged (plist-get current :state))
+                (niwa-claude-code-history-assert-current current))
+              (when (niwa-claude-code-history-foreign-p current)
+                ;; Its "on the next send" notice is wrong for this send.
+                (let ((inhibit-message t) (message-log-max nil))
+                  (niwa-claude-code-release-history session))))
             (setq history (alist-get "root" (niwa-session-external-conversations session)
                                      nil nil #'equal)
                   excerpt (and (not prepared-input)
@@ -365,7 +375,8 @@ TRIGGER names the initiator of an automatic root turn."
                                (niwa-claude-code-history-excerpt session))))
           (when excerpt
             (niwa-claude-code-reset-root-delivery session)
-            (message "niwa: starting Claude with an excerpt continuation"))
+            (message "niwa: starting Claude with an excerpt continuation%s"
+                     (if foreign " (its history belongs to another installation)" "")))
           (setf (niwa-engine-info request)
                 (append (niwa-engine-info request)
                         (list :context (if (listp trigger) trigger (list :turn-trigger trigger))
@@ -400,9 +411,9 @@ TRIGGER names the initiator of an automatic root turn."
             (setf (alist-get "root" (niwa-session-external-conversations session)
                              nil nil #'equal)
                   history)))
-      (error
+      ((error quit)
        ;; ACP has not installed its terminal owner yet.  Admission still owns
-       ;; the failed turn, including its reservation and busy/sleep state.
+       ;; the failed or quit turn, including its reservation and busy/sleep state.
        (when (eq request niwa--current-request)
          ;; A reentrant submission may already own the next skill context.
          (when (and pending (eq pending niwa-skills--pending-request-context))

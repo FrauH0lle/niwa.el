@@ -143,6 +143,30 @@
                                                      :type 'user-error))))
           (setcdr (assoc "root" (niwa-session-external-conversations session))
                   (cdr foreign)))
+        ;; An edit while admission yields still refuses instead of being discarded.
+        (let ((foreign (copy-tree (assoc "root" (niwa-session-external-conversations session))))
+              (original (symbol-function 'niwa-request-assert-target-ready)))
+          (cl-letf (((symbol-function 'niwa-request-assert-target-ready)
+                     (lambda (target)
+                       (funcall original target)
+                       (let ((entry (assoc "root" (niwa-session-external-conversations session))))
+                         (setcdr entry (plist-put (copy-sequence (cdr entry)) :state 'diverged))))))
+            (should (string-search "edited"
+                                   (cadr (should-error (niwa--send-request "Refused question")
+                                                       :type 'user-error)))))
+          (niwa-test--await 5 "Refused send did not settle" (not (niwa-turn-busy-p buffer)))
+          (should (eq 'diverged (plist-get (cdr (assoc "root" (niwa-session-external-conversations session)))
+                                           :state)))
+          (setcdr (assoc "root" (niwa-session-external-conversations session))
+                  (cdr foreign)))
+        ;; Quitting while the foreign history is detached settles the turn.
+        (cl-letf (((symbol-function 'niwa-claude-code-history-barrier)
+                   (lambda (_session) (signal 'quit nil))))
+          (should (eq 'quit (condition-case nil
+                                (progn (niwa--send-request "Refused question") nil)
+                              (quit 'quit)))))
+        (niwa-test--await 5 "Quit send did not settle"
+          (and (not niwa--current-request) (not (niwa-turn-busy-p buffer))))
         (goto-char (point-max))
         (niwa--insert-user-turn "Second question")
         (let ((request (niwa--send-request "Second question")))
