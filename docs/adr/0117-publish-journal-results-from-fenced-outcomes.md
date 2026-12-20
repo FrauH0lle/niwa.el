@@ -1091,7 +1091,12 @@ settling session's own PID lock and postponed itself.
 
 Idle sealing now closes a checkpoint after a quiet period
 (`niwa-journal-seal-idle-minutes`, default 20) with the new closed trigger
-`idle`, under the same root, read-only and lease rules as other seals. Opening
+`idle`, under the same root, read-only and lease rules as other seals. A
+workspace scan during idle sealing took over four seconds for about 1,600
+capture directories. Since the source pin precedes readiness and outlives
+the need for a seal, idle sealing now enumerates the session's pins, reads
+one descriptor per slice and rechecks eligibility under the session lease
+in a separate slice. No lease reservation spans the yield. Opening
 a session queues recovery, processing and a consolidation offer. This partially
 reverses the 2026-09-19 decision: the startup cost it measured was journal
 cleanup (12.2% of samples) and memory-decision recovery (4.2%) on immediate

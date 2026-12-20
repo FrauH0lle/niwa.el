@@ -26,14 +26,19 @@
 (defvar niwa-session-start-hook)
 
 ;; `niwa-journal-capture'
-(declare-function niwa-journal-capture-seal-and-schedule "niwa-journal-capture"
-                  (session buffer trigger &optional captures))
+(declare-function niwa-journal-capture-read "niwa-journal-capture" (workspace id &optional observation))
+(declare-function niwa-journal-capture-seal "niwa-journal-capture" (session buffer trigger &optional captures))
 (defvar niwa-journal-enabled)
-(autoload 'niwa-journal-capture-seal-and-schedule "niwa-journal-capture")
+(autoload 'niwa-journal-capture-read "niwa-journal-capture")
+(autoload 'niwa-journal-capture-seal "niwa-journal-capture")
 
 ;; `niwa-journal-cleanup'
 (declare-function niwa-journal-cleanup-schedule "niwa-journal-cleanup" (workspace &optional force))
 (autoload 'niwa-journal-cleanup-schedule "niwa-journal-cleanup")
+
+;; `niwa-journal-pins'
+(declare-function niwa-journal-pins-capture-ids "niwa-journal-pins" (session-dir))
+(autoload 'niwa-journal-pins-capture-ids "niwa-journal-pins")
 
 ;; `niwa-journal-process'
 (declare-function niwa-journal-process-schedule "niwa-journal-process" (workspace &optional recover))
@@ -121,12 +126,54 @@ every retry, so a zero-minute period cannot make them immediate.")
   (when-let* ((session (bound-and-true-p niwa--session)))
     (niwa-journal-idle--cancel-seal session)))
 
-(defun niwa-journal-idle--seal-due (session buffer turn &optional delay)
+(defun niwa-journal-idle--seal-slice (session buffer turn scan)
+  "Advance SESSION's idle seal SCAN by one step, while BUFFER is quiet since TURN.
+The session pins a capture before publishing readiness, so no workspace
+scan is needed.  Read one descriptor, then recheck authority and seal it
+in a separate slice.  Never hold a publication lease across a yield."
+  (let ((workspace (niwa-session-workspace session))
+        (path (niwa-session-save-path session))
+        (ids (plist-get scan :ids))
+        (capture (plist-get scan :capture))
+        (sealed (plist-get scan :sealed)))
+    (when (and niwa-journal-enabled path)
+      (condition-case err
+          (cond
+           ((null scan) (setq ids (niwa-journal-pins-capture-ids path)))
+           (capture
+            (when (niwa-journal-capture-seal session buffer 'idle (list capture))
+              (setq sealed t))
+            (setq ids (cdr ids) capture nil))
+           (t
+            (setq capture (niwa-journal-capture-read workspace (car ids)))
+            (unless capture (setq ids (cdr ids)))))
+        (error
+         (niwa-diagnostic-warning (niwa-diagnostic-scope session) 'niwa
+                                  (format "Journal capture sealing failed: %s"
+                                          (error-message-string err))
+                                  :warning)
+         (setq ids (cdr ids) capture nil)))
+      ;; A contended step retries with the old cursor.  A newer turn's
+      ;; timer belongs to that turn, not this continuation.
+      (unless (or niwa-transport-background-contended
+                  (gethash session niwa-journal-idle--seal-timers))
+        (cond
+         (ids (niwa-journal-idle--seal-due session buffer turn nil
+                                           (list :ids ids :capture capture :sealed sealed)))
+         (sealed
+          (condition-case err
+              (niwa-journal-process-schedule workspace)
+            (error
+             (niwa-diagnostic-warning (niwa-diagnostic-scope session) 'niwa
+                                      (error-message-string err) :warning)))))))))
+
+(defun niwa-journal-idle--seal-due (session buffer turn &optional delay scan)
   "Seal SESSION's checkpoints from BUFFER if it stayed quiet since TURN.
 Sealing waits for the workspace transport, like other journal opportunities.
 A request still running without a newer completed turn restarts the period,
 so a request that later fails does not leave the checkpoint unsealed.
-DELAY is the previous retry delay behind busy session publication."
+DELAY is the previous retry delay behind busy session publication.
+SCAN carries the remaining pins and current descriptor between slices."
   (when-let* ((timer (gethash session niwa-journal-idle--seal-timers)))
     (cancel-timer timer)
     (remhash session niwa-journal-idle--seal-timers))
@@ -158,7 +205,7 @@ DELAY is the previous retry delay behind busy session publication."
                           (run-at-time next nil #'niwa-journal-idle--seal-due
                                        session buffer turn next)
                           niwa-journal-idle--seal-timers)))
-              (t (niwa-journal-capture-seal-and-schedule session buffer 'idle))))))))
+              (t (niwa-journal-idle--seal-slice session buffer turn scan))))))))
      ((and (buffer-live-p buffer)
            (eq buffer (niwa-session-root-buffer session))
            (eql turn (niwa-session-turn-count session)))

@@ -12,6 +12,7 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-journal-test-support"))
+(require 'niwa-journal-capture)
 (require 'niwa-journal-idle)
 (require 'niwa-session-publication)
 (require 'niwa-session-durability)
@@ -118,6 +119,41 @@
        ;; Later work forms a new checkpoint outside the sealed one.
        (niwa-test-journal-capture--turn session buffer "Later" "Later result")
        (should (= 2 (length (niwa-journal-capture-list workspace)))))))
+
+  :doc "idle sealing follows only source pins and yields before mutating"
+  (niwa-test-journal-capture--with-portable-session
+   (lambda (session buffer)
+     (niwa-session-set-root-buffer session buffer)
+     (niwa-test-journal-capture--turn session buffer "Request" "Result")
+     (let* ((workspace (niwa-session-workspace session))
+            (capture (car (niwa-journal-capture-list workspace)))
+            (turn (niwa-session-turn-count session))
+            (read-capture (symbol-function 'niwa-journal-capture-read))
+            calls scanned read)
+       (should (equal (list (plist-get capture :id))
+                      (niwa-journal-pins-capture-ids (niwa-session-save-path session))))
+       (niwa-test-journal-idle--recording calls
+         (cl-letf (((symbol-function 'niwa-journal-capture-list)
+                    (lambda (&rest _) (setq scanned t) (list capture)))
+                   ((symbol-function 'niwa-journal-capture-read)
+                    (lambda (&rest args)
+                      (prog1 (apply read-capture args)
+                        ;; A newer turn wins between selection and the seal.
+                        (unless read
+                          (setq read t)
+                          (cl-incf (niwa-session-turn-count session))
+                          (niwa-journal-idle-arm-seal session buffer))))))
+           (niwa-journal-idle--seal-due session buffer turn)
+           (niwa-test-journal-idle--drain)
+           (should read)
+           (should-not calls)
+           (should-not (niwa-journal-capture-trigger workspace capture))
+           (should (gethash session niwa-journal-idle--seal-timers))
+           (niwa-journal-idle--seal-due session buffer (1+ turn))
+           (niwa-test-journal-idle--drain)))
+       (should-not scanned)
+       (should (eq 'idle (niwa-journal-capture-trigger workspace capture)))
+       (should (equal (list (list 'process workspace nil)) calls)))))
 
   :doc "a busy session publication defers the seal instead of draining it inline"
   (niwa-test-journal-capture--with-portable-session

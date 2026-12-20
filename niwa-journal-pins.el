@@ -133,13 +133,16 @@ that deletes publications can make the unchanged pin set its precondition."
           (cons (niwa-session-control-fs-listing-proof directory entries)
                 (nreverse proof)))))
 
+(defun niwa-journal-pins-capture-ids (session-dir)
+  "Return the capture IDs pinned by SESSION-DIR, including interrupted pins."
+  (mapcar #'file-name-base
+          (niwa-session-control-fs-list-directory
+           (niwa-journal-pins--directory session-dir) niwa-journal-pins--name-regexp)))
+
 (defun niwa-journal-pins-present-p (session-dir)
   "Return non-nil if SESSION-DIR has capture pins, including malformed pins.
 Session cleanup must preserve even a pin that needs explicit recovery."
-  (and (niwa-session-control-fs-list-directory
-        (niwa-journal-pins--directory session-dir)
-        niwa-journal-pins--name-regexp)
-       t))
+  (and (niwa-journal-pins-capture-ids session-dir) t))
 
 (provide 'niwa-journal-pins)
 ;;; niwa-journal-pins.el ends here

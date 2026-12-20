@@ -54,6 +54,9 @@
 ;; The transaction scope is a macro over variables its lazy owners define.
 (eval-when-compile (require 'niwa-session-durability))
 
+;; `niwa-session-recovery'
+(autoload 'niwa-session-recovery-refresh "niwa-session-recovery")
+
 ;; `niwa-telemetry'
 (autoload 'niwa-telemetry-record "niwa-telemetry")
 
@@ -318,13 +321,17 @@ starts no inference, and returns the sealed capture descriptors."
                (niwa-workspace-p (niwa-session-workspace session))
                (eq buffer (niwa-session-root-buffer session))
                (niwa-session-save-path session)
-               (niwa-session-durability-lease-owned-p session))
+               (niwa-session-durability-lease-owned-p session 0))
       (with-current-buffer buffer
         (unless (or niwa--agent-invocation
                     (bound-and-true-p niwa-session--read-only-mode))
-          (niwa-session-artifacts-assert-mutation-authority session buffer)
-          (niwa-session-durability-call-with-reserved-lease
-           session (lambda () (niwa-journal-capture--seal-owned session trigger captures))))))))
+          ;; Carry the ownership clock in the recovery probe without
+          ;; letting admission reacquire an expired lease.
+          (niwa-session-recovery-refresh session)
+          (when (niwa-session-durability-lease-owned-p session)
+            (niwa-session-artifacts-assert-mutation-authority session buffer)
+            (niwa-session-durability-call-with-reserved-lease
+             session (lambda () (niwa-journal-capture--seal-owned session trigger captures)))))))))
 
 (defun niwa-journal-capture-seal-and-schedule (session buffer trigger &optional captures)
   "Seal SESSION's checkpoints with TRIGGER, then schedule digest processing.
@@ -351,8 +358,8 @@ scheduler itself declines work while exit inhibits scheduling."
                                   (niwa-journal-capture-source-directory workspace capture)))
                    (niwa-journal-capture--pending-p workspace (plist-get capture :id)))
           (niwa-journal-capture-evidence workspace capture)
-          (niwa-journal-capture--write-seal workspace (plist-get capture :id) trigger)
-          (niwa-journal-capture-trigger workspace capture)
+          (unless (niwa-journal-capture--write-seal workspace (plist-get capture :id) trigger)
+            (niwa-journal-capture-trigger workspace capture))
           (push capture sealed))))
     (nreverse sealed)))
 
