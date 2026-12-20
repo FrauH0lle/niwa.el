@@ -20,6 +20,16 @@
 (require 'niwa-claude-code-fork)
 (require 'niwa-engine)
 
+(niwa-deftest niwa-session-rewind-copy-session-state/keeps-skills ()
+  ,test
+  (test)
+  :doc "a control transfer's whole-session copy keeps the live skill catalog"
+  (let ((live (niwa-session--create :name "live" :skills (list 'skill)))
+        (restored (niwa-session--create :name "restored")))
+    (niwa-session-rewind-copy-session-state restored live)
+    (should (equal (niwa-session-name live) "restored"))
+    (should (equal (niwa-session-skills live) '(skill)))))
+
 (niwa-deftest niwa-engine-record-history-edit/detached ()
   ,test
   (test)

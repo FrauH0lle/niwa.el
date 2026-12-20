@@ -769,9 +769,13 @@ BUFFER owns SESSION; COMPLETE receives the result and an optional error."
     (niwa-session-rewind--prepare-native session buffer candidate continue complete)))
 
 (defun niwa-session-rewind-copy-session-state (from to)
-  "Copy every cl-struct slot from session FROM into TO."
-  (dotimes (index (length from))
-    (aset to index (aref from index))))
+  "Copy every cl-struct slot from session FROM into TO.
+The `skills' slot is a scan of this Emacs's own workspace, never persisted,
+so FROM (a deserialized session) carries none; keep TO's catalog."
+  (let ((skills (niwa-session-skills to)))
+    (dotimes (index (length from))
+      (aset to index (aref from index)))
+    (setf (niwa-session-skills to) skills)))
 
 (defun niwa-session-rewind--copy-rewind-session-state (from to)
   "Copy Rewind state from FROM into TO without replacing durability runtime."
