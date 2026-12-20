@@ -167,9 +167,9 @@
                        (row (car (funcall rows))))
                   ;; The row is an audit record: counted, rendered, restored, never provider text.
                   (should (niwa-view-audit-displayed-p row))
-                  (should (equal (list 'applied 'gptel 1 0 1 1)
+                  (should (equal (list 'applied 'gptel 1 0 1)
                                  (mapcar (lambda (key) (plist-get row key))
-                                         '(:status :engine :removed :kept :notes :condensed))))
+                                         '(:status :engine :removed :kept :notes))))
                   (should (string-search "✂ context edited: 1 exchange removed"
                                          (niwa-view--format-hook-audit-block row nil)))
                   (should (string-search "Applies to the next request"
@@ -248,6 +248,17 @@
                     (should-not (string-search "result-tail" wire)))))
             (should-not (niwa-working-context-record))
             (should (string-search "opaque-old" (prin1-to-string (niwa-working-test--parse))))))))))
+
+(ert-deftest niwa-working-context--audit ()
+  "A second edit counts only its own changes against the prior selection."
+  ;; Exchanges 1 and 2 were already replaced by a note; this edit drops 3.
+  (let ((row (niwa-working-context--audit
+              (list :visible ["00000000" "11111111" "22222222" "33333333"]
+                    :slots '((0 "nnnn") nil nil (3))
+                    :new (list (list 0 (copy-sequence "nnnn") "mmmm") nil nil nil)))))
+    (should (equal '(1 1 1 5 4)
+                   (mapcar (lambda (key) (plist-get row key))
+                           '(:kept :removed :notes :before-tokens :after-tokens))))))
 
 (niwa-deftest niwa-working-context--result-ids ()
   ,test

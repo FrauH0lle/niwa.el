@@ -297,8 +297,8 @@ When EXPANDED is non-nil, include each reminder's full body."
                (if claude " · fresh Claude conversation" ""))
        (when expanded
          (niwa-view-disclosure-indent-text
-          (format "Kept: %d · Removed: %d (%d condensed into notes) · Notes added: %d\nEstimated size: %s → %s tokens\n%s\n"
-                  (plist-get record :kept) removed (plist-get record :condensed)
+          (format "Kept: %d · Removed: %d · Notes added: %d\nEstimated size: %s → %s tokens\n%s\n"
+                  (plist-get record :kept) removed
                   (plist-get record :notes)
                   (funcall size (plist-get record :before-tokens))
                   (funcall size (plist-get record :after-tokens))

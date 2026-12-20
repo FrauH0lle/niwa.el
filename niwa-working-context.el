@@ -339,19 +339,20 @@ for recovering passages.  Both copies expire when this Eval finishes."
   result)
 
 (defun niwa-working-context--audit (tx)
-  "Return the row describing TX's accepted edit, measured from its :visible text."
-  (let* ((visible (plist-get tx :visible)) (items (apply #'append (plist-get tx :new)))
+  "Return the row describing TX's accepted edit, measured from its :visible text.
+Counts and sizes compare the selection before this edit, not the full history."
+  (let* ((visible (plist-get tx :visible))
+         (old (apply #'append (plist-get tx :slots)))
+         (items (apply #'append (plist-get tx :new)))
          (kept (cl-remove-if-not #'integerp items))
          (size (lambda (items)
                  (/ (apply #'+ (mapcar (lambda (i) (length (if (integerp i) (aref visible i) i))) items)) 4))))
     (list :type 'working-context-edit :status 'applied
           :engine (if (plist-get tx :native) 'claude-code 'gptel)
-          :kept (length kept) :removed (- (length visible) (length kept))
-          :condensed (cl-loop for old in (plist-get tx :slots) for new in (plist-get tx :new)
-                              count (and old (cl-some #'stringp new)
-                                         (not (cl-some (lambda (i) (memq i new)) old))))
-          :notes (length (cl-remove-if-not #'stringp items))
-          :before-tokens (funcall size (number-sequence 0 (1- (length visible))))
+          :kept (length kept)
+          :removed (cl-count-if (lambda (i) (and (integerp i) (not (memq i kept)))) old)
+          :notes (cl-count-if (lambda (i) (and (stringp i) (not (member i old)))) items)
+          :before-tokens (funcall size old)
           :after-tokens (funcall size items))))
 
 (defun niwa-working-context-failed-audit (reason &optional native)

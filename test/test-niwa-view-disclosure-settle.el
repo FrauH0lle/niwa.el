@@ -121,7 +121,7 @@ after a batched redraw."
          ((("Working.\n" . response)
            (,(niwa--format-hook-audit-record
               (list :type 'working-context-edit :status 'applied
-                    :removed 2 :kept 3 :condensed 1 :notes 1
+                    :removed 2 :kept 3 :notes 1
                     :before-tokens 9000 :after-tokens 4000))
             . niwa-hook-audit))
           "context edited" nil)))
