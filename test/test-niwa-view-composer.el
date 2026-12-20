@@ -21,6 +21,7 @@
 
 (defvar org-mode-hook)
 
+(require 'niwa-claude-code-backend)
 (require 'niwa-view)
 (require 'niwa-view-composer)
 (require 'niwa-view-fontify)
@@ -929,10 +930,10 @@ Pass VIEW explicitly to composer bounds used inside BODY."
               (lambda () target))
              ((symbol-function
                'niwa-session-rewind-assert-stable-source)
-              (lambda (candidate buffer operation)
-                (setq checked (list candidate buffer operation)))))
+              (lambda (candidate buffer operation native)
+                (setq checked (list candidate buffer operation native)))))
           (niwa-view-arm-conversation-fork))
-        (should (equal (list session data-buf "forking")
+        (should (equal (list session data-buf "forking" t)
                        checked))
         (should (equal "stable-2"
                        (plist-get niwa-view--armed-session-fork
@@ -1061,6 +1062,30 @@ Pass VIEW explicitly to composer bounds used inside BODY."
           (niwa-view-cancel-session-fork)
           (should-not (dimmed-p "Second answer."))
           (should-not niwa-view--armed-session-fork-overlay))))))
+
+(niwa-deftest niwa-view-arm-conversation-fork/mixed-installations (:quiet t)
+  (niwa-view-test--with-buffers
+    (let* ((local (list :turn 1 :id "A" :message-id "answer-a" :host (system-name)
+                        :directory (expand-file-name niwa-claude-code-directory)))
+           (foreign '(:turn 2 :id "B" :message-id "answer-b" :host "other" :directory "/other/"))
+           (record (append '(:engine claude-code :state ready) foreign
+                           (list :boundaries (list local foreign))))
+           (session (niwa-session--create :session-id "owner" :current-segment 1
+                                          :external-conversations (list (cons "root" record))))
+           (target '(:fork-point-id "first" :segment 1 :turn 1 :cum-turn 1)))
+      (with-current-buffer data-buf (setq-local niwa--session session))
+      (with-current-buffer view-buf
+        (setq-local niwa--session session)
+        (niwa-view-composer-insert "draft" (niwa-view-composer-draft-start))
+        (cl-letf (((symbol-function 'niwa-view-fork-point-at-point) (lambda () target)))
+          (dolist (command '(niwa-view-arm-conversation-fork niwa-view-arm-worktree-fork))
+            (should (string-search "unavailable for external conversations"
+                                   (error-message-string (should-error (funcall command) :type 'user-error))))
+            (should-not niwa-view--armed-session-fork))
+          (setq target '(:fork-point-id "second" :segment 1 :turn 2 :cum-turn 2))
+          (niwa-view-arm-conversation-fork)
+          (should (equal "second" (plist-get niwa-view--armed-session-fork :fork-point-id)))
+          (should (equal "draft" (niwa-view-composer-draft-text))))))))
 
 (niwa-deftest niwa-view-arm-worktree-fork ()
   ,test

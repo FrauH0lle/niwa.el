@@ -23,7 +23,7 @@
 (cl-defstruct (niwa-claude-code-btw--fork
                (:constructor niwa-claude-code-btw--make-fork))
   "One owned native fork, including late cleanup after its buffer dies."
-  buffer launch id parent-id prefix closed deleting pending error diagnostic-scope)
+  buffer launch id parent parent-id prefix closed deleting pending error diagnostic-scope)
 
 (defvar niwa-claude-code-btw--forks nil
   "Native side forks not yet deleted, including pending fork replies.")
@@ -98,8 +98,12 @@
 
 (defun niwa-claude-code-btw--claim (fork id)
   "Take responsibility for deleting FORK's new ID, never its parent's."
-  (when (equal id (niwa-claude-code-btw--fork-parent-id fork))
-    (error "Native side returned the parent session ID"))
+  (let* ((parent (niwa-claude-code-btw--fork-parent fork))
+         (session (and (buffer-live-p parent) (buffer-local-value 'niwa--session parent)))
+         (current (and session (cdr (assoc "root" (niwa-session-external-conversations session))))))
+    (when (or (equal id (niwa-claude-code-btw--fork-parent-id fork))
+              (equal id (plist-get current :id)))
+      (error "Native side returned the parent session ID")))
   (setf (niwa-claude-code-btw--fork-id fork) id))
 
 (defun niwa-claude-code-btw--delete (fork)
@@ -165,7 +169,8 @@ turn pins an exact answer, so later streaming cannot change the fork."
          (tick (buffer-chars-modified-tick parent))
          (fork (niwa-claude-code-btw--make-fork
                 :buffer side :launch launch :pending (plist-get history :id)
-                :parent-id (plist-get history :parent-id) :prefix (plist-get history :prefix)
+                :parent parent :parent-id (or (plist-get history :parent-id) (plist-get history :id))
+                :prefix (plist-get history :prefix)
                 :diagnostic-scope (niwa-diagnostic-scope parent))))
     (push fork niwa-claude-code-btw--forks)
     (with-current-buffer side

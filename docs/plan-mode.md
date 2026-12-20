@@ -41,11 +41,14 @@ invalid draft does not resume as the original checkout.
 
 Here acceptance requires an idle source with no unresolved queued input or
 running children. Choose **Current** to continue a Claude Code private Plan:
-Niwa forks the adapter's native history at the accepted answer and resumes
-the copy with its project tools targeting the original checkout. The adapter
-stays in its neutral conversation directory. If the adapter cannot fork and
-resume native history, the accepted plan stays retryable; Niwa does not start
-a fresh conversation instead. Worktree acceptance, permanent Plan draft disposal,
+Niwa forks local native history at the accepted answer and resumes the copy.
+After takeover, an unedited answer held by another installation continues
+from a labelled transcript excerpt and the exact accepted plan, not an exact
+native resume. Only the implementation session detaches. Its project tools
+target the original checkout; the adapter stays in its neutral conversation
+directory. Missing answer coordinates, edits or a failed local native fork
+leave the accepted plan retryable rather than starting an empty conversation.
+Worktree acceptance, permanent Plan draft disposal,
 and TRAMP drafts are not supported here.
 Niwa still saves its normal session artifacts in the workspace's session store;
 accepting never applies a draft patch to the project.

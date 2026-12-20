@@ -17,6 +17,7 @@
 (require 'niwa-reminders)
 (require 'niwa-session-naming)
 (require 'niwa-session-persistence)
+(require 'niwa-session-rewind)
 (require 'niwa-tool-exec)
 (require 'niwa-tools)
 (require 'niwa-workspace)
@@ -246,6 +247,20 @@
             (niwa-test--await 10 "Native Plan did not settle"
               (and (not (niwa-turn-busy-p source)) (niwa-engine-external-history-p session t)))
             (should (plist-get (cadr (assoc 1 (niwa-session-prompt-index session))) :fork-point-id))
+            ;; A different installation cannot fork this native answer.  Keep
+            ;; the original eligible for the local handoff tested below.
+            (let ((niwa-claude-code-directory (file-name-concat parent "other-claude"))
+                  (target (niwa-session-rewind-resolve-fork-target
+                           session (cadr (assoc 1 (niwa-session-prompt-index session)))))
+                  prepared failure)
+              (niwa-session-rewind-prepare-origin-fork
+               session source target #'identity
+               (lambda (candidate error) (setq prepared candidate failure error)))
+              (should-not failure)
+              (should (equal '(("root" :engine claude-code :state unstarted
+                                       :boundaries ((:turn 1 :detached t))))
+                             (niwa-session-external-conversations prepared)))
+              (should (niwa-engine-external-history-p session t)))
             (write-region "experiment\n" nil (file-name-concat draft "input.txt") nil 'silent)
             (set-window-buffer (selected-window) (buffer-local-value 'niwa--view-buffer source))
             (niwa-plan-mode--accept plan source session selection)

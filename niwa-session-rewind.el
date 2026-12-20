@@ -457,11 +457,7 @@ When BEFORE-TURN is non-nil, discard TARGET itself as well as later text."
     (session buffer operation &optional native)
   "Refuse OPERATION when SESSION or BUFFER owns live work.
 NATIVE allows retained native history when OPERATION handles it explicitly."
-  (unless (or native (member operation '("rewinding" "restoring"))
-              (and (equal operation "forking")
-                   (cl-loop for (_ . record) in (niwa-session-external-conversations session)
-                            always (or (not (plist-get record :id))
-                                       (niwa-claude-code-history-needs-excerpt-p record)))))
+  (unless (or native (member operation '("rewinding" "restoring")))
     (niwa-engine-assert-local-history session operation))
   (when (niwa-session-pending-input-p session)
     (user-error
@@ -690,12 +686,13 @@ candidate's surviving turn count."
           (niwa-session-rewind--reduce-native-histories candidate turn))
     candidate))
 
-(defun niwa-session-rewind--reduce-native-histories (candidate turn)
-  "Reduce CANDIDATE's native boundaries and surviving scopes through TURN."
+(cl-defun niwa-session-rewind--reduce-native-histories
+    (candidate turn &optional (transcripts (niwa-session-agent-transcripts candidate)))
+  "Reduce CANDIDATE's native boundaries through TURN for surviving TRANSCRIPTS."
   (cl-loop
    for (scope . original) in (niwa-session-external-conversations candidate)
    when (or (equal scope "root")
-            (cl-find scope (niwa-session-agent-transcripts candidate)
+            (cl-find scope transcripts
                      :key (lambda (entry) (plist-get (cdr entry) :agent-path))
                      :test #'equal))
    append
@@ -769,16 +766,29 @@ COMPLETE, asynchronous failures are reported in SESSION's diagnostic scope."
                (niwa-diagnostic-warning scope 'niwa failure)))))
        session))))
 
-(defun niwa-session-rewind-prepare-transcript-fork (session target)
-  "Detach foreign histories on SESSION's fork candidate through TARGET."
-  (let ((candidate (niwa-session-rewind--rewind-candidate session target 'after)))
-    (dolist (entry (niwa-session-external-conversations candidate))
-      (let ((record (cdr entry)))
-        (when (plist-get record :id)
-          (setcdr entry (or (niwa-claude-code-fork-detach
-                             (car entry) record (car (last (plist-get record :boundaries))))
-                            (niwa-engine-assert-local-history candidate "forking"))))))
-    candidate))
+(defun niwa-session-rewind-prepare-transcript-fork (session buffer target)
+  "Check SESSION and BUFFER for Fork and detach foreign answers at TARGET.
+Check the selected answers, not the current installation of the tip."
+  (niwa-session-rewind-assert-stable-source session buffer "forking" t)
+  (when (niwa-engine-external-history-p session)
+    ;; Reject edits before projection can drop the evidence.  Legacy histories
+    ;; without coordinates retain their original local-history restriction.
+    (cl-loop for (_ . record) in (niwa-session-external-conversations session)
+             when (and (plist-get record :id)
+                       (not (niwa-claude-code-history-needs-excerpt-p record))
+                       (not (plist-get record :boundaries)))
+             do (niwa-engine-assert-local-history session "forking"))
+    (let* ((turn (plist-get target :cum-turn))
+           (transcripts (niwa-session-rewind-reduce-agent-transcripts
+                         (niwa-session-agent-transcripts session) turn))
+           (histories (niwa-session-rewind--reduce-native-histories session turn transcripts)))
+      (dolist (entry histories)
+        (let ((record (cdr entry)))
+          (when (plist-get record :id)
+            (setcdr entry (or (niwa-claude-code-fork-detach
+                               (car entry) record (car (last (plist-get record :boundaries))))
+                              (niwa-engine-assert-local-history session "forking"))))))
+      histories)))
 
 (defun niwa-session-rewind-prepare-origin-fork (session buffer target continue complete)
   "Prepare SESSION's native history through TARGET for CONTINUE.

@@ -139,7 +139,7 @@
                   (session buffer target continue complete))
 (autoload 'niwa-session-rewind-prepare-origin-fork "niwa-session-rewind")
 (declare-function niwa-session-rewind-prepare-transcript-fork "niwa-session-rewind"
-                  (session target))
+                  (session buffer target))
 (autoload 'niwa-session-rewind-prepare-transcript-fork "niwa-session-rewind")
 (defvar niwa-session-rewind--native-committed)
 (declare-function niwa-session-rewind-load-rewind-target "niwa-session-rewind" (session buffer target &optional before-turn))
@@ -328,7 +328,8 @@ only through PICKED-CUM-TURN.  Entries with non-integer
 
 (cl-defun niwa-session-fork-clone-session
     (session policy &key name save-path session-id created-at updated-at
-             current-segment forked-from-session-id forked-from-turn native-candidate)
+             current-segment forked-from-session-id forked-from-turn
+             (native-histories nil prepared-p))
   "Build an explicit independent logical clone of SESSION for POLICY.
 
 POLICY is `fork', `save-as', or `plan-origin'.  A conversation fork from a
@@ -338,8 +339,8 @@ share the workspace and target.
 Every other slot is decided here: durable logical containers are copied,
 fork-only projections are reduced, and runtime/control state starts empty.
 The identity and timestamp keywords describe the new materialized child.
-NATIVE-CANDIDATE supplies independent histories for a prepared fork."
-  (unless (and (memq policy '(fork plan-origin)) native-candidate)
+NATIVE-HISTORIES supplies independent histories for a prepared fork."
+  (unless (and (memq policy '(fork plan-origin)) prepared-p)
     (niwa-engine-assert-local-history session "Session cloning"))
   (niwa-session-fork--assert-clone-slot-completeness)
   (unless (memq policy '(fork save-as plan-origin))
@@ -382,8 +383,7 @@ NATIVE-CANDIDATE supplies independent histories for a prepared fork."
            :preset-name (niwa-session-preset-name session)
            :note-conversation (unless fork-p (niwa-session-note-conversation session))
            :model-provider (niwa-session-model-provider session)
-           :external-conversations (when native-candidate
-                                     (niwa-session-external-conversations native-candidate))
+           :external-conversations native-histories
            :last-outcome nil
            :last-turn-trigger nil
            :last-user-turn-at nil
@@ -1093,12 +1093,12 @@ buffer and an optional error; native history is prepared before publication."
                session buffer))
            (target
             (niwa-session-rewind-resolve-fork-target session target))
-           (_ (niwa-session-rewind-assert-stable-source
-               session buffer "forking" (and plan-origin-p native-candidate)))
-           (native-candidate
-            (if (and (not plan-origin-p) (niwa-engine-external-history-p session))
-                (niwa-session-rewind-prepare-transcript-fork session target)
-              native-candidate))
+           (native-histories
+            (if plan-origin-p
+                (progn
+                  (niwa-session-rewind-assert-stable-source session buffer "forking" native-candidate)
+                  (and native-candidate (niwa-session-external-conversations native-candidate)))
+              (niwa-session-rewind-prepare-transcript-fork session buffer target)))
            (parent-save-path (niwa-session-save-path session))
            (_ (unless parent-save-path
                 (user-error "Save the session before forking")))
@@ -1147,7 +1147,7 @@ buffer and an optional error; native history is prepared before publication."
                          :forked-from-session-id
                          (niwa-session-session-id session)
                          :forked-from-turn picked-cum-turn
-                         :native-candidate native-candidate)))
+                         :native-histories native-histories)))
                 (setf (niwa-session-fork-type child) (if plan-origin-p 'conversation type)
                       (niwa-session-forked-from-fork-point-id child)
                       (plist-get target :fork-point-id))

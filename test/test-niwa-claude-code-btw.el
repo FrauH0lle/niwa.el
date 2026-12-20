@@ -390,10 +390,10 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
       (should (equal original (niwa-session-external-conversations session))))))
 
 (niwa-deftest niwa-claude-code-btw--claim (:quiet t)
-  (dolist (mode '(collision failure abort))
+  (dolist (mode '(collision continued failure abort))
     (niwa-test-btw--with-parent
       (plist-put (cdar (niwa-session-external-conversations session)) :host "foreign.invalid")
-      (let ((collision (eq mode 'collision)) preparing)
+      (let ((collision (memq mode '(collision continued))) preparing)
         (unless collision (with-temp-file fork-file (insert "[]")))
         (setq overrides
               (list :meta `((fixtureSessionId . ,(if collision "fixture-session" "fixture-fork")))
@@ -401,6 +401,12 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
                     (lambda (_connection _metadata _ready)
                       (setq preparing t)
                       (unless (eq mode 'abort) (error "Preparation failed")))))
+        (when (eq mode 'continued)
+          (let ((record (cdar (niwa-session-external-conversations session))))
+            (plist-put record :id "prior-foreign")
+            (niwa-side-conversation-open)
+            (plist-put record :host (system-name))
+            (plist-put record :id "fixture-session")))
         (niwa-side-conversation-open "Side question")
         (let* ((side (buffer-local-value 'niwa--data-buffer view))
                (owner (buffer-local-value 'niwa--current-request side)))

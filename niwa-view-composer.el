@@ -183,10 +183,10 @@
 (defvar niwa-session--read-only-mode)
 
 ;; `niwa-session-rewind'
-(declare-function niwa-session-rewind-assert-stable-source
+(declare-function niwa-session-rewind-prepare-transcript-fork
                   "niwa-session-rewind"
-                  (session buffer operation))
-(autoload 'niwa-session-rewind-assert-stable-source
+                  (session buffer target))
+(autoload 'niwa-session-rewind-prepare-transcript-fork
   "niwa-session-rewind")
 
 ;; `niwa-side-conversation'
@@ -1110,8 +1110,8 @@ calls this again to place the overlay on the new text."
            (niwa-session-forked-from-fork-point-id session))
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
        "Fork the inherited response from Source; switch variants first"))
-    (niwa-session-rewind-assert-stable-source
-     session niwa--data-buffer "forking")
+    (niwa-session-rewind-prepare-transcript-fork
+     session niwa--data-buffer target)
     (when (eq fork-type 'worktree)
       (let ((preflight (niwa-worktree-fork-preflight session)))
         (setq reservation
@@ -2277,8 +2277,8 @@ instead of the composer, preserving its draft."
           (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
            "Slash commands are unavailable while viewing a historical segment"))
 	(when (and fork-target (not slash-parsed))
-          (niwa-session-rewind-assert-stable-source
-           session niwa--data-buffer "forking"))
+          (niwa-session-rewind-prepare-transcript-fork
+           session niwa--data-buffer fork-target))
         (if (or active-request occupied defer)
             (let ((restore
                    (lambda ()

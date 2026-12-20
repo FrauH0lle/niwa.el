@@ -910,10 +910,11 @@ gptel payload rule or Claude system/prompt receipt, not the previous engine's
 acknowledgements.
 
 A session retaining a native identity in its root or any child conversation
-rejects Save As. Conversation and Worktree Fork also refuse local native
-identities. After takeover, if all retained identities are foreign and the
-transcript is unedited, both forks detach the surviving foreign answers in
-the child only. Its next Claude request continues from a labelled excerpt
+rejects Save As. Conversation and Worktree Fork check each surviving native
+answer at the selected turn before arming, not just the current installation
+of the latest answer. A local answer or edited history blocks the fork.
+After takeover, both forks detach unedited foreign answers in the child only.
+Its next Claude request continues from a labelled excerpt
 through the selected response, not the source's native session.
 
 Rewind and Redo prepare

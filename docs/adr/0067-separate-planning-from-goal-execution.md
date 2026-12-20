@@ -27,8 +27,12 @@ checkout before the ordinary handoff. It drops draft project-file history,
 grants, and runtime state. With Current it preserves the conversation and exact
 accepted plan in the existing window. No experiment patches are replayed.
 For Claude Code, the transcript fork alone cannot preserve the provider's
-history. Reuse Rewind's native fork at the accepted answer before publishing
-the new session. Keep the adapter in its neutral conversation directory; only
+history. Reuse Rewind's answer-boundary preparation before publishing the
+new session. Fork local native history. After takeover, detach an unedited
+foreign answer in the implementation session only and continue from a labelled
+transcript excerpt plus the exact accepted plan. This preserves the planning
+context without claiming an exact native resume or changing the draft.
+Keep the adapter in its neutral conversation directory; only
 Niwa's project tool target changes. A failed native preparation keeps the
 accepted plan retryable instead of starting an empty conversation. The
 fork-point identity distinguishes successive handoffs from one source session.

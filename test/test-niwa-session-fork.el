@@ -16,6 +16,7 @@
 (require 'niwa-execution)
 (require 'niwa-session-control-fs)
 (require 'niwa-session-persistence)
+(require 'niwa-session-rewind)
 
 
 (defun test-niwa-fork--publish (session buffer &rest entries)
@@ -1249,7 +1250,9 @@
                                                           :type 'user-error))))
             (plist-put record :state 'ready)
             (let ((source (copy-tree record)))
-              (setq child (niwa-session-fork-create buffer target kind))
+              (cl-letf (((symbol-function 'niwa-session-rewind--rewind-candidate)
+                         (lambda (&rest _) (ert-fail "Ordinary Fork should project only histories"))))
+                (setq child (niwa-session-fork-create buffer target kind)))
               (should (equal source (cdr (assoc "root" (niwa-session-external-conversations session)))))
               (should (equal '(("root" :engine claude-code :state unstarted
                                        :boundaries ((:turn 2 :detached t))))
