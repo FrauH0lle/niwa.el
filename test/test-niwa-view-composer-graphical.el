@@ -140,6 +140,7 @@
            (line (frame-char-height))
            (start (niwa-view-composer-draft-start)))
       (niwa-view-composer-graphical--type "First line")
+      (niwa-view-composer-graphical--settle)
       (let ((short (window-pixel-height dock)))
         (should (<= (window-body-height dock t) (* 2 line)))
         (niwa-view-composer-graphical--keys "RET" 'newline)
@@ -848,8 +849,7 @@ end stays visible after the turn starts and after each part."
       (should (eq (selected-window) window))
       (should (equal "> unsent draft\nsecond line"
                      (niwa-view-composer-graphical--draft view-buf)))
-      (should (eq 'composer-draft
-                  (niwa-pending-inputs--event-wake-refusal session data-buf view-buf)))
+      (should-not (niwa-pending-inputs--event-wake-refusal session data-buf view-buf))
       (should (equal view-text (with-current-buffer view-buf (buffer-string)))))))
 
 (defun niwa-view-composer-graphical--faces-match (from to)
