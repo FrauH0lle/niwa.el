@@ -846,7 +846,7 @@ REASON is the wake outcome, or `cancelled' when omitted."
   "Return REQUESTED-MS, shortened for the current tool call's MCP client.
 A client that accepts no progress notifications aborts a call after
 `niwa-mcp-client-idle-timeout', so its waits end before that."
-  (if (and niwa-tools--current-engine
+  (if (and (bound-and-true-p niwa-tools--current-engine)
            (plist-get (niwa-engine-info niwa-tools--current-engine)
                       :niwa-mcp-idle-bounded))
       (min requested-ms (floor (* 900 niwa-mcp-client-idle-timeout)))
