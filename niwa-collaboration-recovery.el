@@ -45,6 +45,16 @@
 ;; `niwa-collaboration-transport'
 (declare-function niwa-collaboration--transport-send "niwa-collaboration-transport" (transport peer frame))
 
+;; `niwa-claude-code-usage'
+(autoload 'niwa-claude-code-usage-meter-snapshot "niwa-claude-code-usage")
+
+;; `niwa-compact-estimation'
+(autoload 'niwa-compact-estimation-meter-window "niwa-compact-estimation")
+(defvar niwa-compact-estimation--usage-totals)
+
+;; `niwa-collaboration-host-account'
+(autoload 'niwa-collaboration-host-account-usage "niwa-collaboration-host-account")
+
 ;; `niwa-session-naming'
 (declare-function niwa-session-naming-rename "niwa-session-naming" (session buffer name &optional current-p))
 (autoload 'niwa-session-naming-rename "niwa-session-naming")
@@ -154,7 +164,29 @@ A nil BACKEND refreshes every owner."
   (niwa-collaboration-recovery-auth-changed nil nil))
 (add-hook 'niwa-claude-code-maintenance-changed-hook #'niwa-collaboration-recovery-runtime-changed)
 
-
+(defun niwa-collaboration-recovery-usage (room peer)
+  "Send ROOM owner PEER the session meter and fresh quota windows."
+  (let ((guest (or (niwa-collaboration--owner room peer)
+                   (user-error "An owner link is required for usage"))))
+    (with-current-buffer (or (niwa-collaboration--room-data-buffer room)
+                             (user-error "Session is unavailable"))
+      (let* ((native (niwa-engine-external-p gptel-backend))
+             (meter (if native (niwa-claude-code-usage-meter-snapshot)
+                      (bound-and-true-p niwa-compact-estimation--usage-totals)))
+             (frame (list :t "usage" :context (plist-get meter :context)
+                          :window (if native (plist-get meter :window)
+                                    (niwa-compact-estimation-meter-window))
+                          :usd (plist-get meter :usd))))
+        (plist-put guest :usage-request frame)
+        (if (not (niwa-collaboration-host-authority-p room guest))
+            (niwa-collaboration--transport-send (plist-get room :transport) peer frame)
+          (niwa-collaboration-host-account-usage
+           (lambda (entries)
+             (when (and (eq guest (niwa-collaboration--owner room peer))
+                        (eq frame (plist-get guest :usage-request))
+                        (niwa-collaboration-host-authority-p room guest))
+               (niwa-collaboration--transport-send
+                (plist-get room :transport) peer (append frame (list :providers entries)))))))))))
 
 (defun niwa-collaboration-recovery-handle (room peer frame)
   "Apply the closed recovery action in FRAME for an authenticated ROOM owner."

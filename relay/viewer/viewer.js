@@ -191,6 +191,8 @@
       recoveryAuthSignature = '';
       recoveryProvider = '';
       // Settings act through the host; they wait for the next connection.
+      if (usageButton) usageButton.hidden = true;
+      if (usage?.open) usage.close();
       const settings = document.getElementById('settings');
       if (settings?.open) settings.close();
       const recoveryAuth = document.getElementById('recovery-auth');
@@ -906,6 +908,7 @@
   function renderRecovery(frame) {
     if (!state.owner) return;
     recoveryFrame = frame;
+    if (usageButton) usageButton.hidden = false;
     const {auth: login, ...rest} = frame;
     const authSignature = JSON.stringify([frame.provider, login]);
     const authChanged = authSignature !== recoveryAuthSignature;
@@ -927,6 +930,26 @@
     renderModelChoices(frame);
     renderEffortChoices(frame);
     renderPresetChoices(frame);
+  }
+  const usageButton = document.getElementById('usage-button');
+  const usage = document.getElementById('usage');
+  const usageContent = document.getElementById('usage-content');
+  usageButton?.addEventListener('click', () => {
+    usageContent.textContent = 'Loading…';
+    usage.showModal();
+    send({t: 'usage'});
+  });
+  function renderUsage(frame) {
+    if (!usage?.open) return;
+    const context = frame.context == null ? 'Unavailable'
+      : `${frame.context.toLocaleString()}${frame.window ? ' / ' + frame.window.toLocaleString() : ''} tokens`;
+    usageContent.replaceChildren(el('h3', 'settings-heading', 'Session'),
+      el('p', '', `Context: ${context}`),
+      el('p', '', `Estimated cost: ${frame.usd == null ? 'Unavailable' : '$' + frame.usd.toFixed(2)}`),
+      el('h3', 'settings-heading', 'Account-wide subscription quotas'));
+    if (!frame.providers) usageContent.append(el('p', '', 'Only a host owner can view quotas.'));
+    else if (!frame.providers.length) usageContent.append(el('p', '', 'No subscription backend configured.'));
+    else window.niwaHostAccountView.appendQuotas(usageContent, frame.providers);
   }
   function initSettings() {
     document.getElementById('settings-rename')?.addEventListener('click', () => {
@@ -1947,7 +1970,9 @@
           + 'Run /browser stop in the corresponding Emacs session to revoke access.';
       } else if (state.writable) restoreNotifications();
     }
-    if (frame.t === 'recovery') {
+    if (frame.t === 'usage') {
+      renderUsage(frame);
+    } else if (frame.t === 'recovery') {
       renderRecovery(frame);
     } else if (frame.t === 'welcome' && frame.room === 'artifact') {
       // An artifact link reaches one artifact for an agent, not a room

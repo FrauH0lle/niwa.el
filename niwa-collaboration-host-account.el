@@ -187,26 +187,19 @@ own link carries: ROOM's for the host link, an invitation's for its co-owner."
 ;;
 ;;; Actions
 
-(defun niwa-collaboration-host-account--usage (room peer req)
-  "Send PEER in ROOM the plain quota readings of every subscription backend.
-REQ, the browser's request id or nil, is echoed so it can drop stale answers.
-Each entry carries the backend name and its readings or a short error; the
-provider's readings have no account, plan, credit or credential field."
+(defun niwa-collaboration-host-account-usage (callback)
+  "Send CALLBACK the browser-safe quota readings of every subscription backend."
   (require 'niwa-subscription-usage-provider)
-  (let* ((backends (mapcar #'car (niwa-subscription-usage-provider-backends)))
+  (let* ((backends (niwa-subscription-usage-provider-backends))
          (entries (make-vector (length backends) nil))
          (pending (length backends))
          (slot 0))
-    (cl-flet ((done () (niwa-collaboration--send-guarded
-                        room peer (append (list :t "account-usage")
-                                          (and req (list :reqId req))
-                                          (list :providers entries)))))
+    (cl-flet ((done () (funcall callback entries)))
       (if (zerop pending)
           (done)
-        (dolist (backend backends)
+        (pcase-dolist (`(,backend . ,current) backends)
           (let ((slot slot)
-                (backend backend)
-                (gptel-model (niwa-subscription-usage-provider-model backend nil nil)))
+                (gptel-model (niwa-subscription-usage-provider-model backend current gptel-model)))
             (niwa-subscription-usage-provider-readings
              backend
              (lambda (readings error)
@@ -267,9 +260,13 @@ Only an owner link that proves its token and holds host authority may act."
     (pcase (plist-get frame :t)
       ("account-refresh" (niwa-collaboration-host-account-send room peer))
       ("account-usage"
-       (niwa-collaboration-host-account--usage
-        room peer (let ((req (plist-get frame :reqId)))
-                    (and (niwa-collaboration--request-id-p req) req))))
+       (let ((req (plist-get frame :reqId)))
+         (niwa-collaboration-host-account-usage
+          (lambda (entries)
+            (niwa-collaboration--send-guarded
+             room peer (append (list :t "account-usage")
+                               (and (niwa-collaboration--request-id-p req) (list :reqId req))
+                               (list :providers entries)))))))
       (_
        (when-let* ((req (plist-get frame :reqId))
                    ((niwa-collaboration--request-id-p req)))

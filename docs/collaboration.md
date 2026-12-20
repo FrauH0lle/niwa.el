@@ -244,6 +244,11 @@ than through the command allowlist:
   current-state reconciliation guidance before more tools. This is separate
   from the pending-input queue's Retry action.
 
+- **Usage** in the chat header (under **More** on phones) requests the latest
+  session context meter and estimated cost, plus fresh account-wide quota
+  windows for configured subscription backends. Only the requesting session
+  owner receives the meter; account-wide quotas also require host authority. Unknown readings stay unavailable. This does not start a
+  turn or expose provider account identifiers.
 - `recovery` exposes selection among the offered models, reasoning efforts and
   registered presets, session rename, native-history recovery, retained-input
   retry, reviewed input requeue/discard,

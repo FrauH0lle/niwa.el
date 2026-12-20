@@ -166,20 +166,28 @@ measured sample re-arms the reading."
           (plist-get meter :policy-key) nil
           (plist-get meter :threshold) nil)))
 
+(defun niwa-claude-code-usage-meter-snapshot ()
+  "Return this buffer's latest measured totals without consuming delivery."
+  (let* ((meter niwa-claude-code-usage--meter)
+         (context (plist-get meter :context)))
+    (when (natnump context)
+      (append (list :turn (plist-get meter :turn) :context context
+                    :window (plist-get meter :threshold)
+                    :capacity (plist-get meter :capacity)
+                    :started (plist-get meter :started))
+              (niwa-claude-code-usage--fold
+               (plist-get meter :closed) (cdr (plist-get meter :current)))))))
+
 (defun niwa-claude-code-usage-meter-reading (owner)
   "Return OWNER's undelivered meter as (TURN . SUM), or nil.
 SUM is the plist `niwa-reminders-context-meter-format' takes.  Nil without a
 new measured sample since the last delivery.  Totals are omitted, never
 guessed, once any request's counters were incomplete or a price was unknown."
   (niwa-claude-code-usage--with-meter owner
-    (let ((turn (plist-get meter :turn)) (context (plist-get meter :context)))
-      (when (and (natnump context) (> turn (or (plist-get meter :delivered) 0)))
-        (cons turn (append (list :turn turn :context context
-                                 :window (plist-get meter :threshold)
-                                 :capacity (plist-get meter :capacity)
-                                 :started (plist-get meter :started))
-                           (niwa-claude-code-usage--fold
-                            (plist-get meter :closed) (cdr (plist-get meter :current)))))))))
+    (let ((turn (plist-get meter :turn)))
+      (when (and (> turn (or (plist-get meter :delivered) 0))
+                 (natnump (plist-get meter :context)))
+        (cons turn (niwa-claude-code-usage-meter-snapshot))))))
 
 (defun niwa-claude-code-usage-meter-delivered (owner turn)
   "Record that OWNER's meter reading for TURN reached Claude."

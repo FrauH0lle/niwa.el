@@ -11,6 +11,7 @@
 ;;; Code:
 
 
+(autoload 'niwa-collaboration-recovery-usage "niwa-collaboration-recovery")
 (autoload 'niwa-collaboration-recovery-handle "niwa-collaboration-recovery")
 (autoload 'niwa-collaboration-recovery-send "niwa-collaboration-recovery")
 (declare-function niwa-collaboration-recovery-handle "niwa-collaboration-recovery" (room peer frame))
@@ -1678,6 +1679,7 @@ returns; for the room's own types the value is unspecified."
     ((and (or "open-session" "new-session" "fork")
           (guard (niwa-collaboration--refuse-session-bound room peer frame)))
      nil)
+    ("usage" (niwa-collaboration-recovery-usage room peer))
     ("recovery" (niwa-collaboration-recovery-handle room peer frame))
     ("outbox-receipt" (niwa-collaboration--handle-outbox-receipt room peer frame))
     ("hello" (niwa-collaboration--handle-hello room peer frame))

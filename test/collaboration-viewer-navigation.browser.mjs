@@ -2186,6 +2186,31 @@ test('native new-tab lobby links preserve the selected tab and open files privat
   }
 });
 
+test('Usage combines the session meter and quota windows on desktop and phone', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const viewport of [{width: 1200, height: 800}, {width: 375, height: 629}]) {
+      const page = await open(browser, {viewport});
+      await page.goto(sessionRoom.link);
+      await page.waitForFunction(() => !document.getElementById('usage-button').hidden);
+      if (viewport.width === 375) await page.locator('body > .topbar .head-more > summary').click();
+      await page.locator('#usage-button').click();
+      await page.push[sessionRoom.id]({t: 'usage', context: 42, window: 100, usd: 1.25,
+        providers: [{name: 'Codex', readings: [
+          {quota: 'Weekly', window: '7 days', usedPercent: 25, resets: '2026-12-25T10:00:00+0100'}]}]});
+      const sheet = page.getByRole('dialog', {name: 'Usage'});
+      await sheet.getByText(/25% used/).waitFor();
+      assert.match(await sheet.innerText(), /42 \/ 100 tokens/);
+      assert.match(await sheet.innerText(), /\$1.25/);
+      assert.ok(await sheet.evaluate(node => node.scrollWidth <= node.clientWidth
+        && node.getBoundingClientRect().bottom <= innerHeight && node.getBoundingClientRect().top >= 0));
+      assert.ok(page.received.some(({frame}) => frame.t === 'usage'));
+      await sheet.getByRole('button', {name: viewport.width === 375 ? 'Close' : 'Done'}).click();
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
 test('session reasoning effort follows host choices and confirmation on desktop and phone', async () => {
   const browser = await chromium.launch();
   try {

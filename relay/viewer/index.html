@@ -57,6 +57,7 @@
             <p>Changes keep your draft and reading position.</p>
           </div>
         </details>
+        <button id="usage-button" class="btn quiet" type="button" hidden data-fold="2">Usage</button>
         <button id="invite-button" class="btn quiet" type="button" hidden data-fold="3" title="Invite people to this room">Invite</button>
         <button id="lobby-refresh-menu" class="btn quiet" type="button" hidden data-fold="0">Refresh</button>
         <button id="notify-button" class="bell" type="button" hidden data-fold="2" aria-pressed="false" title="Notifications off">Notifications</button>
@@ -431,6 +432,13 @@
           <menu class="sheet-actions">
             <button value="close" class="btn quiet" type="submit">Done</button>
           </menu>
+        </form>
+      </dialog>
+      <dialog id="usage" class="sheet" aria-labelledby="usage-title">
+        <form method="dialog" class="sheet-form">
+          <h2 id="usage-title" class="sheet-title">Usage</h2>
+          <div id="usage-content" aria-live="polite"></div>
+          <menu class="sheet-actions"><button class="btn quiet" type="submit">Done</button></menu>
         </form>
       </dialog>
       <dialog id="goal-sheet" class="sheet" aria-labelledby="goal-title">

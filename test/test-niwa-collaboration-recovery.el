@@ -116,6 +116,50 @@ BODY sees ROOM, SESSION, BUFFER and SENT, the frames sent to peers."
                  ((symbol-function 'niwa-collaboration--publish-queue) #'ignore))
          ,@body))))
 
+(niwa-deftest niwa-collaboration-recovery-usage (:quiet t)
+  (test-niwa-collaboration-recovery--with-owner
+    (require 'niwa-collaboration-invitation)
+    (require 'niwa-subscription-usage-provider)
+    (require 'niwa-claude-code-usage)
+    ,test)
+  (test)
+  :doc "usage is private, even when a peer number is reused"
+  (let ((callback nil))
+    (setq-local niwa-compact-estimation--usage-totals '(:context 42 :usd 0.25))
+    (puthash 2 (list :writable t) guests)
+    (should-error (niwa-collaboration-recovery-usage room 2) :type 'user-error)
+    (cl-letf (((symbol-function 'niwa-subscription-usage-provider-backends)
+               (lambda () (list (cons backend t))))
+              ((symbol-function 'niwa-subscription-usage-provider-readings)
+               (lambda (_backend fn) (setq callback fn) #'ignore)))
+      (niwa-collaboration-recovery-usage room 1)
+      (funcall callback '((:quota "Weekly" :used-percent 5)) nil)
+      (should (equal 42 (plist-get (cdar sent) :context)))
+      (should (equal 0.25 (plist-get (cdar sent) :usd)))
+      (should (= 5 (plist-get (aref (plist-get (aref (plist-get (cdar sent) :providers) 0)
+                                                :readings) 0) :usedPercent)))
+      (niwa-collaboration-recovery-usage room 1)
+      (puthash 1 (list :owner t :writable t) guests)
+      (funcall callback nil "private diagnostics")
+      (should (= (length sent) 1))))
+  :doc "a workspace owner sees the meter but does not fetch host quotas"
+  (cl-letf (((symbol-function 'niwa-collaboration-host-authority-p) #'ignore)
+            ((symbol-function 'niwa-subscription-usage-provider-backends)
+             (lambda () (ert-fail "No host authority"))))
+    (niwa-collaboration-recovery-usage room 1)
+    (should (plist-member (cdar sent) :context))
+    (should-not (plist-member (cdar sent) :providers)))
+  :doc "a delivered Claude sample remains readable without changing delivery"
+  (progn
+    (require 'niwa-claude-code-backend)
+    (setq-local niwa-claude-code-usage--meter
+                '(:turn 3 :delivered 3 :threshold 100 :context 30 :current ("r" :usd 0.5)))
+    (cl-letf (((symbol-function 'niwa-engine-external-p) (lambda (_) t)))
+      (niwa-collaboration-recovery-usage room 1)
+      (should (= 100 (plist-get (cdar sent) :window)))
+      (should (= 0.5 (plist-get (cdar sent) :usd)))
+      (should (= 3 (plist-get niwa-claude-code-usage--meter :delivered))))))
+
 (niwa-deftest niwa-collaboration-recovery-effort (:quiet t)
   (test-niwa-collaboration-recovery--with-owner
     (cl-letf (((symbol-plist 'first) '(:reasoning-effort (member low high)))
