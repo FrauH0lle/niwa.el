@@ -281,18 +281,28 @@
                   (setq second-view (window-buffer (selected-window)))
                   (should-not (buffer-live-p first-view))
                   (with-current-buffer second-view
-                    (should (eq view-buf niwa-view--agent-transcript-parent-view))
-                    (if (eq (car action) 'display-buffer-same-window)
-                        (niwa-view-close-agent-transcript)
-                      (let* ((header (niwa-view--agent-transcript-status-strip))
-                             (map (get-text-property 0 'local-map header))
-                             (window (selected-window)))
-                        (should (string-prefix-p "[← Parent]" header))
-                        ;; A click must use its event window, not the current
-                        ;; buffer, which can still be the parent view.
-                        (select-window parent-window)
-                        (funcall (lookup-key map [tab-line mouse-1])
-                                 (list 'mouse-1 (list window 'tab-line '(0 . 0) 0))))))
+                    (should (eq view-buf niwa-view--agent-transcript-parent-view)))
+                  ;; Parent of a nested agent opens its parent agent first.
+                  (cl-flet ((go-parent (view)
+                              (with-current-buffer view
+                                (if (eq (car action) 'display-buffer-same-window)
+                                    (niwa-view-agent-transcript-parent)
+                                  (let* ((header (niwa-view--agent-transcript-status-strip))
+                                         (map (get-text-property 0 'local-map header))
+                                         (window (selected-window)))
+                                    (should (string-prefix-p "[← Parent]" header))
+                                    ;; A click must use its event window, not the
+                                    ;; current buffer, which can still be the
+                                    ;; parent view.
+                                    (select-window parent-window)
+                                    (funcall (lookup-key map [tab-line mouse-1])
+                                             (list 'mouse-1 (list window 'tab-line '(0 . 0) 0))))))))
+                    (go-parent second-view)
+                    (setq first-view (window-buffer (selected-window)))
+                    (should-not (buffer-live-p second-view))
+                    (should (equal "/root/first"
+                                   (buffer-local-value 'niwa-view--agent-path first-view)))
+                    (go-parent first-view))
                   (should (eq parent-window (selected-window)))
                   (should (eq view-buf (window-buffer parent-window)))
                   (with-current-buffer view-buf
@@ -302,6 +312,83 @@
                     (should (equal "> keep\nsecond line" (niwa-view-composer-draft-text))))))
             (dolist (buffer (list first-view second-view first second))
               (when (buffer-live-p buffer) (kill-buffer buffer)))))))))
+
+;; Opens the agent views for PATHS (each registered with a retained
+;; conversation buffer) and calls BODY with the root VIEW-BUF bound.
+(defmacro niwa-view-agent-test--with-agent-paths (paths &rest body)
+  "Run BODY with agent PATHS registered in a test session.
+Binds `view-buf' and `data-buf' through `niwa-view-test--with-buffers'."
+  (declare (indent 1))
+  `(save-window-excursion
+     (niwa-view-test--with-buffers
+       (let ((session (niwa-view-agent-test--session))
+             (niwa-agent-view-display-action '(display-buffer-same-window))
+             (buffers nil))
+         (unwind-protect
+             (progn
+               (with-current-buffer data-buf (setq-local niwa--session session))
+               (dolist (path ,paths)
+                 (let ((record (niwa-view-agent-test--record path 'running))
+                       (buffer (generate-new-buffer " *agent-parent*")))
+                   (push buffer buffers)
+                   (setf (niwa-agent-record-conversation-buffer record) buffer)
+                   (push (cons path record) (niwa-session-agent-registry session))
+                   (with-current-buffer buffer
+                     (org-mode)
+                     (setq-local niwa--session session niwa--view-buffer view-buf)
+                     (insert (propertize "Agent response\n" 'gptel 'response)))))
+               (switch-to-buffer view-buf)
+               (niwa-view--full-rerender)
+               ,@body)
+           (dolist (buffer (append (cl-remove-if-not
+                                    #'niwa-view--agent-transcript-view-p
+                                    (buffer-list))
+                                   buffers))
+             (when (buffer-live-p buffer) (kill-buffer buffer))))))))
+
+(niwa-deftest niwa-view-agent-transcript-parent
+  (:doc "navigates to the agent's actual parent")
+  ,test
+  (test)
+
+  :doc "Parent of a nested agent opens the parent agent, then walks up to the root view"
+  (niwa-view-agent-test--with-agent-paths
+      '("/root/first" "/root/first/second")
+    (niwa-view-open-agent-transcript "/root/first")
+    (set-buffer (window-buffer))
+    (niwa-view-open-agent-transcript "/root/first/second")
+    (set-buffer (window-buffer))
+    (should (equal "/root/first/second" niwa-view--agent-path))
+    (should (string-search "/root/first (q)"
+                           (get-text-property
+                            0 'help-echo
+                            (niwa-view--agent-transcript-status-strip))))
+    (niwa-view-agent-transcript-parent)
+    (set-buffer (window-buffer))
+    (should (equal "/root/first" niwa-view--agent-path))
+    (should-not (eq view-buf (current-buffer)))
+    (niwa-view-agent-transcript-parent)
+    (set-buffer (window-buffer))
+    (should (eq view-buf (current-buffer))))
+
+  :doc "Parent of a direct child of root returns to the root view"
+  (niwa-view-agent-test--with-agent-paths '("/root/first")
+    (niwa-view-open-agent-transcript "/root/first")
+    (set-buffer (window-buffer))
+    (should (equal "Return to parent view (q)"
+                   (get-text-property
+                    0 'help-echo (niwa-view--agent-transcript-status-strip))))
+    (niwa-view-agent-transcript-parent)
+    (set-buffer (window-buffer))
+    (should (eq view-buf (current-buffer))))
+
+  :doc "an unavailable parent agent transcript falls back to the root view"
+  (niwa-view-agent-test--with-agent-paths '("/root/missing/child")
+    (niwa-view-open-agent-transcript "/root/missing/child")
+    (set-buffer (window-buffer))
+    (niwa-view-agent-transcript-parent)
+    (set-buffer (window-buffer))
+    (should (eq view-buf (current-buffer)))))
 
 (niwa-deftest niwa-view--kill-agent-transcript-view
   (:doc "returning from a side window leaves the dock's row and caret intact")
@@ -816,7 +903,7 @@
             (should (equal "/root/spec_review" niwa-view--agent-path))
             (should (equal info niwa-view--agent-transcript-info))
             (should (eq parent niwa-view--agent-transcript-parent-view))
-            (should (eq #'niwa-view-close-agent-transcript
+            (should (eq #'niwa-view-agent-transcript-parent
                         (lookup-key (current-local-map) (kbd "q"))))
             (should (eq #'niwa-view--transcript-gptel-send-blocked
                         (lookup-key (current-local-map) [remap gptel-send])))

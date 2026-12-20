@@ -209,7 +209,7 @@ Consulted by `niwa-view-open-agent-transcript' so callers do not
 need to set `display-buffer-overriding-action'.  Power users can
 override globally or via `display-buffer-alist'.
 Use `(display-buffer-same-window)' to replace the selected view;
-\\[niwa-view-close-agent-transcript] returns to the parent.
+\\[niwa-view-agent-transcript-parent] navigates to the parent.
 An existing inspection window is reused; close it before changing placement."
   :type 'sexp
   :group 'niwa)
@@ -338,9 +338,9 @@ resolved agent configuration, not the parent or summary-generation model."
                   (when-let* ((window (posn-window (event-start event)))
                               ((window-live-p window)))
                     (select-window window)
-                    (niwa-view-close-agent-transcript))))
+                    (niwa-view-agent-transcript-parent))))
     map)
-  "Tab-line map for returning from agent inspection to its parent.")
+  "Tab-line map for navigating from agent inspection to its parent.")
 
 
 (defvar-keymap niwa-view--agent-handle-map
@@ -387,7 +387,7 @@ instead of `buffer-list' keeps that cost independent of the buffer count.")
   (add-hook 'kill-buffer-hook #'niwa-view-agent-cancel-refresh nil t)
   (when niwa-view--agent-transcript-p
     (use-local-map (copy-keymap niwa-view-mode-map))
-    (local-set-key (kbd "q") #'niwa-view-close-agent-transcript)
+    (local-set-key (kbd "q") #'niwa-view-agent-transcript-parent)
     (local-set-key [remap gptel-send]
                    #'niwa-view--transcript-gptel-send-blocked)
     ;; The agent header is this view's status strip.  The header line below
@@ -455,7 +455,11 @@ growing header, and hover details are built only when shown."
          (metadata (plist-get info :model-metadata))
          (parent (when (buffer-live-p niwa-view--agent-transcript-parent-view)
                    (propertize "[← Parent]" 'face 'link 'mouse-face 'highlight
-                               'help-echo "Return to parent view (q)"
+                               'help-echo
+                               (if-let* ((path (niwa-view--agent-parent-path
+                                                agent-path)))
+                                   (format "Open parent agent %s (q)" path)
+                                 "Return to parent view (q)")
                                'local-map niwa-view--agent-parent-map)))
          (width (when-let* ((window (get-buffer-window (current-buffer))))
                   (window-body-width window)))
@@ -797,8 +801,30 @@ retained projections that can follow another turn."
   "Close an agent transcript inspection, or quit the selected view window."
   (interactive)
   (if niwa-view--agent-transcript-p
-      (niwa-view-close-agent-transcript)
+      (niwa-view-agent-transcript-parent)
     (quit-window)))
+
+(defun niwa-view--agent-parent-path (agent-path)
+  "Return the canonical parent agent path of AGENT-PATH, or nil.
+Direct children of /root have no parent agent: nil means the root session."
+  (when (and agent-path
+             (string-match "\\`\\(/root/.+\\)/[^/]+\\'" agent-path))
+    (match-string 1 agent-path)))
+
+(defun niwa-view-agent-transcript-parent ()
+  "Navigate from the selected transcript inspection to its parent.
+Open the parent agent's transcript when the agent is nested below another
+agent; otherwise, or when that transcript is unavailable, return to the
+session view that opened this inspection."
+  (interactive)
+  (unless niwa-view--agent-transcript-p
+    (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Not an agent transcript view"))
+  (unless (when-let* ((parent-path (niwa-view--agent-parent-path
+                                    niwa-view--agent-path)))
+            (condition-case nil
+                (progn (niwa-view-open-agent-transcript parent-path) t)
+              (user-error nil)))
+    (niwa-view-close-agent-transcript)))
 
 (defun niwa-view-close-agent-transcript ()
   "Close the selected transcript inspection and return to its parent view.

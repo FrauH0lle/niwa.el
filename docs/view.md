@@ -166,8 +166,11 @@ reuse or repurpose one another's inspection view.
 The default is a right-side window. Set `niwa-agent-view-display-action` to
 `(display-buffer-same-window)` for same-window inspection; this does not change
 the observation-only contract. Close an existing inspector before changing its
-placement. The header's **← Parent** action and `q` close inspection and return
-to the original parent view, including when inspecting another agent from an
+placement. The header's **← Parent** action and `q` go to the agent's actual
+parent. A nested agent such as `/root/a/b` opens its parent agent's transcript
+(`/root/a`), whose own Parent continues upward; a direct child of `/root`, or an
+agent whose parent transcript is unavailable, closes inspection and returns to
+the original parent view. This also holds when inspecting another agent from an
 already-open inspector. The parent's draft, point and scroll position survive.
 
 If the observed agent settles while its transcript view is open, the view
@@ -3188,7 +3191,7 @@ rows and badges, and status/handle refresh. Transcript turn rendering remains
 in `niwa-view-render.el`.
 Inspection views put the agent header in the tab line and keep the header line
 for the [pinned prompt](#status-strip-and-cockpit-routing), so a long task stays
-identifiable after it scrolls away. `[← Parent]` in the tab line closes the view.
+identifiable after it scrolls away. `[← Parent]` in the tab line navigates to the parent as described above.
 
 Agent activity rows are projections of canonical tool and lifecycle events:
 `Started PATH`, `send-message: PATH`,
