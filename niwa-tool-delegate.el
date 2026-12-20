@@ -142,6 +142,7 @@
    :handler #'niwa-tool-delegate--handle
    :renderer '((success . niwa-tool-delegate--render))
    :async-p t
+   :max-result-size 50000
    :args ((action string :required "What to do."
                   :enum ["start" "report"])
           (assignment string :optional

@@ -118,6 +118,7 @@
    :handler #'niwa-tool-inbox--handle
    :renderer '((success . niwa-tool-inbox--render))
    :async-p t
+   :max-result-size 50000
    :args ((action string :required "Thread action: bind, hand_back, subscribe or unsubscribe, subject to connection support.")
           (thread string :required "Exact thread link from mail or a stored record.")
           (task_session string :optional "Required for bind: existing task session ID. For subscribe on a Router offer: optional subscriber session ID.")

@@ -484,6 +484,7 @@ The wait stays within `niwa-agent-control-wait-limit'."
                        "Timeout in milliseconds; omitted values default to 30000, out-of-range numeric values clamp to 10000-3600000, and unrepairable values are rejected."
                        :minimum 10000 :maximum 3600000))
     :async-p t
+    :max-result-size 50000
     :read-only-p t
     :groups (agents)
     :renderer '((success . niwa-tool-ui--render-wait-agent))))

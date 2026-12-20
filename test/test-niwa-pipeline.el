@@ -4203,6 +4203,17 @@ cover, so the permission step's warning about it is captured here."
      (memq #'niwa-pipeline--step-snapshot
            (niwa-pipeline--build-steps tool))))
 
+  :doc "search and coordination spill, but read and skill keep their own delivery"
+  (pcase-dolist (`(,name . ,limit) '(("grep" . 20000) ("inbox" . 50000)
+                                    ("wait-for-mail" . 50000) ("delegate" . 50000)
+                                    ("agent-start" . 50000)))
+    (let ((tool (niwa-tool-ensure name)))
+      (should (= limit (niwa-tool-max-result-size tool)))
+      (should (memq #'niwa-pipeline--step-persist (niwa-pipeline--build-steps tool)))))
+  (dolist (name '("read" "skill"))
+    (should-not (memq #'niwa-pipeline--step-persist
+                      (niwa-pipeline--build-steps (niwa-tool-ensure name)))))
+
   :doc "provider projection persists declared oversized results once"
   (let* ((tool (niwa-tool--create
                 :name "WithPersist" :read-only-p t :max-result-size 1000))

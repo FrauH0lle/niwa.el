@@ -1082,7 +1082,8 @@ calls without durable session storage cannot persist output.
 
 Per-tool character limits are: grep 20k, bash/eval/execution-io/execution-stop 50k,
 glob 30k, ask 30k, `xref-definitions`, `xref-references` and `imenu` 20k, `tree-sitter` 30k,
-web-fetch 50k. read/apply-patch: nil (self-bounded or short). Agent
+web-fetch 50k, `agent-start`, `delegate`, `inbox` and `wait-for-mail` 50k.
+`read` caps its own output. `apply-patch` and `skill` have no spill limit. Agent
 `RESULT` mailbox records inline at most a 32,768-character preview of the final response;
 the retained agent resource keeps the complete latest settled payload and
 terminal outcome.
