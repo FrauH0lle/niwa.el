@@ -23,6 +23,7 @@
 (require 'gptel-openai)
 (require 'gptel-request)
 (require 'niwa)
+(require 'niwa-claude-code-backend)
 (require 'niwa-side-conversation)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-control-transfer)
@@ -1144,7 +1145,7 @@
       (with-current-buffer data-buf
         (setq-local niwa--workspace workspace
                     niwa--session session
-                    gptel-backend 'base-backend
+                    gptel-backend (niwa-claude-code--make-backend :name "Claude Code")
                     gptel-model 'frozen-model
                     gptel-reasoning-effort 'low
                     gptel-system-prompt "Base system"
@@ -1194,7 +1195,9 @@
                               "</system-reminder>\n"))))
           (setq-local niwa--current-request
                       (niwa-request--create
-                       :id "btw-active" :session session :fsm fsm))))
+                       :id "btw-active" :session session :fsm fsm
+                       :context (list :backend gptel-backend)))
+          (should (eq 'active-backend (niwa-side-conversation--parent-backend)))))
       (with-current-buffer view-buf
         (setq-local niwa--session session)
         (niwa-view-test--insert-composer-draft "/btw")

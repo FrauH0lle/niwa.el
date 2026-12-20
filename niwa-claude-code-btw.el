@@ -12,6 +12,7 @@
 (require 'niwa-claude-code-context)
 (require 'niwa-claude-code-fork)
 (require 'niwa-claude-code-history)
+(require 'niwa-compact-evidence)
 (require 'niwa-tools)
 (require 'niwa-turn)
 (require 'niwa-utilities)
@@ -22,7 +23,7 @@
 (cl-defstruct (niwa-claude-code-btw--fork
                (:constructor niwa-claude-code-btw--make-fork))
   "One owned native fork, including late cleanup after its buffer dies."
-  buffer launch id prefix closed deleting pending error diagnostic-scope)
+  buffer launch id parent-id prefix closed deleting pending error diagnostic-scope)
 
 (defvar niwa-claude-code-btw--forks nil
   "Native side forks not yet deleted, including pending fork replies.")
@@ -88,9 +89,18 @@
                 (not (plist-get history :start-failed))))
       (user-error "/btw needs settled, current Claude history; finish a parent turn first"))
      (foreign
-      (list :prefix (or (niwa-claude-code-history-excerpt niwa--session nil (point-max))
-                        (user-error "No retained Claude transcript for /btw"))))
+      (let ((end (or (niwa-compact-evidence-find-boundary)
+                     (plist-get (niwa-session-artifacts-segment-summary-bounds) :end))))
+        (list :parent-id (plist-get history :id)
+              :prefix (or (and end (niwa-claude-code-history-excerpt niwa--session nil end))
+                          (user-error "No retained Claude transcript for /btw")))))
      (t (copy-tree history)))))
+
+(defun niwa-claude-code-btw--claim (fork id)
+  "Take responsibility for deleting FORK's new ID, never its parent's."
+  (when (equal id (niwa-claude-code-btw--fork-parent-id fork))
+    (error "Native side returned the parent session ID"))
+  (setf (niwa-claude-code-btw--fork-id fork) id))
 
 (defun niwa-claude-code-btw--delete (fork)
   "Delete FORK once its last writer has stopped, retaining failed cleanup."
@@ -155,7 +165,7 @@ turn pins an exact answer, so later streaming cannot change the fork."
          (tick (buffer-chars-modified-tick parent))
          (fork (niwa-claude-code-btw--make-fork
                 :buffer side :launch launch :pending (plist-get history :id)
-                :prefix (plist-get history :prefix)
+                :parent-id (plist-get history :parent-id) :prefix (plist-get history :prefix)
                 :diagnostic-scope (niwa-diagnostic-scope parent))))
     (push fork niwa-claude-code-btw--forks)
     (with-current-buffer side
@@ -167,16 +177,12 @@ turn pins an exact answer, so later streaming cannot change the fork."
           (niwa-acp-session-operation
            launch 'fork (plist-get history :id)
            (lambda (outcome)
-             (setf (niwa-claude-code-btw--fork-pending fork) nil
-                   (niwa-claude-code-btw--fork-id fork)
-                   (unless (equal (plist-get history :parent-id) (plist-get outcome :session-id))
-                     (plist-get outcome :session-id)))
+             (setf (niwa-claude-code-btw--fork-pending fork) nil)
              (condition-case failure
                  (progn
                    (unless (eq 'success (plist-get outcome :status))
                      (error "%s" (plist-get outcome :message)))
-                   (unless (niwa-claude-code-btw--fork-id fork)
-                     (error "Native fork returned the running parent's identity"))
+                   (niwa-claude-code-btw--claim fork (plist-get outcome :session-id))
                    (unless (and (buffer-live-p parent) (buffer-live-p side)
                                 (not (niwa-claude-code-btw--fork-closed fork)))
                      (error "The /btw owner closed while forking"))
@@ -257,10 +263,19 @@ turn pins an exact answer, so later streaming cannot change the fork."
 		 ;; Root context receipts and continuation hooks do not own a side.
 		 (dolist (key '(:check-context :complete-prompt :control :observe))
 		   (setq launch (plist-put launch key nil)))
+                 (unless (niwa-claude-code-btw--fork-id fork)
+                   ;; Preparation may fail or be cancelled before the ready callback.
+                   (let ((prepare (plist-get launch :prepare-session)))
+                     (setq launch
+                           (plist-put launch :prepare-session
+                                      (lambda (connection metadata ready)
+                                        (niwa-claude-code-btw--claim
+                                         fork (niwa-acp-session-id connection))
+                                        (funcall prepare connection metadata ready))))))
                  (plist-put launch :required-session-capabilities '(resume delete))))
 	     (lambda () (niwa-claude-code-btw--content (or input "") model))
 	     (niwa-tools-native-roster request)
-             (lambda (id) (setf (niwa-claude-code-btw--fork-id fork) id))
+             nil
 	     (lambda (outcome)
                (setf (niwa-claude-code-btw--fork-prefix fork) nil)
                (let* ((info (niwa-engine-info request))

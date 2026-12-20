@@ -365,6 +365,7 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
 (niwa-deftest niwa-claude-code-btw/foreign (:quiet t)
   (niwa-test-btw--with-parent
     (plist-put (cdar (niwa-session-external-conversations session)) :host "foreign.invalid")
+    (insert "Unsent parent draft")
     (let ((original (copy-tree (niwa-session-external-conversations session))))
       (with-temp-file fork-file (insert "[]"))
       (setq overrides '(:meta ((fixtureSessionId . "fixture-fork"))))
@@ -374,7 +375,8 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
       (should-not (nth 4 (car launches)))
       (with-current-buffer view
         (should (string-search "Excerpt continuation" (buffer-string)))
-        (should (string-search "Visible answer" (buffer-string))))
+        (should (string-search "Visible answer" (buffer-string)))
+        (should-not (string-search "Unsent parent draft" (buffer-string))))
       (niwa-side-conversation-open "Second question")
       (niwa-test--await 10 "Side follow-up"
         (not (niwa-turn-busy-p (buffer-local-value 'niwa--data-buffer view))))
@@ -386,6 +388,36 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
       (niwa-test--await 10 "Side cleanup" (not (file-exists-p fork-file)))
       (should (file-exists-p parent-file))
       (should (equal original (niwa-session-external-conversations session))))))
+
+(niwa-deftest niwa-claude-code-btw--claim (:quiet t)
+  (dolist (mode '(collision failure abort))
+    (niwa-test-btw--with-parent
+      (plist-put (cdar (niwa-session-external-conversations session)) :host "foreign.invalid")
+      (let ((collision (eq mode 'collision)) preparing)
+        (unless collision (with-temp-file fork-file (insert "[]")))
+        (setq overrides
+              (list :meta `((fixtureSessionId . ,(if collision "fixture-session" "fixture-fork")))
+                    :prepare-session
+                    (lambda (_connection _metadata _ready)
+                      (setq preparing t)
+                      (unless (eq mode 'abort) (error "Preparation failed")))))
+        (niwa-side-conversation-open "Side question")
+        (let* ((side (buffer-local-value 'niwa--data-buffer view))
+               (owner (buffer-local-value 'niwa--current-request side)))
+          (when (eq mode 'abort)
+            (niwa-test--await 10 "Preparation held" preparing)
+            (with-current-buffer view (niwa-view-abort)))
+          (niwa-test--await 10 "Fresh side cleanup"
+            (and (not (niwa-turn-busy-p side)) (not niwa-claude-code-btw--forks)))
+          (should (eq preparing (not collision)))
+          (should-not (plist-get (niwa-engine-info owner) :niwa-acp-prompted))
+          (when collision
+            (should (string-search "parent session ID"
+                                   (format "%s" (plist-get (niwa-engine-info owner) :error)))))
+          (should-not (file-exists-p fork-file))
+          (with-temp-buffer
+            (insert-file-contents parent-file)
+            (should (equal "[\"parent context\"]" (buffer-string)))))))))
 
 (niwa-deftest niwa-claude-code-btw/foreign-requires-cleanup (:quiet t)
   (niwa-test-btw--with-parent

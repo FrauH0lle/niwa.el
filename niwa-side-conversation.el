@@ -256,18 +256,18 @@ Callers re-render RECORD (which emits the warning via
 
 (defun niwa-side-conversation--parent-backend ()
   "Return the running parent's effective backend, or its saved selection."
-  (or (and niwa--current-request (plist-get (niwa-engine-info niwa--current-request) :backend))
+  (or (when-let* ((owner (niwa-engine-owner niwa--current-request)))
+        (plist-get (niwa-engine-info owner) :backend))
       gptel-backend))
 
 (defun niwa-side-conversation--request-locals ()
   "Return the current buffer's frozen gptel request locals."
-  (let ((info (and niwa--current-request
-                   (niwa-engine-info (or (niwa-request-fsm niwa--current-request)
-                                         niwa--current-request)))))
+  (let* ((owner (niwa-engine-owner niwa--current-request))
+         (info (and owner (niwa-engine-info owner))))
     (if (plist-member info :niwa-request-locals)
         (copy-tree (plist-get info :niwa-request-locals))
       (niwa-agent-exec-request-snapshot
-       (or (plist-get info :niwa-retry-model-policy)
+       (or (and niwa--current-request (niwa-request-model-policy niwa--current-request))
            (list :backend gptel-backend :model gptel-model
                  :effort (and (boundp 'gptel-reasoning-effort)
                               gptel-reasoning-effort)))))))

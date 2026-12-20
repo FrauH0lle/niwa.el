@@ -98,11 +98,17 @@ repeatedly clear attachment and instruction receipts.
 Same-machine resume retains native identity, including direct
 acquisition of a released or expired lease from an already open read-only view.
 Cooperative transfer and forced takeover from a live owner carry native
-identities the same way; the next root send continues unedited history another
-machine or installation holds from the transcript excerpt, after admission.
+identities the same way. After admission, the next root send or retained-child
+follow-up detaches unedited history held by another machine or installation
+and starts from that conversation's labelled excerpt. A `/btw` side uses the
+root excerpt privately, without detaching the parent (see
+[ADR 0093](0093-treat-btw-as-an-ephemeral-side-conversation.md)).
 Rewind and Redo use recorded root and retained-child answer boundaries to fork
-native histories before the existing publication transaction commits. The ACP
-bridge records the adapter's assistant `messageId`, whose persisted identity
+local native histories before the existing publication transaction commits.
+For foreign answers the same transaction publishes detached scopes on the
+candidate instead, so the next send uses the retained transcript. Neither path
+changes the source history. The ACP bridge records the adapter's assistant
+`messageId`, whose persisted identity
 survives compaction. Independent scopes and engine-detachment checkpoints remain
 explicit, so a transcript copy cannot silently stand in for a native history.
 Native preparation excludes new root and child turns. A failed preparation or
@@ -369,7 +375,7 @@ through later compaction.
 - **Backwards handover:** the remaining cooperative guard refused `r` take
   control for a live owner, while forced `b` take over, also a direct
   acquisition, succeeded and interrupted the owner. Neither copies native
-  history, and the send-time installation check already refuses foreign
+  history, and the send-time installation check already refused foreign
   history, so the cooperative guard protected nothing the forced path left
   open. Cooperative transfer now carries native identities too, letting the
   owner drain first.
