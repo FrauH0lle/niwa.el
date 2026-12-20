@@ -860,9 +860,22 @@ cleared on the next successful save.  Surfaced by
 `niwa-session-persistence-header-segment' so the user has a
 visible cue in addition to the `display-warning'.")
 
+(defun niwa-session-persistence--failure-frames ()
+  "Return the innermost function symbols of the stack being signaled.
+Call from a `handler-bind' handler.  Only names, never arguments: those
+hold transcript text."
+  (let (frames)
+    (mapbacktrace
+     (lambda (_evald fun &rest _)
+       (when (and (symbolp fun) (< (length frames) 30))
+         (push fun frames))))
+    (nreverse frames)))
+
 (defun niwa-session-persistence--note-autosave-failure
-    (buffer err &optional scope session before)
+    (buffer err &optional scope session before frames)
   "Mark BUFFER's auto-save failed with ERR and warn using captured SCOPE.
+FRAMES, from `niwa-session-persistence--failure-frames', is logged after
+the warning so the next occurrence names where ERR came from.
 A refusal because publication is already pending only keeps the mark:
 recording that publication warned with its cause, and every later save
 meets the same refusal.  For synchronous saves compare SESSION's pending
@@ -881,7 +894,10 @@ record with BEFORE to recognize a newly retained quit."
      (format "Could not auto-save %s: %s"
              (if (buffer-live-p buffer) (buffer-name buffer) "buffer")
              (error-message-string err))
-     :warning)))
+     :warning)
+    (when frames
+      (niwa-diagnostic-message (or scope (niwa-diagnostic-scope buffer))
+       "Auto-save failure origin (innermost first): %S" frames))))
 
 (defun niwa-session-persistence-autosave-buffer (buffer &optional token)
   "Save BUFFER's owned conversation, containing and reporting save failures.
@@ -919,44 +935,50 @@ deferred save runs with its own."
                       token))
         (let ((inhibit-quit t)
               (session niwa--session)
-              (before (niwa-session-pending-publication niwa--session)))
+              (before (niwa-session-pending-publication niwa--session))
+              frames)
           (condition-case err
-              (let* ((agent niwa--agent-invocation)
-                     (portable (niwa-session-codec-portable-authority-p
-                                niwa--session))
-                     ;; A checkpoint needs a marker, so let the transcript
-                     ;; writer include it instead of publishing twice.
-                     (_ (when (and agent portable)
-                          (setf (niwa-agent-invocation-sidecar-dirty agent) t)))
-                     (saved
-                      (if agent
-                          (niwa-agent-conversation-save agent nil token)
-                        (niwa-session-artifacts-save
-                         niwa--session buffer nil nil token))))
-                (unless saved
-                  (error "Conversation was not saved"))
-                ;; Agent writes can be retained publication batches awaiting
-                ;; a sidecar commit.  A checkpoint must be visible on resume,
-                ;; even when the root transcript has not changed.
-                (when (and agent portable
-                           (or (niwa-session-publication-uncommitted-batches
-                                niwa--session)
-                               (niwa-session-publication-queue niwa--session)
-                               (niwa-agent-invocation-sidecar-dirty agent)))
-                  (let ((root (niwa-session-root-buffer niwa--session)))
-                    (if (niwa-session-artifacts-artifact-present-p
-                         niwa--session "session.meta.eld" t)
-                        (niwa-session-artifacts-publish-sidecar-state
-                         niwa--session root token)
-                      (unless (with-current-buffer root
-                                (niwa-session-artifacts-save
-                                 niwa--session root nil nil token))
-                        (error "Agent checkpoint has no saved root")))))
-                (setq-local niwa-session--save-failed nil)
-                (force-mode-line-update)
-                saved)
+              (handler-bind
+                  ((error (lambda (_)
+                            (setq frames
+                                  (niwa-session-persistence--failure-frames)))))
+                (let* ((agent niwa--agent-invocation)
+                       (portable (niwa-session-codec-portable-authority-p
+                                  niwa--session))
+                       ;; A checkpoint needs a marker, so let the transcript
+                       ;; writer include it instead of publishing twice.
+                       (_ (when (and agent portable)
+                            (setf (niwa-agent-invocation-sidecar-dirty agent) t)))
+                       (saved
+                        (if agent
+                            (niwa-agent-conversation-save agent nil token)
+                          (niwa-session-artifacts-save
+                           niwa--session buffer nil nil token))))
+                  (unless saved
+                    (error "Conversation was not saved"))
+                  ;; Agent writes can be retained publication batches awaiting
+                  ;; a sidecar commit.  A checkpoint must be visible on resume,
+                  ;; even when the root transcript has not changed.
+                  (when (and agent portable
+                             (or (niwa-session-publication-uncommitted-batches
+                                  niwa--session)
+                                 (niwa-session-publication-queue niwa--session)
+                                 (niwa-agent-invocation-sidecar-dirty agent)))
+                    (let ((root (niwa-session-root-buffer niwa--session)))
+                      (if (niwa-session-artifacts-artifact-present-p
+                           niwa--session "session.meta.eld" t)
+                          (niwa-session-artifacts-publish-sidecar-state
+                           niwa--session root token)
+                        (unless (with-current-buffer root
+                                  (niwa-session-artifacts-save
+                                   niwa--session root nil nil token))
+                          (error "Agent checkpoint has no saved root")))))
+                  (setq-local niwa-session--save-failed nil)
+                  (force-mode-line-update)
+                  saved))
             ((error quit)
-             (niwa-session-persistence--note-autosave-failure buffer err scope session before)
+             (niwa-session-persistence--note-autosave-failure
+              buffer err scope session before frames)
              nil)))))))))
 
 (defvar niwa-session-persistence--autosaves (make-hash-table :test #'eq)

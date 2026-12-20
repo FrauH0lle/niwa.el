@@ -16,6 +16,7 @@
           (file-name-directory (or load-file-name buffer-file-name))
           "niwa-journal-test-support"))
 (require 'niwa-agent-runtime)
+(require 'niwa-session-artifacts)
 
 (niwa-deftest niwa-session-persistence-autosave-buffer
 		 (:quiet t)
@@ -287,6 +288,41 @@ Return (MARKED WARNING): the buffer's save-failed mark and the warning text."
          (current-buffer) failure))
       (list niwa-session--save-failed
             (string-match-p "Could not auto-save" (or captured ""))))))
+
+(defun test-niwa-persistence-autosave--inner-save (text)
+  "Signal an out-of-range error for a save of TEXT."
+  (ignore text)
+  (signal 'args-out-of-range '(7 7)))
+
+(niwa-deftest niwa-session-persistence-autosave-buffer/failure-origin
+  (:quiet t :doc "logs the signaling function names without argument values")
+  (let* ((root (make-temp-file "niwa-autosave-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (session (niwa-session-create "main" workspace))
+         (buffer (generate-new-buffer " *autosave*"))
+         (sentinel "PRIVATE-TRANSCRIPT-SENTINEL")
+         captured)
+    (unwind-protect
+        (with-current-buffer buffer
+          (niwa-chat-prepare-transcript-buffer)
+          (setq-local niwa--session session)
+          (setq-local niwa--workspace workspace)
+          (niwa-session-set-root-buffer session buffer)
+          (insert "Prompt\n")
+          (cl-letf (((symbol-function 'niwa-session-artifacts-save)
+                     (lambda (&rest _)
+                       (test-niwa-persistence-autosave--inner-save sentinel))))
+            (niwa-test--with-captured-diagnostics captured
+              (should-not (niwa-session-persistence-autosave-buffer buffer))))
+          (should niwa-session--save-failed)
+          (should (string-match-p "Could not auto-save .*Args out of range"
+                                  captured))
+          (should (string-match-p
+                   "Auto-save failure origin.*test-niwa-persistence-autosave--inner-save"
+                   captured))
+          (should-not (string-search sentinel captured)))
+      (test-niwa-session-persistence--release-and-kill buffer session)
+      (delete-directory root t))))
 
 (niwa-deftest niwa-session-persistence--note-autosave-failure ()
   ,test
