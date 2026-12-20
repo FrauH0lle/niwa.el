@@ -35,12 +35,20 @@
 (autoload 'niwa-model-switch-preset-provider "niwa-model-switch")
 
 ;; `niwa-collaboration'
+(declare-function niwa-collaboration--guest-grant-valid-p "niwa-collaboration" (entry session data-buffer))
 (declare-function niwa-collaboration--guest-text "niwa-collaboration" (value))
 (declare-function niwa-collaboration--publish-queue "niwa-collaboration" (room))
 (declare-function niwa-collaboration--publish-status "niwa-collaboration" (room))
 (declare-function niwa-collaboration--room-data-buffer "niwa-collaboration" (room))
 (declare-function niwa-collaboration--room-for-buffer "niwa-collaboration" (data-buffer))
 (defvar niwa-collaboration--rooms)
+
+;; `niwa-collaboration-guest'
+(autoload 'niwa-collaboration--guest-follow-up-keys "niwa-collaboration-guest")
+(autoload 'niwa-collaboration--present-prompt "niwa-collaboration-guest")
+
+;; `niwa-interaction-prompt'
+(autoload 'niwa--prompt--settle "niwa-interaction-prompt")
 
 ;; `niwa-collaboration-transport'
 (declare-function niwa-collaboration--transport-send "niwa-collaboration-transport" (transport peer frame))
@@ -188,6 +196,72 @@ A nil BACKEND refreshes every owner."
                (niwa-collaboration--transport-send
                 (plist-get room :transport) peer (append frame (list :providers entries)))))))))))
 
+(defun niwa-collaboration-recovery--publish (room peer session-action)
+  "Publish ROOM after PEER's action, saving changes for SESSION-ACTION."
+  (when session-action
+    (niwa-recovery-save (plist-get room :session))
+    (when (buffer-live-p niwa--view-buffer)
+      (with-current-buffer niwa--view-buffer
+        (niwa-pending-inputs-schedule-held-input-delivery))))
+  (niwa-collaboration--publish-status room)
+  (niwa-collaboration--publish-queue room)
+  ;; Settings such as effort can change without changing public status.
+  (if session-action
+      (niwa-collaboration-recovery--send-owners room)
+    (niwa-collaboration-recovery-send room peer)))
+
+(defun niwa-collaboration-recovery--assert-idle (session buffer)
+  "Require authority to change idle SESSION in BUFFER."
+  (when (or (niwa-turn-busy-p buffer) (niwa-agent-control-active-turn-p session))
+    (user-error "Wait for or interrupt running turns before recovering the session"))
+  (niwa-session-artifacts-assert-new-mutation-authority session))
+
+(defun niwa-collaboration-recovery--timeout (overlay)
+  "Settle an unanswered browser switch OVERLAY without prompting in Emacs."
+  (when-let* ((buffer (overlay-buffer overlay)))
+    (with-current-buffer buffer
+      (let ((inhibit-interaction t))
+        (condition-case err
+            (niwa--prompt--settle overlay 'timeout)
+          (user-error
+           (niwa-diagnostic-message (niwa-diagnostic-scope buffer) "%s" (error-message-string err))))))))
+
+(defun niwa-collaboration-recovery--ask (room peer prompt choices answer)
+  "Offer PROMPT and CHOICES only to ROOM's initiating PEER, then call ANSWER."
+  (let* ((buffer (current-buffer))
+         (guest (niwa-collaboration--owner room peer))
+         (grant (niwa-collaboration--guest-follow-up-keys room guest))
+         (session (plist-get room :session))
+         (model gptel-model) (backend gptel-backend)
+         (turn (niwa-session-turn-count session))
+         ;; Only the browser gets a decision surface.  The zero-width overlay
+         ;; gives it the usual replay, authority and exactly-once settlement.
+         (overlay (make-overlay (point-min) (point-min)))
+         (timer (run-at-time 120 nil #'niwa-collaboration-recovery--timeout overlay)))
+    (plist-put room :cancel-switch (lambda () (niwa--prompt--settle overlay ?q)))
+    (overlay-put overlay 'niwa--callback
+                 (lambda (key)
+                   (cancel-timer timer)
+                   (plist-put room :cancel-switch nil)
+                   (when (and (not (eq key ?q))
+                              (eq room (niwa-collaboration--room-for-buffer buffer))
+                              (eq session niwa--session) (eq model gptel-model) (eq backend gptel-backend)
+                              (equal turn (niwa-session-turn-count session))
+                              (niwa-collaboration--guest-grant-valid-p grant session buffer))
+                     (niwa-collaboration-recovery--assert-idle session buffer)
+                     (funcall answer key)
+                     (niwa-collaboration-recovery--publish room peer t))))
+    (overlay-put overlay 'niwa--remote
+                 (list :audience (cons 'requester guest)
+                       :body (concat prompt "\n\n"
+                                     (mapconcat (lambda (choice) (format "%s: %s" (nth 1 choice) (nth 2 choice)))
+                                                choices "\n")
+                                     (if (assq ?t choices) "\nAfter two minutes without an answer, trim first."
+                                       "\nAfter two minutes without an answer, switch without trimming."))
+                       :options (mapcar (lambda (choice) (cons (car choice) (capitalize (nth 1 choice))))
+                                        choices)))
+    (niwa-collaboration--present-prompt room overlay)))
+
 (defun niwa-collaboration-recovery-handle (room peer frame)
   "Apply the closed recovery action in FRAME for an authenticated ROOM owner."
   (unless (niwa-collaboration--owner room peer)
@@ -208,13 +282,14 @@ A nil BACKEND refreshes every owner."
                          (gptel-get-backend (plist-get frame :provider))
                        gptel-backend)))
         (when session-action
-          (when (or (niwa-turn-busy-p buffer) (niwa-agent-control-active-turn-p session))
-            (user-error "Wait for or interrupt running turns before recovering the session"))
-          (niwa-session-artifacts-assert-new-mutation-authority session))
+          (niwa-collaboration-recovery--assert-idle session buffer))
         (when (and (plist-get frame :provider)
                    (member action '("status" "login" "login-code" "cancel-login")))
           (unless (and backend (niwa-auth-supported-p backend))
             (user-error "Provider does not support browser sign-in")))
+        (when-let* (((member action '("model" "preset")))
+                    (cancel (plist-get room :cancel-switch)))
+          (funcall cancel))
         (pcase action
           ("status" nil)
           ("rename"
@@ -224,7 +299,6 @@ A nil BACKEND refreshes every owner."
           ("model"
            (let ((provider (or (cdr (assoc value (niwa-model-candidates)))
                                (user-error "Model is unavailable"))))
-             ;; No Emacs user to ask: an oversized context is trimmed first.
              (niwa-model-switch
               buffer provider
               (lambda ()
@@ -232,7 +306,7 @@ A nil BACKEND refreshes every owner."
                 (niwa-coordination-approve-assignment-model session value)
                 ;; The previous provider's login no longer gates this session.
                 (niwa-recovery-clear session "authentication"))
-              t)))
+              (apply-partially #'niwa-collaboration-recovery--ask room peer))))
           ("effort"
            (let ((effort (and (stringp value)
                               (cl-find value (niwa-model-supported-efforts gptel-model)
@@ -246,7 +320,8 @@ A nil BACKEND refreshes every owner."
            (let ((name (and (stringp value) (intern-soft value))))
              (unless (assq name niwa-preset--registry) (user-error "Preset is unavailable"))
              (niwa-model-switch buffer (niwa-model-switch-preset-provider name)
-                                (lambda () (niwa-preset-apply name buffer)) t)))
+                                (lambda () (niwa-preset-apply name buffer))
+                                (apply-partially #'niwa-collaboration-recovery--ask room peer))))
           ("history"
            (unless (member (or value "root")
                            (niwa-collaboration-recovery--recoverable-histories session))
@@ -292,18 +367,8 @@ A nil BACKEND refreshes every owner."
         (when (and (plist-get frame :provider)
                    (member action '("status" "login" "login-code" "cancel-login")))
           (plist-put (niwa-collaboration--owner room peer) :recovery-backend backend))
-        (when session-action
-          (niwa-recovery-save session)
-          (when (buffer-live-p niwa--view-buffer)
-            (with-current-buffer niwa--view-buffer
-              (niwa-pending-inputs-schedule-held-input-delivery))))
-        (niwa-collaboration--publish-status room)
-        (niwa-collaboration--publish-queue room)
-        ;; Settings such as effort can change without changing public status.
-        ;; Build each owner's frame separately to preserve its login selection.
-        (if session-action
-            (niwa-collaboration-recovery--send-owners room)
-          (niwa-collaboration-recovery-send room peer))))))
+        (unless (and (member action '("model" "preset")) (plist-get room :cancel-switch))
+          (niwa-collaboration-recovery--publish room peer session-action))))))
 
 (provide 'niwa-collaboration-recovery)
 ;;; niwa-collaboration-recovery.el ends here

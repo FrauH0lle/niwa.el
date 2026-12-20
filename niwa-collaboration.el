@@ -1148,6 +1148,7 @@ request or prompt transaction."
     ;; Clear the authority before any teardown operation can signal.  The
     ;; local ROOM still supplies the transport and timers to close below.
     (remhash (plist-get room :data-buffer) niwa-collaboration--rooms)
+    (when-let* ((cancel (plist-get room :cancel-switch))) (funcall cancel))
     (when (hash-table-p (plist-get room :guests))
       (maphash (lambda (peer _guest)
                  (condition-case nil (niwa-collaboration-editing-depart room peer)

@@ -306,7 +306,8 @@ re-checks the token on every owner frame.
 
 A mirrored interaction reaches every writable guest by default. The closed
 `:audience` contract on its `niwa--remote` descriptor is either nil for
-that default or the symbol `owner` to restrict it to owner-link guests. Both
+that default, `owner` for owner-link guests, or `(requester . GUEST)` for the
+one owner connection that requested a model or preset change. Both
 the creation broadcast and the replay a joining guest receives apply the
 filter, and so does the
 response handler -- seeing a narrowed interaction and answering it are
@@ -314,7 +315,14 @@ the same authority, and a request id is guessable while an audience is
 not. The push that wakes a sleeping browser follows the same audience,
 because waking someone for a decision they are not shown is noise.
 
-An audience turns on the link a peer holds, never on who is holding it.
+A model or preset change that exceeds the new context limit offers the same
+trim (when available), compact and cancel choices as Emacs. Only the initiating
+connection sees the question and its dismissal or can answer; it needs no push.
+After two minutes without an answer, the host trims if possible, otherwise
+switches directly. A newer selection replaces the question. A stopped share,
+revoked grant or changed source turn invalidates the pending switch.
+
+For guest session creation, the audience turns on the link a peer holds.
 Guest identity is per browser, not per tab: a person with the writer
 link open beside the owner link is one guest id in two tabs, and an
 audience keyed on identity would blank the owner tab for a request the

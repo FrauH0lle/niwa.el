@@ -75,19 +75,24 @@ Prefer the current engine's last meter reading, else the transcript estimate."
                        (or backend gptel-backend))
             :model model))))
 
-(defun niwa-model-switch--ask (context usable name trim compact)
-  "Ask how to fit CONTEXT tokens into model NAME's USABLE limit.
-TRIM offers the current model's trim; COMPACT describes the compact choice,
-nil omits it.
-Return `trim', `compact' or nil."
-  (pcase (car (read-multiple-choice
-               (format "Context (~%dk tokens) exceeds %s's limit (~%dk)."
-                       (/ context 1000) name (/ usable 1000))
-               `(,@(and trim '((?t "trim first" "Let the current model shorten its context, then switch")))
-                 ,@(and compact `((?c "compact" ,compact)))
-                 (?q "cancel" "Stay on the current model"))))
-    (?t 'trim)
-    (?c 'compact)))
+(defun niwa-model-switch--ask (context usable name trim compact method finish)
+  "Choose how to fit CONTEXT into NAME's USABLE limit, then call FINISH.
+TRIM enables trimming; COMPACT describes compaction.  METHOD is nil for
+Emacs, t for unattended or a function presenting the choices remotely."
+  (let* ((prompt (format "Context (~%dk tokens) exceeds %s's limit (~%dk)."
+                         (/ context 1000) name (/ usable 1000)))
+         (choices `(,@(and trim '((?t "trim first" "Let the current model shorten its context, then switch")))
+                    (?c "compact" ,compact)
+                    (?q "cancel" "Stay on the current model")))
+         (answer (lambda (key)
+                   (funcall finish (pcase key
+                                     ('timeout (and trim 'trim))
+                                     (?t 'trim)
+                                     (?c 'compact)
+                                     (_ 'cancel))))))
+    (cond ((functionp method) (funcall method prompt choices answer))
+          (method (funcall answer 'timeout))
+          (t (funcall answer (car (read-multiple-choice prompt choices)))))))
 
 (defun niwa-model-switch--trim-failed (switch reason)
   "Run SWITCH unless a newer choice replaced it, as its trim cannot run: REASON."
@@ -102,10 +107,11 @@ PROVIDER is the (:backend :model) plist SWITCH selects, or nil when SWITCH
 keeps the model.  When PROVIDER's limit is smaller than the current model's
 and the context, ask once whether to let the current model trim its working
 context first, compact, or cancel.  UNATTENDED trims without asking when
-trimming is available and otherwise switches at once; batch Emacs is always
-unattended.  A switch during the trim turn replaces the waiting one; another
-busy BUFFER switches at once.  The first request's overflow summary stays
-the fallback."
+trimming is available and otherwise switches at once.  A function instead
+receives the prompt, choices and an answer callback taking a choice key or
+`timeout'.  Batch Emacs defaults to unattended.  A switch during the trim
+turn replaces the waiting one; another busy BUFFER switches at once.
+The first request's overflow summary stays the fallback."
   (with-current-buffer buffer
     (if niwa-model-switch--pending
         (progn (setq niwa-model-switch--pending switch)
@@ -114,7 +120,7 @@ the fallback."
 
 (defun niwa-model-switch--check (buffer provider switch unattended)
   "Fit BUFFER's context before SWITCH selects PROVIDER; see `niwa-model-switch'.
-UNATTENDED trims without asking."
+UNATTENDED selects how to ask or whether to trim automatically."
   (let* ((new (and provider (niwa-model-switch--policy provider)))
          (usable (and new (niwa-model-usable-input-tokens new)))
          (context (and usable
@@ -132,36 +138,42 @@ UNATTENDED trims without asking."
              (deferred (or native (niwa-engine-external-p gptel-backend)))
              (trim (and (niwa-working-context-enabled-p)
                         (niwa-working-context--live-eval-p gptel-tools))))
-        (pcase (if unattended (and trim 'trim)
-                 (or (niwa-model-switch--ask
-                      context usable name trim
-                      (cond (native "Switch; Claude compacts on the next request")
-                              ;; Only the automatic overflow summary can run here.
-                              (deferred (if (bound-and-true-p niwa-compact-auto)
-                                            "Switch; the first request summarizes first"
-                                          "Switch; an oversized first request stops until you compact"))
-                            (t "Summarize the conversation, then switch")))
-                     'cancel))
-          ('trim
-           (setq niwa-model-switch--pending switch)
-           (condition-case err
-               (progn
-                 ;; Refuse a held old model before the prompt is committed.
-                 (niwa-readiness-assert niwa--session)
-                 (niwa--submit-generated-turn
-                  (format niwa-model-switch--trim-prompt
-                          name usable context (floor (* 0.9 usable)))
-                  (format "Trim the working context for %s" name) nil nil 'model-switch-trim)
-                 ;; Rejected before admission: no settlement will run it.
-                 (when (and niwa-model-switch--pending (not (niwa-turn-busy-p buffer)))
-                   (niwa-model-switch--trim-failed switch "not admitted")))
-             ;; A held or failing old model must not block the switch itself.
-             (error (niwa-model-switch--trim-failed switch (error-message-string err)))))
-          ('compact
-           (funcall switch)
-           (unless deferred (niwa-compact)))
-          ('cancel (message "niwa: model unchanged"))
-          (_ (funcall switch)))))))
+        (niwa-model-switch--ask
+         context usable name trim
+         (cond (native "Switch; Claude compacts on the next request")
+               (deferred (if (bound-and-true-p niwa-compact-auto)
+                             "Switch; the first request summarizes first"
+                           "Switch; an oversized first request stops until you compact"))
+               (t "Summarize the conversation, then switch"))
+         unattended
+         (lambda (choice)
+           (with-current-buffer buffer
+             (niwa-model-switch--apply choice switch buffer name usable context deferred))))))))
+
+(defun niwa-model-switch--apply (choice switch buffer name usable context deferred)
+  "Apply CHOICE for SWITCH to NAME in BUFFER with USABLE tokens for CONTEXT.
+DEFERRED leaves compaction to the next request."
+  (pcase choice
+    ('trim
+     (setq niwa-model-switch--pending switch)
+     (condition-case err
+         (progn
+           ;; Refuse a held old model before the prompt is committed.
+           (niwa-readiness-assert niwa--session)
+           (niwa--submit-generated-turn
+            (format niwa-model-switch--trim-prompt
+                    name usable context (floor (* 0.9 usable)))
+            (format "Trim the working context for %s" name) nil nil 'model-switch-trim)
+           ;; Rejected before admission: no settlement will run it.
+           (when (and niwa-model-switch--pending (not (niwa-turn-busy-p buffer)))
+             (niwa-model-switch--trim-failed switch "not admitted")))
+       ;; A held or failing old model must not block the switch itself.
+       (error (niwa-model-switch--trim-failed switch (error-message-string err)))))
+    ('compact
+     (funcall switch)
+     (unless deferred (niwa-compact)))
+    ('cancel (message "niwa: model unchanged"))
+    (_ (funcall switch))))
 
 (defun niwa-model-switch--turn-settled (outcome)
   "Run the switch awaiting this buffer's trim turn unless OUTCOME is `aborted'."

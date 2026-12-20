@@ -204,8 +204,10 @@ new model once it settles. Stopping
 the trim turn keeps the old model, while a failed one still switches. A trim
 turn that cannot start, for example on a held model, switches at once and
 leaves no prompt when readiness refuses it. Another switch while the trim
-runs replaces the waiting one. A browser collaborator's change and batch Emacs
-ask no one: they trim when available and otherwise switch at once. A switch
+runs replaces the waiting one. A browser change asks only the owner connection
+that made it, through a [remote interaction](collaboration.md#narrowed-interactions).
+After two minutes without an answer it follows the batch Emacs default:
+trim when available and otherwise switch at once. A switch
 that fits, one during another running turn and new agents or scheduled
 sessions proceed without a question or extra turn. When trimming falls short,
 the overflow summary above remains.

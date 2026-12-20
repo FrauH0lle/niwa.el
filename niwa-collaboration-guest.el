@@ -713,12 +713,14 @@ Bound while applying a ui-response, including Plan feedback.")
   "Return non-nil when PEER in ROOM belongs to AUDIENCE.
 
 AUDIENCE narrows an interaction below the writable default.  `owner'
-restricts it to owner-link guests.  A nil AUDIENCE is every writable
+restricts it to owner-link guests, (requester . GUEST) to one owner
+connection.  A nil AUDIENCE is every writable
 guest, the ordinary case, except in a delegation root's room: there every
 card is the owner link's alone, whichever producer raised it."
   (pcase (niwa-collaboration--effective-audience room audience)
     ('nil t)
     ('owner (plist-get (niwa-collaboration--guest room peer) :owner))
+    (`(requester . ,guest) (and guest (eq guest (niwa-collaboration--owner room peer))))
     (_ nil)))
 
 (defun niwa-collaboration--audience-peers-for (room audience)
@@ -851,7 +853,8 @@ guest sees one card updated in place instead of an accumulating pile."
           (dolist (peer peers)
             (niwa-collaboration--transport-send
              (plist-get room :transport) peer frame)))
-        (unless existing-id
+        ;; A requester is already present; its browser id can span other tabs.
+        (unless (or existing-id (eq (car-safe (plist-get remote :audience)) 'requester))
           ;; Waking a guest for a decision it is not shown is noise, so
           ;; the push follows the same audience the frame did.
           ;; The chat room's owner-only audience narrows the wake too.
