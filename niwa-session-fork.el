@@ -138,6 +138,9 @@
 (declare-function niwa-session-rewind-prepare-origin-fork "niwa-session-rewind"
                   (session buffer target continue complete))
 (autoload 'niwa-session-rewind-prepare-origin-fork "niwa-session-rewind")
+(declare-function niwa-session-rewind-prepare-transcript-fork "niwa-session-rewind"
+                  (session target))
+(autoload 'niwa-session-rewind-prepare-transcript-fork "niwa-session-rewind")
 (defvar niwa-session-rewind--native-committed)
 (declare-function niwa-session-rewind-load-rewind-target "niwa-session-rewind" (session buffer target &optional before-turn))
 (declare-function niwa-session-artifacts-read-backup "niwa-session-artifacts" (session backup-name))
@@ -335,8 +338,8 @@ share the workspace and target.
 Every other slot is decided here: durable logical containers are copied,
 fork-only projections are reduced, and runtime/control state starts empty.
 The identity and timestamp keywords describe the new materialized child.
-NATIVE-CANDIDATE supplies independent histories for `plan-origin' only."
-  (unless (and (eq policy 'plan-origin) native-candidate)
+NATIVE-CANDIDATE supplies independent histories for a prepared fork."
+  (unless (and (memq policy '(fork plan-origin)) native-candidate)
     (niwa-engine-assert-local-history session "Session cloning"))
   (niwa-session-fork--assert-clone-slot-completeness)
   (unless (memq policy '(fork save-as plan-origin))
@@ -709,7 +712,7 @@ The leading drawer can change independently when gptel saves bounds."
     (child buffer staging-buffer parent-save-path staging-path new-save-path
            picked-segment picked-cum-turn additional-roots)
   "Stage, publish, and restore CHILD as one session-artifact transaction."
-  (let ((native (niwa-session-external-conversations child))
+  (let ((native (niwa-engine-external-history-p child))
         (prior-native-commit (bound-and-true-p niwa-session-rewind--native-committed))
         child-buffer published committed external)
     (unwind-protect
@@ -1092,6 +1095,10 @@ buffer and an optional error; native history is prepared before publication."
             (niwa-session-rewind-resolve-fork-target session target))
            (_ (niwa-session-rewind-assert-stable-source
                session buffer "forking" (and plan-origin-p native-candidate)))
+           (native-candidate
+            (if (and (not plan-origin-p) (niwa-engine-external-history-p session))
+                (niwa-session-rewind-prepare-transcript-fork session target)
+              native-candidate))
            (parent-save-path (niwa-session-save-path session))
            (_ (unless parent-save-path
                 (user-error "Save the session before forking")))

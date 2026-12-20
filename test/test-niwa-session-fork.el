@@ -1222,6 +1222,42 @@
       (test-niwa-session-persistence--cleanup-fork-fixture fixture))))
 
 
+(niwa-deftest niwa-session-fork-create/after-takeover (:quiet t)
+  (dolist (kind '(conversation worktree))
+    (let* ((fixture (test-niwa-session-persistence--make-fork-ready))
+           (session (plist-get fixture :session))
+           (buffer (plist-get fixture :buffer))
+           (target '(:fork-point-id "fixture-fork"))
+           (root (niwa-session-working-directory session))
+           (record (list :engine 'claude-code :id "parent" :host "other-machine"
+                         :directory "/other/" :state 'diverged
+                         :boundaries '((:turn 2 :id "parent" :message-id "answer"
+                                              :host "other-machine" :directory "/other/")
+                                       (:turn 3 :id "parent" :message-id "later"
+                                              :host "other-machine" :directory "/other/"))))
+           child)
+      (unwind-protect
+          (progn
+            (when (eq kind 'worktree)
+              (test-niwa-session-persistence--git root "init")
+              (test-niwa-session-persistence--git
+               root "-c" "user.email=test@example.invalid" "-c" "user.name=Test"
+               "commit" "--allow-empty" "-m" "base"))
+            (setf (niwa-session-external-conversations session) (list (cons "root" record)))
+            (should (string-search "edited" (error-message-string
+                                            (should-error (niwa-session-fork-create buffer target kind)
+                                                          :type 'user-error))))
+            (plist-put record :state 'ready)
+            (let ((source (copy-tree record)))
+              (setq child (niwa-session-fork-create buffer target kind))
+              (should (equal source (cdr (assoc "root" (niwa-session-external-conversations session)))))
+              (should (equal '(("root" :engine claude-code :state unstarted
+                                       :boundaries ((:turn 2 :detached t))))
+                             (niwa-session-external-conversations
+                              (buffer-local-value 'niwa--session child))))))
+        (when (buffer-live-p child) (kill-buffer child))
+        (test-niwa-session-persistence--cleanup-fork-fixture fixture)))))
+
 (niwa-deftest niwa-session-fork-create/external-origin (:quiet t)
   (let ((fixture (test-niwa-session-persistence--make-fork-ready)) child)
     (unwind-protect

@@ -114,8 +114,10 @@ explicit, so a transcript copy cannot silently stand in for a native history.
 Native preparation excludes new root and child turns. A failed preparation or
 pre-CAS transaction deletes its new forks; source sessions and forks referenced
 by a committed head remain available for Redo. Missing coordinates or deleted
-native sessions refuse before publication. Save As and durable Fork retain
-their native-history restriction. These constraints are documented in
+native sessions refuse before publication. Save As still refuses
+native identities. Conversation and Worktree Fork refuse local identities,
+but can detach unedited foreign histories in the child after takeover.
+These constraints are documented in
 [session lifecycle](../sessions.md#external-conversation-references), rather
 than hidden behind a transcript copy that claims exact model-history
 equivalence.

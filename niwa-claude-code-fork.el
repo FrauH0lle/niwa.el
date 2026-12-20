@@ -29,6 +29,17 @@
           `((air . ((fork . ((version . 1) (messageId . ,message-id)))))))
     (plist-put launch :meta meta)))
 
+(defun niwa-claude-code-fork-detach (scope record answer)
+  "Set candidate RECORD's installation from SCOPE's ANSWER.
+Return a detached history for a foreign answer, nil for a local one."
+  (unless (and (plist-get answer :message-id) (plist-get answer :id))
+    (user-error "No recorded native answer boundary for %s; recover its Claude history before continuing"
+                scope))
+  (setf (plist-get record :host) (plist-get answer :host)
+        (plist-get record :directory) (plist-get answer :directory))
+  (when (niwa-claude-code-history-needs-excerpt-p record)
+    (niwa-claude-code-history-detached record (plist-get answer :turn))))
+
 (defun niwa-claude-code-fork-histories (histories complete &optional session)
   "Fork each native record in HISTORIES at its last recorded answer.
 COMPLETE receives the independent histories, an error string or nil, and an
@@ -85,16 +96,8 @@ The operation is asynchronous and never sends a model prompt."
                         (answer (car (last (plist-get record :boundaries)))))
                    (if (not (plist-get record :id))
                        (progn (push entry result) (next))
-                     (unless (and (plist-get answer :message-id) (plist-get answer :id))
-                       (user-error "No recorded native answer boundary for %s; recover its Claude history before continuing"
-                                   (car entry)))
-                     (setq record (plist-put record :host (plist-get answer :host))
-                           record (plist-put record :directory (plist-get answer :directory)))
-                     (if (niwa-claude-code-history-needs-excerpt-p record)
-                         (progn
-                           (push (cons (car entry) (niwa-claude-code-history-detached
-                                                    record (plist-get answer :turn))) result)
-                           (next))
+                     (if-let* ((detached (niwa-claude-code-fork-detach (car entry) record answer)))
+                         (progn (push (cons (car entry) detached) result) (next))
                        (unless (buffer-live-p buffer)
                          (user-error "Native history owner closed during preparation"))
                        (let* ((launch (with-current-buffer buffer

@@ -910,7 +910,13 @@ gptel payload rule or Claude system/prompt receipt, not the previous engine's
 acknowledgements.
 
 A session retaining a native identity in its root or any child conversation
-rejects Save As and Fork. Rewind and Redo prepare
+rejects Save As. Conversation and Worktree Fork also refuse local native
+identities. After takeover, if all retained identities are foreign and the
+transcript is unedited, both forks detach the surviving foreign answers in
+the child only. Its next Claude request continues from a labelled excerpt
+through the selected response, not the source's native session.
+
+Rewind and Redo prepare
 native forks at recorded settled answer boundaries for each surviving root or
 child scope before publishing their replacement head. The source native
 sessions remain intact so Redo can return to them. Failed preparation or a

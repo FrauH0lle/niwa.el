@@ -37,8 +37,14 @@
 (autoload 'niwa--run-session-start-hooks "niwa-chat")
 
 ;; `niwa-claude-code-fork'
+(declare-function niwa-claude-code-fork-detach "niwa-claude-code-fork" (scope record answer))
 (declare-function niwa-claude-code-fork-histories "niwa-claude-code-fork" (histories complete &optional session))
+(autoload 'niwa-claude-code-fork-detach "niwa-claude-code-fork")
 (autoload 'niwa-claude-code-fork-histories "niwa-claude-code-fork")
+
+;; `niwa-claude-code-history'
+(declare-function niwa-claude-code-history-needs-excerpt-p "niwa-claude-code-history" (record))
+(autoload 'niwa-claude-code-history-needs-excerpt-p "niwa-claude-code-history")
 
 ;; `niwa-execution'
 (declare-function niwa-execution-session-live-p "niwa-execution" (session))
@@ -451,7 +457,11 @@ When BEFORE-TURN is non-nil, discard TARGET itself as well as later text."
     (session buffer operation &optional native)
   "Refuse OPERATION when SESSION or BUFFER owns live work.
 NATIVE allows retained native history when OPERATION handles it explicitly."
-  (unless (or native (member operation '("rewinding" "restoring")))
+  (unless (or native (member operation '("rewinding" "restoring"))
+              (and (equal operation "forking")
+                   (cl-loop for (_ . record) in (niwa-session-external-conversations session)
+                            always (or (not (plist-get record :id))
+                                       (niwa-claude-code-history-needs-excerpt-p record)))))
     (niwa-engine-assert-local-history session operation))
   (when (niwa-session-pending-input-p session)
     (user-error
@@ -758,6 +768,17 @@ COMPLETE, asynchronous failures are reported in SESSION's diagnostic scope."
              (when failure
                (niwa-diagnostic-warning scope 'niwa failure)))))
        session))))
+
+(defun niwa-session-rewind-prepare-transcript-fork (session target)
+  "Detach foreign histories on SESSION's fork candidate through TARGET."
+  (let ((candidate (niwa-session-rewind--rewind-candidate session target 'after)))
+    (dolist (entry (niwa-session-external-conversations candidate))
+      (let ((record (cdr entry)))
+        (when (plist-get record :id)
+          (setcdr entry (or (niwa-claude-code-fork-detach
+                             (car entry) record (car (last (plist-get record :boundaries))))
+                            (niwa-engine-assert-local-history candidate "forking"))))))
+    candidate))
 
 (defun niwa-session-rewind-prepare-origin-fork (session buffer target continue complete)
   "Prepare SESSION's native history through TARGET for CONTINUE.
