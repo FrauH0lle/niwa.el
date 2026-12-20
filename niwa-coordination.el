@@ -719,6 +719,14 @@ Return the aborted record or nil if the request is no longer revocable."
                       :assignment-acknowledged t))
        request))))
 
+(defun niwa-coordination--live-requester (workspace request)
+  "Return REQUEST's live requester only if still in WORKSPACE."
+  (when-let* ((buffer (niwa-coordination--live-buffer (plist-get request :requester-id)))
+              (requester (buffer-local-value 'niwa--session buffer))
+              ((equal (niwa-workspace-root workspace)
+                      (niwa-workspace-root (niwa-session-workspace requester)))))
+    requester))
+
 (defun niwa-coordination--hold-for-model (session request message invalid-model)
   "Keep REQUEST's unread MESSAGE in SESSION after an INVALID-MODEL value.
 Notify the owner once, and leave an unwaking note for a live requester."
@@ -732,10 +740,7 @@ Notify the owner once, and leave an unwaking note for a live requester."
                                    "The assignment waits for a valid turn in task %s.")
                            id invalid-model (niwa-session-session-id session))))
         (niwa-diagnostic-message (niwa-diagnostic-scope session) "%s" text)
-        (when-let* ((buffer (niwa-coordination--live-buffer (plist-get request :requester-id)))
-                    (requester (buffer-local-value 'niwa--session buffer))
-                    ((equal (niwa-workspace-root workspace)
-                            (niwa-workspace-root (niwa-session-workspace requester)))))
+        (when-let* ((requester (niwa-coordination--live-requester workspace request)))
           (niwa-agent-control-enqueue-session-mail
            requester (list :type 'MAIL :id (concat "assignment-hold:" id)
                            :sender (concat "session:" (niwa-session-session-id session))
@@ -1043,8 +1048,8 @@ requester or replaying can retry delivery."
   "Record SESSION's report for the request addressed to it.
 SUMMARY is the outcome and evidence.  STATE is one of
 `niwa-coordination-report-states'.  `ready', `failed' and `dropped' are final:
-the report is delivered once.  `progress' and `blocked' only update the
-record, which the owner sees, and send no mail.  QUESTION, when given, replaces
+the report is delivered once.  `progress' is silent; entering `blocked'
+notifies the live requester without closing the request.  QUESTION replaces
 the one open question; nil or \"\" clears it and omitting it keeps it.  A
 final report clears it.  Only the designated recipient of an outstanding
 request can report."
@@ -1058,6 +1063,7 @@ request can report."
          (sid (niwa-session-session-id session))
          (buffer (niwa-coordination--live-buffer sid))
          (final (not (memq state '(progress blocked))))
+         blocked
          (id (niwa-coordination--with-store
               workspace
               (lambda (store)
@@ -1094,10 +1100,23 @@ request can report."
                            (setq r (plist-put (plist-put (plist-put r :state state)
                                                          :summary summary)
                                               :updated (float-time)))
-                           (when open (setq r (plist-put r :question open)))))
+                           (when open (setq r (plist-put r :question open)))
+                           (when (and (eq state 'blocked) (not (eq (plist-get request :state) 'blocked)))
+                             (setq blocked r))))
                          r))))
                   id)))))
     (when final (niwa-coordination--deliver workspace id))
+    ;; Ordinary mail leaves the one replayable REPORT receipt for the final answer.
+    (when-let* (blocked (requester (niwa-coordination--live-requester workspace blocked)))
+      (niwa-agent-control-enqueue-session-mail
+       requester (list :type 'MAIL :sender (concat "session:" sid) :recipient "/root"
+                       :timestamp (current-time) :meta (list :origin (plist-get blocked :origin))
+                       :payload (format "Request %s blocked: %s\nQuestion: %s"
+                                        id summary (plist-get blocked :question)))
+       (lambda (ok _error)
+         (unless ok
+           (niwa-diagnostic-message (niwa-diagnostic-scope workspace)
+                                    "Blocker saved for %s but requester notification failed" id)))))
     (condition-case err
         (run-hook-with-args 'niwa-coordination-report-changed-functions workspace)
       (error (niwa-diagnostic-message (niwa-diagnostic-scope workspace)

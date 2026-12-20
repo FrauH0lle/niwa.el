@@ -2,8 +2,8 @@
 
 ;;; Commentary:
 ;; progress and blocked reports are non-final: they update the request record
-;; the owner sees, send no mail and keep the task resumable.  ready, failed and
-;; dropped are final and delivered once.
+;; the owner sees and keep the task resumable.  A blocker wakes the requester.
+;; ready, failed and dropped are final and delivered once.
 
 ;;; Code:
 
@@ -62,7 +62,7 @@
               (record () (niwa-coordination--get workspace id)))
       (niwa-coordination-report task-session "Reading logs" 'progress)
       (should (equal '(:state "progress" :summary "Reading logs") (open)))
-      (niwa-coordination-report task-session (make-string 501 ?界) 'blocked (make-string 501 ?a))
+      (niwa-coordination-report task-session (make-string 501 ?界) 'progress (make-string 501 ?a))
       (should (= 500 (length (plist-get (open) :summary))))
       (should (= 500 (length (plist-get (open) :question))))
       (niwa-coordination-report task-session "Reading logs" 'progress nil)
@@ -72,6 +72,10 @@
       (should (eq 'blocked (plist-get (niwa-coordination-report
                                        task-session "Need a decision" 'blocked "Which branch?")
                                       :state)))
+      (niwa-test--await 5 "The blocker never woke the requester" (= 2 (length payloads)))
+      (should (string-search (format "Request %s blocked: Need a decision" id) (car payloads)))
+      (should (string-search "Question: Which branch?" (car payloads)))
+      (niwa-coordination-test--finish-turn chat)
       (should (equal '(:state "blocked" :summary "Need a decision"
                        :question "Which branch?" :needsYou t)
                      (open)))
@@ -80,8 +84,11 @@
       (should (equal "Which branch?" (plist-get (record) :question)))
       (niwa-coordination-report task-session "Still waiting" 'blocked "Which tag?")
       (should (equal "Which tag?" (plist-get (record) :question)))
-      ;; None of this was mail, nor a final answer.
-      (should (= 1 (length payloads)))
+      (niwa-test--await 5 "A new blocker did not wake the requester" (= 3 (length payloads)))
+      (should (string-search "Which tag?" (car payloads)))
+      (niwa-coordination-test--finish-turn chat)
+      (niwa-coordination-report task-session "Repeated" 'blocked)
+      ;; A blocker is not a final answer.
       (should (eq 'awaiting (plist-get (record) :status)))
       (should-not (plist-member (record) :report))
       ;; The task ending its turn while the owner has not answered is not a loss,
@@ -99,8 +106,12 @@
       (should-not (plist-member (record) :question))
       ;; A later final report still reaches the requester once, with no question.
       (niwa-coordination-report task-session "Need a decision again" 'blocked "Ship it?")
+      (niwa-test--await 5 "Missing blocker after resuming" (= 4 (length payloads)))
+      (should (string-search "Ship it?" (car payloads)))
+      (niwa-coordination-test--finish-turn chat)
       (niwa-coordination-report task-session "Could not reproduce" 'failed)
-      (niwa-test--await 5 "The requester never received the report" (= 2 (length payloads)))
+      (niwa-test--await 5 "The requester never received the report" (= 5 (length payloads)))
+      (should-not (string-search "Repeated" (car payloads)))
       (should (string-match-p "Failed: Could not reproduce" (car payloads)))
       (should (eq 'delivered (plist-get (record) :status)))
       (should (eq 'failed (plist-get (record) :state)))
@@ -161,6 +172,8 @@
 (niwa-deftest niwa-coordination-report-state/replay-delivers-a-saved-final-report-once ()
   (niwa-coordination-report-state-test--with-task
     (niwa-coordination-report task-session "Need a decision" 'blocked "Which branch?")
+    (niwa-test--await 5 "Missing blocker" (= 2 (length payloads)))
+    (niwa-coordination-test--finish-turn chat)
     ;; A crash after the final report was saved but before its mail committed.
     (niwa-coordination--update
      workspace id
@@ -170,9 +183,9 @@
                              :state 'dropped)
                   :report "Dropped: superseded by #43.")))
     (niwa-coordination-replay session)
-    (niwa-test--await 5 "The saved report was never delivered" (= 2 (length payloads)))
+    (niwa-test--await 5 "The saved report was never delivered" (= 3 (length payloads)))
     (niwa-coordination-replay session)
-    (should (= 2 (length payloads)))
+    (should (= 3 (length payloads)))
     (should (string-match-p "Dropped: superseded by #43\\." (car payloads)))
     (should (equal '(delivered dropped)
                    (list (plist-get (niwa-coordination--get workspace id) :status)

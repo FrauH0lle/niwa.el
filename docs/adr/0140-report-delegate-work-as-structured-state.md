@@ -12,10 +12,10 @@ A task answers an assignment with `delegate report`, giving a `state`, a
 - `ready`, `failed` and `dropped` are final. The report is delivered to the
   requester once, as before, under the same mail ID and replay rules. A failed
   or dropped body starts with its state. A final report clears the question.
-- `progress` and `blocked` are not final. They update the request record, send
-  no mail, wake no one and leave the request `awaiting`, so the task can
-  report again after the owner answers and a later final report still
-  reaches the requester.
+- `progress` and `blocked` leave the request open for a later final report.
+  Progress is silent. On each transition into `blocked`, ordinary private mail
+  with the summary and question wakes the live requester. Updating an existing
+  blocker does not wake it again. A closed requester is not started.
 - `question` replaces the open question; omitting it keeps it; an empty
   string clears it. The tool schema has no nullable type, so an empty string
   stands for the JSON null the backlog entry named. A `blocked` report must
@@ -32,11 +32,11 @@ A task answers an assignment with `delegate report`, giving a `state`, a
 
 ## Rationale
 
-Asking the requester or router to read prose to learn that a task is blocked
-wakes a model for information the owner needs, not the model. A non-final
-record gives the owner the question without a terminal mail and without
-changing the delivery state machine, whose crash replay depends on one report
-per request. Keeping the single final report keeps that replay unchanged.
+The requester can surface a blocker or adjust dependent work without polling.
+The notice is separate from the single final `REPORT` so it neither closes the
+request nor consumes the receipt that crash replay relies on. The record is
+saved first; if notification fails or the requester is closed, the question
+remains inspectable but the notice is not replayed.
 
 ## Consequences
 
@@ -50,10 +50,12 @@ per request. Keeping the single final report keeps that replay unchanged.
 - Records saved before this decision hold a free-text `:report` without a
   state. `scripts/migrate-sessions.el` gives them `ready` (`dropped` for a
   refused assignment); the runtime reads only the new shape.
-- A requester learns of a blocked task by reading the request, not a wake.
-  Waking it on `blocked` is a later, separate choice.
 
 ## Decision history
+
+- **Wake on blocked (2026-12-21).** Originally only the owner saw a blocker
+  without polling. That left a requester waiting for a final report that could
+  not arrive until someone answered the question.
 
 - **Private inspection (2026-12-16).** `Delegate status` could not show settled
   report text. Reuse participant mail evidence rather than extending body

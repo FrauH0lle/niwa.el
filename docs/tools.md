@@ -1908,7 +1908,8 @@ A follow-up uses `task_session` to address a task this session launched that owe
 It keeps its own setup; if the saved model disappeared, the assignment fails rather than going to a fallback model.
 
 **report** addresses the requester on the task's open request, not a caller-supplied route.
-`progress` and `blocked` update the record without sending mail; `blocked` requires an open question.
+`progress` updates the record silently.
+Entering `blocked` requires an open question and notifies the live requester without closing the request.
 `ready`, `failed` and `dropped` close the question and send a final report.
 Read `workspace://requests/` to inspect shared assignments and reports without sending anything.
 

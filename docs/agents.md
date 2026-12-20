@@ -888,7 +888,7 @@ Inbox, schedule or background wake) and whose owner has never sent it a turn.
 The owner's first turn in the session takes it over and restores `ask`, except
 in a turn that took up Router mail, where nobody waits for an answer. A
 delegated task without `ask` reports `blocked` with its one question instead:
-the record stays open, shows the owner "needs you" and sends no mail
+the record stays open, shows the owner "needs you" and notifies the live requester
 ([ADR 0140](adr/0140-report-delegate-work-as-structured-state.md)). A Router
 turn routes, makes no call, or uses `notify`.
 
