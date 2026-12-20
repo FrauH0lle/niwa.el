@@ -252,6 +252,11 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Defects
 
+- **Continue another machine's Claude history in agents, `/btw` and fork.**
+  A root send now continues a foreign history from the transcript excerpt
+  (3da26af0), but retained agents, `/btw` and fork still refuse with the
+  `niwa-claude-code-recover-history` hint after a laptop/desktop takeover.
+  Give them the same admitted, edit-refusing continuation.
 - **Ask the browser user before a model switch trims.** A browser
   collaborator's model or preset change that no longer fits the context
   trims unattended (`niwa-model-switch`, 9f2b8450), because a
