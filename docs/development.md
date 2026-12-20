@@ -229,6 +229,24 @@ breaks [commits.md](commits.md) before the commit exists
 The hook runs only after the pre-commit tier passes; check a draft with the same
 command first ([Checking a draft](commits.md#checking-a-draft)).
 
+#### Installed browser acceptance
+
+From the repository root, with `eask`, Emacs and `emacsclient` on `PATH`,
+the Eask dependencies installed, and [Playwright Chromium](shared-editing.md#checks)
+in `shared-editing/node_modules`, run:
+
+```bash
+node --test test/installed-browser.browser.mjs
+```
+
+The test builds the Eask archive, installs it with `package.el` in a temporary
+home alongside copies of the Eask dependencies, then starts a fresh Emacs
+daemon there. Node drives Chromium but is absent from the daemon's `PATH`.
+The test dispatches `/browser` through the installed autoload, compares the
+served viewer assets with the checkout, checks that a chat prompt reaches
+the paused host queue without contacting a provider, opens an HTML artifact,
+and verifies that `/browser stop` closes the listener while Emacs stays up.
+
 #### Artifact-link acceptance
 
 Changes to artifact links (the origin's artifact room, the `remote-artifact/`
