@@ -256,8 +256,7 @@ eligible roots and retained agents get the `context-management` component
 once in their system prompt, not as a recurring editor reminder. It explains
 how to manage completed exchanges with live Eval and how the harness reports
 usage. Claude Code gets the fresh-conversation caveat instead of the gptel
-request limit warning. An eligible agent whose frozen prompt lacks the
-section still gets a short reminder at turn start.
+request limit warning.
 
 At launch a retained agent needs its own persisted task boundary, live Eval
 in its effective roster and an editable transcript. Niwa checks the child,

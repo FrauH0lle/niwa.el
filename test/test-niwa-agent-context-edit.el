@@ -264,7 +264,6 @@
            (niwa-model-context-limit 272000) (niwa-model-reserve-tokens 20000) (gptel-max-tokens nil))
       (setf (niwa-session-reminders niwa--session) (list meter))
       (niwa-reminders--handle-inject fsm)
-      (should (string-search "niwa-context-buffer" (prin1-to-string data)))
       (should-not (string-search "[harness]" (prin1-to-string data)))
       (niwa-history-note-dispatch info)
       (setf (gptel-fsm-state fsm) 'TPRE)

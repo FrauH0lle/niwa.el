@@ -922,18 +922,6 @@ hooks:
                 (should-not (string-search editor input (1+ pos))))
             (should-not (string-search editor input))))))))
 
-(niwa-deftest niwa-presets-roster-frozen-agent-context (:quiet t)
-  ;; Simulate an eligible agent frozen before the editor section was added.
-  (let ((niwa-compaction t))
-    (niwa-roster-test--with-engines
-      (niwa-preset-apply 'niwa-standard)
-      (cl-letf (((symbol-function 'niwa-system-agent-prompt) #'identity))
-        (let* ((input (cadr (niwa-roster-test--turn "CHILD-TASK" nil nil (niwa-agent-get "worker"))))
-               (task (should (string-search "CHILD-TASK" input)))
-               (editor (should (string-search "(niwa-context-buffer)" input))))
-          (should (> editor task))
-          (should-not (string-search "(niwa-context-buffer)" input (1+ editor))))))))
-
 (niwa-deftest niwa-presets-roster-roles (:quiet t)
   (dolist (role '("worker" "explorer"))
     (niwa-roster-test--with-engines

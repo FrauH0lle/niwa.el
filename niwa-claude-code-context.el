@@ -151,14 +151,10 @@ tool-result messages cannot acknowledge a submitted user attachment."
          (names (if child
                     (niwa-agent-context-components (niwa-agent-invocation-agent owner))
                   (niwa-system-context-components session))))
-    (append
-     (niwa-context-delivery--observations
-      names (niwa-system--make-context
-             (niwa-session-workspace session)
-             (niwa-conversation-working-directory session) session (current-buffer)))
-     (when-let* (((and child (niwa-claude-code-history-editable-p owner)))
-                 (editor (niwa-reminders--working-context (niwa-engine-info owner) t)))
-       (list (cons 'working-context (plist-get editor :body)))))))
+    (niwa-context-delivery--observations
+     names (niwa-system--make-context
+            (niwa-session-workspace session)
+            (niwa-conversation-working-directory session) session (current-buffer)))))
 
 (defun niwa-claude-code-context-system (owner system &optional selected resumed)
   "Compose OWNER's native system prompt from SYSTEM and SELECTED context.

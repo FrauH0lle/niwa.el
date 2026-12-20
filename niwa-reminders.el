@@ -39,7 +39,6 @@
 (autoload 'niwa-history-reminder-messages "niwa-history")
 
 ;; `niwa-agents'
-(declare-function niwa-agent-system-prompt "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-agent
                   "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-agent-id
@@ -633,28 +632,6 @@ missing marker signals rather than committing unrecorded guidance."
       (let ((niwa-reminders--current-chat-buffer buffer))
         (plist-put (niwa-reminders--collect-from (list meter) turn session) :turn turn)))))
 
-(defun niwa-reminders--working-context (info &optional native)
-  "Return guidance for an eligible agent whose frozen prompt lacks it.
-INFO describes the request.  NATIVE means Claude already checked eligibility."
-  (when-let* ((inv niwa--agent-invocation)
-              ((eq inv (plist-get info :niwa-agent-invocation)))
-              ((not (plist-get info :niwa-shared-item)))
-              (agent (niwa-agent-invocation-agent inv))
-              ((not (string-search "Your working context is yours to manage."
-                                   (or (niwa-agent-system-prompt agent) ""))))
-              ((or native (and (not (niwa-engine-external-p (plist-get info :backend)))
-                               (niwa-working-context-enabled-p info)))))
-    (list :type 'working-context
-          :body (concat "Your working context is yours to manage; keep it focused as you work. "
-                        "In live eval, (niwa-context-buffer) returns an Org buffer of completed tool exchanges. "
-                        "You can remove, shorten or reorder them and add notes. "
-                        "The original conversation is preserved; (niwa-context-buffer t) gives the originals. "
-                        (if native
-                            (concat "After a confirmed stop, edits start a fresh Claude conversation with selected text evidence, not native history or prior tool images. "
-                                    "Native auto-compaction can still occur.")
-                          (concat "Edits take effect on the next request. The meter shows the previous input size and cumulative usage. "
-                                  "A request over the limit gets one automatic summary as a last resort and stops before sending if it still does not fit."))))))
-
 (defun niwa-reminders--handle-inject (fsm &optional validate)
   "Inject staged and same-turn reminders into FSM's request payload.
 
@@ -669,12 +646,10 @@ before any transcript receipt or consumption is committed."
          ;; or complete tool results.  Never split calls from their results.
          (turn-start (not (plist-get info :niwa-reminders-wait-seen))))
     (when (and data (buffer-live-p buffer))
-      (let* ((editor (and turn-start (with-current-buffer buffer (niwa-reminders--working-context info))))
-             (events (niwa-reminders--stage-turn-events buffer))
+      (let* ((events (niwa-reminders--stage-turn-events buffer))
              (meter (and (eq (buffer-local-value 'niwa-compaction buffer) t)
                          (niwa-reminders--stage-meter buffer info)))
-             (entries (append initial (and editor (list editor))
-                              (plist-get events :entries) (plist-get meter :entries))))
+             (entries (append initial (plist-get events :entries) (plist-get meter :entries))))
         (when (and validate (not entries)) (funcall validate data))
         (when entries
           (let* ((backend (plist-get info :backend))
