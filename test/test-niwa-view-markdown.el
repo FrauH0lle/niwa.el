@@ -256,7 +256,8 @@
           (with-temp-file (file-name-concat directory "a #.md") (insert "wrong\n"))
           (with-temp-buffer
             (switch-to-buffer (current-buffer))
-            (insert "niwa://\n[Manuals](niwa://docs/tools/)\nniwa://docs/tools/a%20%2523.md:2:manual\n")
+            (setq-local case-fold-search nil)
+            (insert "NiWa://:2\n[Manuals](NIWA://docs/tools/)\nniwa://docs/tools/a%20%2523.md:2:manual\n")
             (niwa-view--decorate-markdown-in-range (point-min) (point-max))
             (goto-char (point-min))
             (dolist (expected '("niwa://docs/" "niwa://docs/tools/a%20%2523.md" "first\nmanual\n"))
@@ -275,6 +276,8 @@
                           (should (equal buffer-file-name (file-name-concat directory "a %23.md")))
                           (should (= 2 (line-number-at-pos))))
                       (should (derived-mode-p 'special-mode))
+                      (when (equal expected "niwa://docs/")
+                        (should (= 2 (line-number-at-pos (window-point (next-window))))))
                       (should-not buffer-file-name)))))
               (forward-line 1))))
       (mapc #'kill-buffer (delete-dups buffers))
@@ -379,7 +382,12 @@
             (niwa-view--visit-resource "artifact://board/view.png" t)
             (with-current-buffer preview
               (should buffer-read-only)
-              (should (equal (get-text-property (point-min) 'display) '(image :data "png"))))))
+              (should (equal (get-text-property (point-min) 'display) '(image :data "png"))))
+            (kill-buffer preview)
+            (cl-letf (((symbol-function 'create-image) (lambda (&rest _) (error "Unsupported format"))))
+              (niwa-view--visit-resource "artifact://board/view.png" t)
+              (with-current-buffer preview
+                (should (string-search "Unsupported format. Use Read artifact://board/view.png" (buffer-string)))))))
       (when (buffer-live-p preview) (kill-buffer preview))))
   :doc "malformed logical resource links fail before opening a destination"
   (dolist (address '("sessions://current/agents/root/review/../other"

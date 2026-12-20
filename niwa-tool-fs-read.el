@@ -1529,7 +1529,8 @@ Only ordinary unpaged reads consult the owner's READ-HINT function."
              (plist-get args :char_offset) hint)))))))
 
 (defun niwa-tool-fs-read-attachment (snapshot args address deliver)
-  "Read verified media SNAPSHOT with ordinary ARGS at ADDRESS and DELIVER it."
+  "Read verified media SNAPSHOT with ordinary ARGS at ADDRESS and DELIVER it.
+Nil ARGS requests an editor preview, not a model-specific media envelope."
   (let* ((niwa-tool-fs-read--resource-address address)
          (helpers (list nil))
          (niwa-tool-fs-read--cancellers helpers))
@@ -1539,7 +1540,12 @@ Only ordinary unpaged reads consult the owner's READ-HINT function."
          (push (lambda () (delete-file file)) (car niwa-tool-fs-read--cleanups))
          (let ((coding-system-for-write 'no-conversion))
            (write-region (plist-get snapshot :bytes) nil file nil 'silent))
-         (niwa-tool-fs-read--file (plist-put (copy-sequence args) :file_path file) k)))
+         (if args (niwa-tool-fs-read--file (plist-put (copy-sequence args) :file_path file) k)
+           (let ((mime (niwa-tool-fs-read-media-mime-type file)))
+             (niwa-tool-fs-read--validate-media-file file mime address)
+             (funcall k (if (string-prefix-p "image/" mime)
+                            (list :result "" :preview-image snapshot)
+                          (format "Use Read %s to inspect this document." address)))))))
      (lambda (result)
        (let ((value (niwa-tool-fs-handler-result result)))
          (plist-put value :result (concat (plist-get snapshot :header) (plist-get value :result)))

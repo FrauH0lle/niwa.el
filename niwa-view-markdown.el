@@ -428,13 +428,12 @@ Resolution waits for the click, so a redraw does no note lookup."
 
 (defun niwa-view--resource-image (view window)
   "Return a display string for VIEW's embedded image in WINDOW."
-  (let ((label (format "[%s]" (or (plist-get view :mime) "image"))))
-    (if (not (display-images-p)) (concat label " Image preview requires a graphical display.")
-      (if-let* ((image (ignore-errors
-                         (create-image (base64-decode-string (plist-get view :data)) nil t
-                                       :max-width (window-body-width window t)))))
-          (propertize label 'display image)
-        (concat label " Image preview unavailable.")))))
+  (unless (display-images-p (and window (window-frame window)))
+    (error "Image preview requires a graphical display"))
+  (let* ((bytes (or (plist-get view :bytes) (base64-decode-string (plist-get view :data))))
+         (image (create-image bytes nil t :max-width (window-body-width window t))))
+    (unless image (error "Image format not supported by this Emacs"))
+    (propertize (format "[%s]" (or (plist-get view :mime) "image")) 'display image)))
 
 (defun niwa-view--display-resource (address &optional line)
   "Return a file buffer for ADDRESS, or preview a virtual result at LINE."
@@ -474,9 +473,16 @@ Resolution waits for the click, so a redraw does no note lookup."
                         (erase-buffer)
                         (insert text)
                         (when canonical (decorate canonical))
-                        (if (and line canonical) (niwa-view--goto-citation line)
+                        (if (and line canonical) (niwa-view--goto-citation line (get-buffer-window preview t))
                           (goto-char (point-min)))
                         (set-buffer-modified-p nil)))))
+                (show-image (image canonical)
+                  (when (buffer-live-p preview)
+                    (let ((display (condition-case err
+                                       (niwa-view--resource-image image (get-buffer-window preview t))
+                                     (error (niwa-diagnostic-format scope "%s. Use Read %s to inspect the image."
+                                                                    (error-message-string err) canonical)))))
+                      (show (concat (plist-get image :header) display) canonical))))
                 (failed (reason) (show (niwa-diagnostic-format scope "%s" reason))))
       (condition-case err
           (pcase-let* ((context (append (niwa-resource-caller-context)
@@ -503,17 +509,15 @@ Resolution waits for the click, so a redraw does no note lookup."
                 (niwa-tool-editing-view
                  (plist-get target :shared-view)
                  (lambda (view)
-                   (when (buffer-live-p preview)
-                     (cond ((plist-get view :text) (show (plist-get view :text) canonical))
-                           ((plist-get view :data)
-                            (show (niwa-view--resource-image view (get-buffer-window preview t))))
-                           (t (failed (or (plist-get view :error) "No preview available"))))))))
+                   (cond ((plist-get view :text) (show (plist-get view :text) canonical))
+                         ((plist-get view :data) (show-image view canonical))
+                         (t (failed (or (plist-get view :error) "No preview available")))))))
                ((plist-get target :history-caller)
                 (niwa-history-search-start
                  (lambda (result)
-                   (if (eq (plist-get result :status) 'error)
-                       (failed (plist-get result :result))
-                     (show (plist-get result :result) canonical))) nil target))
+                   (cond ((eq (plist-get result :status) 'error) (failed (plist-get result :result)))
+                         ((plist-get result :preview-image) (show-image (plist-get result :preview-image) canonical))
+                         (t (show (plist-get result :result) canonical)))) nil target))
                (t (show (plist-get target :result) canonical)))
               nil)))
         (error (failed (error-message-string err))
@@ -525,7 +529,7 @@ Resolution waits for the click, so a redraw does no note lookup."
     (when (and (string-prefix-p "artifact://" url) (not niwa-view--catalog-origin))
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Artifact catalog origin is closed"))
     (if (or (string-prefix-p "artifact://" url)
-            (string-match-p (concat "\\`" niwa-view--resource-address-regexp) url))
+            (let ((case-fold-search t)) (string-match-p (concat "\\`" niwa-view--resource-address-regexp) url)))
         (niwa-view--visit-resource url)
       (browse-url url))))
 
@@ -887,7 +891,8 @@ discipline."
 (defun niwa-view--render-markdown-url-links-in-range (start end)
   "Render Markdown URL links between START and END as clickable labels.
 Besides web URLs, a link may target a resource address."
-  (let ((src-ranges (niwa-view--src-block-body-ranges start end)))
+  (let ((src-ranges (niwa-view--src-block-body-ranges start end))
+        (case-fold-search t))
     (save-excursion
       (goto-char start)
       (while (re-search-forward
@@ -1014,7 +1019,8 @@ file.el#L12."
   "Make bare resource addresses between START and END open their resource.
 Inline code counts; fenced code and verbatim text do not.  Resolution
 waits for the click, so a redraw does no target I/O."
-  (let ((src-ranges (niwa-view--src-block-body-ranges start end)))
+  (let ((src-ranges (niwa-view--src-block-body-ranges start end))
+        (case-fold-search t))
     (save-excursion
       (goto-char start)
       (while (re-search-forward niwa-view--resource-address-regexp end t)

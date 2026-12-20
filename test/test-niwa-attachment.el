@@ -272,6 +272,22 @@
               (should (string-search (if (plist-get file :paste) "paste" "upload") read))
               (should (equal (plist-get (car test-niwa-attachment--media) :data) (plist-get file :data)))
               (should (equal (plist-get (car test-niwa-attachment--media) :path) link)))
+            (let (preview)
+              (unwind-protect
+                  (cl-letf (((symbol-function 'display-buffer) (lambda (buf &rest _) (setq preview buf)))
+                            ((symbol-function 'display-images-p) (lambda (&rest _) t))
+                            ((symbol-function 'create-image)
+                             (lambda (data _type data-p &rest _) (and data-p (list 'image :data data)))))
+                    (niwa-view--visit-resource link t)
+                    (niwa-test--await 10 "Missing saved media preview"
+                      (with-current-buffer preview (string-search link (buffer-string))))
+                    (with-current-buffer preview
+                      (should-not (string-search (plist-get file :data) (buffer-string)))
+                      (if (plist-get file :paste)
+                          (should (equal (get-text-property (1- (point-max)) 'display)
+                                         (list 'image :data (base64-decode-string test-niwa-attachment--png))))
+                        (should (string-search "Use Read" (buffer-string))))))
+                (when (buffer-live-p preview) (kill-buffer preview))))
             (when (equal (plist-get file :mime) "application/pdf")
               (let (waiting stopped results)
                 (cl-letf (((symbol-function 'niwa-start-helper-capturing-output)

@@ -2623,6 +2623,11 @@ authorized as an edit like artifact-edit's, not as a local file."
                                    "Writable resource owner is unavailable"))
                          (plist-get data :address))))))))
 
+(defun niwa-resource--virtual-result (data result)
+  "Describe a virtual RESULT from prepared DATA."
+  (list :virtual t :result result :address (plist-get data :address)
+        :scheme (plist-get data :scheme) :operation (plist-get data :operation)))
+
 (defun niwa-resource--visit-path (data &optional async)
   "Resolve DATA's file or preview, deferring output selection when ASYNC."
   (let* ((path (plist-get data :physical-path))
@@ -2638,8 +2643,8 @@ authorized as an edit like artifact-edit's, not as a local file."
         (let ((files (if (consp target) target
                        (niwa-resource--file-list target (when handle (concat handle "/")) limit)))
               (address (plist-get data :address)))
-          (list :virtual t :address address :scheme (plist-get data :scheme) :operation (plist-get data :operation)
-                :result (if files (niwa-resource--file-links address files) (format "No files under %s" address))))
+          (niwa-resource--virtual-result
+           data (if files (niwa-resource--file-links address files) (format "No files under %s" address))))
       target)))
 
 (defun niwa-resource-execute (attempt &optional executor options)
@@ -2679,15 +2684,7 @@ executor."
                         '("Resource storage root is not a directory")))
               (if (plist-get data :logical-p)
                   (let* ((result (niwa-resource--execute-logical data options))
-                         (descriptor (list :virtual t
-                                           :result (if (and (listp result)
-                                                            (plist-member result :resource-search-roots)
-                                                            (null (plist-get result :resource-search-roots)))
-                                                       (plist-get result :empty-result)
-                                                     result)
-                                           :address (plist-get data :address)
-                                           :scheme (plist-get data :scheme)
-                                           :operation (plist-get data :operation))))
+                         (descriptor (niwa-resource--virtual-result data result)))
                     (when (and (listp result) (plist-member result :read-hint))
                       (setf (plist-get descriptor :result) (plist-get result :result)
                             (plist-get descriptor :read-hint) (plist-get result :read-hint)))
@@ -2703,7 +2700,8 @@ executor."
                           (setq descriptor
                                 (plist-put descriptor :resource-search-roots
                                            (plist-get result :resource-search-roots)))
-                        (setq descriptor (plist-put descriptor :render-data '(:count 0)))))
+                        (setf (plist-get descriptor :result) (plist-get result :empty-result)
+                              (plist-get descriptor :render-data) '(:count 0))))
                     (when (and (listp result) (plist-member result :resource-search-documents))
                       (setq descriptor (append descriptor result)))
                     (when (and (listp result)

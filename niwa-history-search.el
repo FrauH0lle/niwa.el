@@ -730,7 +730,7 @@ handler result; owner teardown drops delivery and releases owned resources."
         (let ((text (plist-get value :ready)))
           (cond
            ((and (eq operation 'read) (listp text) (plist-get text :bytes))
-            (setq helper (niwa-tool-fs-read-attachment text args address #'finish))
+            (setq helper (niwa-tool-fs-read-attachment text (unless view args) address #'finish))
             (when (and finished helper) (funcall helper)))
            ((eq operation 'read)
             (unless root (setq text (niwa-history-search--listing (plist-get text :rows))))

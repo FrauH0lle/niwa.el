@@ -159,7 +159,9 @@ link to read the metadata and bounded text, image or PDF, or to learn why
 the content is unavailable. The first line links to the originating saved
 exchange; that exchange links back. grep searches metadata and verified
 text, not image pixels or PDF contents. Neither a copied exchange nor
-access to its transcript grants access to the files.
+access to its transcript grants access to the files. Emacs previews show
+verified images with the exchange link. For PDFs, use Read on the address
+to inspect the document or select pages.
 
 Follow the session's progress links for [tasks](agents.md#task-status) and
 the [Goal](goals.md). `current` also works in place of `SID` here. Model calls

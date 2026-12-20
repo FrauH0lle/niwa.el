@@ -412,8 +412,9 @@ HISTORY is a session transcript prefix when completing conversations."
       (let* ((scheme (intern (match-string 1 token)))
              (tail (match-string 2 token))
              (buffer (or (bound-and-true-p niwa--data-buffer) (current-buffer)))
-             (metadata (niwa-resource-completion-metadata
-                        (list :session session :workspace workspace :tail tail :buffer buffer) scheme)))
+             (context (append (list :session session :workspace workspace :tail tail :buffer buffer)
+                              (when session (with-current-buffer buffer (niwa-resource-caller-context)))))
+             (metadata (niwa-resource-completion-metadata context scheme)))
         (pcase scheme
           ('niwa (niwa-resource-capf--niwa token metadata))
           ('workspace
@@ -424,10 +425,7 @@ HISTORY is a session transcript prefix when completing conversations."
               (string-remove-prefix niwa-resource-shared-work-address token)
               metadata niwa-resource-shared-work-address))
             (t
-             (let ((root-caller
-                    (and session
-                         (with-current-buffer buffer
-                           (niwa-resource-root-caller-p (niwa-resource-caller-context))))))
+             (let ((root-caller (and session (niwa-resource-root-caller-p context))))
                (if (string-prefix-p "workspace://requests/" token)
                    (when root-caller (niwa-workspace-resource-request-completions session token))
                  (seq-take
