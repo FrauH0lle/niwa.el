@@ -1308,7 +1308,7 @@ connection charges for, so the program path is proved here too."
                                               (cl-letf
                                                   (((symbol-function
                                                      'niwa-session-durability-set-unsettled-mutation)
-                                                    (lambda (authority value)
+                                                    (lambda (authority value &rest args)
                                                       ;; Only the settling write meets a busy connection, and
                                                       ;; only until the operation in flight completes.
                                                       (if (and (null value) (zerop refusals))
@@ -1318,7 +1318,7 @@ connection charges for, so the program path is proved here too."
                                                              (lambda ()
                                                                (funcall original-set-unsettled
                                                                         authority value))))
-                                                        (funcall original-set-unsettled authority value))))
+                                                        (apply original-set-unsettled authority value args))))
                                                    ((symbol-function 'write-region)
                                                     (lambda (start end filename &rest args)
                                                       (if (and (stringp filename)

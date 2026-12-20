@@ -12,6 +12,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'niwa-execution)
 (require 'niwa-session-catalog)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-control-fs)
@@ -210,6 +211,10 @@
               (setq-local niwa--session session)
               (insert "*** First prompt\n")
               (niwa-session-artifacts-save session buffer)
+              ;; Request admission outside a save shares the marker probe's clock.
+              (should (= 1 (test-niwa-session-persistence-cost--measure
+                             (niwa-session-artifacts-assert-mutation-authority
+                              session buffer))))
               ;; A tool call's admission: transfer state, recovery markers,
               ;; the PID-lock proof and the ownership clock.
               (should (= (test-niwa-session-persistence-cost--measure
@@ -242,7 +247,25 @@
                              'utf-8-unix))
                           1))
               (should (niwa-session-publication-uncommitted-artifact
-                       session "agents/cost.chat.org")))))
+                       session "agents/cost.chat.org"))
+              ;; A remote arm takes one observation and one claim.  The
+              ;; next arm must still notice a newly installed marker.
+              (let ((record (niwa-execution--record-create
+                             :mutating-p t
+                             :origin (niwa-execution--origin-create
+                                      :session session :data-buffer buffer)))
+                    (path (file-local-name (niwa-session-save-path session))))
+                (should (= 2 (test-niwa-session-persistence-cost--measure
+                               (niwa-execution--arm-mutation record))))
+                (should (niwa-session-durability-unsettled-mutation-p session))
+                (should (niwa-session-durability-set-unsettled-mutation session nil))
+                (make-directory (file-name-concat path ".recovery/undo") t)
+                (with-temp-file (file-name-concat path ".recovery/recovery-ab.eld")
+                  (prin1 '(:version 1 :kind rewind :directory ".recovery/undo"
+                           :reason "incomplete rewind") (current-buffer)))
+                (should-error (niwa-execution--arm-mutation record)
+                              :type 'niwa-session-publication-pending)
+                (should-not (niwa-session-durability-unsettled-mutation-p session))))))
       (when session
         (ignore-errors
           (niwa-session-durability--cancel-renewal session)))

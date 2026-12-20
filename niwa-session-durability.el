@@ -2136,21 +2136,51 @@ barrier, which refuses it."
                          (or (null preparation) (eq preparation token))))))
     (niwa-session-publication-barrier session token)))
 
-(defun niwa-session-durability-set-unsettled-mutation (session value &optional token)
+(defun niwa-session-durability-set-unsettled-mutation
+    (session value &optional token admit)
   "Set SESSION's durable unsettled-mutation latch to boolean VALUE.
-Return non-nil only when the current owned lease generation commits VALUE."
+Return non-nil only when the current owned lease generation commits VALUE.
+TOKEN identifies a publication preparation.  When arming a remote command,
+ADMIT asserts mutation authority in the caller's transaction before the
+claim.  Its recovery probe rides the latch's lease observation."
   (unless (booleanp value)
     (error "Unsettled mutation latch must be boolean"))
-  ;; An asynchronous publication owns the lease until it settles.
-  (niwa-session-durability--gate session token)
+  (let* ((path (niwa-session-save-path session))
+         (lease (niwa-session-lease session))
+         (preflight
+          (and admit path (eq 'owned (plist-get lease :state))
+               (niwa-session-durability-observe-lease
+                (niwa-session-durability--lease-path path)
+                (plist-get lease :generation)
+                (list (list :op 'directory-p :path (niwa-session-recovery--root path)
+                            :optional t))))))
+    (when admit
+      (when (and preflight (eq lease (niwa-session-lease session))
+                 (equal path (niwa-session-save-path session)))
+        (let ((root (car (plist-get preflight :extra))))
+          (unless (eq 'skipped (plist-get root :status))
+            (niwa-session-recovery-refresh session root))))
+      (funcall admit))
+    (niwa-session-durability--gate session token)
+    ;; Admission or the barrier may have recovered or rebound the lease.
+    (niwa-session-durability--commit-latch
+     session value
+     (and preflight (eq lease (niwa-session-lease session))
+          (equal path (niwa-session-save-path session))
+          (niwa-session-durability--target-time-cached-p
+           (niwa-session-durability--lease-path path))
+          ;; Use the transaction's bounded clock, not a frozen timestamp.
+          (plist-put preflight :now nil)))))
+
+(defun niwa-session-durability--commit-latch (session value preflight)
+  "Claim SESSION's next generation with latch VALUE, reusing PREFLIGHT if given."
   (when-let* ((session-dir (niwa-session-save-path session)))
     (let* ((remote-file-name-inhibit-cache t)
            (directory (niwa-session-durability--lease-path session-dir))
            (bound (niwa-session-lease session))
-           ;; One observation answers the clock, the listing, and the
-           ;; bound generation's record.
-           (observed (niwa-session-durability-observe-lease
-                      directory (plist-get bound :generation)))
+           (observed (or preflight
+                         (niwa-session-durability-observe-lease
+                          directory (plist-get bound :generation))))
            (now (let ((niwa-session-durability--observed-time
                        (plist-get observed :now)))
                   (niwa-session-durability-target-time directory)))

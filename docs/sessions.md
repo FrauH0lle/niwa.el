@@ -1515,6 +1515,13 @@ undecided request. Admission rechecks the local transfer fence and live lease
 binding after its authority checks return, including a manual release without
 transfer state.
 
+When a request enters the ordinary mutation gate directly, the recovery-root
+probe also reads the target clock for both lease checks. Before a remote
+mutating child starts, its latch observation carries that probe alongside
+the lease listing and record. Admission still runs before the claim. If it
+or the publication barrier changes the binding, the claim observes the lease
+again rather than using the earlier record.
+
 While a transfer is in flight — a request outstanding on either side — both
 sides poll at `niwa-view-control-transfer-active-poll-seconds` instead.
 The idle cadence is chosen for a connection nobody is waiting on, and a

@@ -456,6 +456,16 @@ protocol, extraction directory, or generic resolver cache is needed.
   activation write, and each latch change costs two programs. An unchanged
   byte string is at least as strict as the parsed-record equality it replaces.
 
+- **Remote mutation admission split recovery from its other reads.** On
+  local-shell TRAMP, 29 ordinary request authority checks took 87 programs:
+  a recovery probe and two clock reads each. The probe now supplies the
+  bounded transaction clock for both checks (29 programs). Remote execution
+  arming already shared the clock but read recovery separately from the lease
+  observation. Carrying the probe in that observation reduced 29 arm/clear
+  pairs from 145 programs to 116. The claim still verifies the predecessor;
+  a changed binding discards the observation. Neither path shares recovery
+  observations across admissions.
+
 - **The request file cost about twenty TRAMP commands per oversized program.**
   In the September 23 remote capture, the worst stall (2.4 s) was an autosave
   generation write that spent 43 commands copying its request file. Diagnostic

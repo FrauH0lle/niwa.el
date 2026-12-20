@@ -66,7 +66,7 @@
 
 ;; `niwa-session-durability'
 (declare-function niwa-session-durability-set-unsettled-mutation
-                  "niwa-session-durability" (session value))
+                  "niwa-session-durability" (session value &optional token admit))
 (declare-function niwa-session-durability-unsettled-mutation-p
                   "niwa-session-durability" (session))
 (autoload 'niwa-session-durability-set-unsettled-mutation
@@ -371,12 +371,10 @@ When SESSION is nil, use the module-owned state for direct non-session calls."
            (authority (niwa-execution--mutation-target session))
            (target (niwa-session-execution-target authority)))
       (when (niwa-execution-target-remote-p target)
-        ;; The authority check and the arm share one transaction's clock
-        ;; and recovery observations.
         (niwa-session-durability-with-transaction
-          (niwa-execution--assert-mutation-authority record)
-          (unless
-              (niwa-session-durability-set-unsettled-mutation authority t)
+          (unless (niwa-session-durability-set-unsettled-mutation
+                   authority t nil
+                   (lambda () (niwa-execution--assert-mutation-authority record)))
             (signal 'niwa-execution-error
                     (list "Could not arm remote mutation authority"))))
         (setf (niwa-execution--record-mutation-armed-p record) t)))))

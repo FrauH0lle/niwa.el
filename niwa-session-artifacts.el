@@ -1144,6 +1144,11 @@ meanwhile, or, with NEW, a quiescing or released transfer, refuses."
          (or buffer
              (and (eq niwa--session session)
                   (current-buffer))))
+        ;; Standalone admissions also carry both lease checks' clock
+        ;; in the recovery probe, without sharing it with the next request.
+        (niwa-session-durability--transaction-clock
+         (or (bound-and-true-p niwa-session-durability--transaction-clock)
+             (list nil)))
         recovered)
     (when (and (buffer-live-p buffer)
                (with-current-buffer buffer
