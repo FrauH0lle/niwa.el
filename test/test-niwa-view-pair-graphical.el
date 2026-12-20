@@ -688,13 +688,17 @@
       (insert draft)
       (niwa-view-composer-graphical--keys "M-<" 'beginning-of-buffer)
       (let ((top (window-start dock))
+            (draft-position (pos-visible-in-window-p (niwa-view-composer-draft-start) dock t))
             (transcript-start (window-start transcript))
             (transcript-point (window-point transcript)))
+        (should draft-position)
         (should (< (window-end dock) (point-max)))
         (niwa-view-composer-graphical--keys "C-v" 'scroll-up-command)
         (should (> (window-start dock) top))
         (niwa-view-composer-graphical--keys "M-v" 'scroll-down-command)
-        (should (= (window-start dock) top))
+        ;; Terminal paging can skip the rail's empty display cells.
+        (should (equal draft-position
+                       (pos-visible-in-window-p (niwa-view-composer-draft-start) dock t)))
         (should (eq dock (selected-window)))
         (should (pos-visible-in-window-p (point) dock))
         (should (>= (point) (niwa-view-composer-draft-start)))
