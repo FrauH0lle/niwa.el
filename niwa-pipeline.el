@@ -187,7 +187,8 @@ callback never fired is otherwise indistinguishable from a slow one.")
 (defun niwa-pipeline--check-stalls ()
   "Report each tool call unsettled past `niwa-pipeline--stall-seconds' once.
 Every call is recorded in telemetry; read-only calls, which should never
-run that long, also leave a message.  The timer stops once none remain."
+run that long, also leave a message, except `wait-for-mail', which blocks
+until its own timeout by design.  The timer stops once none remain."
   (if (zerop (hash-table-count niwa-pipeline--in-flight))
       (when niwa-pipeline--stall-timer
         (cancel-timer niwa-pipeline--stall-timer)
@@ -206,7 +207,8 @@ run that long, also leave a message.  The timer stops once none remain."
               :step (plist-get entry :step)
               :step-state (plist-get entry :state)
               :duration-ms (round (* 1000 age))))
-           (when (plist-get entry :read-only)
+           (when (and (plist-get entry :read-only)
+                      (not (equal (plist-get entry :tool-name) "wait-for-mail")))
              (message "niwa: %s call %s unsettled for %ds at %s (%s); abort its turn to recover"
                       (plist-get entry :tool-name) (plist-get entry :tool-use-id)
                       (round age) (plist-get entry :step) (plist-get entry :state))))))

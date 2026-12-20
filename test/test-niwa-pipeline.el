@@ -2304,6 +2304,35 @@ cover, so the permission step's warning about it is captured here."
 				   (should-not niwa-pipeline--stall-timer)))
 			     (when (timerp niwa-pipeline--stall-timer)
 			       (cancel-timer niwa-pipeline--stall-timer))))
+			 :doc "a long wait-for-mail is recorded but leaves no message"
+			 (let* ((session (niwa-session--create :name "waiting-pipeline"))
+				(tool (niwa-tool--create
+				       :name "wait-for-mail"
+				       :handler (lambda (_callback _args) nil)
+				       :read-only-p t
+				       :async-p t))
+				(niwa-pipeline--in-flight (make-hash-table :test #'eq))
+				(niwa-pipeline--stall-timer nil)
+				events messages)
+			   (unwind-protect
+			       (with-temp-buffer
+				 (setq-local niwa--session session)
+				 (niwa-request-begin session)
+				 (cl-letf (((symbol-function 'niwa-telemetry-record)
+					    (lambda (_session event &rest props)
+					      (push (cons event props) events)))
+					   ((symbol-function 'message)
+					    (lambda (&rest args) (push args messages))))
+				   (niwa-pipeline-run-tool tool #'ignore nil)
+				   (maphash (lambda (_cell entry)
+					      (setf (plist-get entry :started) (- (float-time) 3600)))
+					    niwa-pipeline--in-flight)
+				   (niwa-pipeline--check-stalls)
+				   (should (assq 'tool-stalled events))
+				   (should-not messages)
+				   (niwa-request-end)))
+			     (when (timerp niwa-pipeline--stall-timer)
+			       (cancel-timer niwa-pipeline--stall-timer))))
 		 :doc "request cancellation settles an active pipeline exactly once"
 		 (let* ((session (niwa-session--create
 				  :name "cancel-pipeline"))
