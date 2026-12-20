@@ -41,6 +41,26 @@
 (niwa-deftest niwa-claude-code-maintenance-check (:quiet t)
   ,test
   (test)
+  :doc "only the adapter receives the candidate executable during initialization"
+  (niwa-maintenance-test--with-installation
+    (let ((capture (file-name-concat directory "adapter-cli"))
+          (send (symbol-function 'process-send-string))
+          observed)
+      (setenv "NIWA_TEST_ADAPTER_CLI" capture)
+      (setenv "CLAUDE_CODE_EXECUTABLE" "caller")
+      (cl-letf (((symbol-function 'process-send-string)
+                 (lambda (process text)
+                   (when (string-prefix-p "acp-client(" (process-name process))
+                     (setq observed (getenv "CLAUDE_CODE_EXECUTABLE")))
+                   (funcall send process text))))
+        (niwa-claude-code-maintenance-check t)
+        (await))
+      (let ((state (niwa-claude-code-maintenance-state)))
+        (should (equal "ready" (plist-get state :status)))
+        (should (equal (plist-get state :cli)
+                       (with-temp-buffer (insert-file-contents capture) (buffer-string)))))
+      (should (equal "caller" observed))))
+
   :doc "checked stable runtime is published only after a real ACP handshake"
   (niwa-maintenance-test--with-installation
    (let ((create-lockfiles nil) messages)

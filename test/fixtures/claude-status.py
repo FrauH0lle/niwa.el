@@ -72,6 +72,8 @@ elif not sys.argv[1:]:
     for line in sys.stdin:
         request = json.loads(line)
         if request.get("method") == "initialize":
+            if capture := os.getenv("NIWA_TEST_ADAPTER_CLI"):
+                pathlib.Path(capture).write_text(os.environ["CLAUDE_CODE_EXECUTABLE"], encoding="utf-8")
             print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {
                 "protocolVersion": 1, "agentCapabilities": {"loadSession": True}}}), flush=True)
 else:

@@ -599,6 +599,27 @@
         (niwa-test--await 5 "Agent sentinel did not run"
           (not (get-process (concat (process-name process) " stderr"))))))))
 
+(niwa-deftest niwa-acp--check-auth-expiry
+  (:doc "only the expiry reader inherits the launch environment")
+  (let* ((process-environment (cons "NIWA_TEST_SCOPE=caller" process-environment))
+         (niwa-acp--auth-expiry-warned (make-hash-table :test #'equal))
+         (expiry (+ (float-time) 3600))
+         readers warning failure
+         (connection
+          (niwa-acp--create
+           :client (acp-make-client :command "fixture")
+           :launch (list :environment (cons "NIWA_TEST_SCOPE=adapter" process-environment)
+                         :auth-warn-days 1
+                         :auth-expiry (lambda () (push (getenv "NIWA_TEST_SCOPE") readers) expiry))
+           :failure (lambda (_message _code) (setq failure (getenv "NIWA_TEST_SCOPE"))))))
+    (cl-letf (((symbol-function 'display-warning)
+               (lambda (&rest _) (setq warning (getenv "NIWA_TEST_SCOPE")))))
+      (should (niwa-acp--check-auth-expiry connection))
+      (setq expiry 0)
+      (should-not (niwa-acp--check-auth-expiry connection)))
+    (should (equal '("adapter" "adapter") readers))
+    (should (equal '("caller" "caller") (list warning failure)))))
+
 (niwa-deftest niwa-acp-open ()
   ,test
   (test)
