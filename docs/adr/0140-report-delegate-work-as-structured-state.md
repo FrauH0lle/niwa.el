@@ -13,9 +13,10 @@ A task answers an assignment with `delegate report`, giving a `state`, a
   requester once, as before, under the same mail ID and replay rules. A failed
   or dropped body starts with its state. A final report clears the question.
 - `progress` and `blocked` leave the request open for a later final report.
-  Progress is silent. On each transition into `blocked`, ordinary private mail
-  with the summary and question wakes the live requester. Updating an existing
-  blocker does not wake it again. A closed requester is not started.
+  Progress is silent. A new or changed blocker wakes the live requester with
+  ordinary private mail containing its summary and question. Retrying the same
+  blocker reuses its mail ID so a failed notice can be retried without
+  repeating one already seen. A closed requester is not started.
 - `question` replaces the open question; omitting it keeps it; an empty
   string clears it. The tool schema has no nullable type, so an empty string
   stands for the JSON null the backlog entry named. A `blocked` report must
@@ -36,7 +37,7 @@ The requester can surface a blocker or adjust dependent work without polling.
 The notice is separate from the single final `REPORT` so it neither closes the
 request nor consumes the receipt that crash replay relies on. The record is
 saved first; if notification fails or the requester is closed, the question
-remains inspectable but the notice is not replayed.
+remains inspectable but the notice is not automatically replayed.
 
 ## Consequences
 

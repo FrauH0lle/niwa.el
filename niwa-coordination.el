@@ -1043,12 +1043,35 @@ requester or replaying can retry delivery."
 (defvar niwa-coordination-report-changed-functions nil
   "Functions called with the workspace after a task report commits.")
 
+(defun niwa-coordination--notify-blocker (workspace request)
+  "Notify REQUEST's live requester in WORKSPACE without settling the request."
+  (let* ((id (plist-get request :id))
+         ;; A retry of the same blocker reuses its mail identity, never the final REPORT's.
+         (mail-id (format "blocked:%s:%s" id (plist-get request :updated)))
+         (ack (lambda (ok _error)
+                (unless ok
+                  (niwa-diagnostic-message
+                   (niwa-diagnostic-scope workspace)
+                   "Blocker saved for %s but requester notification failed" id)))))
+    (condition-case err
+        (when-let* ((requester (niwa-coordination--live-requester workspace request))
+                    ((not (niwa-coordination-mail-seen-p (niwa-session-root-buffer requester) mail-id))))
+          (niwa-agent-control-enqueue-session-mail
+           requester (list :type 'MAIL :id mail-id
+                           :sender (concat "session:" (plist-get request :recipient-id))
+                           :recipient "/root" :timestamp (current-time)
+                           :meta (list :origin (plist-get request :origin))
+                           :payload (format "Request %s blocked: %s\nQuestion: %s"
+                                            id (plist-get request :summary) (plist-get request :question)))
+           ack))
+      (error (funcall ack nil err)))))
+
 (cl-defun niwa-coordination-report (session summary &optional (state 'ready)
                                             (question nil question-p))
   "Record SESSION's report for the request addressed to it.
 SUMMARY is the outcome and evidence.  STATE is one of
 `niwa-coordination-report-states'.  `ready', `failed' and `dropped' are final:
-the report is delivered once.  `progress' is silent; entering `blocked'
+the report is delivered once.  `progress' is silent; a new blocker
 notifies the live requester without closing the request.  QUESTION replaces
 the one open question; nil or \"\" clears it and omitting it keeps it.  A
 final report clears it.  Only the designated recipient of an outstanding
@@ -1095,28 +1118,21 @@ request can report."
                                                          :state state)
                                               :report (niwa-coordination--report-body
                                                        state summary))))
+                          ((and (eq state 'blocked) (eq state (plist-get request :state))
+                                (equal summary (plist-get request :summary))
+                                (equal open (plist-get request :question)))
+                           (setq r request))
                           (t
                            (cl-remf r :question)
                            (setq r (plist-put (plist-put (plist-put r :state state)
                                                          :summary summary)
                                               :updated (float-time)))
-                           (when open (setq r (plist-put r :question open)))
-                           (when (and (eq state 'blocked) (not (eq (plist-get request :state) 'blocked)))
-                             (setq blocked r))))
+                           (when open (setq r (plist-put r :question open)))))
+                         (when (eq state 'blocked) (setq blocked r))
                          r))))
                   id)))))
     (when final (niwa-coordination--deliver workspace id))
-    ;; Ordinary mail leaves the one replayable REPORT receipt for the final answer.
-    (when-let* (blocked (requester (niwa-coordination--live-requester workspace blocked)))
-      (niwa-agent-control-enqueue-session-mail
-       requester (list :type 'MAIL :sender (concat "session:" sid) :recipient "/root"
-                       :timestamp (current-time) :meta (list :origin (plist-get blocked :origin))
-                       :payload (format "Request %s blocked: %s\nQuestion: %s"
-                                        id summary (plist-get blocked :question)))
-       (lambda (ok _error)
-         (unless ok
-           (niwa-diagnostic-message (niwa-diagnostic-scope workspace)
-                                    "Blocker saved for %s but requester notification failed" id)))))
+    (when blocked (niwa-coordination--notify-blocker workspace blocked))
     (condition-case err
         (run-hook-with-args 'niwa-coordination-report-changed-functions workspace)
       (error (niwa-diagnostic-message (niwa-diagnostic-scope workspace)

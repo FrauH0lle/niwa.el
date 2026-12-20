@@ -7,6 +7,7 @@
 
 ;;; Code:
 
+(require 'niwa-agent-control)
 (require 'niwa-coordination)
 (require 'niwa-pipeline)
 (require 'niwa-tool-delegate)
@@ -87,7 +88,7 @@
       (niwa-test--await 5 "A new blocker did not wake the requester" (= 3 (length payloads)))
       (should (string-search "Which tag?" (car payloads)))
       (niwa-coordination-test--finish-turn chat)
-      (niwa-coordination-report task-session "Repeated" 'blocked)
+      (niwa-coordination-report task-session "Still waiting" 'blocked)
       ;; A blocker is not a final answer.
       (should (eq 'awaiting (plist-get (record) :status)))
       (should-not (plist-member (record) :report))
@@ -111,13 +112,36 @@
       (niwa-coordination-test--finish-turn chat)
       (niwa-coordination-report task-session "Could not reproduce" 'failed)
       (niwa-test--await 5 "The requester never received the report" (= 5 (length payloads)))
-      (should-not (string-search "Repeated" (car payloads)))
       (should (string-match-p "Failed: Could not reproduce" (car payloads)))
       (should (eq 'delivered (plist-get (record) :status)))
       (should (eq 'failed (plist-get (record) :state)))
       (should-not (plist-member (record) :question))
       (should-not (open))
       (should-error (niwa-coordination-report task-session "Again" 'progress) :type 'user-error))))
+
+(niwa-deftest niwa-coordination--notify-blocker ()
+  (niwa-coordination-report-state-test--with-task
+    (let* ((changes 0)
+           (niwa-coordination-report-changed-functions (list (lambda (_) (cl-incf changes))))
+           diagnostic)
+      (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
+                 (lambda (&rest _) (error "Session publication is stopping"))))
+        (niwa-test--with-captured-messages diagnostic
+          (should (eq 'blocked (plist-get (niwa-coordination-report task-session "Waiting" 'blocked "Which?")
+                                          :state)))))
+      (should (string-search "requester notification failed" diagnostic))
+      (should (= 1 changes))
+      (niwa-coordination-report task-session "Waiting" 'blocked)
+      (niwa-test--await 5 "Missing retried blocker" (= 2 (length payloads)))
+      (niwa-coordination-test--finish-turn chat)
+      (let (resent)
+        (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
+                   (lambda (&rest _) (setq resent t))))
+          (niwa-coordination-report task-session "Waiting" 'blocked))
+        (should-not resent))
+      (niwa-coordination-report task-session "Waiting" 'blocked "Which tag?")
+      (niwa-test--await 5 "Missing replacement blocker" (= 3 (length payloads)))
+      (should (string-search "Question: Which tag?" (car payloads))))))
 
 (niwa-deftest niwa-coordination-report-state/delegate-tool-states-and-question-semantics ()
   (niwa-coordination-report-state-test--with-task

@@ -1909,7 +1909,8 @@ It keeps its own setup; if the saved model disappeared, the assignment fails rat
 
 **report** addresses the requester on the task's open request, not a caller-supplied route.
 `progress` updates the record silently.
-Entering `blocked` requires an open question and notifies the live requester without closing the request.
+`blocked` requires an open question.
+A new or changed blocker notifies the live requester without closing the request.
 `ready`, `failed` and `dropped` close the question and send a final report.
 Read `workspace://requests/` to inspect shared assignments and reports without sending anything.
 
