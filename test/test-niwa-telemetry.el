@@ -251,6 +251,44 @@
   (seq-filter (lambda (entry) (eq event (plist-get entry :event)))
               (reverse (niwa-session-telemetry-pending session))))
 
+(niwa-deftest niwa-telemetry-record-control-retry ()
+  ,test
+  (test)
+  :doc "a consumed contention records each actual retry beside session and pass lag"
+  (let* ((root (make-temp-file "niwa-retry-telemetry-" t))
+         (session (test-niwa-telemetry--session root))
+         (workspace (niwa-session-workspace session))
+         (niwa-telemetry--lag-windows (list (list session :request-id "req")))
+         (niwa-telemetry--lag-pass-windows (list (list workspace :pass-id "pass")))
+         (niwa-transport--enabled-p t)
+         (niwa-transport--background-resume-at 0)
+         (table (make-hash-table))
+         (lock (file-name-concat root "private-owner"))
+         (task (lambda () (ignore-errors (niwa-transport-contended lock "123")))))
+    (unwind-protect
+        (let ((timer (niwa-transport-schedule-idle table 'key 'journal-process root task)))
+          (dotimes (_ 2)
+            (cancel-timer timer)
+            (setq niwa-transport--background-resume-at 0)
+            (apply (timer--function timer) (timer--args timer)))
+          (let ((rows (test-niwa-telemetry--events session 'control-lock-retry))
+                (passes (test-niwa-telemetry--read
+                         (file-name-concat root ".niwa/state/diagnostics" niwa-telemetry-file-name))))
+            (should (equal '(1000 2000) (mapcar (lambda (row) (plist-get row :delay-ms)) rows)))
+            (should (equal "req" (plist-get (car rows) :request-id)))
+            (should (= 2 (length passes)))
+            (should (equal "pass" (plist-get (car passes) :pass-id)))
+            (dolist (row (append rows passes))
+              (should (eq 'control-lock-retry (plist-get row :event)))
+              (should (eq 'journal-process (plist-get row :kind)))
+              (should (string-match-p "niwa-transport-contended" (plist-get row :timer-callback)))
+              (should (equal (substring (secure-hash 'sha256 lock) 0 16) (plist-get row :lock-hash)))
+              (should (equal "123" (plist-get row :holder-pid)))
+              (should-not (plist-get row :dropped-keys))
+              (should-not (string-match-p "private-owner" (prin1-to-string row))))))
+      (niwa-transport-cancel-idle table 'journal-process)
+      (delete-directory root t))))
+
 (niwa-deftest niwa-telemetry--lag-start
   (:after-each (niwa-telemetry--lag-stop))
   ,test

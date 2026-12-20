@@ -1362,7 +1362,8 @@ commit the write rides behind."
 (defun niwa-session-control-fs--lock-timeout (lock)
   "Refuse acquisition of LOCK without signalling any potential holder.
 Background work tried LOCK without waiting, so it reports contention."
-  (when (niwa-transport-try-locks-p) (niwa-transport-contended lock))
+  (when (niwa-transport-try-locks-p)
+    (niwa-transport-contended lock niwa-session-control-fs--lock-holder))
   (signal 'file-error
           (list (concat "Control lock wait expired"
                         (when niwa-session-control-fs--lock-holder

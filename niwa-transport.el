@@ -23,6 +23,10 @@
 
 (require 'niwa-utilities)
 
+;; `niwa-telemetry'
+(declare-function niwa-telemetry-record-control-retry "niwa-telemetry"
+                  (tag thunk contention seconds))
+
 ;; `tramp'
 (declare-function tramp-dissect-file-name "tramp" (name &optional nodefault))
 (declare-function tramp-get-connection-process "tramp" (vec))
@@ -651,7 +655,7 @@ Return non-nil when work was accepted; disabled transport drops late work."
   "Control lock is held elsewhere; background work retries later")
 
 (defvar niwa-transport-background-contended nil
-  "Non-nil once the running background job found a control lock held.
+  "Cons (LOCK . OBSERVED-PID) once a background job found a control lock held.
 Its scheduler retries it, so the job's own failure reports stay silent.")
 
 (defvar niwa-transport--try-locks nil
@@ -686,11 +690,12 @@ owns stays locked, so its filter keeps running here."
         (set-process-thread (car args) nil)))
     (apply #'accept-process-output args)))
 
-(defun niwa-transport-contended (lock)
+(defun niwa-transport-contended (lock &optional holder)
   "Refuse background work because another process holds LOCK.
+HOLDER is the target PID if the helper observed one.
 Its scheduler retries the same opportunity even when the job's own error
 handling consumes this signal."
-  (setq niwa-transport-background-contended t)
+  (setq niwa-transport-background-contended (cons lock holder))
   (signal 'niwa-transport-contended (list lock)))
 
 (defun niwa-transport--background-call (thunk)
@@ -742,8 +747,15 @@ doubles from one second to a minute."
                        (when (and niwa-transport-background-contended (not (gethash key table)))
                          (puthash key timer table)
                          (timer-set-time timer (time-add nil backoff))
-                         (setq backoff (min 60 (* 2 backoff)))
-                         (timer-activate timer)))
+                         (timer-activate timer)
+                         ;; A workspace telemetry append must not wait on
+                         ;; the very lock that made this job yield.
+                         (when (featurep 'niwa-telemetry)
+                           (let ((niwa-transport--try-locks t))
+                             (ignore-errors
+                               (niwa-telemetry-record-control-retry
+                                tag thunk niwa-transport-background-contended backoff))))
+                         (setq backoff (min 60 (* 2 backoff)))))
                    (setq niwa-transport--background-resume-at (+ (float-time) .01))))))
            (attempt ()
              (when (eq timer (gethash key table))

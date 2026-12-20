@@ -291,6 +291,16 @@ cancellation releases the fence and leaves the machine retryable.
   only into the sessions the lag heartbeat is watching. Nothing is measured while a
   measurement is being recorded, since a remote session appends telemetry
   through the same programs;
+- `control-lock-retry` when a scheduled idle task backs off after trying
+  a held lock. It goes to the same watched sessions and memory passes as
+  lag rows, even if the task caught the contention itself. `:kind` names the
+  scheduler tag, `:timer-callback` the deferred work and `:delay-ms` the
+  next retry delay. Match `:lock-hash` against the first 16 hex characters
+  of SHA-256 of the UTF-8 physical lock directory spelling, including any
+  remote prefix. `:lock-name` is present only for known control directory
+  names. `:holder-pid` is the target PID when the lock helper observed one,
+  not proof that the process still owns the lock. The ordinary program
+  carrier has no holder observation. No active lag window means no row;
 - `publication-collection` when a collection job ends, with `:outcome`
   (`completed`, `proof-failed` when a deletion proof refused and nothing was
   deleted, or `failed`), candidate and retained head counts, deleted file and

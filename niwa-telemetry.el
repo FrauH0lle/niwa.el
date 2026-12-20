@@ -166,14 +166,14 @@ profile file larger and cost a little more per sample."
     :fresh-visible-prompt-estimate
     :gc-count :gc-ms :git-head :goal-id
     :gptel-commit :gptel-file-hash :gptel-version :handler-count
-    :handler-id :handler-source :handler-type :hook-event :image-cache-bytes
+    :handler-id :handler-source :handler-type :holder-pid :hook-event :image-cache-bytes
     :ineligible-reason :input-bytes :input-p :input-pending :input-tokens
     :investigation :investigation-command :investigation-notes :investigation-notes-omitted
     :investigation-path :investigation-pattern :investigation-root
     :interaction-id :issue-count
     :kind :lane :largest-buffer-chars :largest-buffer-hash :largest-buffer-mode
     :largest-buffer-process :limit
-    :loaded-at
+    :loaded-at :lock-hash :lock-name
     :max-ms :niwa-commit :niwa-version :message-chars :message-hash :mode :model
     :model-context-source
     :model-context-window :modes
@@ -1047,6 +1047,25 @@ other windows with the wrong background."
       (apply #'niwa-telemetry-record-workspace (car entry) event
              :pass-id pass-id :workload 'memory props)
     (apply #'niwa-telemetry-record (car entry) event props)))
+
+(defun niwa-telemetry-record-control-retry (tag thunk contention seconds)
+  "Record TAG's deferred THUNK retry after SECONDS in current lag windows.
+CONTENTION holds the lock path and an optional observed target PID.  The
+path may identify an unrelated workspace, so expose only fixed control
+names and a stable hash for matching repeated attempts."
+  (when (and niwa-telemetry-enabled
+             (or niwa-telemetry--lag-windows niwa-telemetry--lag-pass-windows))
+    (let* ((lock (car contention))
+           (name (file-name-nondirectory (directory-file-name lock)))
+           (hash (substring (secure-hash 'sha256 (encode-coding-string lock 'utf-8-unix)) 0 16))
+           (label (niwa-telemetry--lag-function-name thunk nil)))
+      (dolist (entry (append niwa-telemetry--lag-windows niwa-telemetry--lag-pass-windows))
+        (niwa-telemetry--lag-record
+         entry 'control-lock-retry :request-id (plist-get (cdr entry) :request-id)
+         :kind tag :timer-callback label :delay-ms (* 1000 seconds)
+         :lock-name (and (member name '(".niwa" "sessions" "journal" "memory" "leases"
+                                       "schedules" "artifacts" "shared" "state")) name)
+         :lock-hash hash :holder-pid (cdr contention))))))
 
 ;;;###autoload
 (defun niwa-telemetry-memory-pass-start (workspace pass-id)
