@@ -21,12 +21,6 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   (`niwa-claude-code-btw.el`). A side question is most useful exactly then.
   Fork from the last settled history, or the current one up to the running
   turn, so `/btw` works without waiting for the parent request to finish.
-- **Live acceptance of the tool-name cutover.** The model-facing tool renames
-  (2026-12-17) were verified only with offline gptel and simulated ACP
-  fixtures. Run representative turns against live gptel providers and the
-  Claude Code CLI. Check that models find and call the new names without
-  retries. Test a remote handoff and migrate original closed sessions, not
-  just fixtures or copies.
 - **From an annotated screenshot to a draft PR/MR.** Give a vision-capable
   model the actual issue image, not just its URL. Test “move this button here”
   with an arrow marking the target. Verify the change in a browser on desktop
@@ -362,9 +356,6 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Harness guidance and work-mode tool sets
 
-Defer the harness, repository and context benchmarks until after the weekly
-sweep. Use evidence from the sweep for the [context default](#context-default).
-
 Follow-ups from the Freehand paper ([arXiv 2612.02442v2](https://arxiv.org/abs/2612.02442v2),
 Dec 2026). Freehand gives the model a descriptive prompt of about 200 words,
 one `bash` tool with model-set timeouts, an editable transcript, and a
@@ -381,65 +372,6 @@ depends on model capability, and keep the mechanics (permissions, execution
 lifecycle, persistence, review). The paper's claim that safety boundaries
 belong in the execution environment rather than in prompts is not tested by
 any of its experiments.
-
-### Harness benchmark
-
-Compare Codex CLI, niwa presets (default, Bash only, Bash with Eval, minimal
-prompt with Bash) and Freehand on Terminal-Bench through Harbor, with the same
-model, effort and tasks. The paper reports no per-task Terminal-Bench results,
-so every baseline must be rerun. Start with `html-js-filter`, where the paper
-reports Claude Code 0/5 and Freehand 5/5. Use `gpt-6.2-sol` as the main model
-and `gpt-6-astra` at high effort to anchor to the paper. On the vals.ai
-Terminal-Bench 4.0 leaderboard, where every model runs under one harness,
-GPT-6.2 Sol scores 60.6% at $1.13 per task and GPT-6 Astra 59.6% at $9.58.
-The paper's tier labels do not track that score: Claude Sonnet 5.5 scores
-64.1% there, yet the paper counts it as lower tier and Claude Code beat Freehand
-with it. Measure the crossover per model and harness instead of inferring it
-from tier names. Record tokens (including cached), turns, elapsed time and
-reminder deliveries per trial. These results are the evidence for the items
-below.
-
-First results (2026-12-06/07, `html-js-filter`, effort high, one run per cell
-unless noted). Every harness passed with GPT-6.2 Sol and failed with GPT-6.2
-Astra, and each model wrote the same kind of filter in every harness, so this
-task separates models, not harnesses. With Codex session routing
-(`niwa-engine--codex-cache-key`), niwa reached 94% cached input, against 92-93%
-for Codex, and became the cheapest harness at list prices: $2.21 on Sol against
-$3.11 for Codex and $3.25 for Freehand. In these runs Freehand's Harbor adapter
-sent no cache key and recorded no hits. niwa's first request carries 13.2k
-tokens against Freehand's 0.8k:
-59% tool definitions, 21% context reminders and 18% system prompt. Two slimmed
-presets each passed twice on Sol. Bash, ApplyPatch and Read with niwa's role,
-task-policy and tone prompts (first request 3.7k tokens) cost $1.84-1.87 and
-took 588-597 s. Bash with a five-sentence prompt (1.2k tokens) cost $1.14-1.97
-and took 382-588 s. Default niwa took 521-622 s. With caching, output makes up
-57-71% of each niwa run's cost and stays near 25k tokens in five of six runs,
-so trimming saves cached input and context window more than time. Requests per
-run varied from 8 to 22 within one setup; separating presets needs more tasks
-and runs. Next: Bash only with niwa's prompt against the short prompt, and
-effort high against medium.
-
-Matrix results (2026-12-12, 8 Terminal-Bench tasks, six balanced rounds, 48
-trials per cell): 665 of 672 first attempts passed. Total list-price cost per
-cell, implement against Bash only: GPT-6.2 Sol high $5.78 against $3.11, Astra
-medium $12.24 against $5.66, Astra high $15.82 against $8.52, all 48/48. The
-lean preset lost one or two passes per model. With Bash only on Sol, the short
-prompt cost 12% less than niwa's core prompt at an equal score. Every preset
-scored near the ceiling, so these tasks show the cost gap but cannot establish
-that the lean presets are as capable. Next: harder tasks that separate pass
-rates.
-
-### Repository comparison
-
-Recheck the six historical fix pairs against the final candidate and the
-frozen reference with matching usage accounting. Before live trials, check
-for solution leakage through the running Emacs and verify grading isolation,
-discovery, recovery and multi-turn behavior separately. After the
-guidance, tool, delivery, context and workflow changes below, compare current
-and lean with automatic summaries, then lean with model-managed context alone.
-Judge correctness, exhaustion and interventions before cost. Run after
-implementation with verified routing and spend limits. Keep automatic
-summaries available for comparison until recovery is proven.
 
 ### Guidance audit
 
@@ -528,19 +460,10 @@ input and output. Check encrypted reasoning, images, changed prefixes,
 missing usage and worst near-window deficits before changing admission.
 Hold the estimator fixed when comparing editing policies.
 
-### Model-controlled execution and workflow
-
-On long jobs, compare model-selected waits with early returns and completion
-wakes. Count idle polls, missed completions, cancellation latency and cost.
-Separately test batching actions and verification in scripts versus individual
-calls, and model-chosen workflow and stopping versus prescribed steps and
-behavioral reminders (Freehand Fig. 7). Keep external verification, required
-guidance, permissions, resource limits and process cleanup fixed.
-
 ### Context meter
 
 The [opt-in meter](reminders.md#context-meter-opt-in) ships on both engines.
-Before the [full benchmark](#model-directed-context-pruning), verify live
+Verify live
 readings across edits, recovery and compaction. On gptel, check the one-request
 lag and reconcile cached input and cumulative cost with offline scoring.
 
@@ -572,21 +495,12 @@ recovery, task success, cost, latency and interruptions.
 
 ### Context default
 
-Keep automatic summaries as the gptel default until weekly-sweep evidence
-shows reliable recovery on long tasks. Check Claude Code separately through
-ACP. Switch the default to model-directed context and retire Niwa's automatic
-summaries together only after acceptance. Preserve manual recovery and use
-one policy across model tiers.
-
-Deferred on 2026-12-20. The 2026-12-19 sweep gave no clean evidence: the Opus
-root trimmed four times with fresh conversations and compacted natively once
-at 365k of 367k, but gptel agents overflowed through two causes fixed since
-(estimator charging replayed `encrypted_content`, background-command render
-data breaking batch replay). Rerun a sweep-style session with retained agents
-on both engines and compare trims, refusals, automatic summaries, lost work
-and whole-run cost. A long `gpt-6.3-astra` session on 2026-12-19 (252k usable)
-edited only at about 78% of the limit, as the Freehand-style prompt allows.
-Judge that timing from evidence, not with a prompt threshold.
+Decide from real sessions, not benchmarks (2026-12-20). Over one to two
+weeks with the context editor and meter on, watch for overflows, forced or
+native compactions, and models losing track after trims, on both engines.
+If none show up, make model-directed context the default and retire Niwa's
+automatic summaries together. Preserve manual recovery and use one policy
+across model tiers.
 
 ## Hook extensions
 
