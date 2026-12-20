@@ -269,7 +269,15 @@ Publication retry requires it; the fixture's placeholder never matches."
               (niwa-session-set-control-transfer owner state)
               (setq programs 0)
               (should (equal fence (niwa-session-transfer-release owner)))
-              (should (= 6 programs)))))
+              (should (= 6 programs)))
+            ;; Reacquiring after the release opens a new request round, so
+            ;; the already granted request must not hand control away again.
+            (niwa-session-set-control-transfer owner nil)
+            (let ((niwa-session-durability--observed-time
+                   (1+ (plist-get fence :expires-at))))
+              (should (niwa-session-durability-lease-acquire
+                       session-dir "owner" owner)))
+            (should-not (plist-get (niwa-session-transfer-poll owner) :state))))
       (advice-remove 'niwa-session-control-fs-run-program count)
       (niwa-session-durability--cancel-renewal owner)
       (when (file-directory-p root)

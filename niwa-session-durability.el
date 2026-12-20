@@ -1227,7 +1227,8 @@ otherwise it is marked aborted and removed best-effort.  STATUS defaults to
 `active'.  When UNSETTLED-MUTATION-P is non-nil, the successor records
 UNSETTLED-MUTATION instead of preserving EXPECTED's value.
 TRANSFER-GENERATION explicitly opens that request round; otherwise a
-same-owner successor preserves EXPECTED's round.  OBSERVED is a lease
+same-owner successor of an unreleased EXPECTED preserves its round, and
+any other claim opens a new one.  OBSERVED is a lease
 observation the caller already took of DIRECTORY, which replaces this
 function's own."
   (let* ((status (or status 'active))
@@ -1280,6 +1281,9 @@ function's own."
                   (and expected
                        (equal niwa-session-durability--client-id
                               (plist-get expected :client-id))
+                       ;; Reclaiming after a release is a new ownership; its
+                       ;; old, possibly granted request must not carry over.
+                       (not (eq 'released (plist-get expected :status)))
                        (plist-get expected :transfer-generation))))))
          (claiming-bytes (niwa-session-durability-record-bytes candidate))
          (expected-bytes

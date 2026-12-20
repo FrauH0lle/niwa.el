@@ -265,11 +265,11 @@ program, and replaces the listing round trip.
 
 The owner's lease generation legitimately advances while a request is
 pending: settling the durable mutation latch and publication both rotate
-the continuously owned lease.  The newest request at or below LEASE's
-generation is therefore the live one; it must still name LEASE's client
-as its owner, so a request left over from an earlier ownership cannot
-cross a release."
-  (let* ((generation (plist-get lease :generation))
+the continuously owned lease, carrying its `:transfer-generation'.  Only a
+request for that round is live.  The owning client ID alone is not enough:
+the same client reacquiring after a granted release would otherwise replay
+the old grant and hand control away again."
+  (let* ((generation (plist-get lease :transfer-generation))
          (now (or now (niwa-session-durability-target-time directory)))
          (regexp "\\`request-[0-9]\\{20\\}\\.eld\\'")
          (path
@@ -293,7 +293,7 @@ cross a release."
       (let ((request (niwa-session-durability-record-read path)))
         (unless (niwa-session-transfer--valid-request-p request now)
           (error "Invalid portable control-transfer request: %s" path))
-        (and (<= (plist-get request :generation) generation)
+        (and (eql (plist-get request :generation) generation)
              (equal session-id (plist-get request :session-id))
              (equal (plist-get lease :client-id)
                     (plist-get request :owner-client-id))
