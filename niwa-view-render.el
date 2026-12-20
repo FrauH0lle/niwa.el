@@ -4578,7 +4578,9 @@ here; its row shows the call as running until the result is published."
                             (plist-get parsed :result)
                             (plist-get parsed :render-data))
                            :result (plist-get parsed :result)
-                           :render-data (plist-get parsed :render-data))))))
+                           :render-data (plist-get parsed :render-data)
+                           :input-key (niwa-view--tool-input-key
+                                       (plist-get parsed :tool-use-id)))))))
     (append (list :id (format "%d" index) :order index
                   :source (niwa-view-disclosure-source-range
                            data-buf (plist-get entry :start)

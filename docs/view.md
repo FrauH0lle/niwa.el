@@ -265,6 +265,13 @@ breadcrumb. Model-facing mailbox payloads and agent settlement are unchanged.
 Targeted tool-progress refreshes replace only the tool row and its nested
 calls, leaving separate completion and hook-audit rows untouched.
 
+A tool row's header shows a shortened operand. Expanding the row, including a
+nested call row, adds a collapsed `◇ input` line below its result; `TAB` there
+shows every argument in full, one `name: value` entry each, with a one-line eval
+expression pretty-printed. Its fold is remembered by tool call, across turn
+settlement. Running calls show it once their result arrives, and browser rows
+keep their own bounded operand summary.
+
 Former directive turns in old saved sessions render in the ordinary session
 view as historical turns. Their header carries id, action, turn, and an
 exclusion badge; the submitted prompt is folded, while responses and tool blocks

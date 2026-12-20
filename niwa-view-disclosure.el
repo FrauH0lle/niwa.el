@@ -1043,13 +1043,19 @@ in-flight row's request is dropped once its turn is replaced."
 (defun niwa-view-toggle-section ()
   "Toggle the current disclosure, retaining its source and desired fold state."
   (interactive)
-  (if (niwa-view-disclosure--toggle-fragment)
-      t
+  (cond
+   ((niwa-view-disclosure--toggle-fragment) t)
+   ;; It carries its row's identity, so the row's fold must not handle it.
+   ((get-text-property (point) 'niwa-view-tool-input)
+    (niwa-view-render-toggle-tool-input
+     (get-text-property (point) 'niwa-view-tool-input-key))
+    t)
+   (t
     (niwa-view-disclosure--intent
      (get-text-property (point) 'niwa-view-source)
      (get-text-property (point) 'niwa-view-type)
      (not (get-text-property (point) 'niwa-view-collapsed))
-     (lambda (_source _type) (niwa-view-disclosure--toggle-now)))))
+     (lambda (_source _type) (niwa-view-disclosure--toggle-now))))))
 
 (defun niwa-view-disclosure--toggle-now ()
   "Toggle expand/collapse of the section or turn at point.

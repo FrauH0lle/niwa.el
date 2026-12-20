@@ -58,6 +58,7 @@
 
 ;; `niwa-utilities'
 (autoload 'niwa-diagnostic-format "niwa-utilities")
+(autoload 'niwa-diagnostic-user-error "niwa-utilities")
 (autoload 'niwa--duration-label "niwa-utilities")
 
 ;; `niwa-view-agent'
@@ -135,6 +136,8 @@
                   "niwa-view-render" (start end &optional default-vtype))
 (declare-function niwa-view-render-mutate
                   "niwa-view-render" (key function &optional replacement cleanup))
+(declare-function niwa-view-render-set-fold
+                  "niwa-view-render" (source vtype collapsed splice))
 (defvar niwa-view--tool-rendering-cache)
 (defvar niwa-view-mailbox-collapse-line-threshold)
 
@@ -896,6 +899,88 @@ RENDERING is a rendering plist.  SOURCE is (DATA-START . DATA-END)."
       (niwa-view--decorate-markdown-in-range ins-start (point)))
     (niwa-view--apply-rendering-indent ins-start (point))))
 
+(defun niwa-view--pp-expression (text)
+  "Return one-line Lisp TEXT pretty-printed, or TEXT unchanged.
+Multi-line text keeps its authored layout and comments; so does text that
+is not exactly one readable form.  Re-printing would turn a character
+literal into its code, so text that may contain one stays unchanged too."
+  (or (ignore-errors
+        (unless (or (string-search "\n" text)
+                    (string-match-p "\\(?:^\\|\\W\\)\\?" text))
+          (pcase-let ((`(,form . ,end) (read-from-string text)))
+            (when (string-blank-p (substring text end))
+              (let ((print-escape-newlines t))
+                (string-trim-right (pp-to-string form)))))))
+      text))
+
+(defun niwa-view--tool-input-text (args)
+  "Return tool call ARGS in full, one `name: value' entry per argument."
+  (cl-loop for (key value) on args by #'cddr
+           for text = (cond ((not (stringp value)) (prin1-to-string value))
+                            ;; Only eval takes an expression argument.
+                            ((eq key :expression) (niwa-view--pp-expression value))
+                            (t value))
+           concat (format "%s:%s\n" (string-remove-prefix ":" (format "%s" key))
+                          (if (string-search "\n" text)
+                              (concat "\n" (string-trim-right text "\n+"))
+                            (concat " " text)))))
+
+(defun niwa-view--tool-input-key (tool-use-id)
+  "Return the input fold key for TOOL-USE-ID, or nil without a usable ID.
+The ID is stable across turn settlement and earlier edits."
+  (when (and (stringp tool-use-id) (not (string-empty-p tool-use-id)))
+    (list 'tool-input tool-use-id)))
+
+(defun niwa-view--insert-tool-input-block (args key props)
+  "Insert the collapsible full input of a tool call with ARGS.
+KEY identifies the block and its remembered fold.  PROPS are the owning
+row's properties, kept whole so the block stays part of the row for its
+fold, anchors and restamping."
+  (let ((start (point))
+        (expanded (when-let* ((entry (niwa-view-disclosure-state-for-key key)))
+                    (not (cdr entry))))
+        body)
+    (insert "◇ input\n")
+    (setq body (point))
+    (when expanded (insert (niwa-view--tool-input-text args)))
+    (set-text-properties start (point) props)
+    (remove-list-of-text-properties start (point) '(invisible display face))
+    (add-text-properties start (point)
+                         `(niwa-view-tool-input ,args
+                           niwa-view-tool-input-key ,key
+                           niwa-view-tool-input-open ,expanded))
+    (put-text-property start body 'font-lock-face 'niwa-view-tool-metadata)
+    (put-text-property body (point) 'font-lock-face 'niwa-view-tool-argument)))
+
+(defun niwa-view-render-toggle-tool-input (key)
+  "Toggle the full tool input block KEY as the projection writer."
+  (niwa-view-render-mutate
+   (list 'tool-input (niwa-view-segments-display-buffer) key)
+   (lambda ()
+     (when-let* ((start (let ((pos (point-min)) found)
+                          (while (and (not found)
+                                      (setq pos (text-property-not-all
+                                                 pos (point-max) 'niwa-view-tool-input nil)))
+                            (if (equal key (get-text-property pos 'niwa-view-tool-input-key))
+                                (setq found pos)
+                              (setq pos (next-single-property-change
+                                         pos 'niwa-view-tool-input nil (point-max)))))
+                          found)))
+       (save-excursion
+         (goto-char start)
+         (niwa-view-render-set-fold
+          nil 'tool-input nil
+          (lambda ()
+            (let* ((inhibit-read-only t)
+                   (end (next-single-property-change start 'niwa-view-tool-input nil (point-max)))
+                   (props (text-properties-at start))
+                   (args (get-text-property start 'niwa-view-tool-input)))
+              (niwa-view-disclosure-record-state-for-key
+               key (get-text-property start 'niwa-view-tool-input-open))
+              (delete-region start end)
+              (goto-char start)
+              (niwa-view--insert-tool-input-block args key props)))))))))
+
 (defun niwa-view--render-expanded-body (rendering source)
   "Insert the expanded body for RENDERING with SOURCE coordinates."
   (let* ((body (or (plist-get rendering :body) ""))
@@ -947,6 +1032,15 @@ RENDERING is a rendering plist.  SOURCE is (DATA-START . DATA-END)."
                              wrap-prefix ,inset
                              rear-nonsticky (line-prefix wrap-prefix))))
     (niwa-view--apply-rendering-indent ins-start body-start)
+    ;; After decoration, so markdown cannot hide characters of the input, and
+    ;; last, so reader anchors into the body keep their offsets.
+    ;; Without a call ID, compound children share the parent's source but
+    ;; carry distinct ordinal IDs; that key is lost if earlier text resizes.
+    (when-let* ((args (plist-get rendering :input-args))
+                (key (or (plist-get rendering :input-key)
+                         (when-let* ((start (niwa-view-disclosure-source-start source)))
+                           (list 'tool-input start (plist-get rendering :input-id))))))
+      (niwa-view--insert-tool-input-block args key (text-properties-at (1- (point)))))
     (set-marker body-start nil)
     ;; Nested call rows follow the body so a compound tool's children are
     ;; visible exactly while the block that ran them is expanded.
@@ -1102,6 +1196,10 @@ the text it returned."
       (when (and (not latest) (memq child-status '(warning running cancelled))
                  (not (eq (niwa-view--rendering-status rendering) 'error)))
         (setq rendering (plist-put rendering :status child-status)))
+      (when (consp args)
+        (setq rendering (plist-put (plist-put (plist-put rendering :input-args args)
+                                              :input-key (plist-get child :input-key))
+                                   :input-id (plist-get child :id))))
       (when-let* ((media (plist-get child :media)))
         (setq rendering
               (plist-put rendering :body
@@ -1445,8 +1543,9 @@ Archived rows also depend on the live transcript's terminal completions."
 Nested call rows go with the body: a collapsed block shows neither, and
 retaining them would keep every child result in the header cache."
   (if (niwa-view--collapsed-rendering-p rendering)
-      (plist-put (plist-put (copy-sequence rendering) :body nil)
-                 :child-calls nil)
+      (plist-put (plist-put (plist-put (copy-sequence rendering) :body nil)
+                            :child-calls nil)
+                 :input-args nil)
     rendering))
 
 (defun niwa-view--execution-terminal-render-data
@@ -1587,6 +1686,9 @@ finish before this function invokes registered renderers or reads live events."
       (when tool-use-id
         (setq rendering
               (plist-put rendering :tool-use-id tool-use-id)))
+      (when (and args (eq (or (plist-get rendering :vtype) 'tool-summary) 'tool-summary))
+        (setq rendering (plist-put (plist-put rendering :input-args args)
+                                   :input-key (niwa-view--tool-input-key tool-use-id))))
       (when-let* ((audits
                    (niwa-view--merge-hook-audits
                     (plist-get call :hook-audits)
@@ -1602,6 +1704,7 @@ finish before this function invokes registered renderers or reads live events."
             (plist-put
              rendering :group-child
              (list :tool name :args args :result result :render-data render-data
+                   :input-key (niwa-view--tool-input-key tool-use-id)
                    :status (if (and direct-child (plist-get rendering :status))
                                (niwa-view--rendering-status rendering)
                              (niwa-view--tool-render-status

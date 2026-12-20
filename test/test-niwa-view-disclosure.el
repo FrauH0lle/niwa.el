@@ -14,6 +14,7 @@
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
 (require 'niwa-view)
+(require 'niwa-view-agent)
 (require 'niwa-view-composer)
 (require 'niwa-view-disclosure)
 (require 'niwa-view-render)
@@ -122,6 +123,21 @@ The current buffer is the owning view."
                 (should (equal (cons (rebased child-key) nil)
                                (niwa-view-disclosure-state-for-key
                                 (rebased child-key))))))))))))
+
+(niwa-deftest niwa-view--tool-input-text ()
+  ,test
+  (test)
+  :doc "a one-line Lisp expression is pretty-printed; authored layout is kept"
+  (let ((long "(let ((prompt (with-current-buffer (niwa-context-buffer) (goto-char (point-min)) (car (read (current-buffer)))))) (niwa-call-tool \"agent-start\" :message (concat \"a\\nb\" prompt)))"))
+    (let ((text (niwa-view--tool-input-text (list :expression long))))
+      (should (string-prefix-p "expression:\n(let\n" text))
+      (should (equal (read long) (read (substring text (length "expression:\n")))))
+      (should (string-search "\"a\\nb\"" text)))
+    (dolist (kept '("(+ 1 2) ; note" "(progn\n  ;; keep\n  1)" "(a) (b)" "(unbalanced" "(insert ?a ?\\n)" "(memq c [?a ?b])"))
+      (should (equal (concat "expression:" (if (string-search "\n" kept) "\n" " ") kept "\n")
+                     (niwa-view--tool-input-text (list :expression kept)))))
+    (should (equal "command: (+ 1 2)\n"
+                   (niwa-view--tool-input-text '(:command "(+ 1 2)"))))))
 
 (niwa-deftest niwa-view-toggle-section ()
   ,test
@@ -240,6 +256,82 @@ The current buffer is the owning view."
       (niwa-view-toggle-section)
       (should (search-forward "updated result" (niwa-view-transcript-tail) t))
       (should (equal "> keep\nsecond line" (niwa-view-composer-draft-text view-buf t)))))
+
+  :doc "the full tool input toggles inside an expanded row and is remembered"
+  (niwa-view-test--with-buffers
+    (niwa-view-test--insert-data
+     data-buf
+     "#+begin_tool\n(:name \"GenericInputTool\" :args (:command \"echo *one*\\necho two\" :timeout 5))\n\nresult text\n#+end_tool\n"
+     '(tool . "input-call"))
+    (with-current-buffer view-buf
+      (niwa-view--full-rerender)
+      (cl-flet ((row () (goto-char (car (niwa-view--tool-row-region data-buf "input-call"))))
+                (input () (goto-char (point-min)) (search-forward "◇ input")
+                       (goto-char (match-beginning 0)))
+                (text () (buffer-substring-no-properties (point-min) (niwa-view-transcript-tail))))
+        (row)
+        (should-not (string-search "◇ input" (text)))
+        (niwa-view-toggle-section)
+        (input)
+        (should (get-text-property (point) 'niwa-view-tool-input))
+        (should-not (string-search "timeout: 5" (text)))
+        (should (> (point) (string-search "result text" (buffer-string))))
+        (niwa-view-toggle-section)
+        (should (string-search "command:\necho *one*\necho two\ntimeout: 5\n" (text)))
+        ;; Keyed by the call alone, so settling and earlier edits keep it.
+        (let ((key (get-text-property (point) 'niwa-view-tool-input-key)))
+          (should (equal '(tool-input "input-call") key))
+          (should (equal (cons key nil) (niwa-view-disclosure-state-for-key key))))
+        (niwa-view--full-rerender)
+        (row)
+        (niwa-view-toggle-section)
+        (niwa-view-toggle-section)
+        ;; Re-expanding the row restores the input's remembered state.
+        (should (string-search "timeout: 5" (text)))
+        (input)
+        (niwa-view-toggle-section)
+        (should-not (string-search "timeout: 5" (text)))
+        (should (string-search "result text" (text)))
+        (row)
+        (niwa-view-toggle-section)
+        (should (get-text-property (point) 'niwa-view-collapsed))
+        (should-not (string-search "◇ input" (text)))
+        (should (= 1 (niwa-view-test--count-substring "GenericInputTool" (text)))))))
+
+  :doc "a nested call row in an activity group offers its full input"
+  (niwa-view-test--with-buffers
+    ;; Two groups: members' ordinal IDs repeat, so keys must still differ.
+    (dotimes (i 6)
+      (when (= i 3)
+        (niwa-view-test--insert-data data-buf "Between groups.\n" 'response))
+      (niwa-view-test--insert-data
+       data-buf
+       (format "#+begin_tool\n(:name \"GroupedInputTool\" :args (:command \"cmd %d\" :flag %d))\n\nout %d\n#+end_tool\n" i i i)
+       `(tool . ,(format "group-call-%d" i))))
+    (with-current-buffer view-buf
+      (niwa-view--full-rerender)
+      (cl-flet ((text () (buffer-substring-no-properties (point-min) (niwa-view-transcript-tail))))
+        (goto-char (point-min))
+        (dotimes (_ 2)
+          (search-forward "3 calls")
+          (niwa-view-toggle-section)
+          (end-of-line))
+        (dolist (cmd '("cmd 1" "cmd 4"))
+          (goto-char (point-min))
+          (search-forward cmd)
+          (niwa-view-toggle-section))
+        (should (= 2 (niwa-view-test--count-substring "◇ input" (text))))
+        (goto-char (point-min))
+        (search-forward "cmd 4")
+        (search-forward "◇ input")
+        (should (equal '(tool-input "group-call-4")
+                       (get-text-property (point) 'niwa-view-tool-input-key)))
+        (niwa-view-toggle-section)
+        (should (string-search "command: cmd 4\nflag: 4\n" (text)))
+        (should-not (string-search "flag: 1" (text)))
+        (niwa-view--full-rerender)
+        (should (string-search "command: cmd 4\nflag: 4\n" (text)))
+        (should-not (string-search "flag: 1" (text))))))
 
   :doc "fallback prompt disclosure keeps its header when expanded"
   (niwa-view-test--with-buffers
@@ -450,7 +542,6 @@ The current buffer is the owning view."
                                  (niwa-view-transcript-tail) t))))
 
   :doc "TAB toggles running and completed Agent rows; RET opens transcripts"
-  (require 'niwa-view-agent)
   (dolist (status '(running completed))
     (niwa-view-test--with-buffers
      (with-current-buffer data-buf
