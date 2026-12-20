@@ -452,6 +452,15 @@ class StandardsTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn('duplicate ERT test name same', errors[0])
 
+    def test_template_entry_outside_its_test(self):
+        self.write('test/test-demo.el', library('test-demo').replace(
+            "(provide 'test-demo)",
+            '(niwa-deftest kept ()\n  ,test\n  (test)\n  :doc "inside"\n  (should t))\n'
+            ':doc "escaped"\n(should t)'))
+        errors = standards.test_integrity_errors(self.root, standards.inventory(self.root))
+        self.assertEqual(len(errors), 1)
+        self.assertIn('top-level keyword outside a test form', errors[0])
+
     def stub_source(self, body, requires=''):
         return library('test-demo').replace(
             '(defun test-demo-value (value)\n  "Return VALUE."\n  value)',

@@ -12,7 +12,7 @@
 (defun niwa-test-inventory--collect (text)
   "Return literal test names, imports, strings and fixture paths from TEXT."
   (let ((file-name-handler-alist nil)
-        tests imports provides strings paths globals)
+        tests imports provides strings paths globals strays)
     (cl-labels
         ((path
           (form environment)
@@ -109,13 +109,17 @@
         (emacs-lisp-mode)
         (goto-char (point-min))
         (while (progn (forward-comment (point-max)) (not (eobp)))
-          (let ((line (line-number-at-pos)))
-            (walk (read (current-buffer)) line nil nil)))))
+          (let ((line (line-number-at-pos))
+                (form (read (current-buffer))))
+            ;; A top-level keyword is a template entry that escaped its test.
+            (when (keywordp form) (push line strays))
+            (walk form line nil nil)))))
     `((tests . ,(vconcat (nreverse tests)))
       (imports . ,(vconcat (nreverse imports)))
       (provides . ,(vconcat provides))
       (strings . ,(vconcat (nreverse strings)))
-      (paths . ,(vconcat (nreverse paths))))))
+      (paths . ,(vconcat (nreverse paths)))
+      (strays . ,(vconcat (nreverse strays))))))
 
 (let* ((args (delete "--" command-line-args-left))
        (json-array-type 'list)

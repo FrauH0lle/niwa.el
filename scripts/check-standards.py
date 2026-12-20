@@ -312,6 +312,9 @@ def test_integrity_errors(root, names):
                               f'first defined at {owners[symbol]}')
             else:
                 owners[symbol] = f'{name}:{line}'
+        errors.extend(f'{name}:{line}: top-level keyword outside a test form; '
+                      'check the closing parenthesis before it'
+                      for line in data['strays'])
         if name not in tracked:
             continue
         reported = set()
