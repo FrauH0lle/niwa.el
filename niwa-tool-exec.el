@@ -567,6 +567,12 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
        :artifact-directory
        (niwa-tool-exec--execution-artifact-directory session read-only-p)))))
 
+(defun niwa-tool-exec--idle-poll-hint (owner)
+  "Return how OWNER can wait for a running execution without re-polling."
+  (if (equal owner "/root")
+      "No new output. Its completion wakes you without polling; continue other work or end your turn."
+    "No new output. A longer yield_time_ms (up to 300000) still returns as soon as it completes."))
+
 (defun niwa-tool-exec--write-stdin (callback args)
   "Poll or write to one owner-scoped yielded execution from ARGS."
   (let* ((execution-id (plist-get args :execution_id))
@@ -602,6 +608,17 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
                (niwa-tool-exec--observation-envelope observation))
               (render-data
                (copy-sequence (plist-get envelope :render-data))))
+         ;; Empty polls of a running command were most repeated checks in
+         ;; real sessions; name the cheaper way to wait.
+         (when (and (string-empty-p chars)
+                    (not (plist-get observation :error))
+                    (not (eq (plist-get (plist-get observation :facts) :state)
+                             'completed))
+                    (string-empty-p (or (plist-get observation :output) "")))
+           (setq envelope
+                 (plist-put envelope :result
+                            (concat (plist-get envelope :result) "\n\n"
+                                    (niwa-tool-exec--idle-poll-hint owner)))))
          (setq render-data
                (plist-put render-data :execution-control
                           (if (string-empty-p chars) 'poll 'input)))

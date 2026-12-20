@@ -9,6 +9,7 @@ See [tool execution and access](../permissions.md).
 bash and batch eval wait for `yield_time_ms` (default 10000, range 250–30000), then return an `execution_id` if still running.
 Live eval ignores this argument.
 Completion of a yielded root-owned command automatically wakes an idle root without polling.
+A poll that finds a running command with no new output says so and names the cheaper wait: that completion wakes the root, or, for an agent, that a longer `yield_time_ms` still returns at completion.
 bash and batch eval have no automatic execution timeout; the shell command `timeout` can enforce a bash deadline.
 Shell backgrounding (`&`) is rejected; lower `yield_time_ms` to yield earlier.
 

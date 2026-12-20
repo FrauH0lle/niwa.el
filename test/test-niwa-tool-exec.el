@@ -27,6 +27,7 @@
 (require 'niwa-session-control-transfer)
 (require 'niwa-telemetry)
 (require 'niwa-workspace)
+(require 'niwa-turn)
 (require 'niwa-permission-rules)
 (require 'niwa-pending-inputs)
 (require 'niwa-view-audit)
@@ -419,6 +420,31 @@ A synchronous result must come with exactly one matching acknowledgement."
                        :control-succeeded-p))
     (should (plist-get (plist-get result :render-data)
                        :observation-output-p)))
+  :doc "an empty poll of a running command names the cheaper wait"
+  (pcase-dolist (`(,owner ,output ,expected)
+                 '(("/root" "" "wakes you without polling")
+                   ("/root/child" "" "longer yield_time_ms")
+                   ("/root" "delta" nil)))
+    (let ((session (niwa-session--create :name "idle-poll"))
+          result)
+      (let ((niwa--session session)
+            (niwa--current-request nil)
+            (niwa--agent-invocation nil))
+        (cl-letf (((symbol-function 'niwa-current-origin) (lambda () owner))
+                  ((symbol-function 'niwa-execution-observe)
+                   (lambda (_session _owner _id callback &rest _)
+                     (funcall callback
+                              (list :output output
+                                    :facts '(:execution-id "exec-1"
+                                             :state running)))))
+                  ((symbol-function 'niwa-telemetry-record) #'ignore))
+          (niwa-tool-exec--write-stdin
+           (lambda (value) (setq result value))
+           '(:execution_id "exec-1"))))
+      (let ((text (plist-get result :result)))
+        (if expected
+            (should (string-match-p (regexp-quote expected) text))
+          (should-not (string-match-p "No new output" text))))))
   :doc "retains model-visible failure while marking a successful observation"
   (let ((session (niwa-session--create
                                           :name "failed-command"))
