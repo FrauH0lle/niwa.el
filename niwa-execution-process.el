@@ -1042,8 +1042,7 @@ a target-side wrapper appends stderr to a temporary file instead, which
          (separate-stderr (and separate-stderr (not file-stderr)))
          (_ (setf (niwa-execution-process--child-direct-async-p child)
                   direct-async))
-         (process-environment
-          (niwa-execution-process--process-environment remote)))
+         (environment (niwa-execution-process--process-environment remote)))
     (setf (niwa-execution-process--child-coding child) coding)
     (condition-case err
         (progn
@@ -1084,7 +1083,8 @@ a target-side wrapper appends stderr to a temporary file instead, which
                      ;; `make-process' does not pass CODING to the pipe it
                      ;; creates for `:stderr'; that pipe takes the default
                      ;; process coding, which follows the locale.
-                     (let ((default-process-coding-system
+                     (let ((process-environment environment)
+                           (default-process-coding-system
                             (if coding (cons coding coding)
                               default-process-coding-system)))
                        (make-process

@@ -4456,13 +4456,21 @@ Return the words the hook scripts logged to ROOT's log file."
           (cl-letf (((symbol-function 'yes-or-no-p)
                      (lambda (_prompt) t)))
             (niwa-plugins-enable "demo" workspace))
-          (let ((decision
-                 (niwa-hooks-test--await
-                  (lambda (cb)
-                    (niwa-hooks-run-event
-                     'PreToolUse
-                     '(:tool-name "bash" :tool-input (:command "echo hi"))
-                     cb session)))))
+          (let* ((during-write :not-run)
+                 (send (symbol-function 'process-send-string))
+                 (decision
+                  (cl-letf (((symbol-function 'process-send-string)
+                             (lambda (process text)
+                               (when (equal (process-name process) "niwa-hook")
+                                 (setq during-write (getenv "NIWA_PLUGIN_ROOT")))
+                               (funcall send process text))))
+                    (niwa-hooks-test--await
+                     (lambda (cb)
+                       (niwa-hooks-run-event
+                        'PreToolUse
+                        '(:tool-name "bash" :tool-input (:command "echo hi"))
+                        cb session))))))
+            (should-not during-write)
             ;; A failed or unparsed run carries its reason in the decision.
             (ert-info ((format "Decision: %S" decision))
               (should

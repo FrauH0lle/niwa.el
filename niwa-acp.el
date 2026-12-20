@@ -256,8 +256,9 @@ the log file, or nil when it cannot be written."
   "Warn about CONNECTION's upcoming login expiry, or fail and return nil."
   (let* ((launch (niwa-acp-launch connection))
          (reader (plist-get launch :auth-expiry))
-         (process-environment (or (plist-get launch :environment) process-environment))
-         (expiry (and reader (funcall reader)))
+         (expiry (when reader
+                   (let ((process-environment (or (plist-get launch :environment) process-environment)))
+                     (funcall reader))))
          (remaining (and expiry (- expiry (float-time))))
          (days (plist-get launch :auth-warn-days)))
     (cond
@@ -514,13 +515,15 @@ immediately."
           ((start ()
              (when (eq (niwa-acp-state connection) 'starting)
                (let ((default-directory (file-name-as-directory cwd))
-                     (process-environment (or (plist-get launch :environment) process-environment))
                      (initialize (acp-make-initialize-request
                                   :protocol-version 1
                                   :client-info '((name . "niwa") (version . "0.12.0")))))
                  (when (plist-get launch :compaction)
                    (setf (alist-get 'session (alist-get 'clientCapabilities (alist-get :params initialize)))
                          `((compaction . ,(make-hash-table :test #'equal)))))
+                 ;; The first request otherwise starts the client and writes in one call.
+                 (let ((process-environment (or (plist-get launch :environment) process-environment)))
+                   (acp--start-client :client client))
                  (niwa-acp--send
                   connection initialize
                   (lambda (response) (niwa-acp--new-session connection response)))

@@ -2538,7 +2538,7 @@ wrote, never hook output or an exception text: those stay in the hook log."
           (catch 'hook-startup-done
             (continue-startup)
             (condition-case err
-                (let ((process-environment
+                (let ((environment
                        (niwa-hooks--command-process-environment
                         handler session))
                       process-command)
@@ -2563,16 +2563,17 @@ wrote, never hook output or an exception text: those stay in the hook log."
                            :noquery t)))
                   (continue-startup)
                   (setq process
-                        (make-process
-                         :name "niwa-hook"
-                         :buffer stdout-buffer
-                         :filter #'receive-output
-                         :stderr (or stderr-process stderr-buffer)
-                         :command process-command
-                         :connection-type 'pipe
-                         :file-handler t
-                         :noquery t
-                         :sentinel (if remote #'ignore #'process-exited)))
+                        (let ((process-environment environment))
+                          (make-process
+                           :name "niwa-hook"
+                           :buffer stdout-buffer
+                           :filter #'receive-output
+                           :stderr (or stderr-process stderr-buffer)
+                           :command process-command
+                           :connection-type 'pipe
+                           :file-handler t
+                           :noquery t
+                           :sentinel (if remote #'ignore #'process-exited))))
                   ;; Emacs locks a process to the thread that created it and
                   ;; refuses a wait on it from any other.  A timer can start
                   ;; this hook inside a worker thread's wait, such as live

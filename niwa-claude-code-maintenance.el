@@ -242,12 +242,12 @@ lock.  A forced check reports a running check and its result in the echo area."
                         (lambda (output)
                           (if (not (niwa-claude-code--version output niwa-claude-code--adapter-version))
                               (finish "Adapter version is unsupported; the previous runtime remains selected")
-                            (let ((process-environment (copy-sequence process-environment)))
-                              (setenv "CLAUDE_CODE_EXECUTABLE" candidate)
+                            (let ((environment (cons (concat "CLAUDE_CODE_EXECUTABLE=" candidate)
+                                                     process-environment)))
                               (setq connection
                                     (niwa-acp-open
                                      (list :command adapter :cwd directory :diagnostic-scope 'global
-                                           :environment process-environment :initialize-only t)
+                                           :environment environment :initialize-only t)
                                      (lambda (checked)
                                        (if (eq t (alist-get 'loadSession (niwa-acp-capabilities checked)))
                                            (finish nil)

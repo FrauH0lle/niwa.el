@@ -522,6 +522,7 @@
     (let* ((root (make-temp-file "niwa-process-eof-" t))
            (spool (file-name-concat root "output"))
            (gate (file-name-concat root "exit"))
+           (process-environment (cons "NIWA_EXECUTION=caller" process-environment))
            result raced watchdog-failure started
            (child (niwa-execution-process-create
                    :workdir root :spool-path spool
@@ -531,7 +532,7 @@
                      ((symbol-function 'process-send-eof)
                       (lambda (&optional process)
                         (when (eq process (niwa-execution-process--child-process child))
-                          (setq raced t)
+                          (setq raced (getenv "NIWA_EXECUTION"))
                           (write-region "" nil gate nil 'silent)
                           (condition-case failure
                               (test-niwa-execution-process--wait-for-exit process)
@@ -551,7 +552,7 @@
               (signal (car watchdog-failure) (cdr watchdog-failure)))
             (should (eq child started))
             (test-niwa-execution-process--wait (lambda () result))
-            (should raced)
+            (should (equal "caller" raced))
             (should (equal status (plist-get result :exit-code)))
             (should-not (plist-get result :error))
             (should (equal "done" (plist-get result :output))))

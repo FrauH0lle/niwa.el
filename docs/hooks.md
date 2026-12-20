@@ -216,7 +216,8 @@ stdout/stderr stream is capped by `niwa-hooks-command-output-max-chars`
 before parsing decisions or writing log previews, so noisy hooks cannot
 inject unbounded output through `updated_result` or block reasons.
 
-Plugin command hooks receive compatibility environment variables:
+Other commands dispatched while writing a hook's input keep their own
+environment. Only the plugin command receives these compatibility variables:
 
 - `PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, and `NIWA_PLUGIN_ROOT` point at
   the plugin root.

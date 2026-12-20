@@ -602,6 +602,22 @@
 (niwa-deftest niwa-acp-open ()
   ,test
   (test)
+  :doc "initialization writes cannot lend the adapter environment to nested commands"
+  (let* ((process-environment (cons "NIWA_TEST_SCOPE=caller" process-environment))
+         (niwa-acp-test--launch-options
+          (list :environment (cons "NIWA_TEST_SCOPE=adapter" process-environment)))
+         (send (symbol-function 'process-send-string))
+         observed)
+    (cl-letf (((symbol-function 'process-send-string)
+               (lambda (process text)
+                 (when (string-prefix-p "acp-client(" (process-name process))
+                   (push (getenv "NIWA_TEST_SCOPE") observed))
+                 (funcall send process text))))
+      (niwa-acp-test--with-connection nil
+        (should ready)
+        (should observed)
+        (should (equal '("caller") (delete-dups observed))))))
+
   :doc "resume retains the external session identity"
   (niwa-acp-test--with-connection "fixture-session"
     (should ready)
