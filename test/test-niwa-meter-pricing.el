@@ -56,9 +56,62 @@
           (should (= 1 calls))
           (should (equal '(:input 3 :output 15 :cache_read 0.3 :cache_write 3.75)
                          (niwa-meter-pricing-rates 'claude-code "claude-sonnet-4-6")))
-          ,test)
+          (cl-flet ((refresh (json)
+                       (niwa-context-meter-refresh-pricing)
+                       (funcall callback (niwa-meter-pricing-test--parse parser json) 200)))
+            ,test))
       (delete-directory niwa-user-dir t)))
   (test)
+
+  :doc "a partial refresh keeps the whole prior price only for listed incomplete models"
+  (let* ((openai (gptel--make-openai-oauth))
+         (old (niwa-meter-pricing-rates openai 'gpt-5.4))
+         (catalog "{\"openai\":{\"models\":{
+                     \"gpt-5.4\":{\"cost\":{\"input\":99}},
+                     \"new\":{\"cost\":{\"output\":8}},
+                     \"free\":{\"cost\":{\"input\":0,\"output\":0}}}},
+                   \"anthropic\":{\"models\":{
+                     \"claude-sonnet-4-6\":{\"cost\":{\"input\":4,\"output\":16}}}}}"))
+    (refresh catalog)
+    (should (equal old (niwa-meter-pricing-rates openai 'gpt-5.4)))
+    (should (equal '(:input 4 :output 16)
+                   (niwa-meter-pricing-rates 'claude-code "claude-sonnet-4-6")))
+    (should-not (niwa-meter-pricing-rates openai 'new))
+    (setq niwa-meter-pricing--table nil)
+    (niwa-meter-pricing-prepare)
+    (should (equal '(:input 0 :output 0) (niwa-meter-pricing-rates openai 'free)))
+    (should (equal old (niwa-meter-pricing-rates openai 'gpt-5.4))))
+
+  :doc "missing tier rates or omitted costs retain the prior price but unsupported tiers do not"
+  (let* ((openai (gptel--make-openai-oauth))
+         (old (niwa-meter-pricing-rates openai 'gpt-5.4))
+         (catalog (json-parse-string niwa-meter-pricing-test--catalog))
+         (models (gethash "models" (gethash "openai" catalog)))
+         (cost (gethash "cost" (gethash "gpt-5.4" models))))
+    (puthash "other" (json-parse-string "{\"cost\":{\"input\":2,\"output\":8}}") models)
+    (remhash "input" (aref (gethash "tiers" cost) 0))
+    (refresh (json-serialize catalog))
+    (should (equal old (niwa-meter-pricing-rates openai 'gpt-5.4)))
+    (remhash "cost" (gethash "gpt-5.4" models))
+    (refresh (json-serialize catalog))
+    (should (equal old (niwa-meter-pricing-rates openai 'gpt-5.4)))
+    (puthash "gpt-5.4" (gethash "unsupported" models) models)
+    (refresh (json-serialize catalog))
+    (should-not (niwa-meter-pricing-rates openai 'gpt-5.4)))
+
+  :doc "a cold refresh recovers only listed incomplete prices from the expired file"
+  (let ((catalog "{\"openai\":{\"models\":{\"other\":{\"cost\":{\"input\":2,\"output\":8}}}},
+                   \"anthropic\":{\"models\":{
+                     \"claude-sonnet-4-6\":{\"cost\":{\"output\":99}},
+                     \"other\":{\"cost\":{\"input\":1,\"output\":2}}}}}"))
+    (set-file-times file (time-subtract nil (days-to-time 3)))
+    (setq niwa-meter-pricing--table nil)
+    (niwa-meter-pricing-prepare)
+    (should-not (niwa-meter-pricing-rates 'claude-code "claude-sonnet-4-6"))
+    (funcall callback (niwa-meter-pricing-test--parse parser catalog) 200)
+    (should (equal '(:input 3 :output 15 :cache_read 0.3 :cache_write 3.75)
+                   (niwa-meter-pricing-rates 'claude-code "claude-sonnet-4-6")))
+    (should-not (niwa-meter-pricing-rates (gptel--make-openai-oauth) 'gpt-5.4)))
 
   :doc "a stale file never triggers HTTP from usage accounting; chat setup refreshes it"
   (with-temp-buffer
@@ -87,12 +140,12 @@
         (saved (with-temp-buffer (insert-file-contents file) (buffer-string))))
     (niwa-test--with-captured-diagnostics nil
       (dolist (provider '("anthropic" "openai"))
-        (dolist (bad '(nil "false" "{}" "{\"models\":{}}" "{\"models\":{\"bad\":{\"cost\":{}}}}"))
+        (dolist (bad '(nil "false" "{}" "{\"models\":{}}" "{\"models\":{\"bad\":{\"cost\":{}}}}"
+                       "{\"models\":{\"gpt-5.4\":{\"cost\":{\"output\":8}}}}"))
           (let ((catalog (json-parse-string niwa-meter-pricing-test--catalog)))
             (if bad (puthash provider (json-parse-string bad) catalog)
               (remhash provider catalog))
-            (niwa-context-meter-refresh-pricing)
-            (funcall callback (niwa-meter-pricing-test--parse parser (json-serialize catalog)) 200)
+            (refresh (json-serialize catalog))
             (should (eq old niwa-meter-pricing--table))
             (should (equal saved (with-temp-buffer (insert-file-contents file) (buffer-string)))))))))
 

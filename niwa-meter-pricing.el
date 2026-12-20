@@ -38,17 +38,20 @@ per million tokens.  Unlisted routes remain unpriced.")
   (file-name-concat niwa-user-dir "meter-pricing.eld"))
 
 (defun niwa-meter-pricing--rates (object)
-  "Extract token rates from a models.dev cost or tier OBJECT."
+  "Extract rates from OBJECT, returning `incomplete' for missing input or output."
   (when (hash-table-p object)
-    (cl-loop for key in '(:input :output :cache_read :cache_write)
+    (cl-loop with missing
+             for key in '(:input :output :cache_read :cache_write)
              for rate = (gethash (substring (symbol-name key) 1) object)
-             when (and (numberp rate) (<= 0 rate) (< rate 1.0e+INF))
-             append (list key rate))))
+             if (and (numberp rate) (<= 0 rate) (< rate 1.0e+INF))
+             append (list key rate) into rates
+             else if (memq key '(:input :output))
+             do (if rate (cl-return nil) (setq missing t))
+             finally return (if missing 'incomplete rates))))
 
 (defun niwa-meter-pricing--cost (object)
-  "Return supported token prices from OBJECT, or nil for unknown tiers."
-  (when-let* ((rates (niwa-meter-pricing--rates object))
-              ((plist-get rates :input)) ((plist-get rates :output)))
+  "Return prices from OBJECT, `incomplete' if partial, or nil if unsupported."
+  (when-let* ((rates (niwa-meter-pricing--rates object)))
     (if-let* ((tiers (gethash "tiers" object)))
         (when-let* (((vectorp tiers)) ((= 1 (length tiers)))
                     (higher (aref tiers 0))
@@ -56,7 +59,9 @@ per million tokens.  Unlisted routes remain unpriced.")
                     (tier (gethash "tier" higher)) ((hash-table-p tier))
                     ((equal (gethash "type" tier) "context"))
                     (size (gethash "size" tier)) ((natnump size)) ((> size 0)))
-          (plist-put rates :tiers (vector (plist-put prices :tier (list :type "context" :size size)))))
+          (if (or (eq rates 'incomplete) (eq prices 'incomplete))
+              'incomplete
+            (plist-put rates :tiers (vector (plist-put prices :tier (list :type "context" :size size))))))
       rates)))
 
 (defun niwa-meter-pricing--complete-p (table)
@@ -67,18 +72,31 @@ per million tokens.  Unlisted routes remain unpriced.")
                             thereis (equal (car-safe key) provider)))
                  niwa-meter-pricing--providers)))
 
-(defun niwa-meter-pricing--parse ()
-  "Read the catalog at point without interning remote provider or model IDs."
-  (let ((catalog (json-parse-buffer)) (table (make-hash-table :test #'equal)))
+(defun niwa-meter-pricing--parse (&optional file)
+  "Read the catalog at point, consulting FILE for missing rates on cold start."
+  (let ((catalog (json-parse-buffer)) (table (make-hash-table :test #'equal)) incomplete-keys)
     (dolist (provider niwa-meter-pricing--providers)
       (when-let* ((entry (gethash provider catalog)) ((hash-table-p entry))
                   (models (gethash "models" entry)) ((hash-table-p models)))
         (maphash (lambda (id model)
                    (when-let* (((not (string-blank-p id))) ((hash-table-p model))
-                               (cost (niwa-meter-pricing--cost (gethash "cost" model))))
-                     (puthash (cons provider id) cost table)))
+                               (cost (if-let* ((object (gethash "cost" model)))
+                                         (niwa-meter-pricing--cost object)
+                                       'incomplete))
+                               (key (cons provider id)))
+                     (if (eq cost 'incomplete)
+                         (push key incomplete-keys)
+                       (puthash key cost table))))
                  models)))
-    (when (niwa-meter-pricing--complete-p table) table)))
+    ;; Cached prices must not count toward fresh provider coverage.
+    (when (niwa-meter-pricing--complete-p table)
+      (when-let* (incomplete-keys
+                  (previous (or niwa-meter-pricing--table (and file (niwa--read-data-file file))))
+                  ((niwa-meter-pricing--complete-p previous)))
+        (dolist (key incomplete-keys)
+          (when-let* ((old (gethash key previous)))
+            (puthash key old table))))
+      table)))
 
 ;;;###autoload
 (defun niwa-context-meter-refresh-pricing ()
@@ -99,7 +117,7 @@ per million tokens.  Unlisted routes remain unpriced.")
              (setq niwa-meter-pricing--table table)
            (niwa--warn-once 'global 'meter-pricing
                             "Cannot refresh API rates; retry with M-x niwa-context-meter-refresh-pricing")))
-       nil #'niwa-meter-pricing--parse))))
+       nil (lambda () (niwa-meter-pricing--parse file))))))
 
 (defun niwa-meter-pricing-prepare ()
   "Load fresh rates or start a background refresh at metered chat setup."

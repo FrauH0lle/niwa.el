@@ -298,12 +298,6 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   (`niwa-claude-code-context-check`). A plain follow-up resumed it. Modules had
   just been reloaded into the running Emacs, so reproduce in a clean Emacs
   before attributing it.
-- **Partially priced models.dev rows drop a previously priced model.** A
-  catalog with every needed provider but one listed model missing a rate field
-  replaces the cache without that model. Its meter then hides the dollar total
-  (fail-safe, not a wrong figure). Keep the previous rate for a listed model
-  whose new rate is incomplete.
-
 - **Work that stalls the main thread long enough to have caused OOMs.**
   Since October the main Emacs was OOM-killed seven times: 10-24,
   11-12 (twice), 11-23 (twice) and 12-12 (10:10 and 11:08, both about

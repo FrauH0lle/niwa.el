@@ -356,8 +356,12 @@ If missing or older than `niwa-context-meter-pricing-max-age-days` (default
 asynchronously and saves only model IDs and token prices. No prompt or usage
 data goes to models.dev. Requests never wait for prices. A failed refresh,
 including a catalog without usable rates for both providers, warns once and
-keeps the previous file and rates. Without a usable cache, prices remain
-unknown. To refresh manually, run `M-x niwa-context-meter-refresh-pricing`.
+keeps the previous file and rates. If both providers supply usable prices
+but a listed model lacks an input or output rate, Niwa keeps that model's
+entire previous price, including cache rates and context tiers. Models removed
+from the catalog or using unsupported tiers become unpriced. Without a usable
+cache, missing prices remain unknown. To refresh manually, run
+`M-x niwa-context-meter-refresh-pricing`.
 
 For benchmarks, a nonempty buffer-local `niwa-context-meter-pricing` replaces
 automatic pricing. Supply `(BACKEND MODEL COST)` rows for the exact gptel
