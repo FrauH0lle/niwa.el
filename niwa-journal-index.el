@@ -128,11 +128,6 @@ their order. Focused reviews retain their evidence IDs without covering them."
       "No recorded lesson"))
 
 ;;;###autoload
-(defun niwa-journal-index-prompt (workspace)
-  "Return WORKSPACE's latest five digest excerpts within a total of 2 KiB.
-Each row has a fixed byte allowance independent of the other entries."
-  (plist-get (niwa-journal-index-observation workspace) :body))
-
 (defun niwa-journal-index-observation (workspace)
   "Return a typed prompt observation for WORKSPACE, or nil for no digests."
   (let ((entries (niwa-journal-index--read workspace)))

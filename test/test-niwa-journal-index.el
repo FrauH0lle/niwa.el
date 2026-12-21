@@ -183,8 +183,8 @@
               (setf (plist-get (niwa-workspace-journal-observation workspace) :time) (- (float-time) 11)))
             (should-not (niwa-journal-index-entries workspace))
             (if (zerop attempt)
-                (should (string-search "unavailable" (niwa-journal-index-prompt workspace)))
-              (should-not (niwa-journal-index-prompt workspace))))
+                (should (eq 'unavailable (plist-get (niwa-journal-index-observation workspace) :status)))
+              (should-not (plist-get (niwa-journal-index-observation workspace) :body))))
           (should (= reads 3)))
       (delete-directory root t))))
 
@@ -212,7 +212,7 @@
   (should (equal "User: correction (turn 4)" (niwa-journal-index--lesson
                                              "## Done\n- none\n\n## Learned\n- User: correction\n  (turn 4)\n- Inferred: other\n\n## Surprised\n- none\n\n## Unfinished\n- none"))))
 
-(niwa-deftest niwa-journal-index-prompt (:vars ((niwa-journal-max-age-days nil)))
+(niwa-deftest niwa-journal-index-observation (:vars ((niwa-journal-max-age-days nil)))
   ,test
   (test)
   :doc "external review changes refresh exact counts even when the newest digest is unchanged"
@@ -231,19 +231,20 @@
                                :created "2026-09-06T12:00:00Z" :model "provider:model"
                                :focus "a topic" :digests (list (plist-get digest :id))
                                :proposals nil :references nil)))
-          (should (string-match-p "Unreviewed digests: 1" (niwa-journal-index-prompt workspace)))
+          (should (string-match-p "Unreviewed digests: 1" (plist-get (niwa-journal-index-observation workspace) :body)))
           (niwa-journal-store-publish-review root metadata)
           (setf (plist-get (niwa-workspace-journal-observation workspace) :time) (- (float-time) 11))
-          (should (string-match-p "Unreviewed digests: 1" (niwa-journal-index-prompt workspace)))
+          (should (string-match-p "Unreviewed digests: 1" (plist-get (niwa-journal-index-observation workspace) :body)))
           (plist-put metadata :pass-id (make-string 64 ?f))
           (plist-put metadata :focus "")
           (let ((review (niwa-journal-store-publish-review root metadata)))
-            (should (string-match-p "Unreviewed digests: 1" (niwa-journal-index-prompt workspace)))
+            (should (string-match-p "Unreviewed digests: 1" (plist-get (niwa-journal-index-observation workspace) :body)))
             (setf (plist-get (niwa-workspace-journal-observation workspace) :time) (- (float-time) 11))
-            (should (string-match-p "Unreviewed digests: 0" (niwa-journal-index-prompt workspace)))
+            (should (string-match-p "Unreviewed digests: 0" (plist-get (niwa-journal-index-observation workspace) :body)))
             (delete-file (file-name-concat (niwa-journal-store-directory root) (plist-get review :file)))
             (setf (plist-get (niwa-workspace-journal-observation workspace) :time) (- (float-time) 11))
-            (should (string-match-p "Unreviewed digests: 1" (niwa-journal-index-prompt workspace)))))
+            (should (string-match-p "Unreviewed digests: 1"
+                                    (plist-get (niwa-journal-index-observation workspace) :body)))))
       (delete-directory root t)))
 
   :doc "new digests preserve surviving row bytes while growing and rolling the bounded list"
@@ -269,7 +270,7 @@
          (when (niwa-workspace-journal-observation workspace)
            (setf (plist-get (niwa-workspace-journal-observation workspace) :time)
                  (- (float-time) 11)))
-         (let* ((prompt (niwa-journal-index-prompt workspace))
+         (let* ((prompt (plist-get (niwa-journal-index-observation workspace) :body))
                 (rows (seq-filter (lambda (line) (string-prefix-p "- " line))
                                   (split-string prompt "\n" t)))
                 (row-bytes (mapcar (lambda (row) (encode-coding-string row 'utf-8)) rows)))
@@ -300,7 +301,7 @@
          (workspace (niwa-workspace--create
                      :root root :journal-observation
                      (list :root root :time (float-time) :entries entries)))
-         (prompt (niwa-journal-index-prompt workspace)))
+         (prompt (plist-get (niwa-journal-index-observation workspace) :body)))
     (should (<= (string-bytes prompt) 2048))
     (should (string-match-p "Unreviewed digests: 7" prompt))
     (should (string-match-p "dated evidence" prompt))
@@ -311,7 +312,7 @@
                (regexp-quote (concat "memory://journal/" (niwa-resource-encode-component (plist-get entry :file)))) prompt)))
     (should-not (string-match-p "2026-09-02" prompt))
     (setf (plist-get (niwa-workspace-journal-observation workspace) :entries) nil)
-    (should-not (niwa-journal-index-prompt workspace))))
+    (should-not (plist-get (niwa-journal-index-observation workspace) :body))))
 
 (provide 'test-niwa-journal-index)
 ;;; test-niwa-journal-index.el ends here

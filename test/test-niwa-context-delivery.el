@@ -216,7 +216,7 @@
   :doc "bound patch chains and fold appended receipts only once"
   (with-temp-buffer
     (let ((full 0) previous (calls 0) (apply-entry (symbol-function 'niwa-context-delivery--apply)))
-      (dotimes (i 101)
+      (dotimes (i 108)
         (let* ((body (format "%s\nnear\n%d" (make-string 500 ?x) i))
                (items (niwa-context-delivery-updates
                        (list (list :type 'context-environment :body body)) previous)))
@@ -225,9 +225,12 @@
                    (list :type 'injected-reminders :native "x" :items items)))
           (setq previous (niwa-context-delivery-effective items previous))))
       (should (> full 1))
-      (should (equal previous (niwa-context-delivery-native "x")))
       (cl-letf (((symbol-function 'niwa-context-delivery--apply)
                  (lambda (&rest args) (cl-incf calls) (apply apply-entry args))))
+        (should (equal previous (niwa-context-delivery-native "x")))
+        ;; Cold reconstruction starts at the last full copy, then warm reads do no work.
+        (should (= calls 9)) ; One full copy followed by eight patches.
+        (setq calls 0)
         (should (equal previous (niwa-context-delivery-native "x")))
         (should (zerop calls))
         (insert (niwa--format-hook-audit-record
@@ -241,7 +244,7 @@
              '(:type injected-reminders :native "x" :items ((:type context-memory :body "prior")))))
     (should (niwa-context-delivery-native "x"))
     (insert (niwa--format-hook-audit-record
-             '(:type injected-reminders :native "x" :native-reset t :items nil)))
+             '(:type native-state-reset :native "x" :generation 1)))
     (should-not (niwa-context-delivery-native "x")))
 
   :doc "repeated authored headings cannot mislabel the changed file"

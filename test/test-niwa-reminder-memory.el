@@ -78,7 +78,8 @@
                      (wire (send prompt))
                      (update (substring wire (should (string-search prompt wire))))
                      (full (niwa-context-delivery--format
-                            'memory (niwa-system--memory-context-prompt (niwa-session-workspace session) session)
+                            'memory (plist-get (niwa-system--memory-observation
+                                                (niwa-session-workspace session) session) :body)
                             session)))
                 (let* ((start (should (string-search "## Memory\nChanges" update)))
                        (end (should (string-search "</system-reminder>" update start))))

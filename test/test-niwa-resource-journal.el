@@ -115,7 +115,7 @@
                (address (concat "memory://journal/" (niwa-resource-encode-component file))))
           (cl-letf (((symbol-function 'float-time)
                      (lambda (&optional value) (if value (funcall clock value) now))))
-            (should (niwa-journal-index-prompt workspace))
+            (should (plist-get (niwa-journal-index-observation workspace) :body))
             (should (niwa-journal-index-entries workspace t))
             (let ((attempt (niwa-resource-prepare 'read address context)))
               (setq now (1+ now))
@@ -123,7 +123,7 @@
                             :type 'niwa-resource-unavailable))
             ;; The cached observation crosses the boundary without a new scan.
             (should-not (niwa-journal-index-entries workspace t))
-            (should-not (niwa-journal-index-prompt workspace))
+            (should-not (plist-get (niwa-journal-index-observation workspace) :body))
             (should-not (plist-get (niwa-resource-completion-metadata
                                    (list :workspace workspace) 'memory) :journal))
             (dolist (operation '(read glob grep))

@@ -95,6 +95,7 @@ value, not just the previous wire fragment:
 | Change | Delivery |
 | --- | --- |
 | Unchanged | Nothing. |
+| Next change after eight consecutive patches to a section | Send that section in full to bound replay. |
 | List | Name added and removed entries. A replacement removes the old entry and adds the new one. |
 | Text | A short, scoped change note with the actual new value or withdrawn instruction, not just “changed”. |
 | Update larger than about half the current full section, ambiguous change or missing base | Replace that section in full. Explicitly clear a removed section. |

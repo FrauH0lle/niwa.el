@@ -2064,6 +2064,36 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
             (should-not (string-search "Probe41" (plist-get item :body)))
             (should (equal after (niwa-context-delivery-effective updates before))))))))
 
+  :doc "a capped listing delivers just the changed tools and omission count on the wire"
+  (with-temp-buffer
+    (setq-local niwa--session (niwa-session--create :name "capped" :working-directory default-directory
+                                                   :workspace (niwa-workspace--create :root default-directory)))
+    (dotimes (i 80)
+      (let ((name (format "Probe%02d" i)))
+        (niwa-tool-register (niwa-tool--create :name name :category "niwa" :description "Probe"))
+        (push (cons (list "niwa" name) "Probe") (niwa-session-tool-catalog niwa--session))))
+    (insert "Task")
+    (let* ((niwa-model-context-limit 7500) ; 2% at four characters/token fits 60 names.
+           (gptel-model nil)
+           (gptel--known-backends nil)
+           (data (list :messages [(:role "user" :content "Task")]))
+           (fsm (gptel-make-fsm :info (list :buffer (current-buffer) :position (point-marker)
+                                            :data data :backend (gptel-make-openai "test" :host "example.test")
+                                            :tools (list (niwa-tool-gptel-tool (niwa-tool-get "eval")))))))
+      (cl-flet ((send ()
+                  (niwa-context-delivery-stage fsm)
+                  (niwa-reminders--handle-inject fsm)
+                  (plist-get data :messages)))
+        (let ((first (send)))
+          (should (string-search "20 more tools are omitted." (prin1-to-string first)))
+          (setf (niwa-session-tool-catalog niwa--session)
+                (assoc-delete-all '("niwa" "Probe40") (niwa-session-tool-catalog niwa--session)))
+          (let ((wire (prin1-to-string (seq-drop (send) (length first)))))
+            (should (string-search "19 more tools are omitted." wire))
+            (should (string-search "Probe19" wire))
+            (should (string-search "Probe40" wire))
+            (should-not (string-search "Probe41" wire)))))))
+
   :doc "does not advertise a read or ToolSearch route absent from the offer"
   (with-temp-buffer
     (setq-local niwa--session

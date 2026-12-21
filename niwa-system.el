@@ -471,10 +471,6 @@ trips on every send.  Link metadata does not track the target's content."
               "Project memory is read-only in this Inbox-triggered task."
             "Before changing memory or its index, read `niwa://docs/memory.md`.")))
 
-(defun niwa-system--memory-context-prompt (workspace &optional session)
-  "Return WORKSPACE memory indexes visible to SESSION, or nil with no news."
-  (plist-get (niwa-system--memory-observation workspace session) :body))
-
 (defun niwa-system--memory-observation (workspace session)
   "Return WORKSPACE's visible memory observation for SESSION."
   (let* ((roots (niwa-system--memory-roots workspace session))
@@ -543,10 +539,6 @@ present."
   "List readable instructions from WORKSPACE through WORKING-DIRECTORY."
   (seq-filter #'file-readable-p
               (niwa-system--workspace-config-candidates workspace working-directory)))
-
-(defun niwa-system--workspace-config-prompt (workspace &optional working-directory)
-  "Return config prompt for WORKSPACE and WORKING-DIRECTORY, or nil."
-  (plist-get (niwa-system--workspace-config-observation workspace working-directory) :body))
 
 (defun niwa-system--workspace-config-observation (workspace working-directory)
   "Observe all instructions from WORKSPACE through WORKING-DIRECTORY."

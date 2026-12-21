@@ -939,7 +939,7 @@ live eval, excluding native tools.  Without native eval there is none."
            "\n\n"
            (string-join (nreverse lines) "\n")
            (if (> omitted 0)
-               (format "\n\n%d more tools are omitted."
+               (format "\n- %d more tools are omitted."
                        omitted)
              "")))))))
 

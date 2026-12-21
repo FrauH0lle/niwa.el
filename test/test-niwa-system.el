@@ -537,7 +537,7 @@
          (read-file (symbol-function 'insert-file-contents))
          probes)
     (with-temp-file agents (insert "Visible rule."))
-    (let ((first (niwa-system--workspace-config-prompt ws)))
+    (let ((first (plist-get (niwa-system--workspace-config-observation ws nil) :body)))
       (should (string-search "Visible rule." first))
       (cl-letf (((symbol-function 'file-attributes)
                  (lambda (path &rest args)
@@ -551,7 +551,7 @@
                  (lambda (path &rest args)
                    (when (equal path agents) (ert-fail "Unchanged instruction reread"))
                    (apply read-file path args))))
-        (should (equal first (niwa-system--workspace-config-prompt ws)))
+        (should (equal first (plist-get (niwa-system--workspace-config-observation ws nil) :body)))
         (should (equal (list local agents) probes)))))
 
   :doc "workspace observations distinguish missing, partial and complete files without parsing headings"
@@ -578,7 +578,7 @@
       (should (eq 'present (plist-get observation :status)))
       (should (equal (list (cons agents rule) (cons local "Local rule."))
                      (plist-get observation :files)))
-      (should (equal (niwa-system--workspace-config-prompt ws) (plist-get observation :body)))
+      (should (equal (plist-get (niwa-system--workspace-config-observation ws nil) :body) (plist-get observation :body)))
       (should (string-search rule (plist-get observation :body)))
       (should (string-search "Local rule." (plist-get observation :body)))))
 
@@ -904,7 +904,7 @@
     (with-temp-file index (insert "- [Index currently unavailable.](file.md) - summary"))
     (let ((observation (niwa-system-observation 'memory context)))
       (should (eq 'present (plist-get observation :status)))
-      (should (equal (niwa-system--memory-context-prompt workspace) (plist-get observation :body)))))
+      (should (equal (plist-get (niwa-system--memory-observation workspace nil) :body) (plist-get observation :body)))))
   :doc "ordinary string components keep their rendered value"
   (let ((observation (niwa-system-observation 'environment context)))
     (should (eq 'present (plist-get observation :status)))
@@ -917,7 +917,7 @@
     (should (string-search "ignore memory" text))
     (should (string-search "niwa://docs/memory.md" text))))
 
-(niwa-deftest niwa-system--memory-context-prompt
+(niwa-deftest niwa-system--memory-observation
   (:before-each (niwa-workspace-clear-registry)
    :vars* ((root-dir (file-name-as-directory
                       (make-temp-file "niwa-memory-" t)))
@@ -931,10 +931,10 @@
   (let* ((ws (niwa-workspace-get-or-create
               'project root-dir root-dir "sysproj"))
          (dir (file-name-concat root-dir ".niwa/memory")))
-    (should-not (niwa-system--memory-context-prompt ws))
+    (should-not (plist-get (niwa-system--memory-observation ws nil) :body))
     (make-directory dir t)
     (with-temp-file (file-name-concat dir "MEMORY.md") (insert " \n\t\n"))
-    (should-not (niwa-system--memory-context-prompt ws)))
+    (should-not (plist-get (niwa-system--memory-observation ws nil) :body)))
 
   :doc "lists only topic links within the first 200 lines"
   (let* ((memory-dir (file-name-concat root-dir ".niwa" "memory"))
@@ -945,7 +945,7 @@
     (with-temp-file memory-file
       (dotimes (i 205)
         (insert (format "- [line-%03d](topic.md) - summary\n" (1+ i)))))
-    (let ((content (niwa-system--memory-context-prompt ws)))
+    (let ((content (plist-get (niwa-system--memory-observation ws nil) :body)))
       (should-not (string-search "Last updated:" content))
       (should-not (string-search "summary" content))
       (should (string-match-p "line-001" content))
@@ -973,7 +973,7 @@
                   (file-name-concat global-niwa "MEMORY.md"))
     (write-region "- [global agents fact](topic.md) - summary" nil
                   (file-name-concat global-agents "MEMORY.md"))
-    (let* ((content (niwa-system--memory-context-prompt ws))
+    (let* ((content (plist-get (niwa-system--memory-observation ws nil) :body))
            (local-niwa-pos (string-match-p "local niwa fact" content))
            (local-agents-pos (string-match-p "local agents fact" content))
            (global-niwa-pos (string-match-p "global niwa fact" content))
@@ -992,7 +992,7 @@
       (with-temp-file (file-name-concat root-dir dir "MEMORY.md")
         (insert (if (equal dir ".agents/memory") "- [Visible](topic.md) - summary"
                   "- [Reserved](private.md) - summary"))))
-    (let ((prompt (niwa-system--memory-context-prompt ws)))
+    (let ((prompt (plist-get (niwa-system--memory-observation ws nil) :body)))
       (should-not (string-search "memory://local-agents/" prompt))
       (should (string-search "[Visible]" prompt))
       (should-not (string-search "Reserved" prompt))))
@@ -1004,7 +1004,7 @@
     (make-directory dir t)
     (with-temp-file (file-name-concat dir "MEMORY.md")
       (insert "- [Visible](topic.md) - summary"))
-    (should (string-search "[Visible]" (niwa-system--memory-context-prompt ws)))
+    (should (string-search "[Visible]" (plist-get (niwa-system--memory-observation ws nil) :body)))
     (rename-file dir moved)
     (make-symbolic-link moved dir)
     (let* ((context (niwa-system--make-context ws root-dir))
@@ -1019,9 +1019,9 @@
          (dir (file-name-concat root-dir ".niwa/memory")))
     (make-directory dir t)
     (with-temp-file (file-name-concat dir "MEMORY.md") (insert "- [Visible](topic.md) - summary"))
-    (should (string-search "[Visible]" (niwa-system--memory-context-prompt ws)))
+    (should (string-search "[Visible]" (plist-get (niwa-system--memory-observation ws nil) :body)))
     (make-symbolic-link dir (file-name-concat root-dir ".niwa/journal"))
-    (should-not (niwa-system--memory-context-prompt ws)))
+    (should-not (plist-get (niwa-system--memory-observation ws nil) :body)))
 
   :doc "warm renders reuse parsed rows and template until their respective versions change"
   (let* ((ws (niwa-workspace--create :root root-dir))
@@ -1045,16 +1045,16 @@
                (lambda (raw) (cl-incf parses) (funcall target raw)))
               ((symbol-function 'niwa-system--read-prompt-file)
                (lambda (path) (cl-incf reads) (funcall read-template path))))
-      (let ((first (niwa-system--memory-context-prompt ws)))
+      (let ((first (plist-get (niwa-system--memory-observation ws nil) :body)))
         (should (string-search "[Visible](topic.md)" first))
-        (dotimes (_ 10) (should (equal first (niwa-system--memory-context-prompt ws))))
+        (dotimes (_ 10) (should (equal first (plist-get (niwa-system--memory-observation ws nil) :body))))
         (should (equal (list parses reads) '(1 1)))
         (should (= probes 11))
         (with-temp-file template (insert "Changed template {{MEMORY_CONTENT}}"))
-        (should (string-prefix-p "Changed template" (niwa-system--memory-context-prompt ws)))
+        (should (string-prefix-p "Changed template" (plist-get (niwa-system--memory-observation ws nil) :body)))
         (should (equal (list parses reads) '(1 2)))
         (with-temp-file index (insert "- [Revised](new.md) - summary"))
-        (should (string-search "[Revised](new.md)" (niwa-system--memory-context-prompt ws)))
+        (should (string-search "[Revised](new.md)" (plist-get (niwa-system--memory-observation ws nil) :body)))
         (should (equal (list parses reads) '(2 2))))))
 
   :doc "a changed parent link updates the address without rereading the same index"
@@ -1069,11 +1069,11 @@
     (with-temp-file (file-name-concat dir "MEMORY.md") (insert "- [Visible](topic.md) - summary"))
     (cl-letf (((symbol-function 'niwa-system--read-memory-index)
                (lambda (path) (cl-incf reads) (funcall read-index path))))
-      (let ((first (niwa-system--memory-context-prompt ws)))
+      (let ((first (plist-get (niwa-system--memory-observation ws nil) :body)))
         (should (string-search (niwa-resource-memory-root-key dir) first))
         (rename-file parent moved)
         (make-symbolic-link moved parent)
-        (let ((next (niwa-system--memory-context-prompt ws)))
+        (let ((next (plist-get (niwa-system--memory-observation ws nil) :body)))
           (should (string-search (niwa-resource-memory-root-key dir) next))
           (should-not (equal first next))
           (should (= reads 1))))))
@@ -1099,17 +1099,17 @@
                  (lambda (path)
                    (when (file-remote-p path) (cl-incf reads))
                    (funcall read-index path))))
-        (let ((first (niwa-system--memory-context-prompt ws)))
+        (let ((first (plist-get (niwa-system--memory-observation ws nil) :body)))
           (should (string-search "[Visible]" first))
           (should (string-search "unavailable" first))
           (should (> calls 0))
           (should (= reads 1))
           (setq calls 0 reads 0)
-          (should (equal first (niwa-system--memory-context-prompt ws)))
+          (should (equal first (plist-get (niwa-system--memory-observation ws nil) :body)))
           (should (zerop calls))
           (should (zerop reads))
           (let ((niwa-memory-dirs '("remote")))
-            (should (string-search "[Visible]" (niwa-system--memory-context-prompt ws)))
+            (should (string-search "[Visible]" (plist-get (niwa-system--memory-observation ws nil) :body)))
             (should (> calls 0))
             (should (zerop reads)))))))
 
@@ -1125,11 +1125,11 @@
           (insert "- [Visible](topic.md) - summary")))
       (cl-letf (((symbol-function 'file-truename)
                  (lambda (&rest args) (cl-incf calls) (apply resolve args))))
-        (let ((first (niwa-system--memory-context-prompt ws)))
+        (let ((first (plist-get (niwa-system--memory-observation ws nil) :body)))
           (should (string-search "[Visible]" first))
           (should (> calls 0))
           (setq calls 0)
-          (should (equal first (niwa-system--memory-context-prompt ws)))
+          (should (equal first (plist-get (niwa-system--memory-observation ws nil) :body)))
           (should (zerop calls))))))
 
   :doc "retries an unresolvable custom root without hiding other sources"
@@ -1146,11 +1146,11 @@
                  (if (equal (directory-file-name path) custom)
                      (signal 'file-error '("Permission denied"))
                    (apply resolve path args)))))
-      (let ((prompt (niwa-system--memory-context-prompt ws)))
+      (let ((prompt (plist-get (niwa-system--memory-observation ws nil) :body)))
         (should (string-search "Index currently unavailable." prompt))
         (should (string-search "memory://local-niwa/" prompt))
         (should-not (string-search "[custom]" prompt))))
-    (should (string-search "[custom]" (niwa-system--memory-context-prompt ws))))
+    (should (string-search "[custom]" (plist-get (niwa-system--memory-observation ws nil) :body))))
 
   :doc "reports unavailable rather than admitting a root when journal separation cannot be checked"
   (let* ((ws (niwa-workspace--create :root root-dir))
@@ -1162,7 +1162,7 @@
     (make-symbolic-link journal journal)
     (with-temp-file (file-name-concat dir "MEMORY.md")
       (insert "- [Unverified](topic.md) - summary"))
-    (let ((prompt (niwa-system--memory-context-prompt ws)))
+    (let ((prompt (plist-get (niwa-system--memory-observation ws nil) :body)))
       (should (string-search "Index currently unavailable." prompt))
       (should-not (string-search "Unverified" prompt))))
 
@@ -1173,7 +1173,7 @@
          (read-file (symbol-function 'insert-file-contents)))
     (make-directory dir t)
     (with-temp-file file (insert "Bare prose"))
-    (let ((prompt (niwa-system--memory-context-prompt ws)))
+    (let ((prompt (plist-get (niwa-system--memory-observation ws nil) :body)))
       (should (string-search "memory://local-niwa/" prompt))
       (should-not (string-search "Bare prose" prompt)))
     (with-temp-file file (insert "- [Recovered index](topic.md) - summary"))
@@ -1188,12 +1188,12 @@
         (should (eq 'unavailable (plist-get observation :status)))
         (should (string-search "Index currently unavailable." prompt))
         (should-not (string-search "Recovered index" prompt))))
-    (let ((prompt (niwa-system--memory-context-prompt ws)))
+    (let ((prompt (plist-get (niwa-system--memory-observation ws nil) :body)))
       (should (string-search "Recovered index" prompt))
       (should-not (string-search "Index currently unavailable." prompt))
       (cl-letf (((symbol-function 'niwa-system--read-memory-index)
                  (lambda (_) (ert-fail "Unchanged index reread"))))
-        (should (equal prompt (niwa-system--memory-context-prompt ws)))))))
+        (should (equal prompt (plist-get (niwa-system--memory-observation ws nil) :body)))))))
 
 (niwa-deftest niwa-system--memory-root ()
   ,test

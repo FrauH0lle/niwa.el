@@ -63,10 +63,9 @@ Records are newest first.")
     (setq niwa-context-delivery--cache nil)))
 
 (defun niwa-context-delivery--records ()
-  "Return this buffer's trusted injection records, newest first.
-Scan appended history
-incrementally.  Editing scanned history invalidates the cache; cold restore
-and compaction reconstruct solely from retained records."
+  "Return trusted injections and native state resets, newest first.
+Scan appended history incrementally.  Editing scanned history invalidates
+the cache; cold restore and compaction use only retained records."
   (add-hook 'before-change-functions #'niwa-context-delivery--invalidate nil t)
   (add-hook 'after-change-functions #'niwa-context-delivery--record-edit nil t)
   (unless (equal niwa-context-delivery--edit-tick (buffer-chars-modified-tick))
@@ -88,7 +87,7 @@ and compaction reconstruct solely from retained records."
           (when-let* (((niwa-transcript-audit-trusted-range-p start (point)))
                       (record (niwa--read-hook-audit-record
                                (buffer-substring-no-properties payload (match-beginning 0))))
-                      ((eq (plist-get record :type) 'injected-reminders)))
+                      ((memq (plist-get record :type) '(injected-reminders native-state-reset))))
             (push record (cdr niwa-context-delivery--cache))))))
     (set-marker (car niwa-context-delivery--cache) (point-max)))
   (cdr niwa-context-delivery--cache))
@@ -452,7 +451,8 @@ cursors.  On cold reads, never replay a chain past a newer full copy."
               (when (and (niwa-context-delivery-state-p item) (not (member type done)))
                 (push item items)
                 (unless (plist-get item :edits) (push type done)))))
-          (when (and native (plist-get record :native-reset))
+          (when (and native (or (eq (plist-get record :type) 'native-state-reset)
+                                (plist-get record :native-reset)))
             (setq rest nil values nil)))))
     (when (not (eq cursor records))
       (setq values (niwa-context-delivery-effective items values))
