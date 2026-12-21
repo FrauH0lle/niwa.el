@@ -53,6 +53,104 @@
   (set-marker-insertion-type niwa-view--transcript-tail t)
   (point))
 
+(defun niwa-view-response-boundary (pos)
+  "Split a temporary source run at POS before a decoration rewrite.
+Return the original offset of the suffix, or nil outside decoration."
+  (when-let* ((base (get-text-property pos 'niwa-view-source-offset)))
+    (let* ((start (previous-single-property-change (1+ pos) 'niwa-view-source-offset nil (point-min)))
+           (offset (+ base (- pos start))))
+      (when (< start pos)
+        (put-text-property pos (next-single-property-change pos 'niwa-view-source-offset nil (point-max))
+                           'niwa-view-source-offset offset))
+      offset)))
+
+(defun niwa-view-response-map (start end)
+  "Compress the decorated source runs in START..END into breakpoints.
+A surviving run counts from its original base.  Generated text without
+an explicit source range belongs to the preceding source character."
+  (let ((pos start) (prior -1) runs)
+    (while (< pos end)
+      (let* ((base (get-text-property pos 'niwa-view-source-offset))
+             (next (next-single-property-change pos 'niwa-view-source-offset nil end))
+             (range (and (not base) (get-text-property pos 'niwa-view-generated)))
+             (source (or base (car range) (max 0 prior))))
+        (unless base (setq next (next-single-property-change pos 'niwa-view-generated nil next)))
+        (when (or range (/= source (1+ prior))) (push (cons (- pos start) source) runs))
+        (when (and (not base) (> (- next pos) 1))
+          (push (cons (- next start 1) source) runs))
+        (when (and range (= next end) (cdr range))
+          (push (cons (- next start) (cdr range)) runs))
+        (setq prior (if base (+ source (- next pos 1)) source) pos next)))
+    (remove-text-properties start end '(niwa-view-source-offset nil))
+    (when runs (vconcat (nreverse runs)))))
+
+(defun niwa-view-response-translate (map offset &optional to-source)
+  "Look up OFFSET in MAP from source to display, or back with TO-SOURCE.
+In a removed interval use the first surviving display boundary."
+  (if (not map) offset
+    (let ((lo -1) (hi (length map))
+          (from (if to-source #'car #'cdr)) (to (if to-source #'cdr #'car)))
+      (while (> (- hi lo) 1)
+        (let ((mid (/ (+ lo hi) 2)))
+          (if (< (funcall from (aref map mid)) offset) (setq lo mid) (setq hi mid))))
+      (let ((result (if (< lo 0) offset
+                      (let ((run (aref map lo)))
+                        (+ (funcall to run) (- offset (funcall from run)))))))
+        (if (= hi (length map)) result
+          (let ((next (aref map hi)))
+            (if (and to-source (= (car next) offset)) (cdr next)
+              (min result (funcall to next)))))))))
+
+(defun niwa-view-response-cut (map offset text)
+  "Return a legal display cut in TEXT for source OFFSET through MAP.
+A table, panel or button crossing the budget belongs to its first page."
+  (let ((pos (niwa-view-response-translate map offset)))
+    (when (< 0 pos (length text))
+      (dolist (prop '(niwa-view-generated button))
+        (when (and (< pos (length text)) (get-text-property pos prop text)
+                   (eq (get-text-property (1- pos) prop text) (get-text-property pos prop text)))
+          (setq pos (next-single-property-change pos prop text (length text))))))
+    pos))
+
+(defun niwa-view-response-offset (start position &optional to-display)
+  "Translate POSITION in the response slice at START to a source offset.
+With TO-DISPLAY, POSITION is a source offset; return a view position."
+  (let* ((map (get-text-property start 'niwa-view-response-map))
+         (base (or (get-text-property start 'niwa-view-response-base) 0))
+         (rendered (niwa-view-response-translate map base)))
+    (if to-display
+        (+ start (- (niwa-view-response-translate map (+ base position)) rendered))
+      (- (niwa-view-response-translate map (+ rendered (- position start)) t) base))))
+
+(defun niwa-view-response-relayout (start end old-end map)
+  "Adjust MAP when the generated table START..OLD-END now ends at END."
+  (when (and map (get-text-property start 'niwa-view-generated))
+    (let* ((beg (previous-single-property-change (1+ start) 'niwa-view-source nil (point-min)))
+           (limit (next-single-property-change start 'niwa-view-source nil (point-max)))
+           (boundary (- old-end beg 1))
+           (delta (- end old-end)))
+      (put-text-property
+       beg limit 'niwa-view-response-map
+       (if (zerop delta) map
+         (vconcat (mapcar (lambda (pair)
+                            (if (< (car pair) boundary) pair
+                              (cons (+ delta (car pair)) (cdr pair)))) map)))))))
+
+(defun niwa-view--generated-anchor (pos offset)
+  "Keep OFFSET and POS's local position inside generated text."
+  (if (not (get-text-property pos 'niwa-view-generated)) offset
+    (let ((beg (previous-single-property-change (1+ pos) 'niwa-view-generated nil (point-min)))
+          (end (next-single-property-change pos 'niwa-view-generated nil (point-max))))
+      (list offset (- pos beg) (- end beg) (and mark-active (mark t) (= pos (region-end)))))))
+
+(defun niwa-view--generated-position (pos detail)
+  "Restore DETAIL within generated text at POS, snapping changed layouts."
+  (if (not detail) pos
+    (let ((end (next-single-property-change pos 'niwa-view-generated nil (point-max))))
+      (cond ((= (- end pos) (cadr detail)) (+ pos (car detail)))
+            ((nth 2 detail) end)
+            (t pos)))))
+
 (defun niwa-view--render-anchor-identity (pos)
   "Return POS's source start, section role and child discriminator.
 Disclosure keys keep grouped rows' standalone roles and distinguish
@@ -61,14 +159,20 @@ in-flight token is not part of reader identity: it can change as the
 section grows or settles."
   (when-let* ((source (get-text-property pos 'niwa-view-source))
               (start (niwa-view-disclosure-source-start source)))
-    (let ((key (get-text-property pos 'niwa-view-source-key)))
-      (if (eq (car-safe key) 'source)
-          (list start (cadr key) (nthcdr 4 key))
-        (list start (get-text-property pos 'niwa-view-type) nil)))))
+    (let* ((key (get-text-property pos 'niwa-view-source-key))
+           (identity (if (eq (car-safe key) 'source)
+                         (list start (cadr key) (nthcdr 4 key))
+                       (list start (get-text-property pos 'niwa-view-type) nil))))
+      (if-let* ((page (get-text-property pos 'niwa-view-body-page)))
+          (append identity (list page))
+        identity))))
 
 (defun niwa-view--render-anchor-run-end (pos limit)
   "Return the next source or section boundary after POS, up to LIMIT."
-  (let ((span 64) (scan pos) boundary)
+  (let* ((key (get-text-property pos 'niwa-view-source-key))
+         ;; Only disclosure bodies can split inside one source key.
+         (body (and (eq (car-safe key) 'source) (not (eq (cadr key) 'response))))
+         (span 64) (scan pos) boundary)
     ;; Unbounded independent searches revisit the remaining suffix for a
     ;; constant property at every changing source row.  Probe nearby first;
     ;; keep interval traversal in C even across dense unrelated formatting.
@@ -77,6 +181,8 @@ section grows or settles."
              (end (next-single-property-change scan 'niwa-view-source nil probe)))
         (setq end (next-single-property-change scan 'niwa-view-type nil end)
               end (next-single-property-change scan 'niwa-view-source-key nil end))
+        (when body
+          (setq end (next-single-property-change scan 'niwa-view-body-page nil end)))
         (if (or (< end probe) (= probe limit))
             (setq boundary end)
           ;; The prefix is constant.  Overlap its last character so the
@@ -149,7 +255,10 @@ positions cost about as much as one."
               (let* ((anchor (pop todo))
                      (pos (nth 2 anchor)))
                 (setcdr (cdr anchor)
-                        (append (list (gethash (cadr anchor) counts 0) (- pos scan))
+                        (append (list (gethash (cadr anchor) counts 0)
+                                      (if (or (eq (cadr identity) 'response) (nth 3 identity))
+                                          (niwa-view--generated-anchor pos (niwa-view-response-offset scan pos))
+                                        (- pos scan)))
                                 (and region (list (car region) (cdr region)))))))
             (when identity
               (puthash identity (1+ (gethash identity counts 0)) counts))
@@ -276,34 +385,43 @@ STRICT, also return nil instead of clamping a lost offset."
     (`(source ,identity ,nth ,offset . ,region)
      ;; A region anchor counts runs from the replaced region's start and
      ;; ends where the text after it now begins.
-     (let ((limit (if region (min (point-max) (nth 1 region)) (point-max)))
+     (let* ((limit (if region (min (point-max) (nth 1 region)) (point-max)))
            (pos (if region (min (car region) (point-max)) (point-min)))
            (count 0)
+           (detail (cdr-safe offset))
+           (offset (if detail (car offset) offset))
            found done)
        (while (and (not done) (< pos limit))
          (let ((next (niwa-view--render-anchor-run-end pos limit))
                (current (niwa-view--render-anchor-identity pos)))
            (cond
-            ((equal identity current)
-             (if (= count nth)
-                 (setq done t
-                       found (and (or (memq strict '(nil identity)) (< (+ pos offset) next))
-                                  (min (max pos (1- next)) (+ pos offset))))
-               (setq count (1+ count))))
-            ;; A completed response can absorb its formerly separate live
-            ;; paragraph.  Retain the character, not the container's header.
-            ((and (eq (cadr identity) 'response)
-                  (eq (cadr current) 'response)
+            ((and (equal identity current) (< count nth)) (cl-incf count))
+            ;; Both splitting a settled response and coalescing a retained
+            ;; paragraph preserve source coordinates, not decorated lengths.
+            ((and (eq (cadr identity) 'response) (eq (cadr current) 'response)
                   (not (get-text-property pos 'niwa-view-collapsed))
-                  (< (car current) (car identity))
-                  (< (car identity)
-                     (cdr (get-text-property pos 'niwa-view-source))))
-             (let ((position (+ pos (- (car identity) (car current)) offset)))
-               (setq done t
-                     found (and (or (memq strict '(nil identity)) (< position next))
-                                (min (1- next) position))))))
+                  (<= (car current) (+ (car identity) offset))
+                  ;; A completed paragraph can absorb a live one including
+                  ;; its terminal newline.  A page cut belongs to the next slice.
+                  (let ((end (cdr (get-text-property pos 'niwa-view-source))))
+                    (if-let* ((run (get-text-property pos 'niwa-view-response-run)))
+                        (or (< (+ (car identity) offset) end)
+                            (= (+ (car identity) offset) end (plist-get run :end)))
+                      (< (car identity) end))))
+             (let ((target (niwa-view-response-offset pos (- (+ (car identity) offset) (car current)) t)))
+               (setq done t found (and (or (memq strict '(nil identity)) (< target next))
+                                       (min (1- next) target)))))
+            ((and (equal identity current) (eq (cadr identity) 'response)
+                  (not (get-text-property pos 'niwa-view-collapsed)))
+             (unless (and strict (not (eq strict 'identity))) (setq found (1- next))))
+            ((equal identity current)
+             (when (nth 3 identity)
+               (setq offset (- (niwa-view-response-offset pos offset t) pos)))
+             (setq done t
+                   found (and (or (memq strict '(nil identity)) (< (+ pos offset) next))
+                              (min (max pos (1- next)) (+ pos offset))))))
            (setq pos next)))
-       (or found
+       (or (and found (niwa-view--generated-position found detail))
            (and (not strict)
                (niwa-view--render-anchor-container
                 (car identity) limit (car region))))))))

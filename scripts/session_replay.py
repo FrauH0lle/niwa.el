@@ -39,7 +39,7 @@ def inventory(snapshot):
     if not head or not re.search(r':status released\b', lease):
         raise ValueError('expected a released snapshot with a publication head')
     manifest = (snapshot / head[1]).read_bytes()
-    paths = re.findall(r'\("(agents/[^"]*\.chat\.org)" :published ', manifest.decode())
+    paths = re.findall(r'\("(agents/[^"]*\.chat\.org)" :', manifest.decode())
     children = {name for name in paths if '..' not in Path(name).parts}
     # Mirror niwa-session-artifacts-transcript-segments: positive, canonical %04d.
     archives = sum(1 for name in children
@@ -98,7 +98,9 @@ def validate(record, expected):
         raise ValueError('replay did not reach the expected terminal state')
 
 
-def replay(snapshot, batch):
+def replay(snapshot, batch, page_bytes=256 * 1024):
+    if page_bytes < 0:
+        raise ValueError('negative page budget')
     snapshot = snapshot.resolve(strict=True)
     if '.scratch' not in snapshot.parts or not (snapshot / '.lease').is_dir():
         raise ValueError('supply only a disposable session snapshot under .scratch/')
@@ -111,13 +113,14 @@ def replay(snapshot, batch):
         if any(path.is_symlink() for path in copy.rglob('*')):
             raise ValueError('unexpected link in session')
         expected = inventory(copy)
+        expected['page-bytes'] = page_bytes
         expected['presenter'] = 'none' if batch else 'native'
         provenance = checkout()
         gptel_builds = {path.resolve(): sha256(path) for path in
                         ROOT.glob('.eask/*/elpa/gptel-[0-9]*/gptel-request.elc')}
 
         def form(output):
-            return f'(niwa-session-replay {json.dumps(str(copy))} {json.dumps(str(output))})'
+            return f'(niwa-session-replay {json.dumps(str(copy))} {json.dumps(str(output))} {page_bytes})'
 
         def isolate(command, build):
             compiled = build / 'compiled'
@@ -170,5 +173,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('snapshot', type=Path)
     parser.add_argument('--batch', action='store_true')
+    parser.add_argument('--page-bytes', type=int, default=256 * 1024, help='0 for the unpaged control')
     args = parser.parse_args()
-    replay(args.snapshot, args.batch)
+    replay(args.snapshot, args.batch, args.page_bytes)

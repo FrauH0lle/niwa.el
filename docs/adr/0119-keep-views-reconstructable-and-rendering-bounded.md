@@ -6,10 +6,10 @@ Status: accepted
 
 ## Draft revision for review: page the original conversation
 
-**Not implemented.** This draft replaces eventual full-history projection
-and the assumption that one data buffer holds the whole active conversation.
-It retains the parser, single view writer, disclosure ownership and reader
-preservation in the [current decision](#current-decision).
+**Reader paging implemented; storage cuts and migration not implemented.**
+The reader uses the existing displayed data buffer and the parser, single view
+writer, disclosure ownership and reader preservation in the
+[current decision](#current-decision).
 
 Editing the [working selection](0142-edit-the-working-selection.md#draft-revision-for-review-edit-the-conversation-refresh-the-reminders)
 can keep a model below its input limit indefinitely without a summary.
@@ -27,7 +27,7 @@ stop a save from capturing the entire changed segment.
 | Model input | Current reminders, selected sources and new work | Delivery, editing or actual compaction |
 | View | Visible ranges plus a margin around each reader | Scroll, navigation, resize or live output at the tip |
 
-### Seal source without summarizing it
+### Seal source without summarizing it (not implemented)
 
 Use the encoded size of the active transcript, hidden records included,
 not tokens, turn count or rendered length. Start with a 2 MiB target to
@@ -66,11 +66,13 @@ not a constant bound on total session size.
 
 ### Move the rendered window, not the reader
 
-Start at the live tip. Render what each window shows plus about one screen
+Keep the live tip resident. Render what each window shows plus about one screen
 on either side, initially testing a 256 KiB page budget. Index safe source
 boundaries with the canonical parser; retain enclosing prompt, grouping and
 disclosure identities across pages. Page within giant turns and expanded
-results. Never classify arbitrary substrings as independent transcripts.
+results. Within a response or result, break only in plain text. Keep a
+table, fenced code block or link whole, even if it exceeds the budget.
+Never classify arbitrary substrings as independent transcripts.
 Even the correctness fallback rebuilds only requested ranges. Do not fill
 the rest of the history in idle callbacks.
 
@@ -91,11 +93,10 @@ the rest of the history in idle callbacks.
 A page edge is not the conversation end. Only a window following the real
 tip advances with output. Elsewhere indicate newer work without moving the
 reader. Back to bottom, search, citations and jumps load the target range.
-Cross storage cuts transparently, retaining explicit inspection at real
-archive boundaries. Root and agent inspectors share the renderer; browser
+Real archive boundaries retain explicit inspection. Root and agent inspectors share the renderer; browser
 readers navigate the same canonical coordinates independently of Emacs.
 
-**Migration and verification.** Build page indexes for saved conversations
+**Storage migration and verification (not implemented).** Build page indexes for saved conversations
 offline, preserving existing summary boundaries, role proofs and citations.
 Check paged order against uncut controls across cold reopen, local and TRAMP
 takeover, Fork, Rewind, Redo, Save As and cleanup. Interrupt cuts with pending
@@ -108,7 +109,7 @@ latency guarantee.
 
 ## Measuring the current renderer
 
-Run `python scripts/session_replay.py [--batch] SNAPSHOT` from a bootstrapped
+Run `python scripts/session_replay.py [--batch] [--page-bytes N] SNAPSHOT` from a bootstrapped
 Linux checkout with Bubblewrap. Use a **trusted, released, current-format
 copy under `.scratch/`**, including its publications, child transcripts and
 child archives. Never pass a live session. If a capture needs interruption
@@ -125,6 +126,21 @@ with native presentation and matched Wayland frame callbacks before and
 after the workload. Check the recorded revision, library and dependency
 hashes when comparing runs. `python scripts/test_session_replay.py` exercises
 the batch route with a synthetic published session.
+
+Use `--page-bytes 0` for the unpaged control and `262144` for the trial.
+Check page and gap counts: short controls may never exceed the trial budget.
+For the single root reader, the replay estimates post-GC text capacity plus
+interval and overlay objects, response and tool caches and range index
+separately. `transformed-response-bytes` and `indexed-body-bytes` report
+intermediate cleanup strings and oversized expanded disclosures, respectively.
+Decoration or eviction releases the intermediate string. `decorated-response-bytes` lists the text bytes
+of each resident split response after decoration, including its final newline
+but excluding property overhead. All can exceed a page. Gap counts include
+links inside turns and expanded disclosures. Object graphs may share
+references; these are not additive heap measurements. The workload rejects
+an active selection, so pinned overshoot
+is zero. Edge misses count sampled scroll redisplays containing a gap, not
+all possible scroll speeds or a traversal of every page.
 
 Compare the first redisplay with visible transcript rows (not a hardware
 presentation timestamp) with time through projection and preparation drain.
@@ -310,7 +326,7 @@ agent paths share a per-view queue, drained one path per callback; duplicate pat
 coalesce and view teardown cancels the queue.
 Scheduled settled-history rebuilds retain the old projection while a job
 restores source properties, resumes full-context canonical scanning, groups and
-annotates turns, and prepares whole-response Markdown and tool entries across
+annotates turns, and prepares selected Markdown and tool entries across
 callbacks. The scanner and the synchronous correctness path use the same
 classification and repair rules; independent per-chunk classification is not
 trusted. Markdown mode and grammar availability are resolved once per projection
@@ -325,7 +341,7 @@ response-cache owner; partial output is never retained there. One pure plan step
 per callback runs under `while-no-input`; pending or arriving input retains and
 reschedules the same job rather than invoking synchronous error recovery. Scanner
 lists and phase/cursors commit together, and grouping does not destructively
-reverse retained state. Interrupted Markdown keeps its whole-response private
+reverse retained state. Interrupted Markdown keeps its current unit’s private
 buffer and retries the uncommitted region, including a long line; cancellation
 and failures still release private buffers. Explicit quit cancels the batch
 instead of rescheduling a cancelled fontifier into synchronous error recovery.
@@ -335,10 +351,14 @@ Neither input abort nor cancellation sweeps the completed-projection caches.
 Source-property restoration and all publication remain outside the interruptible
 boundary, under the same per-view mutation owner. Source identity and its full modification
 tick are checked before
-publishing the complete plan. On publication, reader-visible turns and all chat
-prompt turns render first, then remaining response turns fill one per callback.
-This gives a window moved onto a pending response the correct pinned prompt
-and a real prompt header to reveal on click, before its response is rendered.
+publishing the complete plan. For large transcripts the plan keeps source
+ranges, selecting each window’s pages, their prompt owners and the live tip
+before Markdown and tool preparation. Unchanged source reuses the range
+index. Text inside a classified response can split at line or character
+boundaries. Activity groups remain whole; expanded result text pages before
+fontification, not before parsing or decoding. The source buffer, parser and
+index still scale with history. For a transcript under budget, chat prompts
+and visible turns render first and other responses fill one per callback.
 Each callback preserves fresh reader/composer state and validates its source
 generation. Losing focus pauses the job; source changes replace it and release
 retained private preparation buffers. Session-level history replacements
@@ -348,7 +368,9 @@ refresh after a Session Fork use this scheduler: they only change what is displa
 view positions. In-flight reconciliation, explicit immediate refreshes, callers
 that read rendered positions, and other writers' correctness fallbacks remain
 synchronous. Saving a settled turn appends its fork-point record after the
-newest response, so the save re-renders only that newest assistant turn,
+newest response. A paged transcript (including the first turn to exceed
+the budget) goes back through the scheduler to re-establish page boundaries.
+Within a single page the save re-renders only that newest assistant turn,
 regrouped through the new end. Engines also write at turn boundaries after the
 view recorded them: Claude Code acknowledges prompt context at the reply's
 recorded start, and the previous reply's fork-point record can land after the
@@ -652,11 +674,9 @@ requiring a second transcript model, because it falls back to complete projectio
 when source anchors are stale. Session state and interactions can refresh without
 parsing the transcript.
 
-Rendering prompt turns immediately reuses the canonical display text and click
-target rather than building a second, partial prompt projector for pending
-placeholders. It makes initial batch work proportional to the number and size of
-chat prompts, even when their responses remain deferred; it does not guarantee
-bounded first-paint latency for prompt-heavy histories.
+Rendering the enclosing prompt with each range reuses its canonical display
+text and click target. A single oversized prompt or activity group can still
+dominate first paint.
 
 The frozen September 2026 control/root/agent replay exposed long keyboard
 stalls before the previous batch's first yield, including while grouping and
@@ -695,6 +715,15 @@ Observers must not change execution or steal focus; a failed projection warns
 and retains the last good display where possible.
 
 ## Decision history
+
+### December 2026: stop after the reader pages
+
+The staged renderer used to fill the whole transcript, including every prompt,
+even when only the tip was visible. The 9.6 MB span and full-history costs
+above showed why scheduling by whole turns alone was insufficient. The same
+writer now publishes reader pages and loadable gaps for large transcripts,
+including in synchronous recovery. Small transcripts keep staged installation.
+
 
 ### December 2026: redraw drifted turns instead of the whole history
 

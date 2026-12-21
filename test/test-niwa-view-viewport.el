@@ -52,5 +52,16 @@
                        '(source (1 nil nil) 0 3 5 10)))
         (should (equal limits '(9)))))))
 
+(ert-deftest niwa-view-viewport/body-page-anchor ()
+  "Evicting preceding chunks retains a child row's body page and offset."
+  (with-temp-buffer
+    (dotimes (n 3)
+      (insert (propertize "same text\n" 'niwa-view-source '(1 . 20)
+                          'niwa-view-source-key '(source tool-child 1 id child)
+                          'niwa-view-body-page n)))
+    (let ((anchor (niwa-view--position-render-anchor 24)))
+      (delete-region 1 11)
+      (should (= 14 (niwa-view--render-anchor-position anchor))))))
+
 (provide 'test-niwa-view-viewport)
 ;;; test-niwa-view-viewport.el ends here

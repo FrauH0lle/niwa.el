@@ -739,6 +739,29 @@
         (should-not (string-match-p "│" rendered))))))
 
 
+(niwa-deftest niwa-view--linkify-path-regexp ()
+  ,test
+  (test)
+  :doc "the path capture excludes punctuation, including at a search boundary"
+  (with-temp-buffer
+    (insert "readme.md (docs/x.el:19), ./images/x.png ~user/a.png `C:/a/b.txt` /tmp/a.log .niwa/tmp")
+    (goto-char (point-min))
+    (should (equal '("readme.md" "docs/x.el" "./images/x.png" "~user/a.png" "C:/a/b.txt" "/tmp/a.log" ".niwa/tmp")
+                   (cl-loop while (re-search-forward niwa-view--linkify-path-regexp nil t)
+                            collect (match-string-no-properties 1)))))
+  :doc "a long unbroken token does not mask a later file link or image on its line"
+  (with-temp-buffer
+    (insert (make-string 100000 ?x) " src/a.el:12 img/x.png")
+    (cl-letf (((symbol-function 'niwa-view--resolve-path) #'identity)
+              ((symbol-function 'niwa-view--path-target) #'identity)
+              ((symbol-function 'niwa-view--put-image-display)
+               (lambda (start end path) (put-text-property start end 'display path))))
+      (niwa-view--decorate-local-images-in-range (point-min) (point-max))
+      (niwa-view--linkify-paths-in-range (point-min) (point-max)))
+    (should (equal (get-text-property (1- (point-max)) 'display) "img/x.png"))
+    (goto-char (point-max)) (search-backward "src/a.el")
+    (should (button-at (point)))))
+
 (niwa-deftest niwa-view--linkify-paths-in-range ()
   ,test
   (test)

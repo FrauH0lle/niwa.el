@@ -21,6 +21,7 @@
 (require 'niwa-transcript-audit)
 (require 'niwa-view)
 (require 'niwa-view-composer)
+(require 'niwa-view-redraw)
 (require 'niwa-view-render)
 (require 'niwa-view-segments)
 
@@ -406,9 +407,125 @@ SEGMENT.  RESPONSE-BOUND-LENGTH may simulate a stale persisted response end."
       (niwa-workspace-clear-registry)
       (delete-directory directory t))))
 
+(niwa-deftest niwa-view-segments-page-address ()
+  ,test
+  (test)
+  :doc "pending archive deletion rolls the live child epoch back without touching its siblings"
+  (niwa-view-test--with-buffers
+    (with-current-buffer data-buf
+      (setq-local niwa--session
+                  (niwa-session--create
+                   :current-segment 9
+                   :publication '(:artifacts (("agents/a.compact-0002.chat.org")
+                                              ("agents/b.compact-0007.chat.org")))
+                   :publication-uncommitted-batches
+                   '((:artifacts ((:logical "agents/a.compact-0004.chat.org"))))
+                   :publication-queue
+                   '((:artifacts ((:logical "agents/a.compact-0004.chat.org" :delete t)))))))
+    (with-current-buffer view-buf
+      (let ((niwa-view--agent-transcript-p t)
+            (niwa-view--agent-transcript-info '(:entry (:path "agents/a.chat.org"))))
+        (should (equal (niwa-view-segments-page-address data-buf 1 1)
+                       '(:conversation "agents/a.chat.org" :segment 3 :begin 0 :end 0))))))
+
+  :doc "archived offsets are relative to the displayed drawer, not the live source"
+  (niwa-view-segments-test--with-view
+    (niwa-view-go-to-segment 2)
+    (let* ((data (niwa-view-segments-display-buffer))
+           (base (niwa-session-artifacts-content-start data)))
+      (should (equal (niwa-view-segments-page-address data 1 (+ base 2))
+                     '(:conversation "root" :segment 2 :begin 0 :end 2)))
+      (let ((niwa-view--agent-transcript-p t)
+            (niwa-view--agent-transcript-info '(:entry (:path "agents/a.chat.org"))))
+        (should (equal (niwa-view-segments-page-address data base (+ base 2))
+                       '(:conversation "agents/a.chat.org" :segment 2 :begin 0 :end 2))))))
+
+  :doc "sessionless views and fileless children retain usable local page offsets"
+  (niwa-view-test--with-buffers
+    (with-current-buffer data-buf
+      (insert ":PROPERTIES:\n:END:\nλ日"))
+    (with-current-buffer view-buf
+      (let ((base (niwa-session-artifacts-content-start data-buf)))
+        (should (equal (niwa-view-segments-page-address data-buf 1 (+ base 2))
+                       '(:conversation "root" :segment 1 :begin 0 :end 2)))
+        (with-current-buffer data-buf
+          (setq-local niwa--session (niwa-session--create :current-segment 9)))
+        (let ((niwa-view--agent-transcript-p t)
+              (niwa-view--agent-transcript-info nil))
+          (should (equal (niwa-view-segments-page-address data-buf base (+ base 2))
+                         '(:conversation nil :segment 1 :begin 0 :end 2)))))))
+
+  :doc "decoded body offsets, live root epoch and the next private child epoch"
+  (niwa-view-segments-test--with-view
+    (with-current-buffer data-buf
+      (goto-char (point-min))
+      (insert ":PROPERTIES:\n:TITLE: saved\n:END:\nλ日"))
+    (let ((base (niwa-session-artifacts-content-start data-buf)))
+      (should (equal (niwa-view-segments-page-address data-buf base (+ base 2))
+                     '(:conversation "root" :segment 3 :begin 0 :end 2)))
+      (let ((niwa-view--agent-transcript-p t)
+            (niwa-view--agent-transcript-info '(:entry (:path "agents/a.chat.org"))))
+        (setf (niwa-session-publication-queue session)
+              '((:artifacts ((:logical "agents/a.compact-0004.chat.org")
+                             (:logical "agents/b.compact-0007.chat.org")))))
+        (unwind-protect
+            (should (equal (niwa-view-segments-page-address data-buf base (+ base 2))
+                           '(:conversation "agents/a.chat.org" :segment 5 :begin 0 :end 2)))
+          (setf (niwa-session-publication-queue session) nil))))))
+
 (niwa-deftest niwa-view-segments-jump-to-prompt ()
   ,test
   (test)
+  :doc "a same-archive jump keeps the other window on its earlier prompt"
+  (save-window-excursion
+    (niwa-view-segments-test--with-view
+      (let ((path (niwa-session-artifacts-segment-path directory 1))
+            (niwa-view-render-page-bytes 96) first target)
+        (with-temp-buffer
+          (niwa-test--insert-transcript
+           (cl-loop for n below 50 append `((nil . ,(format "Query %02d\n" n))
+                                            (response . ,(format "Answer %02d" n)) (nil . "\n"))))
+          (write-region (point-min) (point-max) path nil 'silent)
+          (niwa-view-segments-test--publish session path)
+          (goto-char (point-min))
+          (search-forward "Query 01") (setq first (match-beginning 0))
+          (search-forward "Query 20") (setq target (match-beginning 0)))
+        (set-window-buffer (selected-window) view-buf)
+        (niwa-view-segments-jump-to-prompt 1 first (selected-window))
+        (search-forward "Query 01")
+        (let ((other (split-window-below)))
+          (set-window-point other (point))
+          (set-window-start other (line-beginning-position))
+          (should-not (string-search "Query 20" (buffer-string)))
+          (niwa-view-segments-jump-to-prompt 1 target (selected-window))
+          (forward-line 1)
+          (should (looking-at "Query 20"))
+          (should (equal "Query 01" (buffer-substring-no-properties
+                                     (window-start other) (window-point other))))))))
+
+  :doc "a jump loads an omitted prompt and restores the live page on return"
+  (niwa-view-segments-test--with-view
+    (let ((path (niwa-session-artifacts-segment-path directory 1))
+          (niwa-view-render-page-bytes 48) target)
+      (with-temp-buffer
+        (niwa-test--insert-transcript
+         (cl-loop for n below 30 append `((nil . ,(format "Query %02d\n" n))
+                                           (response . ,(format "Answer %02d" n)) (nil . "\n"))))
+        (write-region (point-min) (point-max) path nil 'silent)
+        (niwa-view-segments-test--publish session path)
+        (goto-char (point-min)) (search-forward "Query 12") (setq target (match-beginning 0)))
+      (niwa-view-go-to-segment 1)
+      (should-not (string-search "Query 12" (buffer-string)))
+      (let ((address (plist-get (car (plist-get niwa-view-render--pages :ranges)) :address)))
+        (should (equal "root" (plist-get address :conversation)))
+        (should (= 1 (plist-get address :segment)))
+        (should (<= 0 (plist-get address :begin) (plist-get address :end))))
+      (niwa-view-segments-jump-to-prompt 1 target)
+      (should (eq 'user (get-text-property (point) 'niwa-view-turn-role)))
+      (should (search-forward "Query 12" nil t))
+      (niwa-view-return-to-latest-segment)
+      (should (string-search "Live answer" (buffer-string)))))
+
   :doc "lands on the exact archived prompt despite identical previews"
   (save-window-excursion
     (niwa-view-segments-test--with-view

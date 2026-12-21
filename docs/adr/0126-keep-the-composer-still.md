@@ -18,6 +18,12 @@ leaves the viewport alone if the new end
 still fits. If not, it brings the last page into view without selecting the
 transcript or disturbing the dock's draft.
 
+A [history page](0119-keep-views-reconstructable-and-rendering-bounded.md#move-the-rendered-window-not-the-reader)
+edge is not the end. The live tip remains resident, so native end visibility
+still measures the real end. Reader margins and active regions pin source
+ranges; an expanded result’s body page is part of the reader anchor. The
+writer captures fresh window positions when publishing, not when scheduling.
+
 The first line of the composer is a permanent rail for the mode badge,
 pending actions and request activity. Its fixed cells repaint without moving
 draft or undo positions. The transcript keeps its status and interaction zones

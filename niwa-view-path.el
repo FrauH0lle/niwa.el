@@ -31,8 +31,29 @@
 (defconst niwa-view--path-absence-ttl 30
   "Seconds an absent remote path stays memoized before re-verification.")
 
+(defvar-local niwa-view--path-owner nil
+  "View owning verification when decorating in a temporary buffer.")
+
+(defun niwa-view-path-inherit (view)
+  "Share VIEW's verifier, including in nested temporary projections."
+  (setq niwa-view--path-owner (or (buffer-local-value 'niwa-view--path-owner view) view)))
+
 (defvar-local niwa-view--path-existence nil
   "Remote path existence memo: PATH -> (EXISTS-P . RECORDED-AT).")
+
+(defvar-local niwa-view--path-revision 0
+  "Version of path answers used by cached decorations.")
+
+(defvar-local niwa-view--path-expiry nil
+  "Earliest expiry of a negative answer used by this decoration version.")
+
+(defun niwa-view-path-revision ()
+  "Return the owning view's path revision, expiring negative answers on demand."
+  (with-current-buffer (or niwa-view--path-owner (current-buffer))
+    (when (and niwa-view--path-expiry (>= (float-time) niwa-view--path-expiry))
+      (setq niwa-view--path-expiry nil
+            niwa-view--path-revision (1+ niwa-view--path-revision)))
+    niwa-view--path-revision))
 
 (defvar-local niwa-view--path-pending nil
   "Remote paths left undecorated while awaiting verification.")
@@ -54,9 +75,8 @@
 
 (defun niwa-view--path-known-p (path)
   "Return non-nil when PATH is known to exist without target I/O."
-  (or (when-let* ((entry (and niwa-view--path-existence
-                              (gethash path niwa-view--path-existence))))
-        (car entry))
+  (or (with-current-buffer (or niwa-view--path-owner (current-buffer))
+        (and niwa-view--path-existence (car (gethash path niwa-view--path-existence))))
       (when-let* ((session (bound-and-true-p niwa--session))
                   (workspace (ignore-errors
                                (niwa-session-workspace session)))
@@ -69,13 +89,17 @@
   (when-let* ((entry (and niwa-view--path-existence
                           (gethash path niwa-view--path-existence))))
     (or (car entry)
-        (< (- (float-time) (cdr entry)) niwa-view--path-absence-ttl))))
+        (let ((expiry (+ (cdr entry) niwa-view--path-absence-ttl)))
+          (when (< (float-time) expiry)
+            (setq niwa-view--path-expiry (min expiry (or niwa-view--path-expiry expiry)))
+            t)))))
 
 (defun niwa-view--note-unverified-path (path)
   "Queue PATH for the idle verification pass."
-  (unless (niwa-view--path-memo-fresh-p path)
-    (add-to-list 'niwa-view--path-pending path)
-    (niwa-view--schedule-path-verification)))
+  (with-current-buffer (or niwa-view--path-owner (current-buffer))
+    (unless (niwa-view--path-memo-fresh-p path)
+      (add-to-list 'niwa-view--path-pending path)
+      (niwa-view--schedule-path-verification))))
 
 (defun niwa-view--schedule-path-verification ()
   "Arm this buffer's idle path verification pass."
@@ -169,6 +193,8 @@ Nil means the command failed and the caller checks each path itself."
                     (puthash path (cons exists (float-time))
                              niwa-view--path-existence))
                   pending (niwa-view--path-existences pending))
+                 (setq niwa-view--path-revision (1+ niwa-view--path-revision)
+                       niwa-view--path-expiry nil)
                  (niwa-view-rerender buffer)))))
          (lambda ()
            (when (buffer-live-p buffer)

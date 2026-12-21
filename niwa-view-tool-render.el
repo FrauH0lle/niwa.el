@@ -84,6 +84,7 @@
                   "niwa-view-disclosure" (&optional property))
 (declare-function niwa-view-disclosure-source-range
                   "niwa-view-disclosure" (data-buffer start end))
+(declare-function niwa-view-disclosure-source-start "niwa-view-disclosure" (source))
 (declare-function niwa-view-disclosure-state-for-key
                   "niwa-view-disclosure" (key))
 (declare-function niwa-view-disclosure-state-key
@@ -101,7 +102,16 @@
 (declare-function niwa-view-prepare-get "niwa-view-prepare" (source start end key))
 (defvar niwa-view-prepare-enabled)
 
+;; `niwa-view-redraw'
+(declare-function niwa-view-render--gap "niwa-view-redraw" (first last))
+(declare-function niwa-view-render--page-end "niwa-view-redraw" (start end))
+(defvar niwa-view-render--page-readers)
+(autoload 'niwa-view-render--gap "niwa-view-redraw")
+(autoload 'niwa-view-render--page-end "niwa-view-redraw")
+
 ;; `niwa-view-render'
+(declare-function niwa-view-render-decoration "niwa-view-render" (text &optional inset))
+(declare-function niwa-view-render-decoration-style "niwa-view-render" ())
 (declare-function niwa-view--complete-wrapped-tool-text-p
                   "niwa-view-render" (raw))
 (declare-function niwa-view--direct-tool-readable-text-p
@@ -154,6 +164,8 @@
                   "niwa-view-viewport" (thunk &optional types))
 (declare-function niwa-view-call-preserving-user-view-state
                   "niwa-view-viewport" (thunk &optional region follow-output))
+(declare-function niwa-view-response-cut "niwa-view-viewport" (map offset text))
+(declare-function niwa-view-response-translate "niwa-view-viewport" (map offset &optional to-source))
 (declare-function niwa-view-transcript-tail "niwa-view-viewport" ())
 
 
@@ -980,12 +992,162 @@ fold, anchors and restamping."
               (goto-char start)
               (niwa-view--insert-tool-input-block args key props)))))))))
 
-(defun niwa-view--render-expanded-body (rendering source)
-  "Insert the expanded body for RENDERING with SOURCE coordinates."
+(defvar niwa-view-render-page-bytes (* 256 1024)
+  "Trial source budget for a history page, not a limit on evidence.
+An indivisible activity group or a pinned selection can exceed it.")
+
+(defvar-local niwa-view-render--bodies nil
+  "Resident oversized disclosures by (source start . child discriminator).")
+
+(defun niwa-view-render--body-version ()
+  "Return the projection version to which body addresses belong."
+  (let ((data (niwa-view-segments-display-buffer)))
+    (list data (and (buffer-live-p data) (buffer-chars-modified-tick data))
+          niwa-view-render-page-bytes (niwa-view-render-decoration-style))))
+
+(defun niwa-view-render--body (address)
+  "Look up ADDRESS, a (START CHUNK CHILD) in the current projection."
+  (when niwa-view-render--bodies
+    (let* ((key (cons (car address) (nth 2 address)))
+           (entry (gethash key niwa-view-render--bodies)))
+      (when entry
+        (if (equal (plist-get entry :version) (niwa-view-render--body-version)) entry
+          (remhash key niwa-view-render--bodies)
+          nil)))))
+
+(defun niwa-view-render-body-text (address)
+  "Return the shared, read-only body string for ADDRESS, or nil."
+  (plist-get (niwa-view-render--body address) :text))
+
+(defun niwa-view-render-body-bounds (address)
+  "Return zero-based half-open character bounds of ADDRESS or nil."
+  (when-let* ((cuts (plist-get (niwa-view-render--body address) :cuts))
+              (chunk (cadr address))
+              ((<= 0 chunk (- (length cuts) 2))))
+    (cons (aref cuts chunk) (aref cuts (1+ chunk)))))
+
+(defun niwa-view-render-body-chunk (address offset)
+  "Find the chunk at character OFFSET in ADDRESS's body, including EOF."
+  (when-let* ((cuts (plist-get (niwa-view-render--body address) :cuts))
+              ((<= 0 offset (aref cuts (1- (length cuts))))))
+    (let ((lo 0) (hi (1- (length cuts))))
+      (while (> (- hi lo) 1)
+        (let ((mid (/ (+ lo hi) 2)))
+          (if (<= (aref cuts mid) offset) (setq lo mid) (setq hi mid))))
+      lo)))
+
+(defun niwa-view-render-body-evict (&optional source-start child)
+  "Drop CHILD of SOURCE-START, the entire source, or all resident bodies."
+  (when niwa-view-render--bodies
+    (cond ((null source-start) (setq niwa-view-render--bodies nil))
+          (child (remhash (cons source-start child) niwa-view-render--bodies))
+          (t (maphash (lambda (key _entry)
+                        (when (eql source-start (car key))
+                          (remhash key niwa-view-render--bodies)))
+                      niwa-view-render--bodies)))))
+
+(defun niwa-view-render-sweep-bodies ()
+  "Keep only indexed disclosures visible in the current projection."
+  (when niwa-view-render--bodies
+    (let ((version (niwa-view-render--body-version))
+          (visible (make-hash-table :test #'equal))
+          (pos (point-min)))
+      (while (< pos (point-max))
+        (when-let* ((address (get-text-property pos 'niwa-view-body-address)))
+          (puthash (cons (car address) (nth 2 address)) t visible))
+        (setq pos (next-single-property-change pos 'niwa-view-body-address nil (point-max))))
+      (maphash (lambda (key entry)
+                 (unless (and (gethash key visible) (equal (plist-get entry :version) version))
+                   (remhash key niwa-view-render--bodies)))
+               niwa-view-render--bodies)
+      (when (zerop (hash-table-count niwa-view-render--bodies))
+        (niwa-view-render-body-evict)))))
+
+(defun niwa-view-render-body-size ()
+  "Return resident disclosure count, body bytes and indexed chunks."
+  (let ((count 0) (bytes 0) (chunks 0))
+    (when niwa-view-render--bodies
+      (maphash (lambda (_key entry)
+                 (cl-incf count)
+                 (cl-incf bytes (string-bytes (plist-get entry :text)))
+                 (cl-incf chunks (1- (length (plist-get entry :cuts)))))
+               niwa-view-render--bodies))
+    (list :count count :bytes bytes :chunks chunks)))
+
+(defun niwa-view-render--body-cuts (body)
+  "Index BODY once, retaining character offsets rather than page copies."
+  (with-temp-buffer
+    (insert body)
+    (let ((pos (point-min)) (cuts (list 0)))
+      (while (< pos (point-max))
+        (setq pos (niwa-view-render--page-end pos (point-max)))
+        (push (1- pos) cuts))
+      (vconcat (nreverse cuts)))))
+
+(defun niwa-view-render--index-body (body rendering)
+  "Index BODY with its canonical RENDERING, merging empty display slices."
+  (let* ((raw (niwa-view-render--body-cuts body))
+         (fontified (niwa-view--fontify-as body (plist-get rendering :body-mode)))
+         (result (unless (memq (plist-get rendering :vtype) '(thinking-summary tool-group))
+                   (niwa-view-render-decoration fontified (concat (niwa-view--rendering-indent-blank) "    "))))
+         (text (or (car result) fontified)) (map (cdr result))
+         ;; A path button can span a cut even when display offsets are unchanged.
+         (cuts (let ((visible (list 0)))
+                 (cl-loop for i from 1 below (1- (length raw))
+                          for offset = (niwa-view-response-cut map (aref raw i) text)
+                          when (< (car visible) offset (length text)) do (push offset visible))
+                 (vconcat (nreverse (cons (length text) visible))))))
+    (list :text body :cuts cuts :version (niwa-view-render--body-version)
+          :display (unless (equal-including-properties body text) text)
+          :map map :rendering rendering)))
+
+(defun niwa-view-render-body-page (body source &optional child rendering)
+  "Return requested chunks of BODY for SOURCE and CHILD.
+Share RENDERING with the resident index to avoid re-preparing its result."
+  (if-let* (((> (string-bytes body) niwa-view-render-page-bytes))
+            (start (niwa-view-disclosure-source-start source)))
+      (let* ((address (list start 0 child))
+             (old (niwa-view-render--body address))
+             (entry (if (eq body (plist-get old :text)) old
+                      (niwa-view-render--index-body body rendering)))
+             (cuts (plist-get entry :cuts))
+             (display (or (plist-get entry :display) body))
+             (map (plist-get entry :map))
+             (count (1- (length cuts))) (wanted (list 0)) (next 0) parts)
+        (unless niwa-view-render--bodies
+          (setq niwa-view-render--bodies (make-hash-table :test #'equal)))
+        (puthash (cons start child) entry niwa-view-render--bodies)
+        ;; Only a temporary canonical turn asks for all chunks.
+        (if (eq niwa-view-render--page-readers 'all)
+            (setq wanted (number-sequence 0 count))
+          (dolist (reader niwa-view-render--page-readers)
+            (when (and (eql start (car reader)) (consp (cdr reader))
+                       (equal child (nth 2 reader)) (natnump (cadr reader))
+                       (< (cadr reader) count))
+              (push (cadr reader) wanted)))
+          (setq wanted (sort (cons count wanted) #'<)))
+        (dolist (index wanted)
+          (when (> index next)
+            (push (niwa-view-render--gap (list start next child) (list start (1- index) child)) parts))
+          (when (<= next index (1- count))
+            (let ((text (substring display (aref cuts index) (aref cuts (1+ index)))))
+              (add-text-properties 0 (length text)
+                                   (list 'niwa-view-body-page index
+                                         'niwa-view-response-map map
+                                         'niwa-view-response-base (niwa-view-response-translate map (aref cuts index) t)
+                                         'niwa-view-body-address (list start index child)) text)
+              (push text parts))
+            (setq next (1+ index))))
+        (apply #'concat (nreverse parts)))
+    body))
+
+(defun niwa-view--render-expanded-body (rendering source &optional child)
+  "Insert expanded RENDERING with SOURCE coordinates and CHILD identity."
   (let* ((body (or (plist-get rendering :body) ""))
          (body-mode (plist-get rendering :body-mode))
          (vtype (or (plist-get rendering :vtype) 'tool-summary))
-         (fontified (niwa-view--fontify-as body body-mode))
+         (page (niwa-view-render-body-page body source child rendering))
+         (fontified (if (eq page body) (niwa-view--fontify-as body body-mode) page))
          (header-line (niwa-view--rendering-header-block
                        ;; Only an expanded group header points its marker down.
                        (if (eq vtype 'tool-group)
@@ -1025,7 +1187,7 @@ fold, anchors and restamping."
       ;; disclosure expansion, preserving the exact reasoning payload.
       ;; A group's own rows follow and decorate themselves.
       (unless (memq vtype '(thinking-summary tool-group))
-        (niwa-view--decorate-markdown-in-range ins-start (point)))
+        (niwa-view--decorate-markdown-in-range ins-start (if (eq page body) (point) body-start)))
       (add-text-properties body-start (point)
                            `(line-prefix ,inset
                              wrap-prefix ,inset
@@ -1265,29 +1427,38 @@ body of the block that ran them."
     (niwa-view--insert-settled-child-call-block
      child source collapsed indent)))
 
+(defun niwa-view--resident-child-rendering (child source discriminator)
+  "Reuse a settled CHILD under SOURCE with the same DISCRIMINATOR.
+Only an identical call object can skip the renderer.  Execution rows
+also depend on transient progress and later terminal events."
+  (let* ((address (list (niwa-view-disclosure-source-start source) 0 discriminator))
+         (resident (plist-get (niwa-view-render--body address) :rendering)))
+    (if (eq child (plist-get resident :body-call)) resident
+      (when-let* ((row (niwa-view--child-call-rendering child)))
+        (if (or (member (plist-get child :tool) '("bash" "monitor" "eval"))
+                (eq (plist-get row :status) 'running)
+                (<= (string-bytes (or (plist-get row :body) "")) niwa-view-render-page-bytes))
+            row
+          (plist-put row :body-call child))))))
+
 (defun niwa-view--insert-settled-child-call-block
     (child source collapsed indent)
   "Insert CHILD's nested row under SOURCE; see the caller for COLLAPSED, INDENT."
-  (when-let* ((rendering (niwa-view--child-call-rendering child))
-              ((not (plist-get rendering :hidden-p)))
-              (source (or (plist-get child :source) source))
-              (source (and (consp source) (cons (car source) (cdr source)))))
-    (let* ((key (niwa-view--child-call-state-key child source))
-           (remembered (and (eq collapsed 'derive)
-                            (niwa-view-disclosure-state-for-key key)))
-           (mailbox-default-p
-            (and (plist-get rendering :mailbox-text)
-                 (eq collapsed 'derive) (not remembered)))
-           (collapsed (cond
-                       (remembered (cdr remembered))
-                       ((eq collapsed 'derive)
-                        (plist-get rendering :initially-collapsed-p))
-                       (t collapsed)))
-           (indent (or indent niwa-view--child-call-indent))
-           (niwa-view--rendering-indent
-            (concat niwa-view--rendering-indent indent))
-           (niwa-view--child-call-depth (1+ niwa-view--child-call-depth))
-           (start (point)))
+  (let* ((source (or (plist-get child :source) source))
+         (source (and (consp source) (cons (car source) (cdr source))))
+         (key (niwa-view--child-call-state-key child source))
+         (rendering (and source (niwa-view--resident-child-rendering child source (nthcdr 4 key))))
+         (remembered (and (eq collapsed 'derive) (niwa-view-disclosure-state-for-key key)))
+         (mailbox-default-p (and (plist-get rendering :mailbox-text)
+                                 (eq collapsed 'derive) (not remembered)))
+         (collapsed (cond (remembered (cdr remembered))
+                          ((eq collapsed 'derive) (plist-get rendering :initially-collapsed-p))
+                          (t collapsed)))
+         (indent (or indent niwa-view--child-call-indent))
+         (niwa-view--rendering-indent (concat niwa-view--rendering-indent indent))
+         (niwa-view--child-call-depth (1+ niwa-view--child-call-depth))
+         (start (point)))
+    (when (and rendering (not (plist-get rendering :hidden-p)))
       (cond
        ((plist-get rendering :completion-record)
         (let ((record (plist-get rendering :completion-record)))
@@ -1329,7 +1500,7 @@ body of the block that ran them."
        (collapsed
         (niwa-view--render-collapsed-header rendering source))
        (t
-        (niwa-view--render-expanded-body rendering source)))
+        (niwa-view--render-expanded-body rendering source (nthcdr 4 key))))
       ;; Descendants have their own source identity and disclosure state.
       ;; Stamp only this row's body, even when it contains a compound call.
       ;; Retain the full prefix so a row-local toggle keeps its parent inset.
@@ -1405,6 +1576,7 @@ does not overwrite the identity of the rows it owns."
               (niwa-view--rendering-indent ""))
           (niwa-view--insert-child-call-block
            child source (not collapsed) indent))
+        (unless collapsed (niwa-view-render-sweep-bodies))
         (when turn-id
           (put-text-property start (point) 'niwa-view-turn-id turn-id))))))
 
@@ -1828,6 +2000,8 @@ nothing else remains, and other list data unchanged."
   "Discard renderings overlapping DATA-BUF START..END before a local refresh.
 Local refreshes need this too: a full projection may not run again for a long
 conversation, and patched agent handles otherwise retain every old body."
+  (when (eq data-buf (niwa-view-segments-display-buffer))
+    (niwa-view-render-body-evict start))
   (when (hash-table-p niwa-view--tool-rendering-cache)
     (maphash
      (lambda (key _rendering)
@@ -1845,8 +2019,10 @@ COLLAPSED-ONLY requests a cached summary without retaining large bodies."
   (let* ((cache (and (hash-table-p niwa-view--tool-rendering-cache)
                      niwa-view--tool-rendering-cache))
          (key (and cache (niwa-view--tool-cache-key
-                          data-buf seg-start seg-end collapsed-only))))
+                          data-buf seg-start seg-end collapsed-only)))
+         (resident (and key (plist-get (niwa-view-render--body (list (cadr key))) :rendering))))
     (or (and key (gethash key cache))
+        (and key (equal key (plist-get resident :body-cache-key)) resident)
         (let* ((prepared (or (and collapsed-only (bound-and-true-p niwa-view-prepare-enabled)
                                   (niwa-view-prepare-get data-buf seg-start seg-end key))
                              (niwa-view--prepare-tool-segment data-buf seg-start seg-end)))
@@ -1857,7 +2033,9 @@ COLLAPSED-ONLY requests a cached summary without retaining large bodies."
           ;; freeze one snapshot per key, and render paths would alternate.
           (when (and key rendering (plist-get prepared :cacheable)
                      (not (eq (plist-get rendering :status) 'running)))
-            (puthash key (plist-put (copy-sequence rendering) :group-child nil) cache))
+            (if (> (string-bytes (or (plist-get rendering :body) "")) niwa-view-render-page-bytes)
+                (setq rendering (plist-put rendering :body-cache-key key))
+              (puthash key (plist-put (copy-sequence rendering) :group-child nil) cache)))
           rendering))))
 
 (defvar-local niwa-view--tool-row-starts nil

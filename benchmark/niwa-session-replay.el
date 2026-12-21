@@ -6,6 +6,7 @@
 
 ;;; Code:
 
+(require 'memory-report)
 (require 'niwa)
 (require 'niwa-chat)
 (require 'niwa-native)
@@ -49,6 +50,7 @@
   (with-current-buffer view
     (+ (length niwa-view-prepare--jobs)
        (if niwa-view-render--batch 1 0)
+       (if niwa-view-render--page-timer 1 0)
        (if niwa-view--pending-render-kind 1 0))))
 
 (defun niwa-session-replay--drain (view)
@@ -59,6 +61,53 @@
       (when (> (float-time) deadline) (error "Projection did not drain"))
       (sit-for 0.01)
       (redisplay t))))
+
+(defvar niwa-session-replay--edge-misses 0
+  "Number of sampled scrolls displaying a gap before its page was ready.")
+
+(defun niwa-session-replay--scroll (lines)
+  "Scroll LINES and check for visible page edges after redisplay."
+  (scroll-up lines)
+  (redisplay t)
+  (when (text-property-not-all (window-start) (window-end nil t) 'niwa-view-page-gap nil)
+    (cl-incf niwa-session-replay--edge-misses)))
+
+(defun niwa-session-replay--residency (view)
+  "Measure VIEW's resident text and cache graphs after the restore GC.
+Object estimates include reachable shared objects; do not sum them with
+whole-heap residency.  The replay has no active selection to pin."
+  (with-current-buffer view
+    (when mark-active (error "Unexpected pinned selection"))
+    (list :readers (length (get-buffer-window-list view nil t))
+          :view-bytes (+ (gap-size) (1- (position-bytes (point-max)))
+                         (memory-report-object-size (list (object-intervals view) (overlay-lists))))
+          :cache-bytes (memory-report-object-size
+                        (list niwa-view--response-fontify-cache niwa-view--tool-rendering-cache))
+          :transformed-response-bytes
+          (cl-loop for run in (plist-get niwa-view-render--pages :transforms)
+                   when (plist-get run :clean) sum (string-bytes (plist-get run :clean)))
+          :decorated-response-bytes
+          (vconcat (cl-loop for run in (plist-get niwa-view-render--pages :transforms)
+                            for text = (plist-get run :text)
+                            when text collect (string-bytes text)))
+          :response-map-bytes
+          (vconcat (cl-loop for run in (plist-get niwa-view-render--pages :transforms)
+                            when (plist-get run :text)
+                            collect (if-let* ((map (plist-get run :map)))
+                                        (memory-report-object-size map) 0)))
+          :indexed-body-bytes (plist-get (niwa-view-render-body-size) :bytes)
+          :body-map-bytes
+          (if niwa-view-render--bodies
+              (cl-loop for entry being the hash-values of niwa-view-render--bodies
+                       when (plist-get entry :map) sum (memory-report-object-size (plist-get entry :map))) 0)
+          :decorated-body-bytes
+          (if niwa-view-render--bodies
+              (cl-loop for entry being the hash-values of niwa-view-render--bodies
+                       when (plist-get entry :display) sum (string-bytes (plist-get entry :display))) 0)
+          :index-bytes (memory-report-object-size (plist-get niwa-view-render--pages :ranges))
+          :page-count (length (plist-get niwa-view-render--pages :ranges))
+          :gaps (niwa-view-render-gap-count)
+          :pinned-bytes 0)))
 
 (defun niwa-session-replay--expand (view)
   "Expand a real tool row in VIEW and verify the resulting disclosure."
@@ -83,7 +132,8 @@
           (error "Missed disclosure")))
       (recenter)
       (let ((start (float-time)))
-        (scroll-up 2) (redisplay t) (scroll-down 2) (redisplay t)
+        (niwa-session-replay--scroll 2)
+        (niwa-session-replay--scroll -2)
         (niwa-session-replay--ms start)))))
 
 (defun niwa-session-replay--check-sidecar (expected actual)
@@ -191,9 +241,11 @@
   "Return milliseconds since START."
   (* 1000 (- (float-time) start)))
 
-(defun niwa-session-replay (dir output)
-  "Replay DIR to OUTPUT, rejecting prompts and native compilation."
-  (let* ((reject (lambda (&rest _) (throw 'replay-stop "Unexpected interactive prompt")))
+(defun niwa-session-replay (dir output page-bytes)
+  "Replay DIR to OUTPUT using PAGE-BYTES, or zero to disable paging."
+  (let* ((niwa-view-render-page-bytes (if (zerop page-bytes) most-positive-fixnum page-bytes))
+         (niwa-session-replay--edge-misses 0)
+         (reject (lambda (&rest _) (throw 'replay-stop "Unexpected interactive prompt")))
          (minibuffer-setup-hook (list reject)))
     (when-let* ((reason
                  (catch 'replay-stop
@@ -246,13 +298,14 @@
              (restore (niwa-session-replay--ms start))
              (window (niwa--display-chat-buffer data))
              (composer (niwa-view-composer-buffer view))
-             initial reads paint scroll drain allocation resident samples history metadata saved save-ms draft)
+             initial reads paint scroll drain allocation resident residency samples history metadata saved save-ms draft)
         (unless (and window composer) (error "No composer"))
         (setq paint (niwa-session-replay--paint view start))
         (niwa-session-replay--drain view)
         (setq drain (niwa-session-replay--ms start)
               allocation (cl-mapcar #'- (memory-use-counts) before)
-              resident (cl-loop for (_ size used) in (garbage-collect) sum (* size used)))
+              resident (cl-loop for (_ size used) in (garbage-collect) sum (* size used))
+              residency (niwa-session-replay--residency view))
         (when (not (equal (plist-get publication :head)
                           (plist-get (niwa-session-publication-read dir) :head)))
           (error "Initial restore published a repair"))
@@ -322,7 +375,11 @@
           (with-temp-file output
             (insert
              (json-serialize
-              (list :library (symbol-file 'niwa-session-persistence-restore 'defun)
+              (append residency
+                      (list :page-bytes (if (= niwa-view-render-page-bytes most-positive-fixnum)
+                                            0 niwa-view-render-page-bytes)
+                    :edge-misses niwa-session-replay--edge-misses
+                    :library (symbol-file 'niwa-session-persistence-restore 'defun)
                     :emacs emacs-version :font (frame-parameter nil 'font)
                     :renderer (symbol-file 'niwa-view--tool-summary-line 'defun)
                     :redraw (symbol-file 'niwa-view--full-rerender 'defun)
@@ -341,7 +398,7 @@
                     :samples-ms (vconcat (nreverse samples)) :save-ms save-ms
                     :saved (cl-loop for path in (directory-files generation t "^[^.]")
                                     sum (file-attribute-size (file-attributes path)))
-                    :allocated-counts (vconcat allocation) :post-gc-bytes resident)))))))))
+                    :allocated-counts (vconcat allocation) :post-gc-bytes resident))))))))))
 
 (provide 'niwa-session-replay)
 ;;; niwa-session-replay.el ends here

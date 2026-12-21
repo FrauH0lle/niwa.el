@@ -100,6 +100,27 @@ BODY can release it by setting RELEASED and inspect WORKER."
       (should (equal "typing" (buffer-substring-no-properties (mark) (point)))))
     (should-not (string-search "preparing result" (buffer-string)))))
 
+(niwa-deftest niwa-view-prepare-retain
+  (:doc "evicting a page retires its parser and removes its source hook")
+  (niwa-prepare-test--with-tool
+    (niwa-prepare-test--paused
+      (let* ((job (car niwa-view-prepare--jobs))
+             (hook (niwa-view-prepare--job-kill-hook job)))
+        (should (memq hook (buffer-local-value 'kill-buffer-hook data-buf)))
+        (niwa-view-prepare-retain (list (list :role 'gap :start 1 :end 500)))
+        (should-not niwa-view-prepare--jobs)
+        (should-not (memq hook (buffer-local-value 'kill-buffer-hook data-buf)))
+        (niwa-prepare-test--wait (lambda () (not (thread-live-p worker))))))))
+
+(niwa-deftest niwa-view-prepare-retain/partial-turn
+  (:doc "a tool hidden by an interior gap loses its parser too")
+  (niwa-prepare-test--with-tool
+    (niwa-prepare-test--paused
+      (niwa-view-prepare-retain '((:role assistant :start 1 :end 5000
+                                  :segments ((gap 1 4000) (response 4000 5000)))))
+      (should-not niwa-view-prepare--jobs)
+      (niwa-prepare-test--wait (lambda () (not (thread-live-p worker)))))))
+
 (niwa-deftest niwa-view-prepare/groups
   (:doc "a result being prepared keeps its tool run folded into one row")
   (niwa-view-test--with-buffers
@@ -192,6 +213,46 @@ BODY can release it by setting RELEASED and inspect WORKER."
           (should (equal expected-draft (niwa-view-composer-draft-text)))
           (should (string-search "Later answer" (buffer-string)))
           (should-not (string-search "preparing result" (buffer-string))))))))
+
+(niwa-deftest niwa-view-prepare/paged-selection
+  (:doc "finishing a sibling read keeps the active selection in a later body chunk")
+  (niwa-prepare-test--with-tool
+    (let ((niwa-view-render-page-bytes 96)
+          (niwa-view-prepare--min-size 400)
+          (isearch-forward t))
+      (with-current-buffer data-buf (erase-buffer))
+      (niwa-view-test--insert-data
+       data-buf (concat "#+begin_tool\n(:name \"read\" :args nil)\n\n"
+                        (make-string 300 ?x) "FINAL tail\n#+end_tool\n") '(tool . "one"))
+      (niwa-view-test--insert-data data-buf "Between reads.\n" 'response)
+      (niwa-view-test--insert-data
+       data-buf (concat "#+begin_tool\n(:name \"read\" :args nil)\n\n"
+                        (make-string 600 ?y) "\n#+end_tool\n") '(tool . "two"))
+      (let ((niwa-view-render-page-target '(1))) (niwa-view--full-rerender))
+      (goto-char (text-property-any (point-min) (point-max) 'niwa-view-type 'tool-summary))
+      (niwa-view-toggle-section)
+      (should (isearch-search-string "FINAL" nil t))
+      (should (= 3 (get-text-property (1- (point)) 'niwa-view-body-page)))
+      (set-mark (- (point) 5))
+      (setq mark-active t)
+      (with-current-buffer data-buf
+        (goto-char (point-max))
+        (search-backward "yyy")
+        (replace-match "zzz"))
+      (niwa-prepare-test--paused
+        (niwa-prepare-test--wait (lambda () (not niwa-view-render--batch)))
+        (should (string-search "preparing result" (buffer-string)))
+        (ert-info ("During preparation")
+          (should mark-active)
+          (should (equal "FINAL" (buffer-substring-no-properties (mark) (point)))))
+        (setq released t)
+        (niwa-prepare-test--wait
+         (lambda () (and (not niwa-view-prepare--jobs) (not niwa-view-render--batch))))
+        (should-not (string-search "preparing result" (buffer-string)))
+        (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text)))
+        (ert-info ("After asynchronous publication")
+          (should mark-active)
+          (should (equal "FINAL" (buffer-substring-no-properties (mark) (point)))))))))
 
 (niwa-deftest niwa-view-render--refresh-source ()
   ,test

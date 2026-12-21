@@ -80,6 +80,10 @@
 (declare-function niwa-plan-approval-abort
                   "niwa-plan-mode" (&optional session outcome))
 
+;; `niwa-prompt-index'
+(declare-function niwa-session-artifacts-fork-point-spans "niwa-prompt-index" (buffer))
+(autoload 'niwa-session-artifacts-fork-point-spans "niwa-prompt-index")
+
 ;; `niwa-recovery'
 (autoload 'niwa-recovery-dismiss "niwa-recovery")
 
@@ -211,6 +215,9 @@
                   "niwa-view-redraw"
                   (&optional transcript-buffer source-changed-p))
 (declare-function niwa-view-render-batched-full "niwa-view-redraw" ())
+(declare-function niwa-view-render-ensure-source "niwa-view-redraw" (position &optional owned))
+(declare-function niwa-view-render-index-turns "niwa-view-redraw" ())
+(declare-function niwa-view-render-page-notify "niwa-view-redraw" ())
 (declare-function niwa-view-render-resume-batch "niwa-view-redraw" ())
 
 ;; `niwa-view-render'
@@ -228,6 +235,7 @@
                   "niwa-view-render" (key function &optional replacement cleanup))
 (declare-function niwa-view-render-toggle-user-input
                   "niwa-view-render" ())
+(declare-function niwa-view-render-user-visible-p "niwa-view-render" (turn data-buf))
 (declare-function niwa-view--user-turn-text
                   "niwa-view-render" (segments data-buf))
 
@@ -236,6 +244,7 @@
                   "niwa-view-segments" ())
 (declare-function niwa-view-segments-jump-to-prompt
                   "niwa-view-segments" (segment source-pos &optional window))
+(declare-function niwa-view-segments-prompt-header "niwa-view-segments" (buffer source-pos))
 (declare-function niwa-view-go-to-segment
                   "niwa-view-segments" (&optional number))
 (declare-function niwa-view-return-to-latest-segment
@@ -1837,6 +1846,9 @@ window's redisplay, which afterwards restores point to its earlier
 numeric position.  Text inserted or deleted above the composer would
 then move the cursor within the draft, or out of it."
   (when (and (eq (window-buffer window) (current-buffer))
+             (fboundp 'niwa-view-render-page-notify))
+    (niwa-view-render-page-notify))
+  (when (and (eq (window-buffer window) (current-buffer))
              (fboundp 'niwa-view--recheck-spinner-after-redisplay)
              (niwa-view--spinner-active-p))
     (niwa-view--recheck-spinner-after-redisplay)))
@@ -2226,138 +2238,120 @@ tweaks via `customize-face' apply uniformly."
     (and (< (point) limit)
          (niwa-view-zone-next limit))))
 
-(defun niwa-view--next-turn-position (limit)
-  "Return the next rendered turn position before LIMIT, or nil."
-  (let ((origin (point)))
-    (save-excursion
-      (niwa-view-next-turn)
-      (let ((pos (point)))
-        (and (> pos origin)
-             (< pos limit)
-             (get-text-property pos 'niwa-view-source)
-             pos)))))
-
 (defun niwa-view--previous-fragment-position ()
   "Return the previous navigatable fragment position."
   (save-excursion
     (niwa-view-zone-previous (point-min))))
 
-(defun niwa-view--previous-turn-position ()
-  "Return the previous rendered turn position, or nil."
-  (let ((origin (point)))
-    (save-excursion
-      (niwa-view-prev-turn)
-      (let ((pos (point)))
-        (and (< pos origin)
-             (get-text-property pos 'niwa-view-source)
-             pos)))))
+(defun niwa-view--move-turn (backward &optional display)
+  "Move to the adjacent turn, in reverse when BACKWARD.
+With DISPLAY, stop at intervening navigatable fragments too."
+  (let ((before (if backward #'> #'<)) previous done)
+    (while (not done)
+      (let* ((limit (niwa-view--display-navigation-limit))
+             (turn (if backward (niwa-view--previous-turn-position)
+                     (niwa-view--next-turn-position limit)))
+             (fragment (and display
+                            (if backward (niwa-view--previous-fragment-position)
+                              (niwa-view--next-fragment-position limit))))
+             (target
+              (cond ((not display) turn)
+                    ((or (= turn (point)) (>= turn limit)
+                         (not (get-text-property turn 'niwa-view-source))) fragment)
+                    ((and fragment (funcall before fragment turn)) fragment)
+                    (t turn)))
+             (gap (and target (< target limit) (get-text-property target 'niwa-view-page-gap)))
+             (edge (and gap (null (cdar gap)) (car (if backward (cdr gap) (car gap))))))
+        ;; A projection changes both candidates.  Resolve them again from
+        ;; the preserved reader, outside the fragment probes' save-excursion.
+        (cond
+         ((not edge)
+          (when target (goto-char target))
+          (setq done t))
+         ((and previous (not (funcall before previous edge))) (setq done t))
+         (t (setq previous edge)
+            (niwa-view-render-ensure-source edge)))))))
 
 (defun niwa-view-next-display ()
   "Move point to the next navigatable fragment or rendered turn."
   (interactive)
-  (let* ((limit (niwa-view--display-navigation-limit)))
-    (when (> (point) limit)
-      (goto-char limit))
-    (let* ((fragment-pos (niwa-view--next-fragment-position limit))
-           (turn-pos (niwa-view--next-turn-position limit))
-           (target (car (sort (delq nil (list fragment-pos turn-pos)) #'<))))
-      (when target
-        (goto-char target)))))
+  (goto-char (min (point) (niwa-view--display-navigation-limit)))
+  (niwa-view--move-turn nil t))
 
 (defun niwa-view-previous-display ()
   "Move point to the previous navigatable fragment or rendered turn."
   (interactive)
-  (let ((limit (niwa-view--display-navigation-limit)))
-    (when (> (point) limit)
-      (goto-char limit))
-    (let* ((fragment-pos (niwa-view--previous-fragment-position))
-           (turn-pos (niwa-view--previous-turn-position))
-           (target (car (sort (delq nil (list fragment-pos turn-pos)) #'>))))
-      (when target
-        (goto-char target)))))
+  (goto-char (min (point) (niwa-view--display-navigation-limit)))
+  (niwa-view--move-turn t t))
 
-(defun niwa-view--user-query-positions (limit)
-  "Return visible user query header positions before LIMIT."
-  (let ((pos (point-min))
-        positions)
-    (while (< pos limit)
-      (when (eq (get-text-property pos 'niwa-view-turn-role) 'user)
-        (push pos positions))
-      (setq pos
-            (or (next-single-property-change
-                 pos 'niwa-view-turn-role nil limit)
-                limit)))
-    (nreverse positions)))
+(defun niwa-view--move-user-query (backward)
+  "Move to the next query header, searching in reverse when BACKWARD."
+  (let* ((limit (niwa-view--display-navigation-limit))
+         (origin (min (point) limit))
+         (pos (point-min)) target)
+    (while (and (< pos limit) (if backward (<= pos origin) (not target)))
+      (let* ((gap (get-text-property pos 'niwa-view-page-gap))
+             (next (next-single-property-change
+                    pos 'niwa-view-page-gap nil
+                    (next-single-property-change pos 'niwa-view-turn-role nil limit))))
+        (cond
+         ((and gap (null (cdar gap)) (or backward (> next origin)))
+          (setq target (if backward (cdr gap) (car gap))))
+         ((and (eq (get-text-property pos 'niwa-view-turn-role) 'user)
+               (if backward (< pos origin) (> pos origin)))
+          (setq target pos)))
+        (setq pos next)))
+    (when (consp target)
+      ;; A gap may contain only assistant text.  Continue in source order
+      ;; until a query actually renders a header, not a mailbox notice.
+      (let ((turns (niwa-view-render-index-turns))
+            (data (niwa-view-segments-display-buffer))
+            (edge (car target)))
+        (setq target
+              (cl-loop for turn in (if backward (reverse turns) turns)
+                       for start = (plist-get turn :start)
+                       thereis (and (eq (plist-get turn :role) 'user)
+                                    (if backward (<= start edge) (>= start edge))
+                                    (niwa-view-render-user-visible-p turn data)
+                                    (progn (niwa-view-render-ensure-source start)
+                                           (niwa-view-segments-prompt-header data start)))))))
+    (when target (goto-char target))))
 
 (defun niwa-view-next-user-query ()
   "Move point to the next user query header."
   (interactive)
-  (let* ((limit (niwa-view--display-navigation-limit))
-         (origin (min (point) limit))
-         (target (cl-find-if
-                  (lambda (pos) (> pos origin))
-                  (niwa-view--user-query-positions limit))))
-    (when target
-      (goto-char target))))
+  (niwa-view--move-user-query nil))
 
 (defun niwa-view-previous-user-query ()
   "Move point to the previous user query header."
   (interactive)
-  (let* ((limit (niwa-view--display-navigation-limit))
-         (origin (min (point) limit))
-         target)
-    (dolist (pos (niwa-view--user-query-positions limit))
-      (when (< pos origin)
-        (setq target pos)))
-    (when target
-      (goto-char target))))
+  (niwa-view--move-user-query t))
+
+(defun niwa-view--next-turn-position (limit)
+  "Return the next canonical turn start or LIMIT."
+  (let ((end (or (cdr (niwa-view-disclosure-section-bounds 'niwa-view-turn-id))
+                 (point))))
+    (or (and (< end limit) (text-property-not-all end limit 'niwa-view-turn-id nil))
+        limit)))
+
+(defun niwa-view--previous-turn-position ()
+  "Return the previous canonical turn start or the buffer beginning."
+  (let ((start (or (car (niwa-view-disclosure-section-bounds 'niwa-view-turn-id))
+                   (point))))
+    (when (and (> start (point-min))
+               (not (get-text-property (1- start) 'niwa-view-turn-id)))
+      (setq start (previous-single-property-change start 'niwa-view-turn-id nil (point-min))))
+    (previous-single-property-change start 'niwa-view-turn-id nil (point-min))))
 
 (defun niwa-view-next-turn ()
   "Move point to the next turn header."
   (interactive)
-  (let ((pos (point))
-        (limit (or (niwa-view-transcript-tail) (point-max)))
-        (cur-source (get-text-property (point) 'niwa-view-source)))
-    ;; Move past the current turn (skip all positions with the same source)
-    (when cur-source
-      (while (and (< pos limit)
-                  (equal (get-text-property pos 'niwa-view-source)
-                         cur-source))
-        (setq pos (next-single-property-change
-                   pos 'niwa-view-source nil limit))))
-    ;; Find next position that has a source (skip separators)
-    (while (and (< pos limit)
-                (not (get-text-property pos 'niwa-view-source)))
-      (setq pos (next-single-property-change
-                 pos 'niwa-view-source nil limit)))
-    (goto-char (min pos limit))))
+  (niwa-view--move-turn nil))
 
 (defun niwa-view-prev-turn ()
   "Move point to the previous turn header."
   (interactive)
-  (let ((pos (point))
-        (cur-source (get-text-property (point) 'niwa-view-source)))
-    ;; Move before the current turn (skip all positions with the same source)
-    (when cur-source
-      (while (and (> pos (point-min))
-                  (equal (get-text-property pos 'niwa-view-source)
-                         cur-source))
-        (setq pos (or (previous-single-property-change pos 'niwa-view-source)
-                       (point-min)))))
-    ;; Skip separator regions (no source)
-    (while (and (> pos (point-min))
-                (not (get-text-property pos 'niwa-view-source)))
-      (setq pos (or (previous-single-property-change pos 'niwa-view-source)
-                     (point-min))))
-    ;; Now pos is inside the previous turn -- find its start
-    (let ((target-source (get-text-property pos 'niwa-view-source)))
-      (when target-source
-        (while (and (> pos (point-min))
-                    (equal (get-text-property (1- pos) 'niwa-view-source)
-                           target-source))
-          (setq pos (or (previous-single-property-change pos 'niwa-view-source)
-                         (point-min))))))
-    (goto-char pos)))
+  (niwa-view--move-turn t))
 
 (defun niwa-view-toggle-transcript ()
   "Toggle between the view buffer and the raw data buffer."
@@ -2394,6 +2388,17 @@ tweaks via `customize-face' apply uniformly."
 
 (defun niwa-view-goto-conversation-variant (fork-point-id)
   "Move point to the assistant header for FORK-POINT-ID."
+  (when-let* ((turns (niwa-view-render-index-turns))
+              (data (niwa-view-segments-display-buffer))
+              (record (cl-find fork-point-id (niwa-session-artifacts-fork-point-spans data)
+                               :key (lambda (span) (plist-get span :fork-point-id)) :test #'equal))
+              (turn (cl-find-if
+                     (lambda (turn)
+                       (and (eq (plist-get turn :role) 'assistant)
+                            (<= (plist-get turn :start) (plist-get record :record-start))
+                            (<= (plist-get record :transcript-cutoff) (plist-get turn :end))))
+                     turns)))
+    (niwa-view-render-ensure-source (plist-get turn :start)))
   (let ((limit (or (niwa-view-transcript-tail) (point-max)))
         (pos (point-min))
         found)

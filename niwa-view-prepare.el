@@ -79,6 +79,19 @@ Explicit synchronous projections and expansion leave this nil.")
     (niwa-view-prepare--retire job))
   (setq niwa-view-prepare--failed nil))
 
+(defun niwa-view-prepare-retain (turns)
+  "Retire jobs outside the materialized TURNS after a page replacement."
+  (dolist (job (copy-sequence niwa-view-prepare--jobs))
+    (let ((start (niwa-view-prepare--job-start job)))
+      (unless (seq-some (lambda (turn)
+                          (seq-some (lambda (segment)
+                                      (and (not (eq (car segment) 'gap))
+                                           (<= (cadr segment) start)
+                                           (< start (caddr segment))))
+                                    (plist-get turn :segments)))
+                        turns)
+        (niwa-view-prepare--retire job)))))
+
 (defun niwa-view-prepare-initialize ()
   "Initialize preparation ownership in the current view."
   (niwa-view-prepare-cancel)

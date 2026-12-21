@@ -42,6 +42,8 @@
 (autoload 'niwa-view-audit-toggle-hook-audit "niwa-view-audit")
 
 ;; `niwa-view-redraw'
+(declare-function niwa-view-render-logical-turn "niwa-view-redraw" (context function))
+(declare-function niwa-view-render-toggle-response-page "niwa-view-redraw" (key collapsed))
 (declare-function niwa-view--compaction-header
                   "niwa-view-redraw" (&optional open))
 
@@ -200,6 +202,21 @@ toggleable.")
                             niwa-view--data-turn-start))))
     (>= start turn-start)))
 
+(defvar niwa-view-render-page-bytes)
+(defvar-local niwa-view-disclosure--digests nil
+  "Data revision and range digests of oversized id-less disclosures.")
+
+(defun niwa-view-disclosure--digest (start end)
+  "Return the content anchor for START..END without recopying giant bodies."
+  (if (<= (- (position-bytes end) (position-bytes start)) niwa-view-render-page-bytes)
+      (md5 (buffer-substring-no-properties start end))
+    (let ((tick (buffer-chars-modified-tick)) (range (cons start end)))
+      (unless (eql tick (car niwa-view-disclosure--digests))
+        (setq niwa-view-disclosure--digests (cons tick (make-hash-table :test #'equal))))
+      (or (gethash range (cdr niwa-view-disclosure--digests))
+          (puthash range (md5 (buffer-substring-no-properties start end))
+                   (cdr niwa-view-disclosure--digests))))))
+
 (defun niwa-view-disclosure--source-anchor (source)
   "Return a render-time identity anchor for SOURCE in the data buffer.
 The anchor should remain stable when a source-backed segment extends in
@@ -240,7 +257,7 @@ place, but change when a later rewrite reuses the same numeric start."
                                end)))
                (and tool-id (list 'tool tool-id)))
              (and in-flight-p '(in-flight))
-             (md5 (buffer-substring-no-properties start end)))))))))
+             (niwa-view-disclosure--digest start end))))))))
 
 (defun niwa-view-disclosure-state-key (source vtype &optional previous-key)
   "Return the source-backed collapse-state key for SOURCE and VTYPE.
@@ -395,6 +412,9 @@ mailbox cards as the caller scans in display order."
                       ((memq vtype '(turn-header turn-summary)) 'turn-summary)
                       (t vtype))))
     (cond
+     ;; A paged response has a single choice, applied before materializing
+     ;; any of its slices.  Never splice or remember a fragment separately.
+     ((get-text-property position 'niwa-view-response-key) nil)
      ((or (niwa-view-disclosure--in-flight-source-p source)
           (niwa-view-disclosure--in-flight-key-p source-key)
           (and (markerp (car-safe source))
@@ -625,7 +645,7 @@ Return the normalized source coordinates used for the insertion."
                    (niwa-transcript-summary-body source))
                  'markdown-mode)))
         (when (eq vtype 'response)
-          (setq text (niwa-view--fontify-response (string-trim text))))
+          (setq text (niwa-view--fontify-response (niwa-view--visible-response-text (string-trim text)))))
         (when (eq vtype 'prompt-summary)
           (let* ((source-text
                   (niwa-view-disclosure-data-substring
@@ -864,8 +884,10 @@ restore the turn with all inner section state intact.  Signals a
            (summary (pcase role
                       ('user (niwa-view--user-turn-summary
                               turn-start turn-end))
-                      ('assistant (niwa-view--assistant-turn-summary
-                                   turn-start turn-end))))
+                      ('assistant
+                       (if (plist-get context :window-turn)
+                           (niwa-view-render-logical-turn context #'niwa-view--assistant-turn-summary)
+                         (niwa-view--assistant-turn-summary turn-start turn-end)))))
            (face (pcase role
                    ('user 'niwa-view-user-header)
                    ('assistant 'niwa-view-assistant-header))))
@@ -1035,10 +1057,14 @@ in-flight row's request is dropped once its turn is replaced."
                      ((not (eq collapsed (and (get-text-property
                                                found 'niwa-view-collapsed)
                                               t)))))
-           (save-excursion
-             (goto-char found)
-             (funcall function (get-text-property found 'niwa-view-source)
-                      (get-text-property found 'niwa-view-type)))))))))
+           ;; A projection replacement restores semantic point itself; an
+           ;; excursion marker into the deleted view cannot do that.
+           (if-let* ((key (get-text-property found 'niwa-view-response-key)))
+               (niwa-view-render-toggle-response-page key collapsed)
+             (save-excursion
+               (goto-char found)
+               (funcall function (get-text-property found 'niwa-view-source)
+                        (get-text-property found 'niwa-view-type))))))))))
 
 (defun niwa-view-toggle-section ()
   "Toggle the current disclosure, retaining its source and desired fold state."
@@ -1313,7 +1339,7 @@ from signalling `args-out-of-range' on stale source coordinates."
                     (niwa-view-disclosure-record-state source vtype nil)
                     (when turn-id
                       (put-text-property
-                       view-start body-end 'niwa-view-turn-id turn-id)))
+                       view-start (point) 'niwa-view-turn-id turn-id)))
                   ;; The delete above collapsed an in-flight marker that
                   ;; sat inside the section to VIEW-START, which is where
                   ;; the turn content still starts, so only a marker that

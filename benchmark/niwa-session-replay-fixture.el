@@ -14,11 +14,11 @@
   "Check replay guards and detection of history and sidecar drift."
   (cl-letf (((symbol-function 'niwa-session-replay--run)
              (lambda (_dir _output) (read-directory-name "Resume in: "))))
-    (should (equal (should-error (niwa-session-replay nil nil))
+    (should (equal (should-error (niwa-session-replay nil nil 0))
                    '(error "Unexpected interactive prompt"))))
   (cl-letf (((symbol-function 'niwa-session-replay--run)
              (lambda (_dir _output) (niwa-native--build))))
-    (should (equal (should-error (niwa-session-replay nil nil))
+    (should (equal (should-error (niwa-session-replay nil nil 0))
                    '(error "Unexpected native build"))))
   (with-temp-buffer
     (insert (propertize "answer" 'gptel 'response))

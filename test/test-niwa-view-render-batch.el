@@ -13,8 +13,10 @@
 (require 'niwa-prompt-index)
 (require 'niwa-view)
 (require 'niwa-session-catalog)
+(require 'niwa-view-markdown)
 (require 'niwa-view-redraw)
 (require 'niwa-view-render)
+(require 'niwa-view-table)
 
 (defmacro niwa-batch-test--with-history (&rest body)
   "Run BODY with six exchanges and a multiline composer draft."
@@ -1490,6 +1492,765 @@ projection."
         (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))
         (should (= (+ (niwa-view-composer-draft-start) 4)
                    (with-current-buffer (niwa-view-composer-buffer) (point))))))))
+
+(defun niwa-batch-test--page-union ()
+  "Visit every source page and concatenate its rendered units exactly once."
+  (let ((origin (plist-get niwa-view-render--pages :origin)) text)
+    (dolist (page (plist-get niwa-view-render--pages :ranges))
+      (let* ((begin (plist-get (plist-get page :address) :begin))
+             (niwa-view-render-page-target (list (+ origin begin)))
+             (pos (point-min)))
+        (niwa-view--full-rerender)
+        (while (< pos (point-max))
+          (let* ((context (get-text-property pos 'niwa-view-turn-context))
+                 (next (next-single-property-change pos 'niwa-view-turn-context nil (point-max))))
+            ;; A split turn still has one header and closing separator.
+            ;; Take each from its owning edge, and each actual rendered
+            ;; response run from its page (not a repeated live tip).
+            (dolist (unit (plist-get page :turns))
+              (cond
+               ((eq (plist-get context :turn) unit)
+                (push (buffer-substring-no-properties pos next) text))
+               ((and context (eq (plist-get context :turn) (plist-get unit :owner)))
+                (let* ((slice (car (plist-get unit :segments)))
+                       (start (text-property-any pos next 'niwa-view-type 'response)))
+                  (while (and start (/= (cadr slice) (car (get-text-property start 'niwa-view-source))))
+                    (setq start (text-property-any (next-single-property-change start 'niwa-view-source nil next)
+                                                   next 'niwa-view-type 'response)))
+                  (should start)
+                  (push (buffer-substring-no-properties
+                         (if (nth 3 slice) start pos)
+                         (if (nth 4 slice) (next-single-property-change start 'niwa-view-source nil next) next))
+                        text)))))
+            (setq pos next)))))
+    (apply #'concat (nreverse text))))
+
+(niwa-deftest niwa-view-render-batched-full/pages ()
+  ,test
+  (test)
+  :doc "root and agent render the tip, not an idle fill; search visits every reply"
+  (dolist (agent '(nil t))
+    (niwa-view-test--with-buffers
+      (dotimes (n 32)
+        (niwa-view-test--insert-data data-buf (format "Ask %02d\n" n) nil)
+        (niwa-view-test--insert-data data-buf (format "Reply %02d with details.\n" n) 'response))
+      (with-current-buffer view-buf
+        (setq niwa-view--agent-transcript-p agent)
+        (niwa-view--full-rerender)
+        (let ((expected (buffer-string)) (niwa-view-render-page-bytes 96)
+              (isearch-forward nil) seen)
+          (goto-char (point-max))
+          (niwa-view-render-batched-full)
+          (cl-loop repeat 200 while niwa-view-render--batch do
+                   (niwa-view-render--batch-step view-buf niwa-view-render--batch))
+          (should-not niwa-view-render--batch)
+          (should (string-search "Reply 31" (buffer-string)))
+          (should-not (string-search "Reply 12" (buffer-string)))
+          (should (equal (niwa-batch-test--page-union)
+                         (substring expected (text-property-not-all
+                                              0 (length expected) 'niwa-view-turn-context nil expected))))
+          (goto-char (point-max))
+          (dotimes (n 32)
+            (let ((reply (format "Reply %02d" (- 31 n))))
+              (should (funcall (isearch-search-fun) reply nil t))
+              (push (match-string-no-properties 0) seen)
+              (should (< (buffer-size) (length expected)))))
+          (should (equal seen (seq-filter (lambda (line) (string-prefix-p "Reply" line))
+                                          (mapcar (lambda (line) (substring line 0 (min 8 (length line))))
+                                                  (split-string expected "\n")))))))))
+  :doc "settling the first oversized response switches to a bounded projection"
+  (niwa-batch-test--with-history
+    (let ((niwa-view-render-page-bytes 512))
+      (niwa-batch-test--stream-background-turn
+       data-buf view-buf "Large" (concat "Beginning\n" (make-string 5000 ?x) "Finished.\n"))
+      (niwa-batch-test--append-fork-record data-buf)
+      (goto-char (point-max))
+      (niwa-view-render-refresh-latest-turn data-buf)
+      (should (eq niwa-view--pending-render-kind 'full))
+      (cancel-timer niwa-view--render-timer)
+      (niwa-view--flush-scheduled-render view-buf)
+      (cl-loop repeat 200 while niwa-view-render--batch do
+               (niwa-view-render--batch-step view-buf niwa-view-render--batch))
+      (should niwa-view-render--pages)
+      (should (string-search "Finished." (buffer-string)))
+      (should-not (string-search "Beginning" (buffer-string)))
+      (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))))
+  :doc "the native Isearch entry crosses multiple gaps in both directions"
+  (niwa-batch-test--with-history
+    (let ((niwa-view-render-page-bytes 48) (isearch-forward nil))
+      (goto-char (point-max))
+      (niwa-view--full-rerender)
+      (goto-char (point-max))
+      (should (isearch-search-string "Response 0" nil t))
+      (should (looking-at "Response 0"))
+      (setq isearch-forward t)
+      (should (isearch-search-string "Response 3" nil t))
+      (should (equal "Response 3" (match-string-no-properties 0)))))
+  :doc "Isearch pop restores the pages holding its numeric search state"
+  (niwa-batch-test--with-history
+    (let ((niwa-view-render-page-bytes 48) (isearch-forward nil) isearch-cmds)
+      (goto-char (point-max))
+      (niwa-view--full-rerender)
+      (goto-char (point-max)) (search-backward "Response 5")
+      (let ((before (buffer-string)))
+        (isearch-push-state)
+        (should (isearch-search-string "Response 1" nil t))
+        (isearch-push-state)
+        (isearch-pop-state)
+        (should (looking-at "Response 5"))
+        (should (equal before (buffer-string))))))
+  :doc "a region spanning distant readers pins only materialized pages"
+  (niwa-batch-test--with-history
+    (let ((niwa-view-render-page-bytes 48) (niwa-view-render-page-target '(1)))
+      (goto-char (point-max))
+      (niwa-view--full-rerender)
+      (goto-char (point-min)) (search-forward "Response 0")
+      (set-mark (point)) (setq mark-active t)
+      (search-forward "Response 5")
+      (let ((niwa-view-render-page-target nil) (before (buffer-string)))
+        (dotimes (_ 3) (niwa-view--full-rerender))
+        (should (equal before (buffer-string)))
+        (should (and mark-active (> (point) (mark)))))))
+  :doc "one huge response spans pages and a source search crosses its middle"
+  (niwa-view-test--with-buffers
+    (niwa-view-test--insert-data data-buf "Long question\n" nil)
+    (niwa-view-test--insert-data
+     data-buf (mapconcat (lambda (n) (format "Unicode λ line %04d." n))
+                         (number-sequence 0 999) "\n") 'response)
+    (with-current-buffer view-buf
+      (niwa-view--full-rerender)
+      (let ((niwa-view-render-page-bytes 1024) (isearch-forward nil)
+            (expected (buffer-substring-no-properties
+                       (text-property-not-all (point-min) (point-max) 'niwa-view-turn-context nil)
+                       (point-max))))
+        (goto-char (point-max))
+        (niwa-view--full-rerender)
+        (should (equal expected (niwa-batch-test--page-union)))
+        (should (string-search "line 0999" (buffer-string)))
+        (should-not (string-search "line 0500" (buffer-string)))
+        (goto-char (point-max))
+        (should (funcall (isearch-search-fun) "line 0500" nil t))
+        (should (looking-at "line 0500"))
+        (should-not (string-search "line 0800" (buffer-string)))
+        (should (string-search "Long question" (buffer-string)))))))
+
+(defmacro niwa-batch-test--paged-reply (text &rest body)
+  "Render TEXT as a settled, paged reply and run BODY at the tip."
+  (declare (indent 1))
+  `(niwa-view-test--with-buffers
+     (niwa-view-test--insert-data data-buf "Question\n" nil)
+     (niwa-view-test--insert-data data-buf ,text 'response)
+     (with-current-buffer view-buf
+       (let ((niwa-view-render-page-bytes 64) (isearch-forward nil))
+         (niwa-view--full-rerender)
+         (goto-char (point-max))
+         ,@body))))
+
+(niwa-deftest niwa-view-render-batched-full/canonical-pages ()
+  ,test
+  (test)
+  :doc "a redraw cannot split a live writer or duplicate its next update"
+  (niwa-view-test--with-buffers
+    (with-current-buffer view-buf
+      (let ((niwa-view-render-page-bytes 64))
+        (niwa-view-stream-begin-turn niwa-view--status-marker
+                                     (with-current-buffer data-buf (copy-marker (point-min))))
+        (niwa-view-test--insert-data data-buf (concat "FIRST" (make-string 210 ?x) "LAST") 'response)
+        (niwa-view-render-live-update data-buf)
+        (goto-char (point-min)) (search-forward "FIRST")
+        (niwa-view--full-rerender)
+        (niwa-view-test--insert-data data-buf "END" 'response)
+        (niwa-view-render-live-update data-buf)
+        (should (= 1 (niwa-view-test--count-substring "FIRST" (buffer-string))))
+        (should (= 1 (niwa-view-test--count-substring "Assistant" (buffer-string))))
+        (should (string-search "LASTEND" (buffer-string))))))
+  :doc "the first paged projection pins both ends of a live selection"
+  (niwa-batch-test--with-history
+    (let ((niwa-view-render-page-bytes 64))
+      (niwa-batch-test--stream-background-turn
+       data-buf view-buf "Choose" (concat (make-string 130 ?x) "MIDDLE" (make-string 150 ?y)))
+      (goto-char (point-min)) (search-forward "MIDDLE")
+      (set-mark (- (point) 6)) (setq mark-active t)
+      (niwa-view-render-batched-full)
+      (cl-loop repeat 100 while niwa-view-render--batch do
+               (niwa-view-render--batch-step view-buf niwa-view-render--batch))
+      (should mark-active)
+      (should (equal "MIDDLE" (buffer-substring-no-properties (point) (mark))))))
+  :doc "a partial response is one foldable turn with its complete fork point"
+  (niwa-batch-test--paged-reply (concat (make-string 220 ?x) "LAST\n")
+    (niwa-batch-test--append-fork-record data-buf)
+    (niwa-view--full-rerender)
+    (goto-char (point-max)) (search-backward "LAST")
+    (should (equal "fp-test" (plist-get (niwa-view-fork-point-at-point) :fork-point-id)))
+    (let ((id (get-text-property (point) 'niwa-view-turn-id)))
+      (search-backward "Assistant")
+      (should (eq id (get-text-property (point) 'niwa-view-turn-id)))
+      (niwa-view-toggle-section)
+      (should-not (text-property-any (point-min) (point-max) 'niwa-view-type 'response))))
+  :doc "cuts inside complete plan protocol never expose hidden content"
+  (niwa-batch-test--paged-reply
+      (concat "Review:\n<proposed_plan>\n" (make-string 140 ?x) "SECRET-PLAN\n</proposed_plan>\nAfter")
+    (should (string-search "After" (buffer-string)))
+    (should-not (isearch-search-string "SECRET-PLAN" nil t))
+    (should (isearch-search-string "Review:" nil t)))
+  :doc "adjacent reasoning and activity groups can be paged separately"
+  (niwa-view-test--with-buffers
+    (dotimes (i 32)
+      (niwa-view-test--insert-data
+       data-buf (format "(:name \"read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n" i i)
+       `(tool . ,(format "call_%d" i)))
+      (niwa-view-test--insert-data
+       data-buf (format "#+begin_reasoning\nNext file %02d\n#+end_reasoning\n" i) 'ignore))
+    (with-current-buffer view-buf
+      (let ((niwa-view-render-page-bytes 512))
+        (niwa-view--full-rerender)
+        (should-not (string-search "Next file 15" (buffer-string)))
+        (should (string-search "Next file 31" (buffer-string)))
+        (should (> (length (plist-get niwa-view-render--pages :ranges)) 4)))))
+  :doc "forward visits start after transcript properties"
+  (niwa-batch-test--with-history
+    (with-current-buffer data-buf
+      (goto-char (point-min)) (insert ":PROPERTIES:\n:ID: foo\n:END:\n"))
+    (let ((niwa-view-render-page-bytes 48))
+      (niwa-view-render-project-segment data-buf nil 'forward)
+      (should (string-search "Prompt 0" (buffer-string)))
+      (should-not (get-text-property (point) 'niwa-view-page-gap))))
+  :doc "folded turns are restored by identity, not page ordinals"
+  (niwa-batch-test--with-history
+    (let ((niwa-view-render-page-bytes 48))
+      (let ((niwa-view-render-page-target '(1))) (niwa-view--full-rerender))
+      (goto-char (point-min)) (search-forward "Assistant") (beginning-of-line)
+      (niwa-view-toggle-section)
+      (goto-char (point-max)) (search-backward "Response 5")
+      (niwa-view-render-project-segment data-buf (niwa-view-render-capture-segment-state) nil)
+      (should (looking-at "Response 5"))
+      (let ((niwa-view-render-page-target '(1))) (niwa-view--full-rerender))
+      (goto-char (point-min)) (search-forward "Assistant") (beginning-of-line)
+      (should (eq 'turn-summary (get-text-property (point) 'niwa-view-type)))))
+  :doc "response fold survives eviction and rematerialization"
+  (niwa-view-test--with-buffers
+    (dotimes (n 8)
+      (niwa-view-test--insert-data data-buf (format "Ask %d\n" n) nil)
+      (niwa-view-test--insert-data data-buf (format "Reply %d\nA\nB\nC\n" n) 'response))
+    (with-current-buffer view-buf
+      (let ((niwa-view-render-page-bytes 80))
+        (let ((niwa-view-render-page-target '(1))) (niwa-view--full-rerender))
+        (goto-char (point-min)) (search-forward "Reply 0") (niwa-view-toggle-section)
+        (goto-char (point-max)) (niwa-view--full-rerender)
+        (should-not (string-search "Reply 0" (buffer-string)))
+        (let ((niwa-view-render-page-target '(1))) (niwa-view--full-rerender))
+        (should (get-text-property (text-property-any (point-min) (point-max) 'niwa-view-type 'response)
+                                   'niwa-view-collapsed)))))
+  :doc "one transformed response is folded and re-expanded as one disclosure"
+  (niwa-batch-test--paged-reply
+      (concat "Review:\n<proposed_plan>\n" (make-string 140 ?x) "SECRET-PLAN\n</proposed_plan>\n"
+              (make-string 320 ?y) "After")
+    (let ((run (car (plist-get niwa-view-render--pages :transforms))))
+      (should (> (string-bytes (plist-get run :text)) 320)))
+    (should (isearch-search-string "Review:" nil t))
+    (niwa-view-toggle-section)
+    (should-not (plist-get (car (plist-get niwa-view-render--pages :transforms)) :text))
+    (let ((niwa-view-render--segment-folds (niwa-view-disclosure-state-snapshot)))
+      (niwa-view-disclosure-reset-state)
+      (niwa-view--full-rerender data-buf t))
+    (should-not (string-search "After" (buffer-string)))
+    (should-not (string-search "SECRET-PLAN" (buffer-string)))
+    (goto-char (text-property-any (point-min) (point-max) 'niwa-view-type 'response))
+    (niwa-view-toggle-section)
+    (should (string-search "After" (buffer-string)))
+    (should-not (string-search "SECRET-PLAN" (buffer-string)))
+    (should (string-search "Load history" (buffer-string))))
+  :doc "forward and backward Isearch match words and lines straddling a cut"
+  (dolist (needle '("MARKER" "MAR\nKER"))
+    (dolist (direction '(nil t))
+      (niwa-batch-test--paged-reply (concat (make-string 61 ?x) needle (make-string 240 ?y))
+        (setq isearch-forward direction)
+        (when direction (goto-char (point-min)))
+        (should (isearch-search-string needle nil t))
+        (should (equal needle (match-string-no-properties 0))))))
+  :doc "C-r incremental extension rebases the original point and barrier"
+  (niwa-batch-test--paged-reply (concat (make-string 110 ?x) "Zebra" (make-string 106 ?y))
+    (save-window-excursion
+      (switch-to-buffer view-buf)
+      (goto-char (point-max))
+      (let ((old-ring search-ring))
+        (let ((search-ring nil) (inhibit-message t) (message-log-max nil))
+          (isearch-mode nil nil nil nil)
+          (unwind-protect
+              (progn
+                (isearch-process-search-string "Z" "Z")
+                (should isearch-success)
+                (isearch-process-search-string "e" "e")
+                (should isearch-success)
+                (should (looking-at "Zebra")))
+            (isearch-done)))
+        (should (equal old-ring search-ring)))))
+  :doc "reverse Isearch can start inside a gap"
+  (niwa-batch-test--with-history
+    (let ((niwa-view-render-page-bytes 48) (isearch-forward nil))
+      (goto-char (point-max)) (niwa-view--full-rerender)
+      (goto-char (point-min)) (search-forward "Load history")
+      (should (isearch-search-string "Response 0" nil t)))))
+
+(niwa-deftest niwa-view-render-batched-full/reader-projection ()
+  ,test (test)
+  :doc "a Markdown contraction before the first split preserves the selected source"
+  (niwa-batch-test--with-history
+    (let ((niwa-view-render-page-bytes 256)
+          (lines (apply #'concat (make-list 32 (concat (make-string 80 ?x) "\n")))))
+      (niwa-batch-test--stream-background-turn
+       data-buf view-buf "Choose" (concat "[Text](https://example.com)\n" lines "MIDDLE\n" lines))
+      (goto-char (point-min)) (search-forward "MIDDLE")
+      (set-mark (- (point) 6)) (setq mark-active t)
+      (niwa-view-render-batched-full)
+      (cl-loop repeat 200 while niwa-view-render--batch do
+               (niwa-view-render--batch-step view-buf niwa-view-render--batch))
+      (should mark-active)
+      (should (equal "MIDDLE" (buffer-substring-no-properties (point) (mark))))))
+  :doc "a paged fold leaves point on the disclosure for an immediate second toggle"
+  (niwa-batch-test--paged-reply (concat (make-string 220 ?x) "LAST")
+    (search-backward "LAST")
+    (niwa-view-toggle-section)
+    (should (get-text-property (point) 'niwa-view-collapsed))
+    (niwa-view-toggle-section)
+    (should (string-search "LAST" (buffer-string))))
+  :doc "an unchanged live index expires at interruption and settlement"
+  (dolist (interrupt '(t nil))
+    (niwa-view-test--with-buffers
+      (with-current-buffer view-buf
+        (let ((niwa-view-render-page-bytes 64))
+          (niwa-view-stream-begin-turn niwa-view--status-marker
+                                       (with-current-buffer data-buf (copy-marker (point-min))))
+          (niwa-view-test--insert-data data-buf (make-string 295 ?x) 'response)
+          (niwa-view-render-live-update data-buf)
+          (niwa-view--full-rerender)
+          (should (niwa-view-render--cache-current-p data-buf))
+          (if interrupt (niwa-view-stream-stop)
+            (with-current-buffer data-buf (niwa-view-stream-render-response (point-min) (point-max))))
+          (should-not (niwa-view-render--cache-current-p data-buf))
+          (goto-char (point-max))
+          (niwa-view-render-batched-full)
+          (cl-loop repeat 100 while niwa-view-render--batch do
+                   (niwa-view-render--batch-step view-buf niwa-view-render--batch))
+          (should (> (length (plist-get niwa-view-render--pages :ranges)) 3))))))
+  :doc "a fence crossing a page cut still has a working copy action"
+  (niwa-batch-test--paged-reply
+      (concat (make-string 49 ?x) "\n```elisp\n(message \"code\")\n```\nThe end!")
+    (niwa-view-render-ensure-source 10)
+    (should-not (string-search "```" (buffer-string)))
+    (let ((pos (text-property-not-all (point-min) (point-max) 'niwa-view-code-block-range nil))
+          (kill-ring nil) (inhibit-message t) (interprogram-cut-function nil))
+      (should pos)
+      (button-activate (button-at pos))
+      (should (equal (car kill-ring) "(message \"code\")"))))
+  :doc "regexp matches can consume more than the pattern length across a cut"
+  (dolist (pattern '("MARKER.*END" "MARKER.*\n.*END"))
+    (dolist (forward '(nil t))
+      (niwa-batch-test--paged-reply
+          (concat (make-string 110 ?x) "MARKER" (make-string 49 ?a)
+                  (and (string-search "\n" pattern) "\n") "END" (make-string 120 ?y))
+        (let ((isearch-forward forward) (isearch-regexp t))
+          (when forward (goto-char (point-min)))
+          (should (isearch-search-string pattern nil t))
+          (should (string-prefix-p "MARKER" (match-string-no-properties 0)))))))
+  :doc "reverse search past an activity separator resumes after the loaded response"
+  (niwa-view-test--with-buffers
+    (niwa-view-test--insert-data data-buf "Prompt\n" nil)
+    (niwa-view-test--insert-data data-buf (concat "FIRST" (make-string 187 ?a) "\n") 'response)
+    (niwa-view-test--insert-data data-buf "#+begin_tool\n(:name \"read\" :args nil)\n\nhello\n#+end_tool\n"
+                                 '(tool . "read-1"))
+    (niwa-view-test--insert-data data-buf "The end!" 'response)
+    (with-current-buffer view-buf
+      (let ((niwa-view-render-page-bytes 64) (isearch-forward nil))
+        (niwa-view--full-rerender) (goto-char (point-max))
+        (should (isearch-search-string "FIRST" nil t)))))
+  :doc "whole-turn summaries include the first response line and all lines"
+  (niwa-batch-test--paged-reply
+      (concat "FIRST\n" (mapconcat (lambda (n) (format "detailed line %04d" n)) (number-sequence 1 200) "\n")
+              "\nFINAL")
+    (search-backward "Assistant") (niwa-view-toggle-section)
+    (should (string-search "Assistant — FIRST (205 lines)" (buffer-string))))
+  :doc "a folded response before a reasoning block remains reachable at the tip"
+  (niwa-view-test--with-buffers
+    (niwa-view-test--insert-data data-buf (concat "FIRST" (make-string 283 ?a) "\n") 'response)
+    (niwa-view-test--insert-data data-buf "#+begin_reasoning\nNext\n#+end_reasoning\n" 'ignore)
+    (niwa-view-test--insert-data data-buf "The end!" 'response)
+    (with-current-buffer view-buf
+      (let ((niwa-view-render-page-bytes 96))
+        (niwa-view--full-rerender)
+        (niwa-view-render-ensure-source 1)
+        (goto-char (point-min)) (search-forward "FIRST") (niwa-view-toggle-section)
+        (goto-char (point-max)) (niwa-view--full-rerender)
+        (should (or (string-search "FIRST" (buffer-string))
+                    (string-search "Load history" (buffer-string)))))))
+  :doc "a match across separate responses in one turn crosses an omitted activity group"
+  (dolist (forward '(nil t))
+    (niwa-view-test--with-buffers
+      (niwa-view-test--insert-data data-buf (concat "FIRST" (make-string 183 ?a) "\n") 'response)
+      (niwa-view-test--insert-data data-buf "#+begin_reasoning\nNext\n#+end_reasoning\n" 'ignore)
+      (niwa-view-test--insert-data data-buf (concat (make-string 178 ?b) "END") 'response)
+      (with-current-buffer view-buf
+        (let ((isearch-forward forward) (isearch-regexp t))
+          (dolist (niwa-view-render-page-bytes '(1024 64))
+            (goto-char (point-max))
+            (niwa-view--full-rerender)
+            (goto-char (if forward (point-min) (point-max)))
+            (should (isearch-search-string "FIRST\\(?:.\\|\n\\)*END" nil t))
+            (should-not (string-search "Load history" (match-string-no-properties 0))))))))
+  :doc "restoring a whole-turn stash leaves code copy working"
+  (niwa-batch-test--paged-reply
+      (concat (make-string 49 ?x) "\n```elisp\n(message \"code\")\n```\nThe end!")
+    (niwa-view-render-ensure-source 10)
+    (goto-char (point-min)) (search-forward "Assistant")
+    (niwa-view-toggle-section)
+    (niwa-view-toggle-section)
+    (let ((pos (text-property-not-all (point-min) (point-max) 'niwa-view-code-block-range nil))
+          (kill-ring nil) (inhibit-message t) (interprogram-cut-function nil))
+      (should pos)
+      (button-activate (button-at pos))
+      (should (equal (car kill-ring) "(message \"code\")"))))
+  :doc "a resident prefix cannot truncate a greedy regexp before the gap"
+  (niwa-batch-test--paged-reply (concat "FIRST" (make-string 256 ?x) "LAST")
+    (niwa-view-render-ensure-source 10)
+    (goto-char (point-min))
+    (let ((isearch-forward t) (isearch-regexp t))
+      (should (isearch-search-string "FIRST.*" nil t))
+      (should (string-suffix-p "LAST" (match-string-no-properties 0)))))
+  :doc "a rewritten response does not retain both cleaned and decorated text"
+  (niwa-batch-test--paged-reply
+      (concat "Review:\n<proposed_plan>\nsecret\n</proposed_plan>\n" (make-string 256 ?x) "After")
+    (let ((run (car (plist-get niwa-view-render--pages :transforms))))
+      (should (string-suffix-p "After\n" (plist-get run :text)))
+      (should-not (plist-get run :clean))))
+  :doc "a split turn can match from its response into an expanded body"
+  (dolist (forward '(nil t))
+    (niwa-view-test--with-buffers
+      (niwa-view-test--insert-data data-buf (concat "FIRST" (make-string 210 ?x) "\n") 'response)
+      (niwa-view-test--insert-data data-buf
+                                   (concat "#+begin_tool\n(:name \"read\" :args nil)\n\n"
+                                           (make-string 175 ?y) "TARGET\n#+end_tool\n") '(tool . "one"))
+      (with-current-buffer view-buf
+        (let ((niwa-view-render-page-bytes 64) (isearch-forward forward) (isearch-regexp t))
+          (niwa-view--full-rerender)
+          (goto-char (text-property-any (point-min) (point-max) 'niwa-view-type 'tool-summary))
+          (niwa-view-toggle-section)
+          (goto-char (if forward (point-min) (point-max)))
+          (should (isearch-search-string "FIRST\\(?:.\\|\n\\)*TARGET" nil t))
+          (should-not (string-search "Load history" (match-string-no-properties 0)))))))
+  :doc "a giant turn with no top-level gaps still reports its internal gap"
+  (niwa-batch-test--paged-reply (make-string 224 ?x)
+    (should (= 1 (niwa-view-render-gap-count)))))
+
+(niwa-deftest niwa-view-render-batched-full/decoration-map ()
+  ,test (test)
+  :doc "the canonical end is a valid selection endpoint after streaming"
+  (niwa-batch-test--with-history
+    (let ((niwa-view-render-page-bytes 256))
+      (niwa-batch-test--stream-background-turn
+       data-buf view-buf "Choose" (concat (apply #'concat (make-list 70 (concat (make-string 80 ?x) "\n"))) "LAST"))
+      (goto-char (point-min)) (search-forward "LAST")
+      (set-mark (- (point) 4)) (setq mark-active t)
+      (niwa-view-render-batched-full)
+      (cl-loop repeat 200 while niwa-view-render--batch do
+               (niwa-view-render--batch-step view-buf niwa-view-render--batch))
+      (should mark-active)
+      (should (equal "LAST" (buffer-substring-no-properties (point) (mark))))))
+  :doc "table contraction cannot move the last page past the decorated text"
+  (niwa-batch-test--paged-reply
+      (concat "| Header | Column |\n|---|---|\n"
+              (apply #'concat (make-list 30 "| very long text here in my test column                | ok |\n"))
+              "\nFINAL")
+    (should (search-backward "FINAL" nil t))
+    ;; The page owns its layout; idle realignment cannot change the map.
+    (niwa-view-render-ensure-source 100) (goto-char (point-max))
+    (should (search-backward "ok" nil t))
+    (save-window-excursion
+      (set-window-buffer (selected-window) (current-buffer))
+      (set-window-start (selected-window) (line-beginning-position))
+      (let ((before (buffer-string)))
+        (should-not (niwa-view-table-rerender (selected-window)))
+        (should (equal before (buffer-string)))))
+    (should-not (get-text-property (point) 'niwa-view-table-source)))
+  :doc "wide split tables preserve cell order, search and selection; ordinary tables still wrap cells"
+  (let* ((row (concat (make-string 120 ?x) "LAST"))
+         (text (concat "| Left | Right |\n|---|---|\n| " row " | TOKEN |\n\n" (make-string 180 ?y))))
+    (cl-letf (((symbol-function 'niwa-view-table--usable-columns) (lambda (&rest _) 60)))
+      (with-temp-buffer
+        (insert text)
+        (niwa-view-render-decorate (point-min) (copy-marker (point-max) t))
+        (should (string-search "│" (buffer-string)))
+        (should-not (string-search row (buffer-string))))
+      (niwa-batch-test--paged-reply text
+        (should (isearch-search-string row nil t))
+        (should (equal row (match-string-no-properties 0)))
+        (let ((isearch-forward t))
+          (should (isearch-search-string "TOKEN" nil t)))
+        (set-mark (- (point) 5)) (setq mark-active t)
+        (niwa-view--full-rerender)
+        (should (equal "TOKEN" (buffer-substring-no-properties (point) (mark)))))))
+  :doc "padding after a removal retains the first surviving source character"
+  (with-temp-buffer
+    (insert "A    B")
+    (put-text-property 1 2 'niwa-view-source-offset 4)
+    (put-text-property 6 7 'niwa-view-source-offset 10)
+    (let ((map (niwa-view-response-map 1 7)))
+      (should (equal '(4 4 4 4 4 10)
+                     (mapcar (lambda (pos) (niwa-view-response-translate map pos t))
+                             (number-sequence 0 5))))
+      (should (= 0 (niwa-view-response-translate map 4)))
+      (should (= 5 (niwa-view-response-translate map 10)))))
+  :doc "a projection error preserves the previous transcript and composer boundaries"
+  (niwa-batch-test--paged-reply (concat (make-string 210 ?x) "LAST")
+    (search-backward "LAST") (set-mark (+ 4 (point))) (setq mark-active t)
+    (let ((before (buffer-string)) (tail (niwa-view-transcript-tail)))
+      (cl-letf (((symbol-function 'niwa-view-render--insert-response-page)
+                 (lambda (&rest _) (error "Projection failed"))))
+        (should-error (niwa-view--full-rerender)))
+      (should (equal before (buffer-string)))
+      (should (= tail (niwa-view-transcript-tail)))
+      (should (equal "LAST" (buffer-substring-no-properties (point) (mark))))
+      (niwa-view--full-rerender)
+      (should (equal before (buffer-string)))))
+  :doc "the decoration environment resolves session-relative paths on every page"
+  (niwa-view-test--with-buffers
+    (niwa-view-test--insert-data data-buf (concat (make-string 210 ?x) "\nSee niwa-view.el:24") 'response)
+    (with-current-buffer view-buf
+      (let* ((root (file-name-directory (locate-library "niwa-view")))
+             (niwa--session (niwa-session--create :workspace (niwa-workspace--create :root root))))
+        (dolist (niwa-view-render-page-bytes '(1500 64))
+          (niwa-view--full-rerender)
+          (goto-char (point-max)) (search-backward "niwa-view.el")
+          (should (equal (expand-file-name "niwa-view.el" root) (get-text-property (point) 'niwa-view-path)))))))
+  :doc "folded code copy survives later appends to the same transcript"
+  (niwa-batch-test--paged-reply
+      (concat (make-string 49 ?x) "\n```elisp\n(message \"code\")\n```\nThe end!")
+    (niwa-view-render-ensure-source 10)
+    (goto-char (point-min)) (search-forward "Assistant")
+    (niwa-view-toggle-section) (niwa-view-toggle-section)
+    (niwa-batch-test--stream-background-turn data-buf view-buf "New" "reply")
+    (let ((pos (text-property-not-all (point-min) (point-max) 'niwa-view-code-block-range nil))
+          (kill-ring nil) (inhibit-message t) (interprogram-cut-function nil))
+      (should pos)
+      (button-activate (button-at pos))
+      (should (equal (car kill-ring) "(message \"code\")"))))
+  :doc "invisible link destinations do not strand a gap on an empty page"
+  (niwa-batch-test--paged-reply
+      (concat "FIRST\n[Text](https://example.com/" (make-string 300 ?q) ")\nMISSING\n" (make-string 140 ?x) "END")
+    (niwa-view-render-ensure-source 10)
+    (goto-char (point-min)) (search-forward "FIRST")
+    (cl-loop repeat 10 until (string-search "MISSING" (buffer-string)) do
+             (goto-char (point-min)) (search-forward "Load history")
+             (button-activate (button-at (point))))
+    (should (string-search "MISSING" (buffer-string)))))
+
+(niwa-deftest niwa-view-render-batched-full/generated-runs ()
+  ,test (test)
+  :doc "plain decoration has one interval, not one per source character"
+  (dolist (body '(nil t))
+    (with-temp-buffer
+      (insert (apply #'concat (make-list 3000 (concat (make-string 80 ?x) "\n"))))
+      (let ((decorate (symbol-function 'niwa-view--decorate-markdown-in-range)))
+        (cl-letf (((symbol-function 'niwa-view--decorate-markdown-in-range)
+                   (lambda (start end)
+                     (should-not (next-single-property-change start 'niwa-view-source-offset))
+                     (funcall decorate start end))))
+          (should-not (niwa-view-render-decorate (point-min) (copy-marker (point-max) t) body))))))
+  :doc "table source and its idle layout do not retain temporary stamps"
+  (niwa-view-test--with-buffers
+    (niwa-view-test--insert-data data-buf (concat "| A | B |\n|---|---|\n" (apply #'concat (make-list 500 "| alpha   | beta   |\n"))) 'response)
+    (with-current-buffer view-buf
+      (niwa-view--full-rerender) (goto-char (point-min)) (search-forward "alpha")
+      (let ((source (get-text-property (point) 'niwa-view-table-source)))
+        (should source)
+        (let ((stamp (text-property-not-all 0 (length source) 'niwa-view-source-offset nil source))) (should-not stamp)))
+      (save-window-excursion
+        (set-window-buffer (selected-window) view-buf)
+        (set-window-start (selected-window) (point-min))
+        (niwa-view-table-rerender (selected-window))
+        (should-not (text-property-not-all (point-min) (point-max) 'niwa-view-source-offset nil)))))
+  :doc "idle layout and a cached full redraw agree on offsets after the table"
+  (niwa-view-test--with-buffers
+    (niwa-view-test--insert-data data-buf (concat "| Left | Right |\n|---|---|\n| " (make-string 148 ?x) "LAST | TOKEN |\n\nEND") 'response)
+    (with-current-buffer view-buf
+      (save-window-excursion
+        (set-window-buffer (selected-window) view-buf)
+        (niwa-view--full-rerender)
+        (set-window-start (selected-window) (point-min))
+        (should (niwa-view-table-rerender (selected-window)))
+        (goto-char (point-min)) (search-forward "END") (set-mark (- (point) 3)) (setq mark-active t)
+        (niwa-view--full-rerender)
+        (should (equal "END" (buffer-substring-no-properties (point) (mark)))))))
+  :doc "failed materializations never populate invisible runs in the installed index"
+  (niwa-view-test--with-buffers
+    (dotimes (i 5)
+      (niwa-view-test--insert-data data-buf (format "Ask %d\n" i) nil)
+      (niwa-view-test--insert-data data-buf (concat (apply #'concat (make-list 35 (concat (make-string 80 ?x) "\n"))) "LAST\n") 'response))
+    (with-current-buffer view-buf
+      (let ((niwa-view-render-page-bytes 256))
+        (niwa-view--full-rerender)
+        (let ((index niwa-view-render--pages) (before (buffer-string)))
+          (cl-letf (((symbol-function 'niwa-view-render--insert-response-page) (lambda (&rest _) (error "Projection failed"))))
+            (dolist (pos '(10 2860 5710)) (should-error (niwa-view-render-ensure-source pos))))
+          (should (equal before (buffer-string)))
+          (should (eq index niwa-view-render--pages))
+          (should (= 1 (cl-count-if (lambda (run) (plist-get run :text)) (plist-get index :transforms))))))))
+  :doc "panel copy survives a layout change while the turn is folded"
+  (dolist (from '(33 80))
+    (let ((width from))
+      (cl-letf (((symbol-function 'niwa-view-table--usable-columns) (lambda (&rest _) width)))
+        (niwa-batch-test--paged-reply
+            (concat "| Left | Right |\n|---|---|\n| " (make-string 40 ?x) " | TOKEN |\n\n```elisp\n(message \"code\")\n```\n")
+          (niwa-view-render-ensure-source 95)
+          (goto-char (point-min)) (search-forward "Assistant") (niwa-view-toggle-section)
+          (setq width (- 113 width))
+          (niwa-view-toggle-section)
+          (let ((pos (text-property-not-all (point-min) (point-max) 'niwa-view-code-block-range nil))
+                (kill-ring nil) (inhibit-message t) (interprogram-cut-function nil))
+            (should pos) (button-activate (button-at pos))
+            (should (equal (car kill-ring) "(message \"code\")"))))))))
+
+(niwa-deftest niwa-view-render-batched-full/panel-search
+  (:doc "native search finds an unloaded generated panel label")
+  (niwa-batch-test--paged-reply
+      (concat (make-string 90 ?x) "\n```elisp\n(message \"code\")\n```\nThe end!" (make-string 120 ?x))
+    (let ((isearch-forward ,forward))
+      (goto-char (if isearch-forward (point-min) (point-max)))
+      (should (isearch-search-string "elisp" nil t))
+      (should (equal "elisp" (match-string-no-properties 0)))))
+  (forward) t nil)
+
+(niwa-deftest niwa-view-render-batched-full/generated-selection
+  (:doc "selection on generated text survives full redraw")
+  (niwa-batch-test--paged-reply
+      (if (equal ,cell "elisp") "```elisp\n(message \"code\")\n```\n"
+        (concat (make-string 128 ?x) "\n| Foo | Bar |\n|---|---|\n| One | Two |\n\n" (make-string 120 ?y)))
+    (niwa-view-render-ensure-source 150)
+    (goto-char (point-min)) (search-forward ,cell) (set-mark (match-beginning 0)) (setq mark-active t)
+    (niwa-view--full-rerender)
+    (should (equal ,cell (buffer-substring-no-properties (mark) (point)))))
+  (cell) "One" "Two" "elisp")
+
+(niwa-deftest niwa-view-render-batched-full/resized-selection
+  (:doc "a changed table layout keeps a nonempty selection with both table boundaries")
+  (let ((width 80))
+    (cl-letf (((symbol-function 'niwa-view-table--usable-columns) (lambda (&rest _) width)))
+      (niwa-batch-test--paged-reply
+          (concat "| Left | Right |\n|---|---|\n| " (make-string 40 ?x) " | TOKEN |\n\n" (make-string 120 ?y))
+        (niwa-view-render-ensure-source 10)
+        (niwa-view-render-ensure-source 80)
+        (goto-char (point-min)) (search-forward "TOKEN")
+        (set-mark (- (point) 5)) (setq mark-active t width 33)
+        (niwa-view--full-rerender)
+        (should mark-active)
+        (let ((selection (buffer-substring-no-properties (point) (mark))))
+          (should (string-search "Left" selection))
+          (should (string-search "TOKEN" selection)))))))
+
+(niwa-deftest niwa-view-render-ensure-source/legal-prompt
+  (:doc "a legalized page that starts on a new question carries that question alone")
+  (niwa-view-test--with-buffers
+    (pcase-dolist (`(,name ,lines ,width ,prefix) ,exchanges)
+      (niwa-view-test--insert-data data-buf (format "Ask %s\n" name) nil)
+      (niwa-view-test--insert-data
+       data-buf (concat prefix "```text\n"
+                        (mapconcat (lambda (n) (format "c%s%02d %s" name n (make-string width ?x)))
+                                   (number-sequence 1 lines) "\n")
+                        "\n```\n") 'response))
+    (with-current-buffer view-buf
+      (let ((niwa-view-render-page-bytes 300))
+        (niwa-view--full-rerender)
+        (niwa-view-render-ensure-source
+         (with-current-buffer data-buf (goto-char (point-min)) (search-forward "cB12")))
+        (should (string-search "cB12" (buffer-string)))
+        (should (string-search "Ask B" (buffer-string)))
+        (should-not (string-search "Ask A" (buffer-string))))))
+  (exchanges)
+  '((A 14 24 "") (B 12 4 "") (C 14 24 ""))
+  ;; B's second slice pulls the earlier page containing A's tentative tail.
+  '((A 10 24 "") (B 14 43 "x\n") (C 14 24 "")))
+
+(niwa-deftest niwa-view-render-batched-full/whole-blocks ()
+  ,test (test)
+  :doc "a streamed table and its selected row stay together at settlement"
+  (niwa-batch-test--with-history
+    (let ((niwa-view-render-page-bytes 256))
+      (niwa-batch-test--stream-background-turn
+       data-buf view-buf "Choose"
+       (concat "| Left | Right |\n|---|---|\n"
+               (mapconcat (lambda (n) (format "| row-%d | %s |" n (make-string 120 ?x))) (number-sequence 1 32) "\n")
+               "\n\n" (make-string 1200 ?z)))
+      (goto-char (point-min)) (search-forward "row-20")
+      (set-mark (match-beginning 0)) (setq mark-active t)
+      (niwa-view-render-batched-full)
+      (cl-loop repeat 200 while niwa-view-render--batch do (niwa-view-render--batch-step view-buf niwa-view-render--batch))
+      (should (equal "row-20" (buffer-substring-no-properties (point) (mark))))
+      (should (string-search "row-1 " (buffer-string)))
+      (should (string-search "row-32 " (buffer-string)))))
+  :doc "a link is loaded with its full button, never just a prefix"
+  (let ((label (make-string 211 ?z)))
+    (niwa-batch-test--paged-reply (concat "[" label "](https://example.com)\n" (make-string 170 ?y))
+      (niwa-view-render-ensure-source 10)
+      (goto-char (point-min)) (search-forward "zzz")
+      (should (equal label (button-label (button-at (point)))))))
+  :doc "an oversized code panel loads and evicts whole, and scrolling past it advances"
+  (let ((code (concat "BEG\n" (make-string 800 ?x) "\nFIN")))
+    (niwa-batch-test--paged-reply (concat (make-string 350 ?a) "\n```text\n" code "\n```\nNEXT\n" (make-string 530 ?z))
+      (niwa-view-render-ensure-source 520)
+      (should (string-search (concat "text ⧉\n" code "\n\n") (buffer-string)))
+      (goto-char (point-min)) (search-forward "FIN")
+      (unless (search-forward "NEXT" nil t)
+        (search-forward "Load history") (button-activate (button-at (point))))
+      (should (string-search "NEXT" (buffer-string)))
+      (goto-char (point-max)) (niwa-view--full-rerender)
+      (should-not (string-search "text ⧉" (buffer-string)))
+      (should-not (string-search "FIN" (buffer-string)))))
+  :doc "multibyte code copies after a fold without referring to a cache or byte offset"
+  (niwa-batch-test--paged-reply (concat "Héllo\n```elisp\n(message \"ñ\")\n```\n" (make-string 200 ?y))
+    (niwa-view-render-ensure-source 11)
+    (goto-char (point-min)) (search-forward "Assistant") (niwa-view-toggle-section) (niwa-view-toggle-section)
+    (let ((kill-ring nil) (inhibit-message t) (interprogram-cut-function nil))
+      (goto-char (point-min)) (search-forward "elisp") (button-activate (button-at (point)))
+      (should (equal '("(message \"ñ\")") kill-ring))))
+  :doc "the closing newline belongs to the panel, not the following page"
+  (dolist (forward '(nil t))
+    (niwa-batch-test--paged-reply (concat (make-string 90 ?x) "\n```elisp\n(message \"code\")\n```\nThe end!" (make-string 120 ?y))
+      (let ((isearch-forward forward))
+        (goto-char (if forward (point-min) (point-max)))
+        (should (isearch-search-string "\nThe end!" nil t))
+        (goto-char (point-min)) (search-forward "(message \"code\")\n")
+        (set-mark (match-beginning 0)) (setq mark-active t)
+        (niwa-view--full-rerender)
+        (should (equal "(message \"code\")\n" (buffer-substring-no-properties (mark) (point))))))))
+
+(niwa-deftest niwa-view-render-page-update
+  (:doc "a deferred viewport check validates its source and prepares private decorations exactly once")
+  (niwa-view-test--with-buffers
+    (dotimes (i 5)
+      (niwa-view-test--insert-data data-buf (format "Ask %d\n" i) nil)
+      (niwa-view-test--insert-data data-buf (concat (apply #'concat (make-list 35 (concat (make-string 80 ?x) "\n"))) "LAST\n") 'response))
+    (with-current-buffer view-buf
+      (let ((niwa-view-render-page-bytes 256) (calls 0) (decorate (symbol-function 'niwa-view-render-decoration)))
+        (niwa-view--full-rerender)
+        (save-window-excursion
+          (set-window-buffer (selected-window) view-buf)
+          (goto-char (point-min)) (set-window-start (selected-window) (point-min))
+          (let ((index niwa-view-render--pages) (before (buffer-string)))
+            (niwa-view-render-page-notify)
+            (when (eq ,mode 'stale) (with-current-buffer data-buf (erase-buffer) (insert "Replaced\n")))
+            (cl-letf (((symbol-function 'niwa-view-render-decoration)
+                       (lambda (&rest args) (cl-incf calls) (apply decorate args))))
+              (niwa-view-render-page-update view-buf)
+              (should niwa-view-render--batch)
+              (when (eq ,mode 'once) (should (zerop calls)))
+              (niwa-view-render--batch-step view-buf niwa-view-render--batch)
+              (if (eq ,mode 'cancel)
+                  (progn (should (> calls 0)) (niwa-view-render-cancel-batch)
+                         (should (eq index niwa-view-render--pages)) (should (equal before (buffer-string)))
+                         (should (= 1 (cl-count-if (lambda (run) (plist-get run :text)) (plist-get index :transforms)))))
+                (cl-loop repeat 200 while niwa-view-render--batch do (niwa-view-render--batch-step view-buf niwa-view-render--batch))
+                (if (eq ,mode 'once) (should (= calls 1))
+                  (should (string-search "Replaced" (buffer-string)))))))))))
+  (mode) 'cancel 'once 'stale)
 
 (provide 'test-niwa-view-render-batch)
 ;;; test-niwa-view-render-batch.el ends here

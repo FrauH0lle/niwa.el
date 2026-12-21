@@ -128,35 +128,37 @@
   ,test
   (test)
   :doc "drains real scheduled projection without dispatch and preserves text and composer"
-  (niwa-benchmark--with-view
-   (lambda (data view)
-     (with-current-buffer data (niwa-benchmark--projection-history))
-     (with-current-buffer view
-       (should (niwa-view-composer-display (selected-window)))
-       (niwa-view-test--insert-composer-draft "> benchmark draft\nsecond line" 4)
-       (let ((composer (niwa-view-composer-window)))
-         (set-window-point composer
-                           (+ 4 (niwa-view-composer-draft-start))))
-       (niwa-view--full-rerender data)
-       (let ((reference (buffer-substring-no-properties
-                         (point-min) (niwa-view-transcript-tail)))
-             (source (with-current-buffer data (buffer-string))))
-         (should (string-match-p "Result 39" reference))
-         (should (string-match-p "read" reference))
-         ;; Drive callbacks twice to cover repeated planning/publication,
-         ;; not merely a no-op after the first completed job.
-         (dotimes (_ 2)
-           (should (> (niwa-benchmark--projection-drain) 1))
-           (should-not niwa-view-render--batch)
-           (should (equal reference (buffer-substring-no-properties
-                                     (point-min) (niwa-view-transcript-tail))))
-           (should (equal "> benchmark draft\nsecond line"
-                          (niwa-view-composer-draft-text)))
-           (should (= 4 (niwa-view-test--composer-point-offset)))
-           (should (= (window-point (niwa-view-composer-window))
-                      (with-current-buffer (niwa-view-composer-buffer) (point))))
-           (should (equal-including-properties
-                    source (with-current-buffer data (buffer-string))))))))))
+  (niwa-benchmark--without-paging
+    (niwa-benchmark--with-view
+     (lambda (data view)
+       (with-current-buffer data (niwa-benchmark--projection-history))
+       (with-current-buffer view
+         (should (niwa-view-composer-display (selected-window)))
+         (niwa-view-test--insert-composer-draft "> benchmark draft\nsecond line" 4)
+         (let ((composer (niwa-view-composer-window)))
+           (set-window-point composer
+                             (+ 4 (niwa-view-composer-draft-start))))
+         (niwa-view--full-rerender data)
+         (let ((reference (buffer-substring-no-properties
+                           (point-min) (niwa-view-transcript-tail)))
+               (source (with-current-buffer data (buffer-string))))
+           (should (string-match-p "Prompt 0\n" reference))
+           (should (string-match-p "Result 39" reference))
+           (should (string-match-p "read" reference))
+           ;; Drive callbacks twice to cover repeated planning/publication,
+           ;; not merely a no-op after the first completed job.
+           (dotimes (_ 2)
+             (should (> (niwa-benchmark--projection-drain) 1))
+             (should-not niwa-view-render--batch)
+             (should (equal reference (buffer-substring-no-properties
+                                       (point-min) (niwa-view-transcript-tail))))
+             (should (equal "> benchmark draft\nsecond line"
+                            (niwa-view-composer-draft-text)))
+             (should (= 4 (niwa-view-test--composer-point-offset)))
+             (should (= (window-point (niwa-view-composer-window))
+                        (with-current-buffer (niwa-view-composer-buffer) (point))))
+             (should (equal-including-properties
+                      source (with-current-buffer data (buffer-string)))))))))))
 
 
 (niwa-deftest niwa-benchmark--projection-attribution ()

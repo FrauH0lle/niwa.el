@@ -15,6 +15,14 @@
 
 (defvar niwa-session--read-only-mode)
 
+(defvar niwa-view-render-page-bytes)
+
+(defmacro niwa-benchmark--without-paging (&rest body)
+  "Run BODY with full-history projection in the profiler."
+  (declare (indent 0))
+  ;; Both paths must project the entire transcript.  Replay measures paging.
+  `(let ((niwa-view-render-page-bytes most-positive-fixnum)) ,@body))
+
 (defun niwa-benchmark--with-view (function)
   "Call FUNCTION with initialized data and view buffers."
   (let ((data-buf (generate-new-buffer " *niwa-benchmark-data*"))

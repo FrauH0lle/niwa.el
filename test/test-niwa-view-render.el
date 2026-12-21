@@ -15,6 +15,7 @@
 (require 'niwa-notes)
 (require 'niwa-persistence)
 (require 'niwa-prompt-index)
+(require 'niwa-transport)
 (require 'niwa-view)
 (require 'niwa-view-agent)
 (require 'niwa-view-audit)
@@ -25,6 +26,7 @@
 
 ;; Focused dependencies moved with the rendering tests.
 (require 'niwa-view-fontify)
+(require 'niwa-view-path)
 (require 'niwa-view-stream)
 (require 'niwa-view-tool-render)
 (require 'niwa-view-viewport)
@@ -483,6 +485,27 @@
 (niwa-deftest niwa-view-user-query-navigation ()
   ,test
   (test)
+  :doc "steps across omitted queries in both directions without skipping to the tip"
+  (niwa-view-test--with-buffers
+    (with-current-buffer data-buf
+      (dotimes (n 15)
+        (insert (format "Query %02d\n" n)
+                (propertize (format "Answer %02d\n" n) 'gptel 'response))))
+    (with-current-buffer view-buf
+      (let ((niwa-view-render-page-bytes 96))
+        (let ((niwa-view-render-page-target '(1)))
+          (niwa-view--full-rerender))
+        (goto-char (point-min))
+        (search-forward "Query 02")
+        (should-not (string-search "Query 07" (buffer-string)))
+        (dolist (forward '(t nil))
+          (dolist (n (if forward (number-sequence 3 14) (number-sequence 13 2 -1)))
+            (if forward (niwa-view-next-user-query) (niwa-view-previous-user-query))
+            (should (eq 'user (get-text-property (point) 'niwa-view-turn-role)))
+            (save-excursion
+              (forward-line 1)
+              (should (looking-at (format "Query %02d" n)))))))))
+
   :doc "jumps between visible user query headers"
   (niwa-view-test--with-buffers
     (with-current-buffer view-buf
@@ -514,6 +537,26 @@
         (should (= (point) second))
         (niwa-view-previous-user-query)
         (should (= (point) first))))))
+
+(niwa-deftest niwa-view-audit-show-result/paged ()
+  (niwa-view-test--with-buffers
+    (with-current-buffer data-buf
+      (setq-local niwa--session (niwa-session--create :current-segment 1))
+      (insert "Start job\n"
+              (propertize "(:name \"bash\" :args (:command \"printf result\"))\n\nRESULT\n"
+                          'gptel '(tool . "original")))
+      (dotimes (n 20)
+        (insert (format "Query %02d\n" n)
+                (propertize (format "Answer %02d\n" n) 'gptel 'response))))
+    (with-current-buffer view-buf
+      (let ((niwa-view-render-page-bytes 96))
+        (niwa-view--full-rerender)
+        (should-not (string-search "printf result" (buffer-string)))
+        (cl-letf (((symbol-function 'niwa-view-audit--evidence)
+                   (lambda (_) (ert-fail "Fell back instead of loading the row"))))
+          (niwa-view-audit-show-result '(:owner "/root" :tool-use-id "original")))
+        (should (equal "original" (get-text-property (point) 'niwa-view-tool-use-id)))
+        (should (search-forward "RESULT" nil t))))))
 
 (niwa-deftest niwa-view-fork-point-at-point ()
   ,test
@@ -740,9 +783,9 @@
   (test)
   :doc "opens the sole alternative, preserves drafts, and lands at the shared point"
   (niwa-view-test--with-buffers
-    (let* ((root (niwa-test--placeholder-root))
-           (source-path (file-name-concat root "source/"))
-           (target-path (file-name-concat root "child/"))
+    (let* ((niwa-view-render-page-bytes 512)
+           (source-path (file-name-concat niwa-user-dir "source/"))
+           (target-path (file-name-concat niwa-user-dir "child/"))
            (target-data (generate-new-buffer " *test-target-data*"))
            (target-view (generate-new-buffer " *test-target-view*"))
            (source-session
@@ -776,6 +819,8 @@
            targeted-segment)
       (unwind-protect
           (progn
+            (make-directory source-path)
+            (make-directory target-path)
             (with-current-buffer data-buf
               (setq-local niwa--session source-session)
               (insert (propertize "Shared response.\n" 'gptel 'response))
@@ -791,7 +836,10 @@
               (insert
                (niwa--format-hook-audit-record
                 '(:type fork-point :fork-point-id "fork-point-1"
-                  :segment 1 :turn 1 :file-turn 1 :cum-turn 1))))
+                  :segment 1 :turn 1 :file-turn 1 :cum-turn 1)))
+              (dotimes (n 50)
+                (insert (format "Query %02d\n" n)
+                        (propertize (format "Answer %02d\n" n) 'gptel 'response))))
             (niwa-view--setup target-view target-data)
             (cl-letf
                 (((symbol-function
@@ -810,6 +858,7 @@
               (with-current-buffer target-view
                 (setq-local niwa--session target-session)
                 (niwa-view--full-rerender)
+                (should-not (string-search "Shared response." (buffer-string)))
                 (niwa-view-test--insert-composer-draft
                  "> target draft\nsecond line"))
               (with-current-buffer view-buf
@@ -3709,9 +3758,117 @@
                                             (niwa-view-composer-draft-text))))))
       (delete-file file))))
 
+(niwa-deftest niwa-view-render-remote-paths ()
+  (niwa-view-test--with-buffers
+    (niwa-view-test--insert-data data-buf (concat (make-string 210 ?x) "\nSee main.py:24") 'response)
+    (with-current-buffer view-buf
+      (let* ((root "/niwamock:host:/srv/project/")
+             (path (file-name-concat root "main.py"))
+             (niwa--session (niwa-session--create :workspace (niwa-workspace--create :root root)))
+             (niwa-view-render-page-bytes 64))
+        ,test)))
+  (test)
+  :doc "paged decoration reads verified paths from the view like an unpaged response"
+  (progn
+    (setq niwa-view--path-existence (make-hash-table :test #'equal))
+    (puthash path (cons t (float-time)) niwa-view--path-existence)
+    (dolist (niwa-view-render-page-bytes '(1500 64))
+      (niwa-view--full-rerender)
+      (goto-char (point-max))
+      (search-backward "main.py")
+      (should (equal path (get-text-property (point) 'niwa-view-path)))
+      (should-not niwa-view--path-pending)))
+  :doc "an expired negative memo allows a warm page to queue verification again"
+  (let ((now (float-time)))
+    (setq niwa-view--path-existence (make-hash-table :test #'equal))
+    (puthash path (cons nil now) niwa-view--path-existence)
+    (niwa-view--full-rerender)
+    (should-not niwa-view--path-pending)
+    (cl-letf (((symbol-function 'float-time)
+               (lambda (&optional _) (+ now niwa-view--path-absence-ttl 1))))
+      (niwa-view-render-ensure-source (with-current-buffer data-buf (1- (point-max)))))
+    (should (equal (list path) niwa-view--path-pending)))
+  :doc "the view owns verification and a warm page reflects its result"
+  (progn
+    (niwa-view--full-rerender)
+    (goto-char (point-max))
+    (search-backward "main.py")
+    (should-not (get-text-property (point) 'niwa-view-path))
+    (should (equal (list path) niwa-view--path-pending))
+    (should (timerp niwa-view--path-verify-timer))
+    (cancel-timer niwa-view--path-verify-timer)
+    (cl-letf (((symbol-function 'niwa-transport-run-when-idle)
+               (lambda (_key _path thunk &optional _on-cancel) (funcall thunk)))
+              ((symbol-function 'niwa-view--path-existences)
+               (lambda (paths) (should (equal (list path) paths)) '(t)))
+              ((symbol-function 'niwa-view-rerender)
+               (lambda (buffer)
+                 (should (eq buffer view-buf))
+                 (niwa-view-render-ensure-source (with-current-buffer data-buf (1- (point-max)))))))
+      (niwa-view--verify-paths view-buf))
+    (goto-char (point-max))
+    (search-backward "main.py")
+    (should (equal path (get-text-property (point) 'niwa-view-path)))
+    (should-not niwa-view--path-pending)))
+
 (niwa-deftest niwa-view-render-navigation ()
   ,test
   (test)
+  :doc "response slices, gaps and separators are part of one assistant turn"
+  (dolist (budget '(1500 64))
+    (niwa-view-test--with-buffers
+      (with-current-buffer data-buf
+        (insert "Question\n"
+                (propertize (concat (make-string 200 ?x) "LAST\n") 'gptel 'response)
+                "Next question\n" (propertize "Next reply\n" 'gptel 'response)))
+      (with-current-buffer view-buf
+        (let ((niwa-view-render-page-bytes budget))
+          (let ((niwa-view-render-page-target '(10)))
+            (niwa-view--full-rerender))
+          (goto-char (point-min))
+          (search-forward "Assistant")
+          (beginning-of-line)
+          (let ((header (point)))
+            (when (= budget 64)
+              (should (string-search "Load history" (buffer-string))))
+            (niwa-view-next-turn)
+            (should (eq 'user (get-text-property (point) 'niwa-view-turn-role)))
+            (save-excursion (forward-line 1) (should (looking-at "Next question")))
+            (niwa-view-prev-turn)
+            (should (= header (point)))
+            (search-forward "xxx")
+            (niwa-view-prev-turn)
+            (should (eq 'user (get-text-property (point) 'niwa-view-turn-role)))
+            (should (< (point) header)))))))
+
+  :doc "turn and display commands load adjacent responses instead of visiting a gap"
+  (dolist (command '(niwa-view-next-turn niwa-view-next-display
+                     niwa-view-prev-turn niwa-view-previous-display))
+    (niwa-view-test--with-buffers
+      (with-current-buffer data-buf
+        (dotimes (n 12)
+          (insert (format "Prompt %02d\n" n)
+                  (propertize (format "Response %02d with target text.\n" n)
+                              'gptel 'response))))
+      (with-current-buffer view-buf
+        (let ((niwa-view-render-page-bytes 96)
+              (backward (memq command '(niwa-view-prev-turn niwa-view-previous-display))))
+          (let ((niwa-view-render-page-target '(1)))
+            (niwa-view--full-rerender))
+          (goto-char (point-min))
+          (if backward
+              (progn
+                (search-forward "Prompt 10")
+                (forward-line -1))
+            (search-forward "Prompt 02"))
+          (should-not (string-search (if backward "Response 09" "Response 02") (buffer-string)))
+          (funcall command)
+          (should (eq 'turn-header (get-text-property (point) 'niwa-view-type)))
+          (should (eq 'assistant (get-text-property (point) 'niwa-view-turn-role)))
+          (let ((turn (get-text-property (point) 'niwa-view-turn-id)))
+            (should (search-forward (if backward "Response 09" "Response 02") nil t))
+            (should (eq turn (get-text-property (point) 'niwa-view-turn-id))))))))
+
   :doc "turn navigation crosses rendered source-backed turns"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data data-buf "First\n" nil)

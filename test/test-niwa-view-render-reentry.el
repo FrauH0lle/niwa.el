@@ -12,6 +12,7 @@
           "helpers"))
 (require 'niwa-view)
 (require 'niwa-view-disclosure)
+(require 'niwa-view-redraw)
 (require 'niwa-view-render)
 (require 'niwa-view-stream)
 (require 'niwa-view-tool-render)
@@ -966,6 +967,56 @@
           (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))
           (should (= (+ (niwa-view-composer-draft-start) 4)
                      (with-current-buffer (niwa-view-composer-buffer) (point)))))))))
+
+(niwa-deftest niwa-view-render/page-reentry ()
+  ,test
+  (test)
+  :doc "an unavailable edge leaves the old page and its retry button intact"
+  (niwa-view-test--with-buffers
+    (dotimes (n 40)
+      (niwa-view-test--insert-data data-buf (format "Ask %02d\n" n) nil)
+      (niwa-view-test--insert-data data-buf (format "Reply %02d\n" n) 'response))
+    (with-current-buffer view-buf
+      (let ((niwa-view-render-page-bytes 64))
+        (niwa-view--full-rerender)
+        (goto-char (text-property-not-all (point-min) (point-max) 'niwa-view-page-gap nil))
+        (let ((before (buffer-string)) (index niwa-view-render--pages))
+          (cl-letf (((symbol-function 'niwa-view--render-turn)
+                     (lambda (&rest _) (signal 'file-error '("Unreadable page")))))
+            (should-error (push-button) :type 'file-error))
+          (should (equal before (buffer-string)))
+          (should (eq index niwa-view-render--pages))
+          (goto-char (text-property-not-all (point-min) (point-max) 'niwa-view-page-gap nil))
+          (push-button)
+          (should (string-search "Reply 36" (buffer-string)))))))
+  :doc "reversing a scroll during preparation supersedes the older request"
+  (save-window-excursion
+    (niwa-view-test--with-buffers
+      (dotimes (n 80)
+        (niwa-view-test--insert-data data-buf (format "Ask %d\n" n) nil)
+        (niwa-view-test--insert-data data-buf (format "Reply %d %s\n" n (make-string 120 ?x)) 'response))
+      (with-current-buffer view-buf
+        (let ((niwa-view-render-page-bytes 512))
+          (set-window-buffer (selected-window) view-buf)
+          (niwa-view--full-rerender)
+          (niwa-view-test--insert-composer-draft "> keep\ndraft" 2)
+          (goto-char (text-property-not-all (point-min) (point-max) 'niwa-view-page-gap nil))
+          (set-window-start nil (point) t)
+          (let ((before (buffer-string)))
+            (niwa-view--resume-on-window-scroll (selected-window))
+            (should (equal before (buffer-string)))
+            (niwa-view-render-page-update view-buf)
+            (should niwa-view-render--batch)
+            (goto-char (point-max)) (search-backward "Reply 79")
+            (set-window-start nil (point) t)
+            (set-mark (+ (point) 8)) (setq mark-active t)
+            (cl-loop repeat 200 while niwa-view-render--batch do
+                     (niwa-view-render--batch-step view-buf niwa-view-render--batch))
+            (should-not niwa-view-render--batch)
+            (should (and mark-active (< (point) (mark))))
+            (should (equal "Reply 79" (buffer-substring-no-properties (point) (mark))))
+            (should-not (string-search "Reply 30" (buffer-string)))
+            (should (equal "> keep\ndraft" (niwa-view-composer-draft-text view-buf t)))))))))
 
 (provide 'test-niwa-view-render-reentry)
 ;;; test-niwa-view-render-reentry.el ends here

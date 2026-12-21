@@ -75,6 +75,8 @@
 
 ;; `niwa-view-redraw'
 (declare-function niwa-view--full-rerender "niwa-view-redraw" ())
+(declare-function niwa-view-render-ensure-source "niwa-view-redraw" (position &optional owned))
+(autoload 'niwa-view-render-ensure-source "niwa-view-redraw")
 
 ;; `niwa-view-segments'
 (declare-function niwa-view-go-to-segment "niwa-view-segments"
@@ -790,7 +792,8 @@ the forwarded mailbox message appears only in the parent's current segment."
         record)))
 
 (defun niwa-view-audit-locate-source (session live-buffer tool-id &optional agent-transcript-p)
-  "Return the readable descriptor owning TOOL-ID in SESSION's LIVE-BUFFER.
+  "Return the descriptor owning TOOL-ID with its absolute `:tool-position'.
+Search SESSION's LIVE-BUFFER and readable archives.
 AGENT-TRANSCRIPT-P selects the child's own compact archives, never root
 history.  Nested ToolCall IDs resolve their outer source.  This read-only
 lookup releases archive buffers and never selects or modifies a view."
@@ -803,25 +806,23 @@ lookup releases archive buffers and never selects or modifies a view."
        (lambda (descriptor)
          (save-excursion
            (goto-char (point-min))
-           (and (text-property-search-forward 'gptel (cons 'tool parent-id) t)
-                descriptor)))
+           (when-let* ((match (text-property-search-forward 'gptel (cons 'tool parent-id) t)))
+             `(:tool-position ,(prop-match-beginning match) ,@descriptor))))
        agent-transcript-p))))
 
 (defun niwa-view-audit--select-source (record)
-  "Select the archived segment owning RECORD's tool row, if any.
+  "Select the segment owning RECORD's tool row and return its source position.
 The completion's source target may be a later segment after compaction."
   (when-let* (((buffer-live-p niwa--data-buffer))
               (session (buffer-local-value 'niwa--session niwa--data-buffer))
               (chosen (niwa-view-audit-locate-source
                        session niwa--data-buffer (plist-get record :tool-use-id)
                        niwa-view--agent-transcript-p)))
-      ;; The view's segment switcher follows this receiving transcript:
-      ;; root segments for the session, agent compaction archives for an agent.
-      (when chosen
-        (if (plist-get chosen :current-p)
-            (when (niwa-view-historical-segment-p)
-              (niwa-view-return-to-latest-segment))
-          (niwa-view-go-to-segment (plist-get chosen :number))))))
+    (if (plist-get chosen :current-p)
+        (when (niwa-view-historical-segment-p)
+          (niwa-view-return-to-latest-segment))
+      (niwa-view-go-to-segment (plist-get chosen :number)))
+    (plist-get chosen :tool-position)))
 
 (defun niwa-view-audit--evidence (record)
   "Display retained read-only evidence or an explicit limitation for RECORD."
@@ -924,9 +925,12 @@ The completion's source target may be a later segment after compaction."
             (niwa-view--full-rerender)
             (setq record (niwa-view-audit--owner-record record))))
       (error nil)))
-  (niwa-view-audit--select-source record)
-  (let* ((id (plist-get record :tool-use-id))
+  (let* ((source (niwa-view-audit--select-source record))
+         (id (plist-get record :tool-use-id))
          (pos (and id (niwa-view-audit--result-position id))))
+    (when (and source (not pos))
+      (niwa-view-render-ensure-source source)
+      (setq pos (niwa-view-audit--result-position id)))
     (while (and pos (get-text-property pos 'niwa-view-collapsed)
                 (or (memq (get-text-property pos 'niwa-view-type)
                           '(tool-group turn-summary))

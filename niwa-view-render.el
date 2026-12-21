@@ -20,6 +20,7 @@
 (require 'niwa-tool-render-data)
 (require 'niwa-view-mailbox)
 (require 'niwa-view-tool-render)
+(require 'text-property-search)
 (require 'niwa-view-fontify)
 (require 'niwa-view-pair)
 (require 'niwa-utilities)
@@ -173,6 +174,11 @@
 (declare-function niwa-view--last-live-response-boundary
                   "niwa-view-markdown" (data-buf start end))
 
+;; `niwa-view-path'
+(declare-function niwa-view-path-inherit "niwa-view-path" (view))
+(declare-function niwa-view-path-revision "niwa-view-path" ())
+(autoload 'niwa-view-path-inherit "niwa-view-path")
+(autoload 'niwa-view-path-revision "niwa-view-path")
 
 ;; `niwa-view-redraw'
 (declare-function niwa-view--full-rerender
@@ -180,6 +186,17 @@
 (declare-function niwa-view-render--full-now
                   "niwa-view-redraw" (&optional transcript-buffer source-changed-p))
 (declare-function niwa-view-render-cancel-batch "niwa-view-redraw" ())
+(declare-function niwa-view-render--gap "niwa-view-redraw" (first last))
+(declare-function niwa-view-render-page-cancel "niwa-view-redraw" ())
+(declare-function niwa-view-render--reader-addresses "niwa-view-redraw" ())
+(defvar niwa-view-render--page-readers)
+(defvar niwa-view-render-page-target)
+(defvar niwa-view-render--segment-readers)
+(defvar niwa-view-render--segment-folds nil
+  "Saved choices to apply before drawing a different segment.")
+(declare-function niwa-view-render--capture-folds "niwa-view-redraw" ())
+(declare-function niwa-view-render-sweep-responses "niwa-view-redraw" ())
+(declare-function niwa-view--response-summary "niwa-view-disclosure" (data-buf data-start data-end))
 
 ;; `niwa-view-segments'
 (declare-function niwa-view-historical-segment-p
@@ -213,8 +230,11 @@
 
 ;; `niwa-view-table'
 (defvar niwa-view-table--streaming-p)
+(defvar niwa-view-table--paged-p)
 
 ;; `niwa-view-viewport'
+(declare-function niwa-view-response-map "niwa-view-viewport" (start end))
+(declare-function niwa-view-response-translate "niwa-view-viewport" (map offset &optional to-source))
 (declare-function niwa-view-call-preserving-user-view-state
                   "niwa-view-viewport" (thunk &optional region follow-output))
 (declare-function niwa-view--call-preserving-window-state "niwa-view-viewport"
@@ -545,6 +565,8 @@ fold to a later turn starting at the same data position.")
   (niwa-view-render-cancel-batch)
   (add-hook 'kill-buffer-hook #'niwa-view-render--discard-mouse-writes -90 t)
   (add-hook 'kill-buffer-hook #'niwa-view-render-cancel-batch nil t)
+  (add-hook 'kill-buffer-hook #'niwa-view-render-page-cancel nil t)
+  (add-hook 'change-major-mode-hook #'niwa-view-render-page-cancel nil t)
   (add-hook 'kill-buffer-hook #'niwa-view-render--invalidate-live-tail nil t)
   ;; Loading the mode also registers its grammars in
   ;; `treesit-language-source-alist', so the install hint has a source.
@@ -1008,6 +1030,14 @@ Clear TABLE before adding beyond `niwa-view-render-cache-max-entries'."
   (puthash key value table)
   value)
 
+(defvar niwa-view-render--resident-responses nil
+  "Response keys in the page being published, for eviction after success.")
+
+(defun niwa-view-render-response-text (segment)
+  "Read a complete response SEGMENT and hide protocol text."
+  (niwa-view--visible-response-text
+   (string-trim (buffer-substring-no-properties (cadr segment) (caddr segment)))))
+
 (defun niwa-view--fontify-response (text)
   "Return TEXT with view-safe Markdown face properties.
 Returns normalized TEXT without faces when
@@ -1017,7 +1047,6 @@ through the tag so it reuses `niwa-view--markdown-fontify-target'.
 Faces are stored as `font-lock-face' so they survive the view
 buffer's font-lock refontification cycles."
   (let* ((start-time (float-time))
-         (text (niwa-view--visible-response-text text))
          (mode (niwa-view--markdown-fontify-mode))
          (cache (and (hash-table-p niwa-view--response-fontify-cache)
                      niwa-view--response-fontify-cache))
@@ -1029,6 +1058,8 @@ buffer's font-lock refontification cycles."
          (cached (and key (or (and niwa-view-render--prepared-responses
                                    (gethash key niwa-view-render--prepared-responses))
                               (gethash key cache)))))
+    (when (and key niwa-view-render--resident-responses)
+      (puthash key t niwa-view-render--resident-responses))
     (prog1
         (or cached
             (let ((rendered
@@ -2740,7 +2771,12 @@ operations call their owned implementations rather than entering here again."
                            ;; Rows a reader is on when the writer deletes
                            ;; them must not fold out from under them.
                            (let ((niwa-view-render--reader-members
-                                  (niwa-view-render--reader-members)))
+                                  (niwa-view-render--reader-members))
+                                 ;; Local replacement and the live writer need the same
+                                 ;; disclosure demand as an indexed publication.
+                                 (niwa-view-render--page-readers
+                                  (and niwa-view-render--bodies
+                                       (niwa-view-render--reader-addresses))))
                              (funcall thunk)))
                        ((error quit) (unless failure (setq failure err)) nil))
                    (when release
@@ -2872,6 +2908,9 @@ SPLICE rewrites any other row at point from the data buffer."
                      (when-let* ((start (niwa-view-stream-in-flight-turn-start-position)))
                        (>= (point) start)))))
       (funcall splice)
+      (when collapsed
+        (niwa-view-render-sweep-bodies)
+        (niwa-view-render-sweep-responses))
       (niwa-view-render--invalidate-live-tail)
       ;; The splice drew the row from the transcript alone, without the
       ;; running calls only the live render draws.  Queue that redraw behind
@@ -2945,6 +2984,12 @@ SESSION supplies live session context when DATA-BUF is archived."
        (lambda ()
          (niwa-view-switch-conversation-variant fork-point-id))))))
 
+(defun niwa-view-render-user-visible-p (turn data-buf)
+  "Return non-nil if user TURN in DATA-BUF has a visible prompt."
+  (let ((segments (plist-get turn :segments)))
+    (or (not (string-empty-p (niwa-view--user-turn-text segments data-buf)))
+        (niwa-view--user-turn-prompt-drawers segments data-buf))))
+
 (defun niwa-view--render-turn
     (turn data-buf &optional decorate-variants variant-session continuation-p)
   "Render a single TURN into the view buffer at the input marker.
@@ -2961,7 +3006,9 @@ CONTINUATION-P appends an already-started assistant turn without a new header."
         (context (unless continuation-p
                    (with-current-buffer data-buf
                      (list :data data-buf :tick (buffer-modified-tick)
-                           :turn turn :start (point-min) :end (point-max)
+                           :turn (or (plist-get turn :canonical) turn)
+                           :window-turn (and (plist-get turn :canonical) turn)
+                           :start (point-min) :end (point-max)
                            :session variant-session
                            :fork-points niwa-view--conversation-fork-points
                            :variants niwa-view--conversation-variant-sessions)))))
@@ -2974,10 +3021,7 @@ CONTINUATION-P appends an already-started assistant turn without a new header."
     ;; Skip user turns that are empty after cleaning (e.g., turns
     ;; containing only org reasoning markers or response separators).
     (unless (and (eq role 'user)
-                 (string-empty-p
-                  (niwa-view--user-turn-text segments data-buf))
-                 (null (niwa-view--user-turn-prompt-drawers
-                        segments data-buf)))
+                 (not (niwa-view-render-user-visible-p turn data-buf)))
     (save-excursion
       (let ((target (niwa-view--current-render-insertion-marker)))
         (goto-char target)
@@ -2989,6 +3033,8 @@ CONTINUATION-P appends an already-started assistant turn without a new header."
           (let ((inhibit-read-only t)
                 (insert-start (point)))
             (pcase role
+              ('gap
+               (insert (niwa-view-render--gap (list turn-start) (list (1- turn-end)))))
               ('task-background
                (niwa-view--render-task-background
                 segments data-buf turn-source))
@@ -3005,6 +3051,7 @@ CONTINUATION-P appends an already-started assistant turn without a new header."
             ;; Trailing separator: a rule closes an assistant turn, a plain
             ;; spacer follows any other turn that rendered something.
             (cond
+             ((eq role 'gap))
              ((not (eq role 'assistant))
               (when (> (point) insert-start)
                 (insert (propertize "\n" 'font-lock-face
@@ -4334,6 +4381,124 @@ another role, such as a mailbox delivery."
       (not (and last (eq (get-text-property last 'niwa-view-turn-role)
                          'assistant)))))
 
+(defun niwa-view-render-inherit-context (view)
+  "Use VIEW's decoration environment in a private projection buffer."
+  (niwa-view-path-inherit view)
+  (dolist (name '(niwa--session niwa--data-buffer default-directory fill-column
+                  niwa-view-fontify-responses niwa-view--markdown-resolved-mode))
+    (set (make-local-variable name) (buffer-local-value name view))))
+
+(defun niwa-view-render-decorate (start end &optional body)
+  "Decorate a complete response from START to marker END and return its map.
+Stamp the input rather than predicting Markdown rewrites.
+A tool BODY is not a mailbox message."
+  (let ((inhibit-modification-hooks t))
+    (put-text-property start end 'niwa-view-source-offset 0)
+    (unless body (niwa-view-mailbox-decorate start end))
+    (niwa-view--decorate-markdown-in-range start end)
+    (niwa-view-response-map start end)))
+
+(defun niwa-view-render-decoration-style ()
+  "Return the decoration settings shared by paged responses and tools."
+  (list niwa-view-fontify-responses (niwa-view--markdown-fontify-mode)
+        fill-column (window-body-width) custom-enabled-themes niwa--session default-directory
+        (niwa-view-path-revision)))
+
+(defun niwa-view-render-decoration (text &optional inset)
+  "Return (DISPLAY . MAP) for complete fontified TEXT before slicing.
+INSET is the indentation of an expanded tool.  The temporary buffer must
+leave neither live markers nor idle whole-table rewrites on its slices."
+  (let ((view (current-buffer)) (niwa-view-table--paged-p (not inset)))
+    (with-temp-buffer
+      (niwa-view-render-inherit-context view)
+      (insert text)
+      (when inset (put-text-property (point-min) (point-max) 'line-prefix inset))
+      (let ((map (niwa-view-render-decorate (point-min) (copy-marker (point-max) t) inset)))
+        (remove-list-of-text-properties (point-min) (point-max)
+                                        (if inset '(niwa-view-table-source line-prefix)
+                                          '(niwa-view-table-source)))
+        (cons (buffer-string) map)))))
+
+(defun niwa-view-render--decorate-response (run data)
+  "Return RUN's complete decorated response in DATA, shared across pages.
+Use the response fontifier's settings and RUN's source-version identity.
+Copy buttons use panel-relative bounds, not private buffer markers."
+  (let ((style (niwa-view-render-decoration-style)))
+    (unless (and (plist-get run :text) (equal (plist-get run :style) style))
+      (let* ((text (with-current-buffer data
+                     (or (plist-get run :clean)
+                         (if-let* ((offset (plist-get run :offset)))
+                             (buffer-substring-no-properties
+                              (+ (plist-get run :start) offset)
+                              (+ (plist-get run :start) offset (plist-get run :size)))
+                           (niwa-view-render-response-text
+                            (list 'response (plist-get run :start) (plist-get run :end)))))))
+             (fontified (let ((niwa-view-render--resident-responses nil))
+                          (niwa-view--fontify-response text)))
+             (result (niwa-view-render-decoration (concat fontified "\n"))))
+        (setf (plist-get run :clean) nil
+              (plist-get run :map) (cdr result)
+              (plist-get run :style) style
+              (plist-get run :text) (car result))))
+    (plist-get run :text)))
+
+(defun niwa-view-render-response-bounds (seg)
+  "Return the decorated half-open bounds of indexed response SEG."
+  (let* ((run (nth 5 seg)) (map (plist-get run :map)))
+    (cons (niwa-view-response-translate map (- (cadr seg) (plist-get run :start)))
+          (if (nth 4 seg) (niwa-view-response-translate map (nth 6 seg))
+            (length (plist-get run :text))))))
+
+(defun niwa-view-render--insert-response-page (seg data)
+  "Insert the decorated slice of SEG from DATA, preserving its source map."
+  (let* ((run (nth 5 seg)) (text (niwa-view-render--decorate-response run data))
+         (base (- (cadr seg) (plist-get run :start))) (map (plist-get run :map))
+         (bounds (niwa-view-render-response-bounds seg))
+         (key (plist-get run :key)))
+    (unless (nth 3 seg)
+      (niwa-view--ensure-blank-line-before-response)
+      (niwa-view--insert-activity-rule-before-response))
+    (let ((start (point)))
+      (insert (substring text (car bounds) (cdr bounds)))
+      (add-text-properties
+       start (point)
+       `(niwa-view-source ,(niwa-view-disclosure-source-range data (cadr seg) (caddr seg))
+         niwa-view-response-key ,key niwa-view-source-key ,key niwa-view-type response
+         niwa-view-response-map ,map niwa-view-response-base ,base
+         niwa-view-response-run ,run niwa-view-collapsed nil)))))
+
+(defun niwa-view-render--insert-response (seg data last)
+  "Insert complete SEG from DATA; LAST can still grow while streaming."
+  (let* ((seg-start (cadr seg))
+         (source (niwa-view-disclosure-source-range data seg-start (caddr seg)))
+         (text (with-current-buffer data (niwa-view-render-response-text seg)))
+         (unit-start (point)))
+    (unless (string-empty-p text)
+      (niwa-view--ensure-blank-line-before-response)
+      ;; The rule belongs to this prose's live unit, not retained activity.
+      (niwa-view--insert-activity-rule-before-response)
+      (let ((start (point)))
+        (insert (niwa-view--fontify-response text) "\n")
+        (let ((end (copy-marker (point) t)))
+          (add-text-properties
+           start end
+           `(niwa-view-source ,source
+             niwa-view-source-key ,(niwa-view-disclosure-state-key source 'response)
+             niwa-view-type response niwa-view-collapsed nil))
+          ;; Idle table layout must not prettify a table the next chunk
+          ;; could extend.  Reconcile without this flag on settlement.
+          (let ((niwa-view-table--streaming-p
+                 (and (eq seg last) (not niwa-view-disclosure--settling-p)
+                      (markerp niwa-view--data-turn-start)
+                      (marker-position niwa-view--data-turn-start)
+                      (niwa-view-stream-in-flight-turn-start-position)
+                      (>= seg-start (marker-position niwa-view--data-turn-start)))))
+            (when-let* ((map (niwa-view-render-decorate start end)))
+              (put-text-property start end 'niwa-view-response-map map)))
+          (goto-char end)
+          (set-marker end nil)))
+      (niwa-view--mark-live-render-unit unit-start seg-start))))
+
 (defun niwa-view--render-assistant-turn
     (segments data-buf &optional variant-button continuation-p)
   "Render assistant SEGMENTS from DATA-BUF.
@@ -4344,8 +4509,7 @@ are merged into a single disclosure.  VARIANT-BUTTON, when non-nil,
 is inserted beside the header.  CONTINUATION-P suppresses that header."
   (unless continuation-p
     (niwa-view--insert-assistant-header variant-button))
-  (let ((view-buf (current-buffer))
-        (last-seg (car (last segments)))
+  (let ((last-seg (car (last segments)))
         tool-group thinking-group request-summary-group)
     (cl-labels
         ((flush-thinking ()
@@ -4361,58 +4525,27 @@ is inserted beside the header.  CONTINUATION-P suppresses that header."
       (dolist (seg segments)
         (let ((type (car seg)))
           (pcase type
+            ('gap
+             (flush-thinking)
+             (flush-tools)
+             (insert (niwa-view-render--gap (list (cadr seg)) (list (1- (caddr seg))))))
+            ('response-fold
+             (flush-thinking)
+             (flush-tools)
+             (let* ((run (nth 3 seg)) (key (plist-get run :key))
+                    (source (niwa-view-disclosure-source-range data-buf (cadr seg) (caddr seg))))
+               (niwa-view--ensure-blank-line-before-response)
+               (niwa-view--insert-summary-region
+                (niwa-view--response-summary data-buf (cadr seg) (caddr seg))
+                `(niwa-view-source ,source niwa-view-source-key ,key niwa-view-response-key ,key
+                  niwa-view-type response niwa-view-collapsed t))))
             ('response
              ;; Flush accumulated groups
              (flush-thinking)
              (flush-tools)
-             ;; Insert response text with source tracking
-             (let ((seg-start (cadr seg))
-                   (seg-end (caddr seg))
-                   (source nil))
-               (setq source
-                     (niwa-view-disclosure-source-range data-buf seg-start seg-end))
-               (with-current-buffer data-buf
-                 (let ((text (string-trim
-                               (buffer-substring-no-properties seg-start seg-end))))
-                   (setq text (niwa-view--visible-response-text text))
-                   (with-current-buffer view-buf
-                     (unless (string-empty-p text)
-                       (let ((unit-start (point)))
-                         (niwa-view--ensure-blank-line-before-response)
-                         ;; The rule belongs to this prose's live unit, so
-                         ;; retained activity above it never changes.
-                         (niwa-view--insert-activity-rule-before-response)
-                         (let ((start (point)))
-                         (insert (niwa-view--fontify-response text) "\n")
-                         (let ((response-end (copy-marker (point) t)))
-                           (add-text-properties
-                            start response-end
-                            `(niwa-view-source ,source
-                              niwa-view-source-key ,(niwa-view-disclosure-state-key
-                                                        source
-                                                        'response)
-                              niwa-view-type response
-                              niwa-view-collapsed nil))
-                           (niwa-view-mailbox-decorate start response-end)
-                           ;; Idle table layout must not prettify a table the
-                           ;; next chunk could extend.  Only the streamed turn's
-                           ;; last segment can still grow; terminal
-                           ;; reconciliation redecorates without this flag.
-                           (let ((niwa-view-table--streaming-p
-                                  (and (eq seg last-seg)
-                                       (not niwa-view-disclosure--settling-p)
-                                       (markerp niwa-view--data-turn-start)
-                                       (marker-position niwa-view--data-turn-start)
-                                       (niwa-view-stream-in-flight-turn-start-position)
-                                       (>= seg-start
-                                           (marker-position
-                                            niwa-view--data-turn-start)))))
-                             (niwa-view--decorate-markdown-in-range
-                              start response-end))
-                           (goto-char response-end)
-                           (set-marker response-end nil)))
-                         (niwa-view--mark-live-render-unit
-                          unit-start seg-start))))))))
+             (if (nth 5 seg)
+                 (niwa-view-render--insert-response-page seg data-buf)
+               (niwa-view-render--insert-response seg data-buf last-seg)))
             ('tool
              ;; Flush thinking group before tools
              (flush-thinking)
@@ -4977,7 +5110,6 @@ Point and the window start are kept as semantic render anchors as well:
 the segment is projected again on return, and deferred formatting such as
 table layout makes that projection differ in length from this one."
   (let* ((boundary (niwa-view-transcript-tail))
-         (turn-starts (niwa-view--rendered-turn-starts))
          (window (get-buffer-window (current-buffer) t)))
     (list
      :point (point)
@@ -4985,34 +5117,13 @@ table layout makes that projection differ in length from this one."
      :window-start (and window (window-start window))
      :window-start-anchor
      (and window (niwa-view--position-render-anchor (window-start window)))
-     :collapsed-turns
-     (cl-loop
-      for pos in turn-starts
-      for index from 1
-      when (get-text-property pos 'niwa-view-collapsed)
-      collect index)
-     :collapse-states
-     (and boundary
-          (niwa-view-disclosure-capture-state
-           (point-min) boundary)))))
+     :collapse-states (and boundary (niwa-view-render--capture-folds)))))
 
 (defun niwa-view-render--restore-segment-state (state direction)
   "Restore segment view STATE, using DIRECTION for a first visit."
   (when-let* ((collapse-states (plist-get state :collapse-states)))
     (niwa-view-disclosure-restore-state
      (point-min) (niwa-view-transcript-tail) collapse-states))
-  (let ((turn-starts (niwa-view--rendered-turn-starts)))
-    (dolist (pos
-             (sort
-              (delq
-               nil
-               (mapcar
-                (lambda (index)
-                  (nth (1- index) turn-starts))
-                (plist-get state :collapsed-turns)))
-              #'>))
-      (goto-char pos)
-      (niwa-view--collapse-turn)))
   (cond
    ((plist-get state :point)
     (goto-char
@@ -5046,7 +5157,18 @@ table layout makes that projection differ in length from this one."
 (defun niwa-view-render-project-segment (data-buffer state direction)
   "Render DATA-BUFFER and restore projection STATE for DIRECTION.
 The segment owner holds projection ownership across source replacement."
-  (niwa-view-render--full-now data-buffer t)
+  (let ((niwa-view-render--segment-folds (plist-get state :collapse-states))
+        (niwa-view-render--segment-readers
+         (or (cl-loop for key in '(:point-anchor :window-start-anchor)
+                      for anchor = (plist-get state key)
+                      for identity = (cadr anchor)
+                      when (eq (car anchor) 'source)
+                      collect (cond
+                               ((nth 3 identity) (list (car identity) (nth 3 identity) (nth 2 identity)))
+                               ((eq (cadr identity) 'response) (list (+ (car identity) (or (car-safe (nth 3 anchor)) (nth 3 anchor)))))
+                               (t (list (car identity)))))
+             (and (eq direction 'forward) '((first))))))
+    (niwa-view-render--full-now data-buffer t))
   (niwa-view-render--restore-segment-state state direction))
 
 

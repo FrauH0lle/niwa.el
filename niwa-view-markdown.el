@@ -7,6 +7,8 @@
 
 ;;; Code:
 
+(autoload 'niwa-view-response-boundary "niwa-view-viewport")
+
 ;; `browse-url'
 (declare-function browse-url "browse-url" (url &optional new-window))
 
@@ -124,14 +126,13 @@
         (match-string 1 path)
       path)))
 
-(defvar niwa-view--linkify-path-regexp
-  ;; Absolute paths, relative paths containing a slash, or names with an
-  ;; extension.  Keep trailing `-' last in character classes.
-  (concat "\\(?:[A-Za-z]:/[[:alnum:]_./+@~-]+"
-          "\\|/[[:alnum:]_./+@~-]+"
-          "\\|[[:alnum:]_.+@~-]+\\(?:/[[:alnum:]_./+@~-]+\\)+"
-          "\\|[[:alnum:]_+-]+\\(?:\\.[[:alnum:]_+-]+\\)+\\)")
-  "Regular expression matching candidate file paths in rendered bodies.")
+(defconst niwa-view--linkify-path-regexp
+  ;; Match a relative prefix only at its left edge: starting again at
+  ;; every character of a long word makes failed path scans quadratic.
+  (concat "\\(?:\\(?1:\\(?:[A-Za-z]:\\)?/[[:alnum:]_./+@~-]+\\)"
+          "\\|\\(?:\\=\\|[^[:alnum:]_.+@~-]\\)\\(?1:[[:alnum:]_.+@~-]+/[[:alnum:]_./+@~-]+\\)"
+          "\\|\\(?:\\=\\|[^[:alnum:]_+-]\\)\\(?1:[[:alnum:]_+-]+\\(?:\\.[[:alnum:]_+-]+\\)+\\)\\)")
+  "Match a candidate file path in group 1, excluding the token boundary.")
 
 (defun niwa-view--path-candidate-p (text)
   "Return non-nil when TEXT resembles a real path worth linkifying.
@@ -905,9 +906,9 @@ discipline."
     (save-excursion
       (goto-char start)
       (while (re-search-forward niwa-view--linkify-path-regexp end t)
-        (let* ((mb (match-beginning 0))
+        (let* ((mb (match-beginning 1))
                (me (match-end 0))
-               (raw (match-string-no-properties 0))
+               (raw (match-string-no-properties 1))
                ;; Resolving keeps the extension; test it before paying for
                ;; target path expansion on every path-like word.
                (path (and (niwa-view--image-file-p raw)
@@ -988,6 +989,9 @@ Besides web URLs, a link may target a resource address."
                        whole-start src-ranges))
             (remove-text-properties
              0 (length title) niwa-view--link-action-properties title)
+            (when-let* ((base (niwa-view-response-boundary (1+ whole-start))))
+              (put-text-property 0 (length title) 'niwa-view-source-offset base title)
+              (niwa-view-response-boundary whole-end))
             (delete-region whole-start whole-end)
             (goto-char whole-start)
             (insert title)
@@ -1067,7 +1071,7 @@ Clickable targets are resolved to absolute paths via
 don't resolve to an existing file stay as plain text.  References may
 include line suffixes, such as file.el:12, file.el:L12-L20, and
 file.el#L12."
-  (let ((regexp (concat "\\(" niwa-view--linkify-path-regexp "\\)"
+  (let ((regexp (concat niwa-view--linkify-path-regexp
                         "\\(?:" niwa-view--line-ref-suffix-regexp "\\)?"))
         (src-ranges (niwa-view--src-block-body-ranges start end)))
     (setq src-ranges
@@ -1134,13 +1138,15 @@ waits for the click, so a redraw does no target I/O."
       (set-marker end-marker nil))))
 
 (defun niwa-view--copy-code-block-button-action (button)
-  "Copy BUTTON's fenced code block body."
-  (when-let* ((range (button-get button 'niwa-view-code-block-range))
-              (start (marker-position (car range)))
-              (end (marker-position (cdr range)))
-              ((<= start end)))
-    (kill-new (buffer-substring-no-properties start end))
-    (message "Copied")))
+  "Copy the complete visible code panel following BUTTON."
+  (when-let* ((range (button-get button 'niwa-view-code-block-range)))
+    ;; View panels are indivisible.  Relative bounds survive a stash,
+    ;; a detached decoration buffer and edits elsewhere in the view.
+    (let* ((base (button-start button))
+           (beg (if (markerp (car range)) (car range) (+ base (car range))))
+           (end (if (markerp (cdr range)) (cdr range) (+ base (cdr range)))))
+      (kill-new (buffer-substring-no-properties beg end))
+      (message "Copied"))))
 
 (defun niwa-view--selected-text-properties (position properties)
   "Return plist of PROPERTIES present at POSITION."
@@ -1244,6 +1250,8 @@ waits for the click, so a redraw does no target I/O."
                 end-fence-end))
              (language (plist-get block :language))
              (label (concat (or language "snippet") " ⧉"))
+             (base (niwa-view-response-boundary fence-start))
+             (limit (niwa-view-response-boundary end-fence-delete-end))
              (carried
               (niwa-view--selected-text-properties
                fence-start
@@ -1268,7 +1276,9 @@ waits for the click, so a redraw does no target I/O."
            'action #'niwa-view--copy-code-block-button-action
            'follow-link t
            'help-echo "Copy code block"
-           'niwa-view-code-block-range (cons body-start content-end)
+           'niwa-view-code-block-range (if (or base (derived-mode-p 'niwa-view-mode))
+                                           (cons (- body-start panel-start) (- content-end panel-start))
+                                         (cons body-start content-end))
            ;; The default button type's face is `button', which wins
            ;; wherever the face properties are not applied and cuts the
            ;; panel background out of the label.
@@ -1291,7 +1301,10 @@ waits for the click, so a redraw does no target I/O."
           (let ((pad-start (point)))
             (insert panel-padding-line)
             (when carried
-              (add-text-properties pad-start (point) carried))))
+              (add-text-properties pad-start (point) carried)))
+          (when base
+            (remove-text-properties panel-start (point) '(niwa-view-source-offset nil))
+            (put-text-property panel-start (point) 'niwa-view-generated (cons base (or limit (+ base (- end-fence-delete-end fence-start)))))))
         (set-marker-insertion-type body-start nil)
         (set-marker body-end nil)))))
 

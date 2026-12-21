@@ -17,6 +17,9 @@
 
 ;;; Code:
 
+(autoload 'niwa-view-response-relayout "niwa-view-viewport")
+(autoload 'niwa-view-response-boundary "niwa-view-viewport")
+
 (eval-when-compile (require 'cl-lib))
 (require 'niwa-theme-faces)
 (require 'niwa-utilities)
@@ -83,7 +86,8 @@ running to the window edge instead of stopping at the last cell."
 Every cell needs a dash; a row of empty cells is data.")
 
 (defconst niwa-view-table--carried-properties
-  '(niwa-view-source
+  '(niwa-view-generated
+    niwa-view-source
     niwa-view-source-key
     niwa-view-type
     niwa-view-collapsed
@@ -95,6 +99,9 @@ Every cell needs a dash; a row of empty cells is data.")
     line-prefix
     wrap-prefix)
   "Text properties carried from a table's source onto its rendering.")
+
+(defvar niwa-view-table--paged-p nil
+  "Non-nil when cell order must match a paged source offset map.")
 
 (defvar niwa-view-table--streaming-p nil
   "Non-nil while decorating an unfinished streamed response.")
@@ -731,7 +738,7 @@ Falls back to 80 columns when WINDOW is not usable."
                (or (ignore-errors (window-body-width window)) 80))
              inset)))
 
-(defun niwa-view-table--render-source (source window inset)
+(cl-defun niwa-view-table--render-source (source window inset)
   "Render Markdown table SOURCE into an aligned box-drawing string.
 WINDOW supplies font metrics for pixel measurement and the width
 target; INSET is the column width consumed by line prefixes at the
@@ -790,25 +797,31 @@ table's position."
       (let* ((target (floor (* (niwa-view-table--usable-columns
                                 window (+ inset (length indent)))
                                niwa-view-table--max-width-fraction)))
+             (wide (> (niwa-view-table--total-width natural-widths) target))
+             ;; Wrapping columns independently interleaves source offsets.
+             ;; Do not pad every row to the width of one giant cell either.
              (col-widths
-              (if (> (niwa-view-table--total-width natural-widths) target)
-                  (let ((minima
-                         (niwa-view-table--column-maxima
-                          parsed-rows
-                          (lambda (cell)
-                            (niwa-view-table--longest-word cell window)))))
-                    ;; Words may hard-wrap, but an individual glyph cannot.
-                    ;; Only cramped tables need this additional measurement.
-                    (when (> (niwa-view-table--total-width minima) target)
-                      (setq niwa-view-table--cell-widths (make-hash-table :test 'eq)
-                            minima
-                            (niwa-view-table--column-maxima
-                             parsed-rows
-                             (lambda (cell)
-                               (niwa-view-table--widest-glyph cell window)))))
-                    (niwa-view-table--allocate-widths
-                     natural-widths minima target))
-                natural-widths))
+              (cond
+               ((not wide) natural-widths)
+               (niwa-view-table--paged-p
+                (cl-return-from niwa-view-table--render-source (buffer-string)))
+               (t
+                 (let ((minima
+                        (niwa-view-table--column-maxima
+                         parsed-rows
+                         (lambda (cell)
+                           (niwa-view-table--longest-word cell window)))))
+                   ;; Words may hard-wrap, but an individual glyph cannot.
+                   ;; Only cramped tables need this additional measurement.
+                   (when (> (niwa-view-table--total-width minima) target)
+                     (setq niwa-view-table--cell-widths (make-hash-table :test 'eq)
+                           minima
+                           (niwa-view-table--column-maxima
+                            parsed-rows
+                            (lambda (cell)
+                              (niwa-view-table--widest-glyph cell window)))))
+                   (niwa-view-table--allocate-widths
+                    natural-widths minima target)))))
              (rendered-rows nil))
         (dolist (entry parsed-rows)
           (let* ((row (car entry))
@@ -1230,6 +1243,7 @@ lookup."
          (inset (niwa-view-table--inset-at start))
          (entry (or prepared (niwa-view-table--layout source window inset)))
          (rendered (niwa-view-table--entry-rendered entry))
+         (map (get-text-property start 'niwa-view-response-map))
          (carried (niwa-view--selected-text-properties
                    start niwa-view-table--carried-properties))
          (inhibit-read-only t)
@@ -1260,6 +1274,7 @@ lookup."
              'niwa-view-no-linkify t
              'rear-nonsticky (niwa-view-table--rear-nonsticky
                               carried)))
+      (when map (niwa-view-response-relayout start rend end map))
       ;; The newline after the raw table kept its pipe-table
       ;; fontification; a background face there paints a stray band
       ;; to the window edge.
@@ -1276,12 +1291,19 @@ Tables in an unfinished streamed response remain raw until terminal projection."
                      (get-buffer-window (current-buffer) t))))
     (dolist (table (niwa-view-table--find-tables start end avoid-ranges))
       (let* ((beg (car table)) (end (cdr table))
-             (source (niwa-view--markdown-source beg end))
+             (base (niwa-view-response-boundary beg))
+             (limit (niwa-view-response-boundary end))
+             (source (if niwa-view-table--paged-p (buffer-substring beg end)
+                       (niwa-view--markdown-source beg end)))
+             (_clean (when base (remove-text-properties 0 (length source) '(niwa-view-source-offset nil) source)))
              (prepared (and window
                             (niwa-view-table--cached-layout
                              (niwa-view-table--layout-key
                               source window (niwa-view-table--inset-at beg))
                              window))))
+        (when base
+          (remove-text-properties beg end '(niwa-view-source-offset nil))
+          (put-text-property beg end 'niwa-view-generated (cons base (or limit (+ base (length source))))))
         (cond
          ((not (derived-mode-p 'niwa-view-mode))
           (niwa-view-table--render-region beg end source))

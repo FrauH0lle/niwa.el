@@ -808,17 +808,18 @@ Force read-only acquisition: no lease or repair writes, even on the copy."
   "Measure full projection below DIRECTORY, optionally from SESSION-DIRECTORY."
   (when (interpreted-function-p (symbol-function 'niwa-view--render-turn))
     (error "Full projection requires byte-compiled package code"))
-  (let ((gc-cons-threshold niwa-benchmark--projection-gc-threshold)
-        (gc-cons-percentage 0.1))
-    (if session-directory
-        (niwa-benchmark--projection-restored directory session-directory)
-      (niwa-benchmark--with-view
-       (lambda (data view)
-         (with-current-buffer data (niwa-benchmark--projection-history))
-         (niwa-benchmark--projection-measure
-          data view directory (list :fixture 'synthetic :exchanges 40
-                                    :characters (with-current-buffer data
-                                                  (buffer-size)))))))))
+  (niwa-benchmark--without-paging
+    (let ((gc-cons-threshold niwa-benchmark--projection-gc-threshold)
+          (gc-cons-percentage 0.1))
+      (if session-directory
+          (niwa-benchmark--projection-restored directory session-directory)
+        (niwa-benchmark--with-view
+         (lambda (data view)
+           (with-current-buffer data (niwa-benchmark--projection-history))
+           (niwa-benchmark--projection-measure
+            data view directory (list :fixture 'synthetic :exchanges 40
+                                      :characters (with-current-buffer data
+                                                    (buffer-size))))))))))
 
 (defun niwa-benchmark-run (scenario directory &optional session-directory)
   "Run named SCENARIO below DIRECTORY, optionally using SESSION-DIRECTORY."

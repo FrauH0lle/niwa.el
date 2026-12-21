@@ -298,7 +298,7 @@ including a multiline draft whose first editable character is `>`.
 ```mermaid
 flowchart TD
     A[Data buffer transcript] --> B[Parse turns and metadata]
-    B --> C[Render history region]
+    B --> C[Render reader pages and live end]
     S[Session and live execution state] --> D[Render status zone]
     Q[Pending interaction descriptors] --> E[Render interaction zone]
     C --> F[Preserve composer text and point]
@@ -399,9 +399,28 @@ Progress spacing also reconciles when the preceding content changes. Managed
 zone boundaries advance past history inserted immediately before them, keeping
 status, interaction, and progress overlays outside the transcript.
 
+Large root and agent transcripts open at the latest page. Scroll toward a
+**Load history** gap to bring in the adjacent page, or activate the link to
+load it explicitly. An unreadable page leaves the old text and link available
+for retry. Each window keeps its own reading area plus about one screen in
+both directions, rounded to page boundaries. The live tip stays available for
+output and Back to bottom. Distant windows need not keep all the text between
+them. Active selections can hold more pages; mouse tracking delays replacement.
+
+Use incremental search (`C-s` or `C-r`) to search beyond the displayed pages.
+It searches across cuts, including words and lines split between pages.
+Expand collapsed results before searching inside them. History jumps, query
+navigation and result links load their target without dropping other windows'
+reading areas. Commands that just read buffer text, such as
+`occur` and `consult-line`, see only resident pages. Incremental search does
+not promise matches across a turn header or separator between different
+turns when the intervening history is unloaded.
+Pages do not shorten saved history or affect the model's input. Explicit
+archive navigation still separates compaction and clear boundaries.
+
 Scheduled full refreshes of settled history leave the current projection in
 place while callbacks restore properties, scan the full canonical source with
-retained parser context, group and annotate turns, and prepare response Markdown
+retained parser context, group turns, select pages and prepare response Markdown
 and tool entries. A complete plan is checked against the source's modification
 tick before publication; changing the source cancels and restarts the job.
 Each projection resolves Markdown mode and grammar availability once; a batch
@@ -413,7 +432,7 @@ checkpoint, retains the same job, and reschedules without synchronous fallback.
 An explicit quit cancels the job instead of retrying a cancelled fontifier.
 The old projection stays displayed. Source-property restoration and all
 publication stay outside this boundary and retain per-view mutation ownership.
-Markdown fontification sees each whole response and normally yields between
+Markdown fontification sees each selected response unit and normally yields between
 line-aligned regions. An input abort keeps its private buffer and retries the
 interrupted region, including a very long line; only complete output is promoted.
 Tool entries are prepared in small groups; the job owns and releases
@@ -428,15 +447,40 @@ the turn renderers and rebuild their view-position and interaction state; neithe
 final turn text nor intermediate turn-preparation plans are cached. The design
 rejection of final-text caching and measured rejection of preparation plans are in
 [ADR 0119](adr/0119-keep-views-reconstructable-and-rendering-bounded.md#decision-history).
-Once ready, the refresh
-renders every turn a displaying window shows, the turns needed to restore
-point, selection, and window anchors, and all chat prompt turns immediately (so
-moving onto pending responses still has an accurate prompt and click target).
+The trial page budget is 256 KiB of source. A settled assistant turn keeps
+one header, source range and set of actions even when gaps interrupt the
+response or separate activity groups. The live writer's turn stays whole
+until settlement. A prompt, a streaming turn or an indivisible activity group
+can exceed the budget.
+
+The index records source ranges, not rendered turns. Text cleanup sees the
+whole response before paging so hidden protocol text cannot leak at a cut.
+A split response keeps one decorated string while a slice is displayed.
+Page breaks fall only in plain text. If a proposed break falls inside a
+table, fenced code block or link, the page extends through the entire
+block, even when that block alone exceeds 256 KiB. Expanded results use
+the same rule. A code button copies the complete panel in the view.
+Reader positions translate through a compact map of source runs. Within a
+rendered table or code label, positions also retain the offset into the
+generated text. If layout changes its length, a selection snaps outward to
+the generated run’s boundaries. Empty display slices merge into their
+neighbours. In split assistant responses, rows too wide for aligned display
+stay on one physical Markdown line each and wrap with the view. Ordinary
+responses and expanded tools still wrap each column separately. Search and
+fold summaries can reconstruct one complete turn in a temporary buffer;
+they reuse that decoration. An expanded oversized result shares its body,
+decorated text (only if different) and chunk index across pages. Each child has its own address. Collapse or eviction releases the
+corresponding cache entry.
+
+Publication rechecks reader positions and source revision,
+installs the selected ranges with their enclosing prompts and discards evicted
+work. No idle job fills the gaps. A transcript that fits in one page keeps the
+ordinary staged refresh: all chat prompts and visible turns render first.
 A rendered position selects every regrouped turn its source range overlaps, not
 only the turn holding the range's start: a turn boundary written after that
 rendering can move the start into the previous prompt, and the reply under the
 window would otherwise stay a placeholder while the window loses its place.
-Offscreen turn placeholders are then replaced one per timer callback; a reader
+Within that single page, remaining turns fill one per timer callback; a reader
 never sees a placeholder replaced in front of them. Each callback
 captures the current draft and reader state, so typing between callbacks is
 preserved. Source text or property changes retire the old plan. Callbacks pause

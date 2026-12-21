@@ -17,6 +17,7 @@
 (require 'niwa-view-agent)
 (require 'niwa-view-composer)
 (require 'niwa-view-disclosure)
+(require 'niwa-view-redraw)
 (require 'niwa-view-render)
 (require 'niwa-view-stream)
 (require 'niwa-view-tool-render)
@@ -1089,6 +1090,19 @@ the preceding header."
                     (cons start end) 'tool-summary)))
           (should key)
           (should-not (equal (nth 3 key) '(tool "")))))))
+  :doc "paging an id-less result hashes once until the source changes"
+  (niwa-view-test--with-buffers
+    (niwa-view-test--insert-data data-buf (make-string 300000 ?x) '(tool . ""))
+    (with-current-buffer view-buf
+      (let ((digest (symbol-function 'md5)) (calls 0) first)
+        (cl-letf (((symbol-function 'md5)
+                   (lambda (&rest args) (cl-incf calls) (apply digest args))))
+          (dotimes (_ 8)
+            (setq first (niwa-view-disclosure-state-key '(1 . 300001) 'tool-summary)))
+          (should (= calls 1))
+          (with-current-buffer data-buf (goto-char 2) (insert "y"))
+          (should-not (equal first (niwa-view-disclosure-state-key '(1 . 300001) 'tool-summary)))
+          (should (= calls 2))))))
   :doc "a real tool id anchors the key"
   (niwa-view-test--with-buffers
     (let (start end)
@@ -1562,6 +1576,34 @@ the preceding header."
         (should (memq 'invisible nonsticky))
         (should (memq 'read-only nonsticky))
         (should (memq 'keymap nonsticky))))))
+
+(niwa-deftest niwa-view-toggle-section/paged-result ()
+  ,test
+  (test)
+  :doc "expanded tool pages remain searchable, foldable and bounded"
+  (niwa-view-test--with-buffers
+    (niwa-view-test--insert-data
+     data-buf (concat "#+begin_tool\n(:name \"read\" :args nil)\n\nstart here\n"
+                      (make-string 12000 ?x) "\nfinal detail\n#+end_tool\n")
+     '(tool . "large-call"))
+    (with-current-buffer view-buf
+      (let ((niwa-view-render-page-bytes 1024) (isearch-forward t))
+        (niwa-view--full-rerender)
+        (goto-char (text-property-any (point-min) (point-max) 'niwa-view-type 'tool-summary))
+        (niwa-view-toggle-section)
+        (should (string-search "start here" (buffer-string)))
+        (should-not (string-search "final detail" (buffer-string)))
+        (should (funcall (isearch-search-fun) "final detail" nil t))
+        (maphash (lambda (_ rendering)
+                   (should (<= (string-bytes (or (plist-get rendering :body) ""))
+                               niwa-view-render-page-bytes)))
+                 niwa-view--tool-rendering-cache)
+        (should (< (buffer-size) 6000))
+        (search-backward "final detail")
+        (niwa-view-render-project-segment data-buf (niwa-view-render-capture-segment-state) nil)
+        (should (looking-at "final detail"))
+        (niwa-view-toggle-section)
+        (should-not (string-search "final detail" (buffer-string)))))))
 
 (provide 'test-niwa-view-disclosure)
 ;;; test-niwa-view-disclosure.el ends here

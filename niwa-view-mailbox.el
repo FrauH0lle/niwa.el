@@ -17,6 +17,8 @@
 
 ;;; Code:
 
+(autoload 'niwa-view-response-boundary "niwa-view-viewport")
+
 (eval-when-compile (require 'cl-lib))
 (require 'niwa-utilities)
 (require 'niwa-view-tool-render)
@@ -274,8 +276,10 @@ both kinds to the same disclosure controls."
                                     (marker-position end-marker)))))
                       (goto-char (if close (cdr close) open-end))
                       (when (and own (eq (char-after) ?\n)) (forward-char 1))
+                      (niwa-view-response-boundary (point))
                       (delete-region open-start (point))
                       (when outbox-id (niwa-view--insert-outbox-receipt outbox-id)))
+                (niwa-view-response-boundary open-end)
                 (delete-region open-start open-end)
                 (goto-char open-start)
                 (let ((card-start (point))
@@ -364,6 +368,7 @@ both kinds to the same disclosure controls."
                           (add-text-properties
                            body-start body-end
                            '(niwa-view-mailbox-body t)))
+                        (niwa-view-response-boundary close-end)
                         (delete-region body-end close-end)
                         (goto-char body-end)
                         (remove-text-properties

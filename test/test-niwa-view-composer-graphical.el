@@ -23,6 +23,7 @@
 (require 'niwa-view-composer)
 (require 'niwa-view-interaction)
 (require 'niwa-view-native)
+(require 'niwa-view-redraw)
 (require 'niwa-view-render)
 (require 'niwa-workspace-schedule)
 
@@ -1182,6 +1183,40 @@ The space the draft leaves takes the echo, so the text above stays put."
               (with-current-buffer view-buf
                 (niwa-view--cancel-pending-submission))
               (write-region "" nil release nil 'silent))))))))
+
+(ert-deftest niwa-view-composer-graphical/paged-readers ()
+  "Loading a distant page leaves the reader and dock where they were."
+  :tags '(niwa-docked-composer)
+  (niwa-view-composer-graphical--with-chat
+    (let* ((dock (selected-window)) (reader (niwa-view-transcript-window dock))
+           (niwa-view-render-page-bytes 2048) (isearch-forward nil))
+      (dotimes (i 80)
+        (niwa-view-test--insert-data data-buf (format "Prompt %d\n" i) nil)
+        (niwa-view-test--insert-data data-buf (format "Answer %02d %s\n" i (make-string 400 ?x)) 'response))
+      (insert "> draft\nsecond line")
+      (let ((caret (point)))
+        (with-current-buffer view-buf
+          (niwa-view--full-rerender)
+          (should-not (string-search "Answer 30" (buffer-string)))
+          (let ((other (split-window reader nil 'below)))
+            (set-window-point other (point-max))
+            (goto-char (point-max))
+            (should (funcall (isearch-search-fun) "Answer 30" nil t))
+            (set-window-start reader (line-beginning-position) t)
+            (set-window-point reader (+ (point) 3))
+            (redisplay t)
+            (let ((y (niwa-view--position-screen-y (window-point reader) reader))
+                  (vscroll (window-vscroll reader t)))
+              (niwa-view--resume-on-window-resize reader)
+              (niwa-view-composer-graphical--settle)
+              (should (equal y (niwa-view--position-screen-y (window-point reader) reader)))
+              (should (= vscroll (window-vscroll reader t)))
+              (should (equal "Prompt 30" (cdr (niwa-view--pinned-prompt reader))))
+              (should-not (string-search "Answer 50" (buffer-string)))
+              (should (string-search "Answer 79" (buffer-string))))))
+        (should (eq dock (selected-window)))
+        (should (= caret (point)))
+        (should (equal "> draft\nsecond line" (niwa-view-composer-graphical--draft view-buf)))))))
 
 (provide 'test-niwa-view-composer-graphical)
 ;;; test-niwa-view-composer-graphical.el ends here

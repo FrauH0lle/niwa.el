@@ -43,7 +43,7 @@ class GraphicalBenchTests(unittest.TestCase):
         expected = dict(library='/build/niwa-session-persistence.elc',
                         renderer='/build/niwa-view-render.elc', redraw='/build/niwa-view-redraw.elc',
                         presenter='native', transcripts=2, children=4, archives=2,
-                        **{'manifest-sha256': 'expected', 'native-sha256': 'build'})
+                        **{'manifest-sha256': 'expected', 'native-sha256': 'build', 'page-bytes': 262144})
         record = dict(expected, agents=0, expanded=1, saved=100, pending=0,
                       draft='abc', keys=3, history='ab', reopened='ab',
                       metadata=['x', 2], restored=['x', 2], control=True,
@@ -58,7 +58,7 @@ class GraphicalBenchTests(unittest.TestCase):
                                  draft='ab', keys=2, pending=1, reopened='ba',
                                  restored=['x', 1], control=False, hashes=False,
                                  **{'archive-reads': 1, 'manifest-sha256': 'different',
-                                    'native-sha256': 'other', 'initial-history': 'wrong'}).items():
+                                    'native-sha256': 'other', 'page-bytes': 0, 'initial-history': 'wrong'}).items():
             with self.subTest(field=field), self.assertRaises(ValueError):
                 session_replay.validate(dict(record, **{field: value}), expected)
         for reduced in (dict(transcripts=1, children=3),
@@ -133,7 +133,7 @@ class GraphicalBenchTests(unittest.TestCase):
                 draft='abc', keys=3, history='ab', reopened='ab', metadata=['x'],
                 restored=['x'], control=True, hashes=True,
                 **{'samples-ms': [1, 2, 1], 'archive-reads': 1, 'manifest-sha256': digest,
-                   'native-sha256': session_replay.sha256(native),
+                   'native-sha256': session_replay.sha256(native), 'page-bytes': 262144,
                    'initial-history': 'start', 'published-history': 'start'})))
 
         with (tempfile.TemporaryDirectory() as directory,
