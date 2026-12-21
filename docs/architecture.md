@@ -994,14 +994,15 @@ the `.niwa/` configuration and data root.
 ## Persistent memory
 
 Memory indexes are read from configured `.niwa/memory/` and
-`.agents/memory/` roots, both workspace-local and user-global. The first
-200 lines of each present `MEMORY.md` are included when a profile selects
-the `memory` data component, with an absolute modification-date annotation.
+`.agents/memory/` roots, both workspace-local and user-global. The `memory`
+component uses the same visible roots as `memory://`, excluding roots that
+overlap journal storage. It considers the first 200 lines of each index and
+shows source headings and linked topic titles. Read `memory://` for full
+indexes with summaries and modification dates.
 Standard and Minimal carry brief trust, opt-out and manual guidance with
-that index. Worker selects both `memory-policy` and `memory-save-policy`;
-Buddy selects only the use policy. Unchanged indexes do not rewrite this
-section at midnight. Durable memory bodies live in linked topic files under the
-same root, using `user`, `feedback`, `project`, or `reference`
+those links. Worker selects both `memory-policy` and `memory-save-policy`;
+Buddy selects only the use policy. Durable memory bodies live in linked
+topic files under the same root, using `user`, `feedback`, `project`, or `reference`
 frontmatter. `MEMORY.md` should contain one-line links only.
 LLM-writable. See [curated memory](memory-curated.md) for the full layout, save
 policy and staleness rules, and the [review contract](memory-review.md) for the

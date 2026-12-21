@@ -217,11 +217,11 @@
               (should-not (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))
               (make-directory (expand-file-name ".agents/memory" root) t)
               (with-temp-file (expand-file-name ".agents/memory/MEMORY.md" root)
-                (insert "- [Fact](fact.md) - new remembered context\n"))
+                (insert "- [new remembered context](fact.md) - summary\n"))
               (niwa-context-delivery-stage fsm)
               ;; A change before delivery replaces the pending section.
               (with-temp-file (file-name-concat root ".agents/memory/MEMORY.md")
-                (insert "- [Fact](fact.md) - latest pending memory state\n"))
+                (insert "- [latest pending memory state](fact.md) - summary\n"))
               (niwa-context-delivery-stage fsm)
               (let ((entries (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries)))
                 (should (equal '(context-memory)
@@ -231,13 +231,13 @@
                                      :content)))
                 (dolist (text '("## Memory\n" "This updates only Memory;"
                                 "all other previously supplied state remains applicable."
-                                "[Fact]" "latest pending memory state"))
+                                "(fact.md)" "latest pending memory state"))
                   (should (string-search text body)))
                 (dolist (text '("## Environment\n" "## Active Goal\n"
                                 "## Skills\n" "## Resources\n"
                                 "new remembered context" "## Memory context"))
                   (should-not (string-search text body)))
-                (should (string-search "### Available indexes" body)))
+                (should (string-search "Topics in precedence order" body)))
               (should (equal prefix (cl-subseq (plist-get data :messages) 0 (length prefix))))
               (should (equal system (niwa-system-build-prompt 'standard :retained t
                                                                :session session))))
@@ -340,7 +340,7 @@
             (should (= 5 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
             (niwa-reminders--handle-inject fsm)
             (with-temp-file (file-name-concat root ".agents/memory/MEMORY.md")
-              (insert "- [Fact](fact.md) - restore remembered context\n"))
+              (insert "- [restore remembered context](fact.md) - summary\n"))
             (niwa-context-delivery-stage fsm)
             (niwa-reminders--handle-inject fsm)
             ;; Removing the retained observations (compaction or rewind) rearms delivery.

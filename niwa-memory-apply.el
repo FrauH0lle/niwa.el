@@ -9,8 +9,9 @@
 
 ;;; Code:
 
-(eval-when-compile (require 'cl-lib) (require 'rx))
+(eval-when-compile (require 'cl-lib))
 (require 'niwa-memory-scope)
+(require 'niwa-resource)
 (require 'url-util)
 
 ;; `niwa-memory-notes'
@@ -23,12 +24,9 @@ Non-entry lines have a nil destination. Reject ambiguous or unsafe indexes."
   (let (seen rows)
     (dolist (line (split-string text "\n") (nreverse rows))
       (let (target)
-        (if (string-match
-             (rx string-start "- [" (* (or (seq "\\" nonl) (not (any "]" "\\" "\n"))))
-                 "](" (group (+ (not (any ")" "\n")))) ")" (or " - " ": ") (+ nonl) string-end)
-             line)
+        (if (string-match niwa-resource-memory-index-row-regexp line)
             (progn
-              (setq target (decode-coding-string (url-unhex-string (match-string 1 line)) 'utf-8-unix))
+              (setq target (decode-coding-string (url-unhex-string (match-string 2 line)) 'utf-8-unix))
               (unless (and (niwa-memory-proposal--file-p target)
                            (not (equal (file-name-nondirectory target) "MEMORY.md"))
                            (not (member target seen)))

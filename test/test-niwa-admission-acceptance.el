@@ -280,7 +280,8 @@ Use THREAD if supplied, else the fixture's default thread."
                        (,personal "PERSONAL-INDEX" "personal.md" "PERSONAL-TOPIC")))
         (pcase-let ((`(,dir ,index ,name ,text) entry))
           (make-directory dir t)
-          (write-region index nil (file-name-concat dir "MEMORY.md") nil 'silent)
+          (write-region (format "- [%s](%s) - summary" index name) nil
+                        (file-name-concat dir "MEMORY.md") nil 'silent)
           (write-region text nil (file-name-concat dir name) nil 'silent)))
       (make-symbolic-link personal linked)
       (make-directory linked-index)

@@ -107,6 +107,9 @@ Existing topics must be in the memory root's `admitted_files`; new paths require
   Body bytes are used exactly as decoded, including any final newline; an empty body has no implicit newline.
   The newline before the closing fence is structural; include an extra newline to retain a final newline.
 
+Put the terms someone would search for in the topic title itself. Standard
+and Minimal prompts show linked titles without summaries.
+
 Never propose direct changes to `MEMORY.md`.
 Application generates topic frontmatter from title, hook and type and updates the index transactionally.
 Overlapping writes or removals across proposals, including merge sources, invalidate the entire reply.

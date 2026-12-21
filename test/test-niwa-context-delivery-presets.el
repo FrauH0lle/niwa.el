@@ -23,11 +23,12 @@
           (agents (file-name-concat root "AGENTS.md")))
       (write-region "Cite RULE-ONE.\n" nil agents nil 'silent)
       (make-directory (file-name-concat root ".agents/memory") t)
-      (write-region "- [Pref](pref.md) - PREF-MARK prefers tabs\n" nil
+      (write-region "- [PREF-MARK](pref.md) - prefers tabs\n" nil
                     (file-name-concat root ".agents/memory/MEMORY.md") nil 'silent)
       (write-region "PREF-BODY" nil (file-name-concat root ".agents/memory/pref.md") nil 'silent)
       (niwa-skills-test--write-skill (file-name-concat root ".niwa/skills") "fixture"
-                                     "name: fixture\ndescription: SKILL-DESC" "Fixture body")
+                                     (concat "name: fixture\ndescription: SKILL-DESC "
+                                             (make-string 60 ?界) " hidden-trigger") "Fixture body")
       (niwa-skills-install session buffer)
       (niwa-tool-render-data-install-provider-adapter)
       (unwind-protect
@@ -38,6 +39,8 @@
                 (should (= 1 (count text first))))
               (should (= 1 (count "PREF-MARK" first)))
               (should-not (string-search "PREF-BODY" first))
+              (should-not (string-search "prefers tabs" first))
+              (should-not (string-search "hidden-trigger" first))
               (dolist (text '("## Skills" "fixture: SKILL-DESC" "use one when it fits the task"
                               "Skills marked [read to use]"))
                 (should (= (if (eq ',preset 'niwa-standard) 1 0) (count text first))))
@@ -63,7 +66,7 @@
               (unless (eq engine 'acp)
                 (should (< (string-search "<env>" third) (string-search "Third." third)))))
             ;; An explicit index selection sees the new version on either engine.
-            (write-region "- [Pref](pref.md) - PREF-UPDATED prefers spaces\n" nil
+            (write-region "- [PREF-UPDATED](pref.md) - prefers spaces\n" nil
                           (file-name-concat root ".agents/memory/MEMORY.md") nil 'silent)
             (niwa-preset-apply 'niwa-test-indexes)
             (let ((custom (send "Fourth.")))

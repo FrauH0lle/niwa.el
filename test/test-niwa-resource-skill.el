@@ -94,7 +94,7 @@
       (let ((dir (file-name-concat root (car entry) "skills/demo")))
         (make-directory dir t)
         (with-temp-file (file-name-concat dir "SKILL.md")
-          (insert "---\nname: demo\ndescription: " (nth 2 entry) " purpose\n"
+          (insert "---\nname: demo\ndescription: " (nth 2 entry) " purpose " (make-string 65 ?x) " tail-cue\n"
                   (cadr entry) "\n---\n" (nth 2 entry) " secret-body $ARGUMENTS\n"))))
     (setf (niwa-session-skills session) (niwa-skills-scan root nil workspace))
     (with-temp-buffer
@@ -236,6 +236,7 @@
         (should (member address hits))
         (should (member (concat (car spec) ":demo") (split-string line "\t")))
         (should (string-search (caddr spec) line))
+        (should (string-search "tail-cue" line))
         (should (string-search (concat (cadr spec) " purpose") line))
         (should (string-search (concat (cadr spec) " secret-body $ARGUMENTS")
                                (funcall call "read" :file_path address)))))
@@ -245,6 +246,7 @@
       (should (string-search "agents:demo: Dormant purpose" section))
       (should (string-search "niwa:demo [read to use]: Local purpose" section))
       (should-not (string-search "secret-body" section))
+      (should-not (string-search "tail-cue" section))
       (should-not (string-search root section))))
   :doc "the user override makes a model-disabled skill invocable by its visible name"
   (let ((niwa-skills-model-invocable '("demo"))

@@ -43,15 +43,15 @@
                                          (niwa-skills-skill-enabled-p skill)))
                                   (niwa-session-skills session))))
     (concat
-     "## Skills\nAvailable skills; use one when it fits the task. Details: `skill://`.\n"
-     "Skills marked [read to use] cannot be started with `skill`, but you may read them at their exact address from `skill://` and follow them when they fit.\n"
+     "## Skills\nAvailable skills; use one when it fits the task. Full descriptions and exact links: `skill://`.\n"
+     "Skills marked [read to use] cannot be started with `skill`, but you may read their exact links and follow them when they fit.\n"
      (mapconcat
       (lambda (skill)
         (format "- %s%s: %s"
                 (niwa-skill-name skill)
                 (if (niwa-skills--model-visible-p skill) "" " [read to use]")
                 (niwa-skills--truncate-text
-                 (string-join (split-string (or (niwa-skill-description skill) "")) " ") 160)))
+                 (string-join (split-string (or (niwa-skill-description skill) "")) " ") 60)))
       skills "\n"))))
 
 ;;

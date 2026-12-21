@@ -4,7 +4,8 @@ Status: experimental, opt-in. Extends [ADR 0115](0115-retain-delivered-conversat
 
 ## Draft revision for review: edit the conversation, refresh the reminders
 
-**Not implemented.** This draft replaces the tool-only selection and excerpt
+**Only compact catalog discovery is implemented.** This draft replaces the
+tool-only selection and excerpt
 rebuild in the [current decision](#current-decision). It keeps the opt-in,
 admission, cancellation, publication and native stop contracts below.
 
@@ -100,13 +101,16 @@ delivery commit boundaries; a refused request or unacknowledged hook cannot
 advance the base. On loss, send a full current section rather than guessing.
 No Claude restart solely to remove obsolete state.
 
+### Compact catalog discovery (implemented)
+
 Skills shows canonical name and a trigger of at most 60 characters; keep
-`[read to use]` where applicable. Memory lists titles only in root precedence
-order. Point once to `skill://` and `memory://` for full descriptions and exact
+`[read to use]` where applicable. Memory lists linked titles without summaries in root
+precedence order. Each group gives its readable root address once. Point once to `skill://` and `memory://` for full descriptions and exact
 addresses. Keep essential memory-use guidance, visibility rules and explicit
 invocation semantics; do not rewrite authored indexes or skills. In one
 session, roughly 2,630 tokens for 67 skills and 3,415 for 62 memory entries
-including guidance would become about 1,330 and 870 respectively. With
+including guidance were projected to become about 1,330 and 870 without
+links. Keeping relative memory links changes that estimate. With
 workspace configuration (1,435) and environment (107), these four sections
 cost about 7.5k tokens per full delivery and recurred five or six times each.
 These are session estimates, not a retrieval result. Actionable titles help

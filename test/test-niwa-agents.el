@@ -504,7 +504,7 @@
         (progn
           (write-region "Documented project command." nil (file-name-concat root "AGENTS.md") nil 'silent)
           (make-directory (file-name-concat root ".niwa/memory") t)
-          (write-region "Private remembered fact." nil
+          (write-region "- [Private remembered fact.](topic.md) - summary" nil
                         (file-name-concat root ".niwa/memory/MEMORY.md") nil 'silent)
           (dolist (name '("worker" "explorer" "verifier" "reviewer"))
             (with-temp-buffer

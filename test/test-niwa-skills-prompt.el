@@ -45,9 +45,9 @@
                                        :model-invocable-p nil :user-invocable-p nil)))
     (setf (niwa-session-skills session) (list internal))
     (should (equal (concat "## Skills\n"
-                           "Available skills; use one when it fits the task. Details: `skill://`.\n"
+                           "Available skills; use one when it fits the task. Full descriptions and exact links: `skill://`.\n"
                            "Skills marked [read to use] cannot be started with `skill`, "
-                           "but you may read them at their exact address from `skill://` and follow them when they fit.\n"
+                           "but you may read their exact links and follow them when they fit.\n"
                            "- internal [read to use]: Child")
                    (niwa-skills-prompt-section session)))
     (setf (niwa-session-skills session) (list skill))
@@ -57,9 +57,12 @@
       (niwa-skills-maybe-activate session "sample.el")
       (should (niwa-skill-active-p skill))
       (should (equal section (niwa-skills-prompt-section session)))
-      (setf (niwa-skill-description skill) (make-string 200 ?x))
-      (should (string-suffix-p (concat ": " (make-string 157 ?x) "...")
-                               (niwa-skills-prompt-section session)))
+      (dolist (n '(59 60 61))
+        (let ((text (make-string n ?界)))
+          (setf (niwa-skill-description skill) text)
+          (should (string-suffix-p (concat ": " (if (> n 60) (concat (make-string 57 ?界) "...") text))
+                                   (niwa-skills-prompt-section session)))
+          (should (equal text (niwa-skill-description skill)))))
       (setf (niwa-skill-enabled-p skill) nil)
       (should-not (niwa-skills-prompt-section session))))
   :doc "plain guidance does not bypass explicit preparation"

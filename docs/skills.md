@@ -547,7 +547,8 @@ started.
 Reading guidance is not invocation.
 
 The compact catalog lists each enabled file-backed skill by
-canonical name and one-line description (up to 160 characters), not body.
+canonical name and one-line trigger (up to 60 characters including any
+ellipsis), not body. Read `skill://` for full descriptions and exact links.
 It includes dormant path-scoped skills. Entries the model cannot start, because
 of `disable-model-invocation` or a required skill, carry `[read to use]` in
 both the catalog and `skill://`: the model may read the exact

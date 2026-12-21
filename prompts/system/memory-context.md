@@ -1,9 +1,5 @@
 ## Memory context
 
-Configured roots, in precedence order:
-
-{{MEMORY_ROOTS}}
-
-### Available indexes
+Topics in precedence order; resolve links under each heading. Full descriptions and exact links: `memory://`.
 
 {{MEMORY_CONTENT}}

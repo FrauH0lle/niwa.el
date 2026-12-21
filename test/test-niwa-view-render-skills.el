@@ -44,7 +44,7 @@
             ;; An empty memory index has no first-delivery disclosure.
             (make-directory (file-name-directory memory-index) t)
             (with-temp-file memory-index
-              (insert "- [Fixture](fixture.md) - " memory-fact "\n"))
+              (insert "- [" memory-fact "](fixture.md) - description only\n"))
             (dolist (entry '(("base" "BASE ATTACHMENT BODY")
                              ("alpha" "!$base\nALPHA ATTACHMENT BODY")))
               (let ((dir (file-name-concat skill-root (car entry))))
@@ -127,6 +127,7 @@
                   (should (string-search "ALPHA ATTACHMENT BODY" received))
                   (should (string-search "BASE ATTACHMENT BODY" received))
                   (should (string-search memory-fact received))
+                  (should-not (string-search "description only" received))
                   ;; An archived plan is not a draft.  No initial empty roster.
                   (should-not (string-search "## Resources\nThis updates only Resources" received))
                   (should-not (string-search "niwa-render-data" received)))

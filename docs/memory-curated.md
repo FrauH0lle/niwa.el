@@ -27,15 +27,11 @@ flowchart TD
 
 `MEMORY.md` is an index, not a body store. It is the only curated memory
 file delivered automatically. When memory is selected, the first 200 lines
-of each available index are considered in configured root order. Nonblank
-excerpts include the root label and an HTML comment with the index file's
-last modification date:
-
-```markdown
-<!-- Last updated: 2026-05-08 -->
-- [User style](user-style.md) - communication preferences for this user
-- [Issue tracker](issue-tracker.md) - where integration bugs are tracked
-```
+of each available index are considered in configured root order. Each nonblank
+index gets a heading with its readable `memory://ROOT-KEY/` address, even
+if no rows match. Discovery shows only the linked titles of canonical rows,
+including duplicates. Resolve relative links under that heading. Summaries,
+other prose and modification dates stay in the full resource view.
 
 Topic files hold the actual durable memories. `MEMORY.md` entries should
 stay short, usually one line under about 150 characters:
@@ -43,6 +39,9 @@ stay short, usually one line under about 150 characters:
 ```markdown
 - [Title](file.md) - one-line relevance hook
 ```
+
+Put the terms someone would search for in the topic title itself. Standard
+and Minimal prompts show linked titles without summaries.
 
 Read `memory://` for all visible indexes in order, or `memory://ROOT-KEY/`
 for one source. These views turn relative Markdown topic links into explicit
@@ -130,7 +129,7 @@ actual approval boundary.
 ## Prompt inclusion and delivery
 
 Standard (`niwa-standard`) and Minimal (`niwa-minimal`) automatically deliver
-visible roots and index excerpts as retained `context-memory` reminders on
+visible roots and linked titles as retained `context-memory` reminders on
 both engines, not linked topic bodies. A short note beside the index treats
 memory as prior context, not proof or permission, and honors requests to
 ignore it. It points to `niwa://docs/memory.md`, which must be read before
@@ -149,6 +148,14 @@ update supersedes the earlier contents without rewriting prior messages.
 An index read failure is reported as unavailable and retried, not treated
 as an empty index. Unchanged observations already in the selected history
 are not sent again; available indexes can be redelivered after context loss.
+
+Discovery caches parsed title links for each index and the prompt template
+independently by file version. It checks local root eligibility and addresses
+on each render. To avoid repeated remote
+path probes, it remembers remote root resolution (including exclusions and
+outages) for the workspace target and configured roots. After a remote path
+change, `(niwa-system-clear-prompt-component-cache 'memory)` forces a new
+check. Explicit `memory://` access always resolves roots afresh.
 
 The named worker role selects memory; explorer, verifier, and reviewer do
 not. The unnamed agent role inherits its delegator's selection. Inbox-triggered

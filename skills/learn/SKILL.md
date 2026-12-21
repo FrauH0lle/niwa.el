@@ -41,6 +41,9 @@ Memory writes use apply-patch at `memory://ROOT-KEY/RELATIVE-PATH`, with an exis
 when one covers the subject, otherwise one topic file plus its `MEMORY.md` index
 entry. Never write memory body text directly into `MEMORY.md`.
 
+Put the terms someone would search for in the topic title itself. Standard
+and Minimal prompts show linked titles without summaries.
+
 ## Minimum signal
 
 Skip facts that are obvious from maintained documentation, standard framework

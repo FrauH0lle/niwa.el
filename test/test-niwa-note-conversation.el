@@ -511,7 +511,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
   (niwa-note-conversation-test--with-source
     (niwa-define-preset note-capabilities :parents (niwa-standard) :context-components t)
     (make-directory (file-name-concat root ".niwa" "memory") t)
-    (write-region "UNRELATED-MEMORY-SECRET" nil
+    (write-region "- [UNRELATED-MEMORY-SECRET](topic.md) - summary" nil
                   (file-name-concat root ".niwa" "memory" "MEMORY.md") nil 'silent)
     (niwa-note-create "UNRELATED-NOTE-SECRET")
     (goto-char (point-min))
@@ -1799,7 +1799,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
           (acp--shutdown-grace-period 0)
           system prompts view data)
       (make-directory (file-name-concat root ".niwa" "memory") t)
-      (write-region "NATIVE-MEMORY-SECRET" nil
+      (write-region "- [NATIVE-MEMORY-SECRET](topic.md) - summary" nil
                     (file-name-concat root ".niwa" "memory" "MEMORY.md") nil 'silent)
       (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
                 ((symbol-function 'niwa-claude-code-launch)

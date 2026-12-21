@@ -21,8 +21,11 @@
   ,test
   (test)
   :doc "retains prose and order while decoding destinations and escaped labels"
-  (should (equal '((nil . "# Notes") ("a b.md" . "- [A \\[label\\]](a%20b.md) - Context") (nil . ""))
-                 (niwa-memory-apply--index-lines "# Notes\n- [A \\[label\\]](a%20b.md) - Context\n")))
+  (should (equal '((nil . "# Notes")
+                   ("a b.md" . "- [A \\[label\\]](a%20b.md) - Context")
+                   ("b.md" . "- [B](b.md): Context") (nil . ""))
+                 (niwa-memory-apply--index-lines
+                  "# Notes\n- [A \\[label\\]](a%20b.md) - Context\n- [B](b.md): Context\n")))
   :doc "rejects duplicate decoded destinations, traversal, indexes, and unsupported links"
   (dolist (text '("- [A](a.md) - A\n- [Alias](%61.md) - B\n"
                   "- [Escape](../a.md) - Context\n"

@@ -209,7 +209,7 @@
 
 ;; `niwa-system'
 (declare-function niwa-system--memory-roots "niwa-system"
-                  (workspace &optional session routes))
+                  (workspace &optional session routes completion))
 (declare-function niwa-system--memory-updated-header "niwa-system" (memory-file))
 (declare-function niwa-system-memory-guidance "niwa-system" (session))
 (autoload 'niwa-system--memory-roots "niwa-system")
@@ -650,8 +650,8 @@ Return a plist containing decoded `:fragment', canonical `:raw', and pointer
 (defun niwa-resource--memory-root-key (root)
   "Return the stable digest key for memory ROOT metadata."
   (niwa-resource--digest
-   (concat "memory:" (file-name-as-directory
-                       (file-truename (plist-get root :dir))))))
+   (concat "memory:" (or (plist-get root :true-dir)
+                         (file-name-as-directory (file-truename (plist-get root :dir)))))))
 
 (defun niwa-resource-memory-root-key (root)
   "Return the stable address key for memory ROOT metadata or directory."
@@ -714,31 +714,43 @@ digest remains the authority a readable key resolves to."
    (when components
      (concat "/" (niwa-resource--canonical-components components)))))
 
-(defun niwa-resource--memory-roots (context session &optional routes)
+(defun niwa-resource--memory-roots (context session &optional routes completion)
   "Return curated roots for CONTEXT and SESSION.
-For completion use known ROUTES and skip remote journal probes."
+COMPLETION skips remote probes even without session ROUTES."
   (let* ((workspace (niwa-resource--workspace context session))
+         (roots (niwa-system--memory-roots workspace session routes completion)))
+    (delq nil (mapcar (lambda (root)
+                        (unless (and completion (file-remote-p (plist-get root :dir)))
+                          (niwa-resource-memory-resolve-root workspace root roots)))
+                      roots))))
+
+(defun niwa-resource--root-symlink-p (root)
+  "Return non-nil if ROOT itself is a symbolic link."
+  (file-symlink-p (directory-file-name root)))
+
+(defun niwa-resource-memory-resolve-root (workspace root roots)
+  "Resolve ROOT against configured ROOTS in WORKSPACE.
+Exclude journal overlaps.  Keep unavailable sources without an address."
+  (let* ((dir (plist-get root :dir))
          (project (and workspace (niwa-workspace-root workspace)))
-         (roots (niwa-system--memory-roots workspace session routes))
-         (remote-file-name-inhibit-cache t))
-    ;; Even a misconfigured broad root must not admit journal files through
-    ;; raw traversal, bypassing validation, recall and write restrictions.
-    (when (and roots project (not (and routes (file-remote-p project))))
-      (let* ((public (niwa-journal-store-directory project))
-             (private (niwa-journal-store-state-directory public))
-             (reserved (mapcar (lambda (path) (file-name-as-directory (file-truename path)))
-                               (list public private))))
-        (setq roots
-              (cl-remove-if
-               (lambda (root)
-                 (let ((dir (plist-get root :dir)))
-                   (and (equal (file-remote-p dir) (file-remote-p public))
-                        (let ((true (file-name-as-directory (file-truename dir))))
-                          (seq-some (lambda (path) (or (string-prefix-p path true)
-                                                       (string-prefix-p true path)))
-                                    reserved)))))
-               roots))))
-    roots))
+         (remote-file-name-inhibit-cache t)
+         (public (and project (equal (file-remote-p project) (file-remote-p dir))
+                      (niwa-journal-store-directory project)))
+         ;; A symlink cycle signals `error', not `file-error'.
+         (reserved (when public
+                     (ignore-errors
+                       (mapcar (lambda (path) (file-name-as-directory (file-truename path)))
+                               (list public (niwa-journal-store-state-directory public))))))
+         (true (ignore-errors (file-name-as-directory (file-truename dir)))))
+    (cond
+     ((or (not true) (and public (not reserved))) root)
+     ((seq-some (lambda (path) (or (string-prefix-p path true) (string-prefix-p true path)))
+                reserved) nil)
+     ;; The root was already resolved above; there is no descendant to check.
+     ((condition-case nil (niwa-resource--root-symlink-p dir) (file-error t)) root)
+     (t (let* ((resolved `(:true-dir ,true ,@root))
+               (key (niwa-resource--memory-root-address-key resolved roots)))
+          `(:address-key ,key ,@resolved))))))
 
 (defun niwa-resource-completion-metadata (context &optional scheme)
   "Return resource-owned metadata for completion in CONTEXT and SCHEME.
@@ -767,7 +779,7 @@ SCHEME is nil, include roster metadata without resolving skill identities."
          (memory-roots (and memory (or (and (null session) (eq scheme 'memory)
                                             (not (file-remote-p (niwa-workspace-root memory))))
                                        (and session (or (not scheme) routes)))
-                            (niwa-resource--memory-roots context session routes)))
+                            (niwa-resource--memory-roots context session routes 'completion)))
          (journal-p (and memory (if (and scheme session)
                                     (and routes (not (plist-get routes :allowed)))
                                   (not (niwa-coordination-externally-triggered-p session)))))
@@ -840,13 +852,8 @@ SCHEME is nil, include roster metadata without resolving skill identities."
           :memory-roots
           (delq nil
                 (mapcar (lambda (root)
-                          (when (or (null scheme)
-                                    (not (file-remote-p
-                                          (plist-get root :dir))))
-                            (list
-                             :root root
-                             :key (niwa-resource--memory-root-address-key
-                                   root memory-roots))))
+                          (when-let* ((key (plist-get root :address-key)))
+                            (list :root root :key key)))
                         memory-roots))
           :journal-p journal-p
           :journal
@@ -859,20 +866,16 @@ SCHEME is nil, include roster metadata without resolving skill identities."
 
 (defun niwa-resource--memory-root-for-key (key context session)
   "Return the configured memory root whose digest or alias is KEY."
-  (let ((roots (niwa-resource--memory-roots context session)))
-    (if (niwa-resource--lowercase-digest-p key)
-        (cl-find-if
-         (lambda (root)
-           (equal key (niwa-resource--memory-root-key root)))
-         roots)
-      (let ((matches
-             (cl-remove-if-not
-              (lambda (root) (equal key (plist-get root :alias)))
-              roots)))
-        (when (cdr matches)
-          (signal 'niwa-resource-error
-                  (list "Memory root alias is ambiguous")))
-        (car matches)))))
+  (cl-find-if
+   (lambda (root)
+     (when-let* ((address (plist-get root :address-key)))
+       (cond
+        ((equal key address) t)
+        ((equal key (plist-get root :alias))
+         (signal 'niwa-resource-error '("Memory root alias is ambiguous")))
+        ((niwa-resource--lowercase-digest-p key)
+         (equal key (niwa-resource--memory-root-key root))))))
+   (niwa-resource--memory-roots context session)))
 
 (defun niwa-resource--canonical-relative (path root)
   "Return PATH relative to ROOT with canonical slash separators."
@@ -1900,6 +1903,39 @@ DEFERRED delivery requires a fresh proof even for an unsaved root."
     (niwa-resource--catalog-result operation "skill://" (sort rows :key #'car :lessp #'string<)
                                    "No discoverable skills")))
 
+(defun niwa-resource--memory-target (target)
+  "Return a canonical relative memory TARGET, or nil for an invalid link."
+  (save-match-data
+    (condition-case nil
+        (niwa-resource--canonical-components
+         (niwa-resource--parse-components (string-remove-prefix "./" target)))
+      (niwa-resource-error nil))))
+
+(defconst niwa-resource-memory-index-row-regexp
+  (rx string-start
+      (group "- [" (* (or (seq "\\" nonl) (not (any "]" "\\" "\n")))) "](")
+      (group (+ (not (any ")" "\n")))) ")" (or " - " ": ") (+ nonl) string-end)
+  "Memory index row with the link prefix in group 1 and target in group 2.
+Callers validate destinations separately from the shared row syntax.")
+
+(defun niwa-resource-memory-discovery-links (body)
+  "Return the linked titles from index BODY, independent of its root address."
+  (let (links)
+    (dolist (line (split-string body "\n"))
+      (when-let* (((string-match niwa-resource-memory-index-row-regexp line))
+                  (raw (match-string 2 line))
+                  ((string-match-p "\\`[^#?:]+\\.md\\'" raw))
+                  (target (niwa-resource--memory-target raw)))
+        (push (concat "\n" (match-string 1 line) target ")") links)))
+    (apply #'concat (nreverse links))))
+
+(defun niwa-resource-memory-discovery (root links)
+  "Render resolved ROOT with preformatted LINKS or an `unavailable' notice."
+  (concat "### " (plist-get root :label)
+          (when-let* ((key (plist-get root :address-key)))
+            (format ": memory://%s/" key))
+          (if (eq links 'unavailable) "\nIndex currently unavailable." links)))
+
 (defun niwa-resource--memory-index (root base)
   "Render ROOT's index with topic links relative to source address BASE."
   (let ((file (plist-get root :file))
@@ -1915,13 +1951,8 @@ DEFERRED delivery requires a fresh proof even for an unsaved root."
        (with-temp-buffer
          (insert-file-contents file)
          (while (re-search-forward "\\](\\([^)#?:\n]+\\.md\\))" nil t)
-           (let* ((target (string-remove-prefix "./" (match-string 1)))
-                  (link (save-match-data
-                          (condition-case nil
-                              (concat base (niwa-resource--canonical-components
-                                            (niwa-resource--parse-components target)))
-                            (niwa-resource-error nil)))))
-             (when link (replace-match link t t nil 1))))
+           (when-let* ((target (niwa-resource--memory-target (match-string 1))))
+             (replace-match (concat base target) t t nil 1)))
          (concat base "MEMORY.md " (niwa-system--memory-updated-header file)
                  "\n" (buffer-string))))))))
 
@@ -1934,11 +1965,10 @@ the union index read, which already tolerates missing roots."
    (lambda (root)
      (list :path (plist-get root :dir)
            :address-prefix
-           (concat "memory://"
-                   (niwa-resource--memory-root-address-key root roots))
+           (concat "memory://" (plist-get root :address-key))
            :label (plist-get root :label)))
    (cl-remove-if-not
-    (lambda (root) (file-directory-p (plist-get root :dir)))
+    (lambda (root) (and (plist-get root :address-key) (file-directory-p (plist-get root :dir))))
     roots)))
 
 (defun niwa-resource--file-links (address files)
@@ -2107,8 +2137,9 @@ the union index read, which already tolerates missing roots."
                  (if roots
                      (mapconcat
                       (lambda (source)
-                        (niwa-resource--memory-index
-                         source (concat "memory://" (niwa-resource--memory-root-address-key source roots) "/")))
+                        (if-let* ((key (plist-get source :address-key)))
+                            (niwa-resource--memory-index source (concat "memory://" key "/"))
+                          (niwa-resource-memory-discovery source 'unavailable)))
                       roots "\n\n")
                    "No memory roots configured.")
                  (when roots (concat "\n\n" (niwa-system-memory-guidance session)))
@@ -2177,7 +2208,7 @@ answer must not admit a path that has since been swapped."
            (path (expand-file-name path))
            (relative (file-relative-name path root))
            (cursor root)
-           (symlink-p (file-symlink-p (directory-file-name root)))
+           (symlink-p (niwa-resource--root-symlink-p root))
            (lexical-p (not (or (equal relative "..")
                                (string-prefix-p
                                 (file-name-as-directory "..") relative)))))

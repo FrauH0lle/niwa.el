@@ -38,8 +38,8 @@ The `standard` profile uses seven interactive Markdown components: role,
 objective, task policy, tone, progress, completion and references. A tone
 change need not replace progress updates, reporting or clickable references.
 The `minimal` profile pairs `bash.md` with the same interactive task policy.
-Both receive workspace configuration, environment and the memory index with
-brief trust, opt-out and manual guidance. The on-demand `skill` tool and
+Both receive workspace configuration, environment and linked memory titles
+with brief trust, opt-out and manual guidance. The on-demand `skill` tool and
 Standard's optional skill catalog carry invocation rules. Neither preset selects
 `memory-policy`, `memory-save-policy` or `skill-policy` as static sections.
 Deferring a tool does not
@@ -121,8 +121,8 @@ A retained role does not need a per-turn reminder to reconstruct policy that is
 restored outside the compacted transcript.
 
 Separating stable policy from changing observations avoids unrelated prefix
-changes and keeps agent behavior predictable. Absolute modification dates give
-memory freshness information without rewriting unchanged data every day.
+changes and keeps agent behavior predictable. The full `memory://` resource
+provides summaries and absolute modification dates on demand.
 Retrieving the memory manual reduces always-visible procedure text, but relies
 on model compliance with the before-write trigger; compliance has not been
 established for every model.
@@ -134,6 +134,11 @@ using request-local tool descriptions keeps one workspace's reviewed wording
 out of other workspaces without changing tool registration or dispatch.
 
 ## Decision history
+
+- **Memory discovery replaced dated index excerpts with linked titles.**
+  Including the first 200 lines verbatim repeated summaries and unrelated
+  prose in context. The same window now supplies links under each source
+  address, leaving the full index available for explicit reads.
 
 - **Retained agents moved editor guidance into the system prompt.** The
   reminder-only design left agents reaching the usable request limit during

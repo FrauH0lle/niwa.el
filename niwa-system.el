@@ -60,6 +60,14 @@
 (autoload 'niwa-prompt-overrides-snapshot "niwa-prompt-overrides")
 (autoload 'niwa-prompt-overrides-resolve "niwa-prompt-overrides")
 
+;; `niwa-resource'
+(declare-function niwa-resource-memory-discovery "niwa-resource" (root links))
+(declare-function niwa-resource-memory-discovery-links "niwa-resource" (body))
+(declare-function niwa-resource-memory-resolve-root "niwa-resource" (workspace root roots))
+(autoload 'niwa-resource-memory-discovery "niwa-resource")
+(autoload 'niwa-resource-memory-discovery-links "niwa-resource")
+(autoload 'niwa-resource-memory-resolve-root "niwa-resource")
+
 ;; `niwa-skills-invoke'
 (declare-function niwa-skills-request-model-policy "niwa-skills-invoke" ())
 (autoload 'niwa-skills-request-model-policy "niwa-skills-invoke")
@@ -320,19 +328,35 @@ round trip per file to discover."
               :size (file-attribute-size attrs))
       (list :missing expanded))))
 
-(defun niwa-system--memory-root (workspace dir)
-  "Return metadata plist for memory DIR in WORKSPACE."
-  (let* ((global (or (file-name-absolute-p dir)
-                     (string-prefix-p "~" dir)))
-         (path (directory-file-name
-                (expand-file-name (substitute-in-file-name dir))))
-         (family (cond
-                  ((or (and global
-                            (equal path (expand-file-name "memory" niwa-user-dir)))
-                       (string-match-p "\\(?:\\`\\|/\\)\\.niwa/memory\\'" path))
-                   "niwa")
-                  ((string-match-p "\\(?:\\`\\|/\\)\\.agents/memory\\'" path)
-                   "agents")))
+(defun niwa-system--memory-components (dir)
+  "Return DIR's prefix and leaf-first components, expanding only local homes."
+  (let* ((prefix (file-remote-p dir))
+         (path (cond (prefix (file-local-name dir))
+                     ((string-prefix-p "~" dir) (expand-file-name dir "/"))
+                     (t dir)))
+         parts)
+    (dolist (part (split-string path "/" t))
+      (pcase part
+        (".")
+        (".." (pop parts))
+        (_ (push part parts))))
+    (cons prefix parts)))
+
+(defun niwa-system--memory-family (dir global)
+  "Classify DIR for a GLOBAL or project alias in lookup and completion."
+  (let ((path (niwa-system--memory-components dir)))
+    (when (equal (cadr path) "memory")
+      (cond
+       ((or (equal (caddr path) ".niwa")
+            (and global (equal path (niwa-system--memory-components (concat niwa-user-dir "/memory")))))
+        "niwa")
+       ((equal (caddr path) ".agents") "agents")))))
+
+(defun niwa-system--memory-root (workspace dir &optional completion)
+  "Return WORKSPACE memory DIR metadata without remote expansion for COMPLETION."
+  (let* ((remote (and completion (file-remote-p dir)))
+         (global (or remote (file-name-absolute-p dir) (string-prefix-p "~" dir)))
+         (family (niwa-system--memory-family dir global))
          (label (string-join
                  (delq nil
                        (list (if global "Global" "Local")
@@ -341,21 +365,19 @@ round trip per file to discover."
                  " "))
          (alias (and family
                      (concat (if global "global" "local") "-" family)))
-         (root (file-name-as-directory
-                (expand-file-name
-                 dir
-                 (and (not global)
-                      (niwa-system--workspace-root workspace)))))
-         (file (file-name-concat root "MEMORY.md")))
+         (root (if remote dir
+                 (file-name-as-directory
+                  (expand-file-name dir (and (not global) (niwa-system--workspace-root workspace))))))
+         (file (unless remote (file-name-concat root "MEMORY.md"))))
     (list :dir root
           :file file
           :label label
           :global global
           :alias alias)))
 
-(defun niwa-system--memory-roots (workspace &optional session routes)
-  "Return WORKSPACE's roots visible to SESSION, using known ROUTES for completion."
-  (let ((roots (mapcar (lambda (dir) (niwa-system--memory-root workspace dir))
+(defun niwa-system--memory-roots (workspace &optional session routes completion)
+  "Return WORKSPACE's roots visible to SESSION, using ROUTES for COMPLETION."
+  (let ((roots (mapcar (lambda (dir) (niwa-system--memory-root workspace dir completion))
                        niwa-memory-dirs)))
     (if (not (if routes (plist-get routes :allowed) (niwa-coordination-externally-triggered-p session)))
         roots
@@ -364,6 +386,7 @@ round trip per file to discover."
           (cl-remove-if-not
            (lambda (root)
              (and (not (plist-get root :global))
+                  (not (and completion (file-remote-p project)))
                   (file-in-directory-p (plist-get root :dir) project)
                   (file-in-directory-p (plist-get root :file) project)))
            roots))))))
@@ -387,9 +410,7 @@ round trip per file to discover."
   "Return FILE's version, nil if absent, or `unavailable' on an access error."
   (condition-case nil
       (when-let* ((attrs (file-attributes file)))
-        (when (stringp (file-attribute-type attrs))
-          (setq attrs (file-attributes (file-truename file))))
-        (if (and attrs (string-prefix-p "-" (file-attribute-modes attrs)))
+        (if (string-prefix-p "-" (file-attribute-modes attrs))
             (list (file-attribute-modification-time attrs)
                   (file-attribute-status-change-time attrs)
                   (file-attribute-size attrs)
@@ -397,24 +418,39 @@ round trip per file to discover."
           'unavailable))
     (file-error 'unavailable)))
 
-(defun niwa-system--memory-root-content (root key)
-  "Return ROOT's index for KEY, nil if blank or absent, or `unavailable'."
-  (pcase key
-    ((or 'nil 'unavailable) key)
-    (_ (condition-case nil
-           (let ((body (niwa-system--read-memory-index (plist-get root :file))))
-             (unless (string-blank-p body) body))
-         (file-error 'unavailable)))))
+(defun niwa-system--memory-cached (file version read)
+  "Return the value from READ for FILE, replacing it when VERSION changes."
+  (let* ((key (list 'memory :file file))
+         (cached (gethash key niwa-system--prompt-component-cache)))
+    (if (and cached (equal version (car cached)))
+        (cdr cached)
+      (cdr (puthash key (cons version (funcall read)) niwa-system--prompt-component-cache)))))
 
-(defun niwa-system--memory-roots-description (roots)
-  "Return memory ROOTS as prompt text."
-  (mapconcat
-   (lambda (root)
-     (format "- %s: %s"
-             (plist-get root :label)
-             (plist-get root :dir)))
-   roots
-   "\n"))
+(defun niwa-system--memory-root-content (root)
+  "Read and parse ROOT's index once per version, retrying failed reads."
+  (if (not (plist-get root :address-key)) 'unavailable
+    (let* ((file (plist-get root :file))
+           (version (niwa-system--memory-index-key file)))
+      (if (memq version '(nil unavailable)) version
+        (condition-case nil
+            (niwa-system--memory-cached
+             file version
+             (lambda ()
+               (let ((text (niwa-system--read-memory-index file)))
+                 (unless (string-blank-p text) (niwa-resource-memory-discovery-links text)))))
+          (file-error 'unavailable))))))
+
+(defun niwa-system--memory-discovery-root (workspace root roots)
+  "Resolve ROOT among ROOTS for WORKSPACE discovery, never for authorization."
+  (if (not (file-remote-p (plist-get root :dir)))
+      (niwa-resource-memory-resolve-root workspace root roots)
+    ;; Cache negative answers too: one broken source must not stall every send.
+    (let* ((key (list 'memory :remote (and workspace (niwa-workspace-root workspace)) roots root))
+           (cached (gethash key niwa-system--prompt-component-cache niwa-system--prompt-cache-miss)))
+      (if (eq cached niwa-system--prompt-cache-miss)
+          (puthash key (niwa-resource-memory-resolve-root workspace root roots)
+                   niwa-system--prompt-component-cache)
+        cached))))
 
 (defun niwa-system-memory-guidance (session)
   "Return brief guidance for SESSION's retained or requested memory index."
@@ -427,39 +463,18 @@ round trip per file to discover."
 (defun niwa-system--memory-context-prompt (workspace &optional session)
   "Return WORKSPACE memory indexes visible to SESSION, or nil with no news."
   (let* ((roots (niwa-system--memory-roots workspace session))
-         (keys (mapcar (lambda (root)
-                         (niwa-system--memory-index-key (plist-get root :file)))
-                       roots)))
-    (when (cl-some #'identity keys)
+         (sections
+          (cl-loop for entry in roots
+                   for root = (niwa-system--memory-discovery-root workspace entry roots)
+                   for links = (and root (niwa-system--memory-root-content root))
+                   when links collect (niwa-resource-memory-discovery root links))))
+    (when sections
       (let* ((template "prompts/system/memory-context.md")
-             (key (list 'memory roots keys (niwa-system--file-cache-key
-                                            (niwa-system--prompt-path template))))
-             (cached (gethash key niwa-system--prompt-component-cache
-                              niwa-system--prompt-cache-miss)))
-        (if (not (eq cached niwa-system--prompt-cache-miss))
-            cached
-          (let* ((bodies (cl-mapcar #'niwa-system--memory-root-content roots keys))
-                 (sections
-                  (cl-mapcar
-                   (lambda (root index body)
-                     (when body
-                       (format "### %s\nDirectory: %s\n%s"
-                               (plist-get root :label) (plist-get root :dir)
-                               (if (eq body 'unavailable)
-                                   "Index currently unavailable."
-                                 (format "<!-- Last updated: %s -->\n%s"
-                                         (format-time-string "%Y-%m-%d" (car index))
-                                         body)))))
-                   roots keys bodies))
-                 (value (when (setq sections (delq nil sections))
-                          (niwa-system-render-prompt-file
-                           template
-                           `(("MEMORY_ROOTS" . ,(niwa-system--memory-roots-description roots))
-                             ("MEMORY_CONTENT" . ,(string-join sections "\n\n")))))))
-            ;; An unreadable index can recover without a metadata change.
-            (unless (memq 'unavailable bodies)
-              (puthash key value niwa-system--prompt-component-cache))
-            value))))))
+             (file (niwa-system--prompt-path template)))
+        (niwa-system-render-template
+         (niwa-system--memory-cached file (niwa-system--file-cache-key file)
+                                     (lambda () (niwa-system--read-prompt-file template)))
+         `(("MEMORY_CONTENT" . ,(string-join sections "\n\n"))))))))
 
 (defun niwa-system--working-directory
     (workspace working-directory &optional session)
