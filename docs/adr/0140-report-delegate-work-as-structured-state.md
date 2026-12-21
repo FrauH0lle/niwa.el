@@ -16,9 +16,11 @@ A task answers an assignment with `delegate report`, giving a `state`, a
   Progress is silent. A new or changed blocker wakes the live requester with
   ordinary private mail containing its summary and question. Retrying the same
   blocker reuses its mail ID so a failed notice can be retried without
-  repeating one already seen. On mailbox acknowledgement the request records
-  `:blocker-notified` for that blocker, so archiving the mail during compaction
-  does not rearm the notification. A closed requester is not started.
+  repeating one already seen. After offering the committed mail to the requester,
+  Niwa records `:blocker-notified` so compaction does not rearm the notice.
+  A failed acknowledgement write is diagnostic only: it cannot prevent the
+  wake, but a retry after compaction can repeat the notice if the mark was
+  not saved. A closed requester is not started.
 - `question` replaces the open question; omitting it keeps it; an empty
   string clears it. The tool schema has no nullable type, so an empty string
   stands for the JSON null the backlog entry named. A `blocked` report must

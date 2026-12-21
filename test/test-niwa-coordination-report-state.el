@@ -135,6 +135,8 @@
       (niwa-coordination-report task-session "Waiting" 'blocked)
       (niwa-test--await 5 "Missing retried blocker" (= 2 (length payloads)))
       (niwa-coordination-test--finish-turn chat)
+      (niwa-test--await 5 "Requester save did not settle" (not (niwa-turn-busy-p chat)))
+      (should-not (buffer-local-value 'niwa-session--save-failed chat))
       (let ((segment (niwa-session-current-segment session)))
         (with-current-buffer chat
           (niwa-compact-target--apply "Summary without blocker text.")
@@ -148,6 +150,26 @@
       (niwa-coordination-report task-session "Waiting" 'blocked "Which tag?")
       (niwa-test--await 5 "Missing replacement blocker" (= 3 (length payloads)))
       (should (string-search "Question: Which tag?" (car payloads))))))
+
+(niwa-deftest niwa-coordination--notify-blocker/ack-write-failure ()
+  (niwa-coordination-report-state-test--with-task
+    (let ((update (symbol-function 'niwa-coordination--update))
+          committed waking diagnostic)
+      (niwa-test--with-captured-diagnostics diagnostic
+        (cl-letf (((symbol-function 'niwa-coordination--update)
+                   (lambda (ws key change)
+                     (if (not (equal id key)) (funcall update ws key change)
+                       (setq committed (car (niwa-agent-control-context-mailbox session))
+                             waking (plist-get committed :wake))
+                       (error "Injected blocker acknowledgement failure")))))
+          (niwa-coordination-report task-session "Waiting" 'blocked "Which build?")
+          (niwa-test--await 5 "Missing blocker acknowledgement" committed)
+          (should (string-search "Which build?" (plist-get committed :payload)))
+          (should waking)
+          (niwa-test--await 5 "Acknowledgement failure stranded the blocker" (= 2 (length payloads)))))
+      (should (string-search "Which build?" (car payloads)))
+      (should (string-search "Injected blocker acknowledgement failure" diagnostic))
+      (should-not (plist-get (niwa-coordination--get workspace id) :blocker-notified)))))
 
 (niwa-deftest niwa-coordination-report-state/delegate-tool-states-and-question-semantics ()
   (niwa-coordination-report-state-test--with-task

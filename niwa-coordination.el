@@ -101,6 +101,7 @@
                   (session record acknowledge &optional prepare))
 (declare-function niwa-agent-control-mail-committed-p "niwa-agent-control"
                   (session id))
+(declare-function niwa-agent-control-mark-wake "niwa-agent-control" (session mail-id))
 (declare-function niwa-agent-control-session-mail-record "niwa-agent-control"
                   (session id))
 (declare-function niwa-agent-control-root-waiting-p "niwa-agent-control" (session))
@@ -1048,33 +1049,40 @@ requester or replaying can retry delivery."
   (let* ((id (plist-get request :id))
          ;; A retry of the same blocker reuses its mail identity, never the final REPORT's.
          (mail-id (format "blocked:%s:%s" id (plist-get request :updated)))
-         (ack (lambda (ok _error)
-                (if ok
-                    ;; Compaction can archive the ordinary MAIL receipt. A late
-                    ;; acknowledgement must not suppress a replacement blocker.
-                    (niwa-coordination--update
-                     workspace id
-                     (lambda (current)
-                       (if (and (eq (plist-get current :state) 'blocked)
-                                (equal (plist-get current :updated) (plist-get request :updated)))
-                           (plist-put (copy-sequence current) :blocker-notified t)
-                         current)))
-                  (niwa-diagnostic-message
-                   (niwa-diagnostic-scope workspace)
-                   "Blocker saved for %s but requester notification failed" id)))))
-    (condition-case err
+         (failed (lambda ()
+                   (niwa-diagnostic-message
+                    (niwa-diagnostic-scope workspace)
+                    "Blocker saved for %s but requester notification failed" id))))
+    (condition-case nil
         (when-let* (((not (plist-get request :blocker-notified)))
                     (requester (niwa-coordination--live-requester workspace request))
                     ((not (niwa-coordination-mail-seen-p (niwa-session-root-buffer requester) mail-id))))
           (niwa-agent-control-enqueue-session-mail
-           requester (list :type 'MAIL :id mail-id
+           requester (list :type 'MAIL :id mail-id :held t
                            :sender (concat "session:" (plist-get request :recipient-id))
                            :recipient "/root" :timestamp (current-time)
                            :meta (list :origin (plist-get request :origin))
                            :payload (format "Request %s blocked: %s\nQuestion: %s"
                                             id (plist-get request :summary) (plist-get request :question)))
-           ack))
-      (error (funcall ack nil err)))))
+           (lambda (ok _error)
+             (if (not ok) (funcall failed)
+               ;; Offer the committed mail before any fallible coordination write.
+               (when (niwa-agent-control-mark-wake requester mail-id)
+                 (niwa-pending-inputs-offer-root-event requester))
+               (condition-case err
+                   (niwa-coordination--update
+                    workspace id
+                    (lambda (current)
+                      ;; A late acknowledgement must not suppress a replacement.
+                      (if (and (eq (plist-get current :state) 'blocked)
+                               (equal (plist-get current :updated) (plist-get request :updated)))
+                          (plist-put (copy-sequence current) :blocker-notified t)
+                        current)))
+                 (error (niwa-diagnostic-message
+                         (niwa-diagnostic-scope workspace)
+                         "Blocker delivered for %s but acknowledgement failed: %s"
+                         id (error-message-string err))))))))
+      (error (funcall failed)))))
 
 (cl-defun niwa-coordination-report (session summary &optional (state 'ready)
                                             (question nil question-p))
