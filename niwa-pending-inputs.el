@@ -915,7 +915,7 @@ After restore only authored text remains, so normal submission prepares it."
           (setq entry (plist-put entry :submission submission)))
       (when (cl-some #'identity submissions)
         (error "Prepare restored steering before combining it with live submissions")))
-    (append entry (niwa-pending-inputs--follow-up-fields (car entries)))))
+    (append entry (niwa-pending-inputs--retained-fields (car entries)))))
 
 (defun niwa-pending-inputs--prepare-restored-steering (session entry)
   "Prepare restored ENTRY in SESSION without rerunning live submissions.
@@ -1957,7 +1957,7 @@ failing wake cannot loop."
                  :queued-at-goal-id :state))
     (when (plist-member original key)
       (setq prepared (plist-put prepared key (plist-get original key)))))
-  prepared)
+  (append prepared (niwa-pending-inputs--retained-fields original prepared)))
 
 (defun niwa-pending-inputs--return-to-cockpit (state)
   "Restore the suspended draft and return to the cockpit for STATE."
@@ -2088,8 +2088,8 @@ failing wake cannot loop."
 (defun niwa-pending-inputs--save-steering (state input request)
   "Prepare and save steering edit STATE from INPUT for REQUEST."
   (setf (plist-get state :saving) t)
-  (let ((diagnostic-scope
-         (niwa-diagnostic-scope (niwa-request-session request))))
+  (let ((original (plist-get state :entry))
+        (diagnostic-scope (niwa-diagnostic-scope (niwa-request-session request))))
     (niwa-view--submit-planned-input
      input nil
      (lambda ()
@@ -2101,9 +2101,10 @@ failing wake cannot loop."
        (when (eq state niwa-view--pending-input-edit)
          (if-let* ((prepared
                     (niwa-view--prepare-steering-entry
-                     submission request)))
+                     submission request (niwa-pending-inputs--guest-p original))))
              (niwa-pending-inputs--finish-replacement state prepared)
-           (setf (plist-get state :saving) nil)))))))
+           (setf (plist-get state :saving) nil))))
+     nil (plist-get original :inert-skills))))
 
 (defun niwa-pending-inputs-save-edit ()
   "Validate and save the active pending-input composer edit."
@@ -2355,15 +2356,16 @@ again."
     :queued-at-turn
     (or (niwa-session-turn-count session) 0)
     :state 'pending)
-   (niwa-pending-inputs--follow-up-fields entry)))
+   (niwa-pending-inputs--retained-fields entry)))
 
-(defun niwa-pending-inputs--follow-up-fields (entry)
-  "Carry ENTRY's attribution, live grant and skill restrictions across conversions."
+(defun niwa-pending-inputs--retained-fields (entry &optional prepared)
+  "Carry ENTRY's attribution, live grant and skill restrictions across conversions.
+Keep fields already in PREPARED, such as an edited shared question."
   (cl-loop for key in (append '(:guest-room :guest-local :guest-invitation) niwa-recovery--input-keys)
            unless (memq key '(:id :category :input :dropped-file-grants
                               :queued-at-time :queued-at-goal-id
                               :queued-at-turn :state :request-id :blocked))
-           when (plist-member entry key)
+           when (and (plist-member entry key) (not (plist-member prepared key)))
            append (list key (copy-tree (plist-get entry key)))))
 
 (defun niwa-pending-inputs-requeue-steering (session request-id)

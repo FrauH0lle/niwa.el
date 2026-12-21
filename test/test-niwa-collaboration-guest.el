@@ -1013,22 +1013,69 @@
               (should (niwa-session-pending-steering session))
               ,test))))))
   (test)
-  :doc "revoked steering cannot force WAIT after a response or requested boundary stop"
+  :doc "a revoked-only queue cannot force WAIT after a final response"
   (unless native
     (require 'niwa-presets)
     (let ((fsm (gptel-make-fsm :state 'TYPE :info (gptel-fsm-info owner)
                                :table (niwa-preset--build-transitions
                                        (copy-tree (default-value 'gptel-send--transitions))))))
       (should (eq 'WAIT (gptel--fsm-next fsm)))
-      (setf (gptel-fsm-state fsm) 'TRET)
+      (should (niwa-collaboration-invitation-revoke invitation))
+      (should (niwa-session-pending-steering session))
+      (should (eq 'DONE (gptel--fsm-next fsm)))
+      (should-not (niwa-session-pending-steering session))))
+  :doc "a revoked-only queue cannot force WAIT at a requested tool boundary stop"
+  (unless native
+    (require 'niwa-presets)
+    (let ((fsm (gptel-make-fsm :state 'TRET :info (gptel-fsm-info owner)
+                               :table (niwa-preset--build-transitions
+                                       (copy-tree (default-value 'gptel-send--transitions))))))
       (plist-put (gptel-fsm-info fsm) :tool-result '(result))
       (plist-put (gptel-fsm-info fsm) :niwa-end-turn 'test)
       (should (eq 'WAIT (gptel--fsm-next fsm)))
       (should (niwa-collaboration-invitation-revoke invitation))
       (should (eq 'DONE (gptel--fsm-next fsm)))
-      (setf (gptel-fsm-state fsm) 'TYPE)
-      (should (eq 'DONE (gptel--fsm-next fsm)))
       (should-not (niwa-session-pending-steering session))))
+  :doc "editing active steering retains the guest badge and revocable grant"
+  (let ((original (car (niwa-session-pending-steering session))) cockpit)
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            (with-current-buffer view-buf
+              (setq-local niwa-view--pending-input-edit nil niwa--session session)
+              (setq cockpit (niwa-pending-inputs-open)))
+            (with-current-buffer cockpit
+              (niwa-cockpit-goto-id (plist-get original :id))
+              (niwa-pending-inputs-edit))
+            (niwa-view-composer-replace "Edited $alpha" view-buf)
+            (with-current-buffer view-buf
+              (niwa-pending-inputs-save-edit))
+            (should-not (buffer-local-value 'niwa-view--pending-input-edit view-buf)))
+        (when (buffer-live-p cockpit)
+          (cl-letf (((symbol-function 'niwa-pending-inputs-schedule-held-input-delivery) #'ignore))
+            (kill-buffer cockpit)))))
+    (let ((edited (car (niwa-session-pending-steering session))))
+      (should (equal "Edited $alpha" (plist-get edited :model-input)))
+      (should (equal "Phone" (plist-get (niwa-transcript-audit-guest-record edited) :name)))
+      (should (plist-get edited :inert-skills))
+      (should (eq edited (car (niwa-tools-steering-entries session "run"))))
+      (should (niwa-collaboration-invitation-revoke invitation))
+      (if native (should-not (niwa-claude-code-context-next-prompt request))
+        (niwa-tools--handle-steering-inject owner t)
+        (should (= 1 (length (plist-get data :messages)))))
+      (should-not (niwa-session-pending-steering session))))
+  :doc "restoring metadata onto fresh preparation preserves the guest badge and authority"
+  (let* ((original (car (niwa-session-pending-steering session)))
+         (prepared (with-current-buffer view-buf
+                     (niwa-view--prepare-steering-entry (plist-get original :submission) request original)))
+         (restored (niwa-pending-inputs--restore-entry-metadata prepared original)))
+    (should (equal "New direction" (plist-get restored :model-input)))
+    (should (equal "Phone" (plist-get (niwa-transcript-audit-guest-record restored) :name)))
+    (niwa-pending-inputs--replace session 'steering (plist-get original :id) restored)
+    (should (eq restored (car (niwa-tools-steering-entries session "run"))))
+    (should (niwa-collaboration-invitation-revoke invitation))
+    (should-not (niwa-tools-steering-entries session "run"))
+    (should-not (niwa-session-pending-steering session)))
   :doc "revoked steering cannot turn an undelivered native meter reading into a prompt"
   (when native
     (setq-local niwa-compaction t)
