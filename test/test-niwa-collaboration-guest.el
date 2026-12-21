@@ -980,7 +980,7 @@
     (require 'niwa-collaboration-recovery)
     (require 'niwa-tools)
     (require 'niwa-turn)
-    (dolist (native '(nil t))
+    (dolist (native '(t nil))
       (niwa-view-test--with-buffers
         (let* ((niwa-collaboration-host--room nil)
                (niwa-collaboration-relay-url "wss://relay.example")
@@ -1021,12 +1021,49 @@
       (should (= 1 (length (plist-get data :messages)))))
     (should-not (niwa-session-pending-steering session))
     (should-not (string-search "New direction" (buffer-string))))
-  :doc "the next explicit turn cannot rebind revoked interrupted steering"
+  :doc "revocation after PostToolBatch or during expansion excludes the prepared text"
+  (progn
+    (if native
+        (progn
+          (should (niwa-claude-code-context-prepare request))
+          (should (plist-get (car (niwa-session-pending-steering session)) :delivering))
+          (should (niwa-collaboration-invitation-revoke invitation))
+          (should-not (string-search "New direction" (prin1-to-string (niwa-claude-code-context-next-prompt request)))))
+      (require 'niwa-mentions)
+      (let ((expand (symbol-function 'niwa-mentions-expand-user-input)))
+        (cl-letf (((symbol-function 'niwa-mentions-expand-user-input)
+                   (lambda (&rest args)
+                     (prog1 (apply expand args) (should (niwa-collaboration-invitation-revoke invitation))))))
+          (niwa-tools--handle-steering-inject owner t)))
+      (should (= 1 (length (plist-get data :messages)))))
+    (should-not (niwa-session-pending-steering session))
+    (should-not (string-search "New direction" (buffer-string))))
+  :doc "Resume keeps guest identity and grant separate from host input until dispatch"
+  (progn
+    (require 'niwa-pending-inputs)
+    (niwa--turn-fail-pending-input owner 'aborted)
+    (setq-local niwa--current-request nil)
+    (let ((guest (car (niwa-session-pending-steering session))))
+      (niwa-session-enqueue-pending-input session 'steering '(:input "Host"))
+      (with-current-buffer view-buf
+        (setq-local niwa-view--pending-input-edit nil niwa--session session)
+        (cl-letf (((symbol-function 'niwa-view--drain-follow-up) #'ignore))
+          (niwa-view-resume-pending)))
+      (let ((entry (niwa-view--next-follow-up session data-buf)))
+        (dolist (key '(:guest-name :guest-id :guest-room :guest-role :guest-invitation :inert-skills))
+          (should (equal (plist-get guest key) (plist-get entry key))))
+        (should (equal "New direction" (plist-get entry :input)))
+        (should (niwa-collaboration-invitation-revoke invitation))
+        (should (equal "Host" (plist-get (niwa-view--next-follow-up session data-buf) :input))))))
+  :doc "a new root cannot deliver revoked interrupted steering"
   (progn
     (niwa--turn-fail-pending-input owner 'aborted)
     (should-not (plist-get (car (niwa-session-pending-steering session)) :request-id))
     (plist-put room :room-id "replaced")
-    (niwa--turn-resume-pending-input (niwa-request--create :session session :id "next"))
+    (niwa--turn-resume-pending-input request)
+    (if native (should-not (niwa-claude-code-context-next-prompt request))
+      (niwa-tools--handle-steering-inject owner t)
+      (should (= 1 (length (plist-get data :messages)))))
     (should-not (niwa-session-pending-steering session)))
   :doc "a failed turn requeued in the browser retains the live grant"
   (progn
@@ -1045,8 +1082,9 @@
   :doc "delivery writes the guest audit and projects the badge on the steering text"
   (progn
     (if native
-        (let ((content (niwa-claude-code-context-next-prompt request)))
-          (should content)
+        (let* ((_ (should (niwa-claude-code-context-prepare request)))
+               (content (niwa-claude-code-context-next-prompt request)))
+          (should (string-search "New direction" (prin1-to-string content)))
           (niwa-claude-code-context-observe
            request `((method . "_claude/sdkMessage")
                      (params (message (type . "user") (message (role . "user") (content . ,content)))))))

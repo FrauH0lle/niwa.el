@@ -2555,8 +2555,9 @@ pause; uncertain queued dispatch likewise requires explicit retry. An aborted
 root turn instead detaches ordinary leftover steering and sets the user delivery
 pause whenever either pending category remains, without setting a failure latch.
 The hold prevents automatic follow-up, background-event and Goal turns.
-`C-c C-r` combines leftover steering into one first follow-up and clears both
-holds; subsequent queued follow-ups drain as usual. A new explicit root send
+`C-c C-r` clears both holds and dispatches leftover steering first. Adjacent
+host entries combine; each browser entry retains its own grant and attribution.
+Subsequent queued follow-ups drain as usual. A new explicit root send
 rebinds only ordinary detached steering to the new request and releases the
 interrupt hold. A genuine failure's review entries are not implicitly rebound.
 The pause banner shows only while entries remain.

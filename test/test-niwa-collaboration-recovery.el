@@ -257,7 +257,7 @@ BODY sees ROOM, SESSION, BUFFER and SENT, the frames sent to peers."
            (gptel-prompt-transform-functions nil) (niwa-journal-enabled nil))
       (setq-local niwa-compaction 'legacy gptel-model 'first gptel-backend backend
                   niwa-context-meter-pricing (list (list backend 'first '(:input 1 :output 2))))
-      (dolist (usage '((:prompt_tokens 10000 :completion_tokens 5000) nil))
+      (dolist (usage '((:prompt_tokens 10000 :completion_tokens 5000) (:completion_tokens 5000) nil))
         (cl-letf (((symbol-function 'gptel-curl-get-response) #'ignore))
           (let* ((fsm (niwa--submit-generated-turn "Measure"))
                  (info (gptel-fsm-info fsm))
@@ -267,8 +267,8 @@ BODY sees ROOM, SESSION, BUFFER and SENT, the frames sent to peers."
             (gptel--fsm-transition fsm 'DONE)
             (niwa-test--await 5 "Meter turn did not settle" (not (niwa-turn-busy-p buffer)))))
         (niwa-collaboration-recovery-usage (list :data-buffer buffer :guests guests :session session) 1)
-        (should (equal (and usage 10000) (plist-get frame :context)))
-        (should (equal (and usage 0.02) (plist-get frame :usd))))))
+        (should (equal (plist-get usage :prompt_tokens) (plist-get frame :context)))
+        (should (equal (and (plist-get usage :prompt_tokens) 0.02) (plist-get frame :usd))))))
   :doc "a native ACP turn prices the SDK sample without enabling model reminders"
   (niwa-engine-test--with-claude-session
     (setq-local niwa-compaction 'legacy gptel-system-prompt "Usage fixture"
@@ -303,6 +303,17 @@ BODY sees ROOM, SESSION, BUFFER and SENT, the frames sent to peers."
                  (lambda (url &rest _) (should (equal url "https://models.dev/api.json")) (cl-incf fetches))))
         (let ((niwa-user-dir root)) ,test))))
   (test)
+  :doc "opening Usage refreshes a loaded but expired price cache once"
+  (let ((file (niwa-meter-pricing--file)) (table (make-hash-table :test #'equal)))
+    (dolist (provider '("openai" "anthropic"))
+      (puthash (cons provider "model") '(:input 1 :output 2) table))
+    (with-temp-file file (prin1 table (current-buffer)))
+    (niwa-meter-pricing-prepare t)
+    (should niwa-meter-pricing--table)
+    (set-file-times file (days-to-time 1))
+    (niwa-collaboration-recovery-usage room 1)
+    (niwa-collaboration-recovery-usage room 1)
+    (should (= 1 fetches)))
   :doc "usage is private, even when a peer number is reused"
   (let ((callback nil))
     (setq-local niwa-compact-estimation--usage-totals '(:context 42 :usd 0.25))

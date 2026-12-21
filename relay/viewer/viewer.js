@@ -219,6 +219,12 @@
   function showNotice(text) {
     notice.textContent = text || '';
     notice.hidden = !text;
+    if (document.getElementById('settings')?.open) {
+      const message = document.getElementById('settings-notice');
+      message.textContent = text || '';
+      message.hidden = !text;
+      if (text) message.scrollIntoView({block: 'nearest'});
+    }
     // On a phone the attention row is the lasting statement of a problem:
     // a notice beside it says its piece and leaves.
     if (text && attention && !attention.hidden && compactLayout()) expireNotice(text);
@@ -761,6 +767,7 @@
     const dialog = document.getElementById('settings');
     if (!dialog || !recoveryFrame) return;
     if (!dialog.open) {
+      document.getElementById('settings-notice').hidden = true;
       document.getElementById('settings-name').value = state.sessionName || '';
       dialog.showModal();
     }
@@ -2368,13 +2375,13 @@
     // The Send button is type="submit", so the form's submit event already
     // covers it; a click handler here would double-send every prompt.
     steerButton?.addEventListener('click', async () => {
-      if (submitting || steeringDraft !== null || !composerInput.value.trim()) return;
+      const text = composerInput.value;
+      if (submitting || steeringDraft !== null || !text.trim()) return;
       const turn = state.steerTurn;
       submitting = true;
       try { await tray.settled(); } finally { submitting = false; }
-      if (turn !== state.steerTurn || steerButton.hidden || !composerInput.value.trim()) return;
+      if (turn !== state.steerTurn || steerButton.hidden) return;
       if (tray.items().length) return flashNotice('Steering is text only. Use Send for attachments.');
-      const text = composerInput.value;
       if (new TextEncoder().encode(text).length > MAX_PROMPT_BYTES) return flashNotice('Prompt too large.');
       steeringDraft = text;
       renderSteer();

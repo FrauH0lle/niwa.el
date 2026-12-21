@@ -1039,17 +1039,30 @@ test('Steer targets the displayed request and keeps refused or edited drafts', a
       await page.waitForFunction(() => document.getElementById('composer-input').value === '');
       assert.equal(page.received.some(({frame}) => frame.t === 'prompt'), false);
       await input.fill('With attachment');
-      await page.evaluate(() => {
+      const delayFile = () => page.evaluate(() => {
         const read = File.prototype.arrayBuffer;
         const gate = new Promise(resolve => { window.releaseFile = resolve; });
         File.prototype.arrayBuffer = async function () { await gate; return read.call(this); };
       });
+      await delayFile();
       await page.locator('#image-input').setInputFiles({name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('ok')});
       await steer.click();
       await page.evaluate(() => window.releaseFile());
       await page.getByText('Steering is text only.', {exact: false}).waitFor();
       assert.equal(page.received.filter(({frame}) => frame.t === 'steer').length, 3);
       assert.equal(await input.inputValue(), 'With attachment');
+      await page.getByLabel('Remove attachment 1').click();
+      await delayFile();
+      await page.locator('#image-input').setInputFiles({name: 'bad.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([0])});
+      await input.fill('At click');
+      await steer.click();
+      await input.fill('Private draft');
+      await page.evaluate(() => window.releaseFile());
+      await page.waitForFunction(() => document.getElementById('steer-button').disabled);
+      await push({t: 'steer', ok: true});
+      await page.waitForFunction(() => !document.getElementById('steer-button').disabled);
+      assert.equal(page.received.filter(({frame}) => frame.t === 'steer').at(-1).frame.text, 'At click');
+      assert.equal(await input.inputValue(), 'Private draft');
       await page.close();
     }
   } finally { await browser.close(); }
@@ -2258,7 +2271,7 @@ test('Usage combines the session meter and quota windows on desktop and phone', 
 test('session reasoning effort follows host choices and confirmation on desktop and phone', async () => {
   const browser = await chromium.launch();
   try {
-    for (const viewport of [{width: 1200, height: 800}, {width: 375, height: 667}]) {
+    for (const viewport of [{width: 1200, height: 800}, {width: 375, height: 629}]) {
       const page = await open(browser, {viewport});
       await page.goto(sessionRoom.link);
       await page.waitForFunction(() => document.getElementById('session-label')
@@ -2298,6 +2311,15 @@ test('session reasoning effort follows host choices and confirmation on desktop 
       await page.waitForFunction(() => document.getElementById('settings-effort').value === '');
       const model = page.getByRole('dialog', {name: 'Session settings'}).getByLabel('Model', {exact: true});
       await request(model, 'Other:model', {t: 'recovery', action: 'model', value: 'Other:model'}, 'Codex:reasoning');
+      const refusal = 'Cannot ask about the context limit; enable remote interactions or switch in Emacs';
+      await page.push[sessionRoom.id]({t: 'notice', message: refusal});
+      const alert = page.getByRole('dialog', {name: 'Session settings'}).getByText(refusal);
+      await alert.waitFor({timeout: 2000});
+      assert.ok(await alert.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth
+          && node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }));
       await page.push[sessionRoom.id]({...recovery, model: 'Other:model', efforts: ['minimal', 'high'], effort: 'minimal'});
       await page.waitForFunction(() => document.getElementById('settings-effort').value === 'minimal');
       assert.deepEqual(await effort.locator('option').allTextContents(), ['Default', 'minimal', 'high']);

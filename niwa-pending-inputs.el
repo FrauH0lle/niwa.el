@@ -305,25 +305,18 @@ Persist and notify guests once, and only when a queue changed."
               (niwa-coordination-reserved-p (niwa-session-workspace session)
                                             (niwa-session-session-id session))))))
 
-(defun niwa-pending-inputs-admitted-steering (session request-id)
-  "Drop revoked steering for SESSION's REQUEST-ID and return the live queue.
-A nil REQUEST-ID checks detached entries before a new root takes them."
-  (let ((revoked (cl-loop for entry in (niwa-session-pending-steering session)
-                          when (and (equal request-id (plist-get entry :request-id))
-                                    (not (plist-get entry :delivering))
-                                    (not (eq 'failed-turn (plist-get entry :state)))
-                                    (not (niwa-pending-inputs--room-admitted-p
-                                          entry session (niwa-session-root-buffer session))))
-                          collect entry)))
-    (when revoked
-      (niwa-session-set-pending-inputs
-       session 'steering (cl-remove-if (lambda (entry) (memq entry revoked))
-                                       (niwa-session-pending-steering session)))
-      (niwa-pending-inputs--discard revoked)
-      (niwa-recovery-save session)
-      (niwa-diagnostic-message (niwa-diagnostic-scope session)
-                               "Dropped browser steering: the room grant no longer holds"))
-    (niwa-session-pending-steering session)))
+(defun niwa-pending-inputs-admit-steering (session entry)
+  "Return non-nil if SESSION's claimed ENTRY may enter the model prompt.
+Drop it on revocation, including after interrupt, rebind or expansion."
+  (if (niwa-pending-inputs--room-admitted-p entry session (niwa-session-root-buffer session))
+      t
+    (niwa-session-set-pending-inputs
+     session 'steering (remq entry (niwa-session-pending-steering session)))
+    (niwa-pending-inputs--discard (list entry))
+    (niwa-recovery-save session)
+    (niwa-diagnostic-message (niwa-diagnostic-scope session)
+                             "Dropped browser steering: the room grant no longer holds")
+    nil))
 
 (defun niwa-view--next-follow-up (session &optional data-buffer)
   "Return SESSION's first follow-up admitted to DATA-BUFFER, its root by default."
@@ -872,6 +865,20 @@ Delivery is not paused; an entry already being dispatched cannot be withdrawn."
     (niwa-view--interaction-rebuild)
     (message "niwa: retracted pending input into the composer")))
 
+(defun niwa-pending-inputs--guest-p (entry)
+  "Return non-nil if ENTRY carries browser attribution, even after restore."
+  (or (plist-get entry :guest-role) (plist-get entry :guest-id) (plist-get entry :guest-name)
+      (plist-get entry :guest-room) (plist-get entry :guest-local) (plist-get entry :guest-invitation)))
+
+(defun niwa-pending-inputs--resume-entries (session steering)
+  "Combine adjacent host STEERING for SESSION, never across a guest grant."
+  (let (groups)
+    (while steering
+      (let ((host (cl-loop while (and steering (not (niwa-pending-inputs--guest-p (car steering))))
+                           collect (pop steering))))
+        (push (niwa-pending-inputs--resume-entry session (or host (list (pop steering)))) groups)))
+    (nreverse groups)))
+
 (defun niwa-pending-inputs--resume-entry (session entries)
   "Combine SESSION's steering ENTRIES into one ordered follow-up.
 Live preparations retain their accepted outcomes without rerunning hooks.
@@ -907,7 +914,7 @@ After restore only authored text remains, so normal submission prepares it."
           (setq entry (plist-put entry :submission submission)))
       (when (cl-some #'identity submissions)
         (error "Prepare restored steering before combining it with live submissions")))
-    entry))
+    (append entry (niwa-pending-inputs--follow-up-fields (car entries)))))
 
 (defun niwa-pending-inputs--prepare-restored-steering (session entry)
   "Prepare restored ENTRY in SESSION without rerunning live submissions.
@@ -961,9 +968,9 @@ and claimed, and every existing failure or interruption hold stays intact."
 
 ;;;###autoload
 (defun niwa-view-resume-pending ()
-  "Resume idle pending input, starting one turn for leftover steering.
-Steering is combined in queue order into the first follow-up.  Clear the
-interrupt and failure holds, then let ordinary queued follow-ups drain.
+  "Resume idle pending input, starting with leftover steering.
+Combine adjacent host inputs in queue order; keep guest turns separate.
+Clear both holds, then drain ordinary queued follow-ups.
 An unaccepted dispatch retains the combined entry for retry or retraction."
   (interactive)
   (require 'niwa-view-composer)
@@ -1004,21 +1011,15 @@ An unaccepted dispatch retains the combined entry for retry or retraction."
     (unless (or steering follow-ups) (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope) "No pending input to resume"))
     (dolist (entry (append steering follow-ups))
       (niwa-pending-inputs--assert-removable session entry))
-    (when (cl-some (lambda (entry)
-                     (not (niwa-pending-inputs--room-admitted-p entry session niwa--data-buffer)))
-                   steering)
-      (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope)
-                                  "Review guest steering whose room grant no longer holds before resuming"))
-    (if (and (cl-some (lambda (entry) (plist-get entry :submission)) steering)
-             (cl-some (lambda (entry) (not (plist-get entry :submission))) steering))
-        (niwa-pending-inputs--prepare-restored-steering
-         session (cl-find-if (lambda (entry) (not (plist-get entry :submission))) steering))
+    (if-let* ((host (cl-remove-if #'niwa-pending-inputs--guest-p steering))
+              ((cl-some (lambda (entry) (plist-get entry :submission)) host))
+              (restored (cl-find-if-not (lambda (entry) (plist-get entry :submission)) host)))
+        (niwa-pending-inputs--prepare-restored-steering session restored)
       ;; Keep the existing drain's durable dispatch intent and commit fence.
       ;; Resume is explicit consent to retry failed follow-ups as well.
       (niwa-pending-inputs--set-queues
        session 'steering nil
-       'follow-up (append (when steering
-                            (list (niwa-pending-inputs--resume-entry session steering)))
+       'follow-up (append (niwa-pending-inputs--resume-entries session steering)
                           (mapcar (lambda (entry)
                                     (if (eq (plist-get entry :state) 'failed-turn)
                                         (plist-put (copy-sequence entry) :state 'pending)
@@ -2348,14 +2349,16 @@ again."
     :queued-at-turn
     (or (niwa-session-turn-count session) 0)
     :state 'pending)
-   ;; Keep guest attribution, attachment ownership, and skill restrictions
-   ;; when retrying retained input.
-   (cl-loop for key in (append '(:guest-room :guest-local :guest-invitation) niwa-recovery--input-keys)
-            unless (memq key '(:id :category :input :dropped-file-grants
-                               :queued-at-time :queued-at-goal-id
-                               :queued-at-turn :state :request-id :blocked))
-            when (plist-member entry key)
-            append (list key (copy-tree (plist-get entry key))))))
+   (niwa-pending-inputs--follow-up-fields entry)))
+
+(defun niwa-pending-inputs--follow-up-fields (entry)
+  "Carry ENTRY's attribution, live grant and skill restrictions across conversions."
+  (cl-loop for key in (append '(:guest-room :guest-local :guest-invitation) niwa-recovery--input-keys)
+           unless (memq key '(:id :category :input :dropped-file-grants
+                              :queued-at-time :queued-at-goal-id
+                              :queued-at-turn :state :request-id :blocked))
+           when (plist-member entry key)
+           append (list key (copy-tree (plist-get entry key)))))
 
 (defun niwa-pending-inputs-requeue-steering (session request-id)
   "Move SESSION's steering left by REQUEST-ID's settled turn to the follow-up head.

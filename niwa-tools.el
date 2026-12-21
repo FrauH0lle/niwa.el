@@ -94,7 +94,7 @@
 
 ;; `niwa-pending-inputs'
 (autoload 'niwa-pending-inputs-mail-eligible-p "niwa-pending-inputs")
-(autoload 'niwa-pending-inputs-admitted-steering "niwa-pending-inputs")
+(autoload 'niwa-pending-inputs-admit-steering "niwa-pending-inputs")
 
 ;; `niwa-prompt-overrides'
 (declare-function niwa-prompt-overrides-snapshot "niwa-prompt-overrides" (workspace))
@@ -1160,7 +1160,7 @@ sync with what the model actually saw.  Return non-nil on successful insertion."
   (and session request-id (niwa-session-pending-steering session)
        (cl-remove-if-not
         (lambda (entry) (equal request-id (plist-get entry :request-id)))
-        (niwa-pending-inputs-admitted-steering session request-id))))
+        (niwa-session-pending-steering session))))
 
 (defun niwa-tools-steering-claim (session entries)
   "Reserve SESSION's steering ENTRIES before expansion or native delivery.
@@ -1178,6 +1178,11 @@ Ownership ends at receipt/commit or dead-turn settlement, not at native send."
   (unless (and (memq entry (niwa-session-pending-steering session))
                (plist-get entry :delivering))
     (user-error "Steering ownership changed before delivery")))
+
+(defun niwa-tools-steering-admit (session entry)
+  "Check SESSION's claim and grant for ENTRY just before prompt assembly."
+  (niwa-tools--assert-steering-claim session entry)
+  (niwa-pending-inputs-admit-steering session entry))
 
 (defun niwa-tools-steering-held-p (session buffer)
   "Return non-nil while SESSION's steering delivery is held.
@@ -1301,26 +1306,26 @@ SKIP-COMPACTION-GATE avoids repeating a completed automatic compaction gate."
                            prompt media backend (plist-get info :model)
                            (buffer-local-value
                             'niwa--current-request buffer))))
-                  (niwa-tools--assert-steering-claim session entry)
-                  (gptel--inject-prompt backend data prompt)
-                  (setq delivered t)
-                  (when-let* ((candidates (plist-get expansion :attachments)))
-                    (niwa-attachment-bind info candidates)
-                    (plist-put info :niwa-attachments (append (plist-get info :niwa-attachments) candidates)))
-                  ;; Mention reminders ride the reminder injector,
-                  ;; which runs later in this same WAIT.
-                  (dolist (item (plist-get expansion :reminder-items))
-                    (niwa-reminders-stage-entry
-                     fsm (or (plist-get item :key) 'mention)
-                     (plist-get item :body)))
-                  (niwa-tools--insert-session-injected-prompt
-                   session fsm
-                   (plist-put (copy-sequence entry) :transcript-payload
-                              (niwa-transcript-audit-steering-entry entry))
-                   (plist-get entry :input))
-                  ;; The steering prompt is already in the payload, so
-                  ;; the dedup commit may run directly.
-                  (niwa-tools-steering-commit session entry expansion)
+                  (when (niwa-tools-steering-admit session entry)
+                    (gptel--inject-prompt backend data prompt)
+                    (setq delivered t)
+                    (when-let* ((candidates (plist-get expansion :attachments)))
+                      (niwa-attachment-bind info candidates)
+                      (plist-put info :niwa-attachments (append (plist-get info :niwa-attachments) candidates)))
+                    ;; Mention reminders ride the reminder injector,
+                    ;; which runs later in this same WAIT.
+                    (dolist (item (plist-get expansion :reminder-items))
+                      (niwa-reminders-stage-entry
+                       fsm (or (plist-get item :key) 'mention)
+                       (plist-get item :body)))
+                    (niwa-tools--insert-session-injected-prompt
+                     session fsm
+                     (plist-put (copy-sequence entry) :transcript-payload
+                                (niwa-transcript-audit-steering-entry entry))
+                     (plist-get entry :input))
+                    ;; The steering prompt is already in the payload, so
+                    ;; the dedup commit may run directly.
+                    (niwa-tools-steering-commit session entry expansion))
                   (setq finished t))
               ;; An exception leaves later snapshot members unattempted.
               ;; Release those claims, but never withdraw an injected prompt.

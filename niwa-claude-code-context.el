@@ -307,41 +307,41 @@ A turn ending at a boundary takes none, and held delivery waits."
               ((not (niwa-tools-steering-held-p session (plist-get info :buffer)))))
     (niwa-tools-steering-entries session (niwa-request-id owner))))
 
-(defun niwa-claude-code-context--steering (owner)
-  "Prepare OWNER's deliverable steering, or nil.
-Return a plist of the authored :text, its ACP :images, the user-role
-:transcript, mention reminder :entries and the receipt :commits that consume
-each entry."
-  (when-let* ((entries (niwa-claude-code-context--steering-entries owner)))
-    (niwa-tools-steering-claim (niwa-request-session owner) entries)
+(defun niwa-claude-code-context--steering (owner &optional claimed)
+  "Assemble OWNER's steering for the prompt, reusing CLAIMED entries if any.
+Expand the whole snapshot before checking grants: file reads may process
+revocations, including a revocation for an earlier entry."
+  (when-let* ((entries (or claimed (niwa-claude-code-context--steering-entries owner))))
+    (unless claimed (niwa-tools-steering-claim (niwa-request-session owner) entries))
     (let* ((info (niwa-engine-info owner))
            (session (niwa-request-session owner))
            (fresh (plist-get info :niwa-native-isolated))
+           (expanded (with-current-buffer (plist-get info :buffer)
+                       (cl-loop for entry in entries
+                                for expansion = (niwa-tools-steering-expand session entry fresh (plist-get info :model))
+                                collect (cons expansion
+                                              (niwa-claude-code-context--images
+                                               (plist-get expansion :media-contexts) (plist-get info :model))))))
            texts images transcript reminders commits attachments)
       (dolist (entry entries)
-        (let ((expansion (with-current-buffer (plist-get info :buffer)
-                           (niwa-tools-steering-expand
-                            session entry fresh (plist-get info :model)))))
-          (push (plist-get expansion :text) texts)
-          (setq attachments (append attachments (plist-get expansion :attachments)))
-          (setq images (append images
-                               (niwa-claude-code-context--images
-                                (plist-get expansion :media-contexts)
-                                (plist-get info :model)))
-                transcript (concat transcript
-                                   (niwa-transcript-audit-steering-entry entry)
-                                   "\n"
-                                   (mapconcat #'niwa--format-hook-audit-record
-                                              (plist-get entry :hook-audits) "")))
-          (dolist (item (plist-get expansion :reminder-items))
-            (push (list :type (cons 'mention (plist-get item :key)) :body (plist-get item :body))
-                  reminders))
-          (push (lambda () (niwa-tools-steering-commit session entry expansion fresh)) commits)))
-      (dolist (entry entries)
-        (niwa-tools--assert-steering-claim session entry))
-      (list :text (mapconcat #'identity (nreverse texts) "\n\n")
-            :images images :attachments attachments :transcript transcript
-            :entries (nreverse reminders) :commits (nreverse commits)))))
+        (pcase-let ((`(,expansion . ,media) (pop expanded)))
+          (when (niwa-tools-steering-admit session entry)
+            (push (plist-get expansion :text) texts)
+            (setq attachments (append attachments (plist-get expansion :attachments)))
+            (setq images (append images media)
+                  transcript (concat transcript
+                                     (niwa-transcript-audit-steering-entry entry)
+                                     "\n"
+                                     (mapconcat #'niwa--format-hook-audit-record
+                                                (plist-get entry :hook-audits) "")))
+            (dolist (item (plist-get expansion :reminder-items))
+              (push (list :type (cons 'mention (plist-get item :key)) :body (plist-get item :body))
+                    reminders))
+            (push (lambda () (niwa-tools-steering-commit session entry expansion fresh)) commits))))
+      (when texts
+        (list :text (mapconcat #'identity (nreverse texts) "\n\n")
+              :images images :attachments attachments :transcript transcript
+              :entries (nreverse reminders) :commits (nreverse commits))))))
 
 (defun niwa-claude-code-context-check (owner)
   "Reject tool work for OWNER until required context is acknowledged."
@@ -380,7 +380,15 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
              (events (niwa-reminders--stage-turn-events (plist-get info :buffer)))
              (roster (and context (niwa-tools-agent-roster owner)))
              (reminders (when prompt-p (niwa-reminders-collect owner)))
-             (steering (unless pending (niwa-claude-code-context--steering owner)))
+             ;; A tool hook may precede the continuation by an arbitrary wait.
+             ;; Reserve guest batches now, but build no guest payload until then.
+             (deferred (and (not pending) (not prompt-p)
+                            (niwa-claude-code-context--steering-entries owner)))
+             (claimed (when (seq-some (lambda (entry) (plist-get entry :guest-role)) deferred)
+                        (niwa-tools-steering-claim (niwa-request-session owner) deferred)
+                        deferred))
+             (steering (unless (or pending claimed)
+                         (niwa-claude-code-context--steering owner)))
              (meter (unless pending (niwa-claude-code-context--meter owner)))
              (entries (append (niwa-claude-code-context--observation-entries changed)
                               (plist-get events :entries)
@@ -399,7 +407,7 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                  (transcript (concat (cdr batch) (plist-get steering :transcript)))
                  ;; Authored steering needs a user prompt, never hook context.
                  (overflow (and (not prompt-p)
-                                (or steering
+                                (or claimed steering
                                     (not (niwa-claude-code-context-hook-fits-p body)))))
                  (messages (and context (niwa-tools--mailbox-new-messages
                                          context (plist-get info :buffer) t)))
@@ -428,11 +436,11 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                                               (niwa-tools--message-transcript-block
                                                message block)))
                      (push message selected))
-            (when (or entries steering selected (plist-get reminders :commits))
+            (when (or entries claimed steering selected (plist-get reminders :commits))
               (setf (niwa-engine-info owner)
                     (plist-put info :niwa-claude-context-pending
                                (list :context context :messages (nreverse selected) :body body
-                                     :steering-text (plist-get steering :text)
+                                     :claimed-steering claimed :steering-text (plist-get steering :text)
                                      :attachments (plist-get steering :attachments)
                                      :images (plist-get steering :images)
                                      :transcript transcript
@@ -479,6 +487,20 @@ underlying events remain queued."
             (append deliveries
                     (list (cons :niwa-claude-context-pending
                                 (plist-get (niwa-engine-info owner) :niwa-claude-context-pending))))))
+    (when-let* (((not (plist-get info :niwa-end-turn)))
+                (pending (alist-get :niwa-claude-context-pending deliveries))
+                (claimed (plist-get pending :claimed-steering))
+                (steering (niwa-claude-code-context--steering owner claimed)))
+      (let ((batch (when-let* ((entries (plist-get steering :entries)))
+                     (niwa-claude-code-context--batch entries 'mid-turn
+                                                     (niwa-claude-code-context--native-id info)))))
+        (plist-put pending :body (concat (plist-get pending :body) (car batch)))
+        (plist-put pending :transcript (concat (plist-get pending :transcript) (cdr batch)
+                                               (plist-get steering :transcript)))
+        (plist-put pending :commits (append (plist-get pending :commits) (plist-get steering :commits)))
+        (plist-put pending :steering-text (plist-get steering :text))
+        (plist-put pending :images (plist-get steering :images))
+        (plist-put pending :attachments (plist-get steering :attachments))))
     ;; Expansion may process an explicit boundary stop.  Discard only the
     ;; unsubmitted batches; dead-turn settlement releases their queue claims.
     (setq info (niwa-engine-info owner))

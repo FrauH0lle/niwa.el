@@ -63,9 +63,9 @@
 (autoload 'niwa--prompt--settle "niwa-interaction-prompt")
 
 ;; `niwa-model-switch'
-(defvar niwa-model-switch--cancel-question)
 (declare-function niwa-model-switch "niwa-model-switch" (buffer provider switch &optional unattended))
 (declare-function niwa-model-switch-preset-provider "niwa-model-switch" (name))
+(defvar niwa-model-switch--cancel-question)
 (autoload 'niwa-model-switch "niwa-model-switch")
 (autoload 'niwa-model-switch-preset-provider "niwa-model-switch")
 
@@ -184,7 +184,7 @@ A nil BACKEND refreshes every owner."
                    (user-error "An owner link is required for usage"))))
     (with-current-buffer (or (niwa-collaboration--room-data-buffer room)
                              (user-error "Session is unavailable"))
-      (unless niwa-meter-pricing--table (niwa-meter-pricing-prepare))
+      (niwa-meter-pricing-prepare)
       (let* ((native (niwa-engine-external-p gptel-backend))
              (meter (if native (niwa-claude-code-usage-meter-snapshot)
                       (bound-and-true-p niwa-compact-estimation--usage-totals)))

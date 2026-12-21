@@ -3114,10 +3114,11 @@ foreign, and quiescing surfaces fail closed.
 
 After a failed turn or an interrupted queued dispatch, entries marked
 `Needs review` require an explicit decision. From an idle, empty composer,
-`C-c C-r` is the direct retry: it combines leftover steering in queue order
-into one user message, clears the interrupt/failure holds, and starts that turn
-through the ordinary durable follow-up dispatcher. Queued follow-ups, including
-failed follow-ups explicitly retried by Resume, remain behind it and drain as
+`C-c C-r` is the direct retry: it clears interrupt/failure holds and dispatches
+leftover steering in queue order through the ordinary durable follow-up dispatcher.
+Adjacent host inputs combine into one message. Browser inputs keep separate
+turns, author badges and grant checks. Queued follow-ups, including
+failed follow-ups explicitly retried by Resume, remain behind them and drain as
 usual. Live steering retains its already accepted hook/skill preparation;
 cold-restored text prepares normally. A blocked dispatch retains the combined
 message at the queue head, available for retry, editing or retraction. Resume

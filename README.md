@@ -746,8 +746,9 @@ without opening a cockpit or pausing delivery. `d` or `DEL` on a pending summary
 row drops that entry directly. Entries already being dispatched cannot be
 retracted or deleted. `C-c C-u` still clears the draft.
 
-After interrupting a turn, `C-c C-r` resumes leftover steering as one new user
-message, in order, then queued follow-ups drain normally. The same key clears
+After interrupting a turn, `C-c C-r` resumes steering in order before queued
+follow-ups. Adjacent host inputs combine into one message; browser inputs stay
+separate so each keeps its author and access check. The same key clears
 the pending-input failure hold after a genuine failure; it explicitly retries
 retained input. Resume requires an idle session and an empty composer. Dropping
 a local file into the view
@@ -770,7 +771,7 @@ to visit a pending card in the transcript, or `C-c RET` to send the draft.
 | `niwa-view-send`                  | Send the current composer draft to the backing data buffer. |
 | `niwa-view-abort`                 | Abort the active request from the view buffer.           |
 | `niwa-view-retract-pending`       | Withdraw the newest pending entry into an empty composer (`C-c C-w`). |
-| `niwa-view-resume-pending`        | Resume leftover steering in one turn, then queued follow-ups (`C-c C-r`). |
+| `niwa-view-resume-pending`        | Resume leftover steering, then queued follow-ups (`C-c C-r`). |
 | `niwa-pending-inputs-drop-at-point` | Delete the pending summary row under point (`d` / `DEL`), without opening the cockpit. |
 | `niwa-view-toggle-section`        | Expand or collapse the section or turn at point.         |
 | `niwa-view-arm-conversation-fork` | Arm a Conversation Fork at the assistant turn at point.  |

@@ -1212,7 +1212,7 @@ async function main() {
                'you-menu', 'you-form', 'you-name', 'you-random', 'you-initials', 'you-label',
                'settings', 'settings-attention', 'settings-issues', 'settings-model',
                'settings-effort-group', 'settings-effort',
-               'settings-name', 'settings-rename',
+               'settings-notice', 'settings-name', 'settings-rename',
                'settings-preset', 'settings-preset-apply', 'settings-account',
                'settings-account-actions', 'settings-preset-group', 'attention',
                'signin', 'signin-title', 'signin-providers', 'signin-actions', 'signin-cancel',

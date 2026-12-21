@@ -110,7 +110,9 @@ TPRE and DONE can observe the same usage object; count it once."
                                                (niwa-agent-invocation-started-at niwa--agent-invocation)
                                              (and (niwa-request-p request)
                                                   (niwa-request-started-at request)))))))
-        (niwa-compact-estimation--add-usage (plist-get info :backend) model usage)
+        ;; Preserve any measured output even when the sample cannot be priced.
+        (niwa-compact-estimation--add-usage
+         (plist-get info :backend) model (if input usage (plist-put (copy-sequence usage) :input nil)))
         (cl-incf (plist-get niwa-compact-estimation--usage-totals :turn))
         (setf (plist-get niwa-compact-estimation--usage-totals :context) input
               (plist-get niwa-compact-estimation--usage-totals :window)
@@ -284,7 +286,8 @@ count never becomes the baseline for the chat buffer."
                        fresh-estimate))
              (request-id (plist-get info :niwa-request-id)))
         (when (or (not niwa--agent-invocation) (plist-get info :niwa-history-start))
-          (niwa-compact-estimation--accumulate-usage info model provider-input))
+          ;; gptel normalizes an omitted OpenAI prompt count to zero.
+          (niwa-compact-estimation--accumulate-usage info model (unless (eq provider-status 'zero) provider-input)))
         (setq niwa-compact-estimation--known-token-baseline
               (list :tokens chosen
                     :source source
