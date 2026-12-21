@@ -1049,12 +1049,22 @@ requester or replaying can retry delivery."
          ;; A retry of the same blocker reuses its mail identity, never the final REPORT's.
          (mail-id (format "blocked:%s:%s" id (plist-get request :updated)))
          (ack (lambda (ok _error)
-                (unless ok
+                (if ok
+                    ;; Compaction can archive the ordinary MAIL receipt. A late
+                    ;; acknowledgement must not suppress a replacement blocker.
+                    (niwa-coordination--update
+                     workspace id
+                     (lambda (current)
+                       (if (and (eq (plist-get current :state) 'blocked)
+                                (equal (plist-get current :updated) (plist-get request :updated)))
+                           (plist-put (copy-sequence current) :blocker-notified t)
+                         current)))
                   (niwa-diagnostic-message
                    (niwa-diagnostic-scope workspace)
                    "Blocker saved for %s but requester notification failed" id)))))
     (condition-case err
-        (when-let* ((requester (niwa-coordination--live-requester workspace request))
+        (when-let* (((not (plist-get request :blocker-notified)))
+                    (requester (niwa-coordination--live-requester workspace request))
                     ((not (niwa-coordination-mail-seen-p (niwa-session-root-buffer requester) mail-id))))
           (niwa-agent-control-enqueue-session-mail
            requester (list :type 'MAIL :id mail-id
@@ -1128,6 +1138,7 @@ request can report."
                                                          :summary summary)
                                               :updated (float-time)))
                            (when open (setq r (plist-put r :question open)))))
+                         (unless (eq r request) (cl-remf r :blocker-notified))
                          (when (eq state 'blocked) (setq blocked r))
                          r))))
                   id)))))

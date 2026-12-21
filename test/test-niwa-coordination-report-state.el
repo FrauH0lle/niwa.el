@@ -9,6 +9,7 @@
 
 (require 'niwa-agent-control)
 (require 'niwa-coordination)
+(require 'niwa-compact-target)
 (require 'niwa-pipeline)
 (require 'niwa-tool-delegate)
 (require 'niwa-collaboration-lobby)
@@ -134,6 +135,11 @@
       (niwa-coordination-report task-session "Waiting" 'blocked)
       (niwa-test--await 5 "Missing retried blocker" (= 2 (length payloads)))
       (niwa-coordination-test--finish-turn chat)
+      (let ((segment (niwa-session-current-segment session)))
+        (with-current-buffer chat
+          (niwa-compact-target--apply "Summary without blocker text.")
+          (should-not (string-search "Which?" (buffer-string))))
+        (should (> (niwa-session-current-segment session) segment)))
       (let (resent)
         (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
                    (lambda (&rest _) (setq resent t))))
