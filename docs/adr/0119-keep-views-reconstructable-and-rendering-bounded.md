@@ -4,6 +4,108 @@ New programmatic child rows use Eval instead of ToolCall; see [ADR 0138](0138-ev
 
 Status: accepted
 
+## Draft revision for review: page the original conversation
+
+**Not implemented.** This draft replaces eventual full-history projection
+and the assumption that one data buffer holds the whole active conversation.
+It retains the parser, single view writer, disclosure ownership and reader
+preservation in the [current decision](#current-decision).
+
+Editing the [working selection](0142-edit-the-working-selection.md#draft-revision-for-review-edit-the-conversation-refresh-the-reminders)
+can keep a model below its input limit indefinitely without a summary.
+It does not reduce the evidence the user can inspect. Even after the
+[full-history optimizations](#september-2026-full-history-parsing-and-allocation),
+an 11.5 MB replay took 663 ms per scheduled rebuild, down from 2,013 ms.
+Five rebuilds allocated 369 MB, down from 846 MB, not a measure of retained
+heap. One 9.6 MB span dominated a callback. Splitting work by turn, hiding
+rows or adding caches cannot bound that cost. Nor does rendering fewer rows
+stop a save from capturing the entire changed segment.
+
+| Owner | What stays live | What changes it |
+| --- | --- | --- |
+| Transcript storage | Writable Org tail, bounded page cache | Size-based sealing of closed source ranges |
+| Model input | Current reminders, selected sources and new work | Delivery, editing or actual compaction |
+| View | Visible ranges plus a margin around each reader | Scroll, navigation, resize or live output at the tip |
+
+### Seal source without summarizing it
+
+Use the encoded size of the active transcript, hidden records included,
+not tokens, turn count or rendered length. Start with a 2 MiB target to
+measure. At the next safe completed tool batch or turn checkpoint, seal
+the closed prefix and start a physical successor. A long turn can cross
+several such cuts. Never split an open provider group. Keep unfinished
+material and unsent input live; rebase stream, Retry, task, prompt and
+fork coordinates. Allow one open unit of overshoot. Store oversized payloads
+and metadata as immutable referenced artifacts, with bounded previews and
+paged disclosure rather than silent truncation.
+
+A cut is not compaction, a new turn or a context rebuild. Do not copy the
+transcript into the successor, generate a summary, fire compaction hooks,
+reset reminder receipts or usage, detach Claude, or show a compacted row.
+Before and after the cut the same selection and arrivals must produce the
+same provider input. Real compaction and clear retain their logical boundaries.
+
+Publish the sealed predecessor, successor, source index, selection references,
+mailbox checkpoint and execution archive under one guarded publication head.
+Reuse the [portable authority](0100-portable-project-session-authority.md).
+Recheck ownership, source revisions and expected head after any wait, at
+publication. Keep the prior head and unsaved bytes on precommit failure.
+Resolve an uncertain publication before another cut; never retry tool effects
+or a prompt to recover storage. Without durable backing, pause at a safe
+boundary rather than evict unsaved data. A late execution completion updates
+the original logical row via its durable completion record.
+
+Use stable conversation and source identities across cuts. Agent pages belong
+to the retained child's publication, not unindexed compaction backups.
+Resolve flat selected ranges in batches instead of traversing all prior
+segments at each send. Store sealed indexes and unchanged selection data
+once; ordinary transcript saves rewrite the changed tail and references.
+The model's working set is additional to the tail and page cache. Full archive
+disk usage and session-wide registry and manifest metadata still grow. This is
+not a constant bound on total session size.
+
+### Move the rendered window, not the reader
+
+Start at the live tip. Render what each window shows plus about one screen
+on either side, initially testing a 256 KiB page budget. Index safe source
+boundaries with the canonical parser; retain enclosing prompt, grouping and
+disclosure identities across pages. Page within giant turns and expanded
+results. Never classify arbitrary substrings as independent transcripts.
+Even the correctness fallback rebuilds only requested ranges. Do not fill
+the rest of the history in idle callbacks.
+
+1. Near either edge, scroll or resize queues adjacent ranges on the existing
+   scheduler. Never fetch during redisplay or poll while idle. Keep the old
+   page until the replacement is ready; show a retriable edge on read error.
+2. At publication, recheck source generation, requested range and current
+   viewport. Discard stale preparation after a reversal, rewrite or teardown.
+   Splice through the single view writer with fresh [reader anchors](0126-keep-the-composer-still.md).
+   Preserve row, child and offset, screen position and vertical scroll in
+   each window, point and mark, folds, pinned prompt target, interaction
+   visits and the separate composer draft.
+3. Eject only ranges outside **all** readers' margins. Keep loadable gaps
+   between distant windows rather than retaining the whole interval. Release
+   evicted markers, preparations and rendering caches. Honor mouse holds and
+   pin active selections, which may temporarily exceed the budget.
+
+A page edge is not the conversation end. Only a window following the real
+tip advances with output. Elsewhere indicate newer work without moving the
+reader. Back to bottom, search, citations and jumps load the target range.
+Cross storage cuts transparently, retaining explicit inspection at real
+archive boundaries. Root and agent inspectors share the renderer; browser
+readers navigate the same canonical coordinates independently of Emacs.
+
+**Migration and verification.** Build page indexes for saved conversations
+offline, preserving existing summary boundaries, role proofs and citations.
+Check paged order against uncut controls across cold reopen, local and TRAMP
+takeover, Fork, Rewind, Redo, Save As and cleanup. Interrupt cuts with pending
+mail, execution settlement and publication failure. Exercise split readers,
+reverse scrolling during preparation, streaming, resizing and drag selection
+in graphical and terminal Emacs. Replay the large capture and many cuts;
+measure first paint, worst key delay, post-GC residency, transcript bytes
+per save and remote round trips separately. Neither target is a measured
+latency guarantee.
+
 ## Current decision
 
 The data buffer and session records own durable conversation and runtime facts.

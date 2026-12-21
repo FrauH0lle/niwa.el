@@ -2,6 +2,159 @@
 
 Status: experimental, opt-in. Extends [ADR 0115](0115-retain-delivered-conversation-fragments.md).
 
+## Draft revision for review: edit the conversation, refresh the reminders
+
+**Not implemented.** This draft replaces the tool-only selection and excerpt
+rebuild in the [current decision](#current-decision). It keeps the opt-in,
+admission, cancellation, publication and native stop contracts below.
+
+A long Claude conversation reportedly restarted near 290k input tokens from
+330k. Selecting tools alone could remove only about 38k. Conversely, making
+workspace instructions editable would let a cut drop current guidance or
+revive an old version. Use three inputs, in this order on every rebuild:
+
+```text
+stable system prompt   unchanged, outside the editor
+current reminders      one fresh copy per selected section for this recipient
+working transcript     edited sequence, then work and deliveries since the cut
+```
+
+The middle input uses conversation messages, not new system instructions.
+Only the last input is editable. The user can still inspect the entire
+original conversation, including every delivery, tool outcome and edit audit.
+Editing cannot grant authority, change an agent’s assignment, mark delivered
+mail unread, repeat a tool or change what a history link identifies.
+
+### Model interface and trust
+
+In live Eval, `(niwa-context-buffer)` gives an ordinary temporary Org buffer
+in sent order through the last request. `(niwa-context-buffer t)` gives
+read-only originals for recovering passages, paged with the source history.
+Both expire with Eval. No tool exchange is required before editing. Describe
+the boundary once in eligible prompts; the meter reports status, not a
+threshold for pruning. The editor does not confer Eval access or relax Plan,
+isolated-conversation or tool-roster restrictions.
+
+Include user turns (even the current question), steering, assistant prose,
+available reasoning, summaries, attachments, MAIL, RESULT, EXECUTION, hook
+additions, meter readings and tool calls/results. A retained child can trim
+its own task and the copy it received of inherited dialogue, never the
+parent's history or an omitted ancestor reminder. Its identity and scope
+come from the host, not a surviving heading. The unfinished response and
+parallel batch containing Eval are not yet part of that snapshot; append
+them intact once, followed by newly admitted deliveries.
+
+Map dispatched parts to their canonical sources, including transformed
+input not reconstructable from authored text. Use stable conversation and
+part identities and role-sensitive digests, not heading text or writable
+properties, as proof. Represent media and opaque reasoning by removable
+references, not raw payloads. Keep native roles only for unique, unchanged
+parts. New or rewritten text is literal assistant commentary, never user
+instructions, signed reasoning, a developer meter, a delivery receipt or a
+new tool call. Replay native groups only when complete and valid in their
+new position for the provider, model and cache policy. Otherwise retain
+selected visible text as commentary without signatures or orphaned results.
+
+One trusted selection receipt records the covered source boundary, ordered
+references and literal notes. An empty selection differs from no receipt.
+Validate the previous selection, sources and live owner again when applying
+an edit. Report a stale proposal without adopting it. A broken saved reference
+blocks replay with a diagnostic; falling back to full history could restore
+deliberately omitted material. Reopen, follow-ups, engine changes, child
+snapshots and summary input use the same selection. Fork and Rewind take
+the selection at their cutoff. Retire Read proofs for omitted results.
+
+### Current state is not conversation history
+
+On both engines, keep workspace configuration (including AGENTS.md), path
+guidance, environment, Skills, Memory, Goal policy and facts, and other
+current-state sections out of **both** editor buffers. Classify by trusted
+entry type and recipient, not a wrapper or quoted heading. Split mixed
+deliveries without losing adjacent mail, hook additions or meter samples.
+Do not replay one-shot notices as current state.
+
+At first delivery and whenever context is shortened or rebuilt, render the
+recipient's current sections once from their owners, before retained dialogue.
+Consolidate the base and all updates into this new snapshot on both engines.
+Exclude old bases and updates from the selection, summary evidence, preserved
+tail and new conversation seed. A child keeps its frozen component selection,
+not its parent's roster or Goal. Rebuilding does not repeat delivery effects.
+An ordinary continuation that retains its base is not a rebuild; neither is
+a [storage-only cut](0119-keep-views-reconstructable-and-rendering-bounded.md#draft-revision-for-review-page-the-original-conversation).
+
+Between rebuilds, compare each section with its last acknowledged effective
+value, not just the previous wire fragment:
+
+| Change | Delivery |
+| --- | --- |
+| Unchanged | Nothing. |
+| List | Name added and removed entries. A replacement removes the old entry and adds the new one. |
+| Text | A short, scoped change note with the actual new value or withdrawn instruction, not just “changed”. |
+| Update larger than about half the current full section, ambiguous change or missing base | Replace that section in full. Explicitly clear a removed section. |
+
+Compare rendered lengths including update labels. A failed read is unknown,
+not a removal. Record what was actually sent and the resulting section
+identity. A delta requires a proven base and unbroken updates in the retained
+gptel payload or receipts for that native conversation. Preserve the existing
+delivery commit boundaries; a refused request or unacknowledged hook cannot
+advance the base. On loss, send a full current section rather than guessing.
+No Claude restart solely to remove obsolete state.
+
+Skills shows canonical name and a trigger of at most 60 characters; keep
+`[read to use]` where applicable. Memory lists titles only in root precedence
+order. Point once to `skill://` and `memory://` for full descriptions and exact
+addresses. Keep essential memory-use guidance, visibility rules and explicit
+invocation semantics; do not rewrite authored indexes or skills. In one
+session, roughly 2,630 tokens for 67 skills and 3,415 for 62 memory entries
+including guidance would become about 1,330 and 870 respectively. With
+workspace configuration (1,435) and environment (107), these four sections
+cost about 7.5k tokens per full delivery and recurred five or six times each.
+These are session estimates, not a retrieval result. Actionable titles help
+discovery but can miss a cue found only in a description. Compare topic and
+skill discovery, including ambiguous titles, not token counts alone.
+
+### Applying and reporting the change
+
+**gptel.** Replace the mapped prefix of the realized conversation array
+after recording the current batch, before final size admission. Protect
+system entries even inside that array. Reuse backend serializers and
+validated fragments, including on cold replay. Require role and pairing
+support for each payload shape before advertising editing. Commit only on
+the accepting continuation; cancellation or no redispatch drops the proposal.
+Keep the final emergency summary and input check. Never reinsert discarded
+tasks or tool evidence through a verbatim compaction tail.
+
+**Claude Code.** Keep the confirmed hook receipt → SDK `hook_stopped` →
+ACP `end_turn` handoff below. Publish selection and detachment together,
+then the replacement ID before dispatch. Build ACP content directly from
+the fresh state and selected sequence, subsequent work and a neutral
+continuation cue. Label historical roles as evidence and keep historical
+tools inert. Include retained user text and images once. Neither prepend a
+full evidence excerpt nor automatically restore the original question.
+Require fresh receipts on the new ID. Retry and detached recovery use this
+selection too; recovery alone never dispatches. Native compaction remains
+enabled. One admission still produces at most one terminal RESULT.
+
+**Edit audit.** Show `✂ context edited · request ~331k → ~92k tokens` and
+identify a fresh Claude conversation when applicable. Compare only this edit,
+not the original segment or just editable characters. For gptel compare
+complete next requests with the same tail, system, tools, media and staged
+deliveries, without firing hooks twice. Include the old reminder chain before
+and the consolidated base after. For Claude anchor the before estimate to
+matching SDK input plus new work, and estimate the replacement from assembled
+parts, images and known fixed overhead. Mark unknowns; separate projected
+sizes from later measured input, cache cost and cumulative usage. Distinguish
+refusal, an unsent replacement and emergency compaction from successful edits.
+
+**Migration and verification.** Convert legacy tool slots and native
+selections offline to source references, retaining other dialogue and
+historical audit meanings. Start fresh reminder bases rather than inferring
+acknowledgements. Test the serialized continuation and reopened request on
+both engines, including empty selections, identical text under different
+roles, mixed deliveries, failed receipts, changed and removed observations,
+mail during handoff and cancellation after publication. Assert that omitted
+content remains inspectable but never returns on the wire.
+
 ## Current decision
 
 `niwa-compaction` selects `legacy` (default) or `t` before opening a root
