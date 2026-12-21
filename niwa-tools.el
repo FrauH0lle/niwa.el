@@ -925,9 +925,10 @@ live eval, excluding native tools.  Without native eval there is none."
             (used 0)
             lines)
         (dolist (name names)
-          (when (<= (+ used (length name) 2) budget)
-            (cl-incf used (+ (length name) 2))
-            (push name lines)))
+          (let ((size (+ (length name) (if lines 3 2))))
+            (when (<= (+ used size) budget)
+              (cl-incf used size)
+              (push (concat "- " name) lines))))
         (let ((omitted (- (length names) (length lines))))
           (concat
            "## Tools\n"
@@ -936,7 +937,7 @@ live eval, excluding native tools.  Without native eval there is none."
            (when (or (member "read" native) (member "read" roster))
              " Read `tools://` for current contracts and `niwa://docs/tools/eval.md` for the rules.")
            "\n\n"
-           (string-join (reverse lines) ", ")
+           (string-join (nreverse lines) "\n")
            (if (> omitted 0)
                (format "\n\n%d more tools are omitted."
                        omitted)

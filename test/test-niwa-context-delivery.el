@@ -201,6 +201,73 @@
     (should (string-search "Cleared" (plist-get (car entries) :body)))
     (should (equal empty (alist-get 'context-memory (niwa-context-delivery-effective entries old))))))
 
+(niwa-deftest niwa-context-delivery-updates/receipts ()
+  ,test
+  (test)
+  :doc "a damaged cleared note does not acknowledge the empty state"
+  (let* ((empty (niwa-context-delivery--empty 'context-journal))
+         (old '((context-journal . "old")))
+         (entry (car (niwa-context-delivery-updates
+                      (niwa-context-delivery-entries (list (cons 'context-journal empty)) old) old))))
+    (should (plist-get entry :cleared))
+    (plist-put entry :body "Not cleared")
+    (should (eq 'unknown (cdar (niwa-context-delivery-effective (list entry) old)))))
+
+  :doc "bound patch chains and fold appended receipts only once"
+  (with-temp-buffer
+    (let ((full 0) previous (calls 0) (apply-entry (symbol-function 'niwa-context-delivery--apply)))
+      (dotimes (i 101)
+        (let* ((body (format "%s\nnear\n%d" (make-string 500 ?x) i))
+               (items (niwa-context-delivery-updates
+                       (list (list :type 'context-environment :body body)) previous)))
+          (unless (plist-get (car items) :edits) (cl-incf full))
+          (insert (niwa--format-hook-audit-record
+                   (list :type 'injected-reminders :native "x" :items items)))
+          (setq previous (niwa-context-delivery-effective items previous))))
+      (should (> full 1))
+      (should (equal previous (niwa-context-delivery-native "x")))
+      (cl-letf (((symbol-function 'niwa-context-delivery--apply)
+                 (lambda (&rest args) (cl-incf calls) (apply apply-entry args))))
+        (should (equal previous (niwa-context-delivery-native "x")))
+        (should (zerop calls))
+        (insert (niwa--format-hook-audit-record
+                 '(:type injected-reminders :native "x" :items ((:type context-memory :body "one")))))
+        (should (equal "one" (alist-get 'context-memory (niwa-context-delivery-native "x"))))
+        (should (= calls 1)))))
+
+  :doc "an SDK reset retires just that conversation even without any new items"
+  (with-temp-buffer
+    (insert (niwa--format-hook-audit-record
+             '(:type injected-reminders :native "x" :items ((:type context-memory :body "prior")))))
+    (should (niwa-context-delivery-native "x"))
+    (insert (niwa--format-hook-audit-record
+             '(:type injected-reminders :native "x" :native-reset t :items nil)))
+    (should-not (niwa-context-delivery-native "x")))
+
+  :doc "repeated authored headings cannot mislabel the changed file"
+  (let* ((root (make-temp-file "niwa-guidance" t))
+         (workspace (niwa-workspace--create :root (file-name-as-directory root)))
+         (context (niwa-system--make-context workspace root nil (current-buffer)))
+         (first (file-name-concat root "AGENTS.md"))
+         (second (file-name-concat root "AGENTS.local.md"))
+         (observe (lambda (old)
+                    (niwa-context-delivery-updates
+                     (niwa-context-delivery-entries
+                      (niwa-context-delivery--observations '(workspace-config) context) old) old))))
+    (unwind-protect
+        (progn
+          (dolist (file (list first second))
+            (with-temp-file file (insert (make-string 600 ?x) "\n### Build\nnear\nold")))
+          (let ((old (niwa-context-delivery-effective (funcall observe nil) nil)))
+            (with-temp-file second (insert (make-string 600 ?x) "\n### Build\nnear\nchanged"))
+            (let* ((items (funcall observe old)) (body (plist-get (car items) :body)))
+              (should (plist-get (car items) :edits))
+              (should (string-search second body))
+              (should-not (string-search first body))
+              (should (equal (niwa-context-delivery-effective (funcall observe nil) nil)
+                             (niwa-context-delivery-effective items old))))))
+      (delete-directory root t))))
+
 (niwa-deftest niwa-context-delivery--observations (:quiet t)
   ,test
   (test)

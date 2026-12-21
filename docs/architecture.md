@@ -842,6 +842,10 @@ Niwa compares each section with its acknowledged value, reconstructed from
 retained deliveries. It names added and removed catalog entries or shows the
 changed lines of text with their scope. A note longer than half the current
 section, an ambiguous scope or an unverified base requires a full replacement.
+Each key also gets a full replacement on the next change after eight patches.
+The receipt scan folds only new deliveries until an earlier edit invalidates
+it. A cold scan starts each key at its latest full copy. Native compaction
+retires the entire baseline even without a Niwa restoration hook.
 A removal explicitly clears the section. Failed reads do not withdraw guidance;
 after an unavailable notice the next successful read supplies the full section.
 Unchanged turns add no update.

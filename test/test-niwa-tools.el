@@ -19,6 +19,8 @@
 (require 'niwa-pipeline)
 (require 'niwa-tool-registry)
 (require 'niwa-reminders)
+(require 'niwa-context-delivery)
+(require 'niwa-system)
 (require 'niwa-agents)
 (require 'niwa-agent-control)
 (require 'niwa-agent-exec)
@@ -2018,7 +2020,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
    :after-each (niwa-tool-clear-registry))
   ,test
   (test)
-  :doc "lists callable catalog tools with their shapes, excluding native tools"
+  :doc "lists one callable catalog tool per bullet, excluding native tools"
   (with-temp-buffer
     (setq-local niwa--session
                 (niwa-session--create
@@ -2031,11 +2033,36 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                         '("eval" "NativeProbe")))
     (let ((section (niwa-tools-listing-section)))
       (should (string-prefix-p "## Tools\n" section))
-      (should (string-search "ListedProbe, OtherProbe" section))
+      (should (string-search "\n- ListedProbe\n- OtherProbe" section))
       (should-not (string-search ":value string" section))
       (should-not (string-search "NativeProbe" section))
       (should-not (string-search "Ghost" section))
       (should-not (string-search "more tools are omitted" section))))
+
+  :doc "removing one of eighty callable tools delivers a sparse, reconstructable update"
+  (with-temp-buffer
+    (setq-local niwa--session (niwa-session--create :name "catalog" :working-directory default-directory
+                                                   :workspace (niwa-workspace--create :root default-directory))
+                gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-get "eval"))))
+    (dotimes (i 80)
+      (let ((name (format "Probe%02d" i)))
+        (niwa-tool-register (niwa-tool--create :name name :category "niwa" :description "Probe"))
+        (push (cons (list "niwa" name) "Probe") (niwa-session-tool-catalog niwa--session))))
+    (let ((context (niwa-system--make-context (niwa-session-workspace niwa--session)
+                                              default-directory niwa--session (current-buffer)))
+          (niwa-tools-listing-budget 1.0))
+      (cl-flet ((observe () (niwa-context-delivery--observations '(tools) context)))
+        (let ((before (observe)))
+          (should (= 80 (1- (length (split-string (alist-get 'context-tools before) "- Probe")))))
+          (setf (niwa-session-tool-catalog niwa--session)
+                (assoc-delete-all '("niwa" "Probe40") (niwa-session-tool-catalog niwa--session)))
+          (let* ((after (observe))
+                 (updates (niwa-context-delivery-updates (niwa-context-delivery-entries after before) before))
+                 (item (car updates)))
+            (should (plist-get item :edits))
+            (should (string-search "Probe40" (plist-get item :body)))
+            (should-not (string-search "Probe41" (plist-get item :body)))
+            (should (equal after (niwa-context-delivery-effective updates before))))))))
 
   :doc "does not advertise a read or ToolSearch route absent from the offer"
   (with-temp-buffer

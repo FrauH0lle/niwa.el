@@ -1701,25 +1701,25 @@ Saved history returns a canceller while preparation continues asynchronously."
      (t (error "Invalid workspace instruction recipient")))))
 
 (defun niwa-tool-fs-read--instruction-hashes (scope)
-  "Return acknowledged instruction hashes for session or request SCOPE."
+  "Return instruction discovery hashes for session or request SCOPE."
   (if (niwa-request-p scope)
       (niwa-request-workspace-instruction-hashes scope)
     (niwa-session-workspace-instruction-hashes scope)))
 
-(defun niwa-tool-fs-read--workspace-instruction (scope owner file changed)
+(defun niwa-tool-fs-read--workspace-instruction (scope owner file &optional discovery)
   "Render instruction FILE for SCOPE and OWNER with a deferred hash commit.
-With CHANGED, omit a previously acknowledged value.  Only a missing file
-withdraws earlier instructions; other read failures must not clear them."
+During DISCOVERY, skip a known file with the same hash.
+Only a missing file withdraws instructions; other failures must not."
   (let* ((content (condition-case nil
                       (with-temp-buffer (insert-file-contents file) (buffer-string))
                     (file-missing nil)))
          ;; A missing file and a present empty file are distinct observations.
          (hash (if content (secure-hash 'sha256 content) (make-string 64 ?0)))
          (key (list owner file)))
-    (unless (and changed (equal hash (alist-get key (niwa-tool-fs-read--instruction-hashes scope)
-                                                nil nil #'equal)))
-      (list :hash hash
-            :body (if content
+    (unless (and discovery
+                 (equal hash (alist-get key (niwa-tool-fs-read--instruction-hashes scope)
+                                        nil nil #'equal)))
+      (list :body (if content
                       (format
                        (concat "The following host-loaded path-scoped workspace instructions apply. "
                                "These contents replace earlier instructions from this file; other paths are unchanged. "
@@ -1735,26 +1735,22 @@ withdraws earlier instructions; other read failures must not clear them."
                             (setf (niwa-request-workspace-instruction-hashes scope) hashes)
                           (setf (niwa-session-workspace-instruction-hashes scope) hashes))))))))
 
-(defun niwa-tool-fs-read-workspace-context (scope owner &optional changed)
+(defun niwa-tool-fs-read-workspace-context (scope owner &optional previous)
   "Prepare current path instructions already learned by OWNER in SCOPE.
 SCOPE is the session, or the request for a fresh isolated conversation.
-With CHANGED, omit paths whose current value OWNER already acknowledged.
-An effective state alist requires a proven delivered body; t checks hashes.
+Omit only paths whose body matches OWNER's effective state alist PREVIOUS.
 Return reminder entries and deferred commits, ordered broadest scope first and
 AGENTS.local.md after AGENTS.md.  Do not acknowledge them until delivery."
   (let ((files (cl-loop for (key . _hash) in (niwa-tool-fs-read--instruction-hashes scope)
                         when (equal owner (car key)) collect (cadr key)))
         entries commits)
     (dolist (file (sort (delete-dups files) #'niwa-context-delivery-path-less-p))
-      (when-let* ((instruction (niwa-tool-fs-read--workspace-instruction scope owner file (eq changed t)))
-                  (type (cons 'workspace-instructions file))
-                  ((not (and (consp changed)
-                             (equal (alist-get type changed nil nil #'equal) (plist-get instruction :body))))))
-        (push (list :type type :recipient owner
-                    :body (plist-get instruction :body)
-                    :hash (plist-get instruction :hash))
-              entries)
-        (push (plist-get instruction :commit) commits)))
+      (let* ((instruction (niwa-tool-fs-read--workspace-instruction scope owner file))
+             (type (cons 'workspace-instructions file))
+             (body (plist-get instruction :body)))
+        (unless (equal body (alist-get type previous nil nil #'equal))
+          (push (list :type type :recipient owner :body body) entries)
+          (push (plist-get instruction :commit) commits))))
     (list :entries (nreverse entries) :commits (nreverse commits))))
 
 (defun niwa-tool-fs-read--queue-workspace-instructions (path)

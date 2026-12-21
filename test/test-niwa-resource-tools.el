@@ -382,7 +382,7 @@
            (listing (niwa-tools-listing-section)))
       (dolist (name '("task-write" "imenu" "emacs-describe" "agent-start" "send-message" "tools://"))
         (should (string-search name listing)))
-      (dolist (name '("eval," "execution-io" "monitor" "bash"))
+      (dolist (name '("\n- eval" "execution-io" "monitor" "bash"))
         (should-not (string-search name listing)))
       (cl-labels ((search-tools (query)
                     (niwa-resource-tools-test--call t "grep" :path "tools://" :pattern query)))

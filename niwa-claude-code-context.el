@@ -25,6 +25,7 @@
 (require 'niwa-tools)
 (require 'niwa-reminders)
 (require 'niwa-tool-fs-read)
+(require 'niwa-transcript)
 (require 'niwa-mentions)
 (require 'niwa-attachment)
 (require 'gptel-context)
@@ -233,12 +234,36 @@ TURN-START selects the incoming model.  Only the receipt commits delivery."
   (when-let* ((id (plist-get (plist-get (niwa-engine-info owner) :niwa-claude-history) :id)))
     (cons 'claude-selected-context id)))
 
+(defun niwa-claude-code-context-compacted (owner &optional rotated)
+  "Retire OWNER's prior state even without a SessionStart hook.
+When ROTATED, ACP already removed the receipts from the active transcript."
+  (let* ((info (niwa-engine-info owner))
+         (id (niwa-claude-code-context--native-id info))
+         (previous (plist-get info :niwa-claude-observations)))
+    (setf (niwa-engine-info owner)
+          (plist-put (plist-put info :niwa-claude-observations nil) :niwa-claude-rebuild t))
+    ;; A late echo can still confirm one-shot events, but not retired state.
+    (dolist (key '(:niwa-claude-context-pending :niwa-claude-restoration-pending))
+      (when-let* ((pending (plist-get info key)))
+        (plist-put pending :state nil)
+        (plist-put pending :delivery-commits (plist-get pending :event-commits))
+        (plist-put pending :transcript (niwa-transcript-without-state (plist-get pending :transcript)))))
+    (when-let* ((key (niwa-claude-code-context--selected-key owner))
+                (shown (niwa-session-mentions-shown (niwa-claude-code-context--session owner))))
+      (remhash key shown))
+    (when (and id previous (not rotated))
+      ;; Cold resume must see the reset even if no restoration ever arrives.
+      (niwa-reminders--write-injection-record
+       info (plist-get info :buffer) nil 'mid-turn
+       (list :type 'injected-reminders :phase 'mid-turn :native id :native-reset t :items nil)))))
+
 (defun niwa-claude-code-context-restore (owner)
   "Restore OWNER's selected context, observations and guidance after compaction.
 An oversized update requires a prompt continuation, never a preview accepted
 as full restoration.  Compaction retires earlier observation reminders, so
 every current observation is delivered again."
   (niwa-claude-code-usage-meter-compacted owner)
+  (niwa-claude-code-context-compacted owner)
   (let* ((info (niwa-engine-info owner))
          (selected (plist-get info :niwa-claude-selected-context))
          (selected-text (and (eq 'user (plist-get selected :mode))
@@ -264,13 +289,6 @@ every current observation is delivered again."
                           (when roster (list (list :type 'agent-roster :body (plist-get roster :body))))
                           (when limit (list (list :type 'max-turns-warning :body limit)))
                           plans)))
-    ;; Earlier hook updates may have been retired by native compaction.
-    (setf (niwa-engine-info owner)
-          (setq info (plist-put info :niwa-claude-observations nil)))
-    ;; Restoration cannot carry selected images; the next prompt re-sends them.
-    (when-let* ((key (niwa-claude-code-context--selected-key owner))
-                (shown (niwa-session-mentions-shown (niwa-claude-code-context--session owner))))
-      (remhash key shown))
     (when entries
       (let* ((entries (niwa-context-delivery-updates (niwa-context-delivery-coalesce entries) nil))
              (batch (niwa-claude-code-context--batch
@@ -281,8 +299,8 @@ every current observation is delivered again."
                                           'hook 'continuation)
                                :event "SessionStart" :body (car batch) :transcript (cdr batch)
                                :state (seq-filter #'niwa-context-delivery-state-p entries)
-                               :commits (append (when roster (list (plist-get roster :commit)))
-                                                (plist-get instructions :commits)))))
+                               :delivery-commits (plist-get instructions :commits)
+                               :commits (when roster (list (plist-get roster :commit))))))
         (car batch)))))
 
 ;;; Steering
@@ -340,6 +358,7 @@ revocations, including a revocation for an earlier entry."
               (plist-get info :niwa-claude-restoration-pending)
               (eq 'continuation (plist-get (plist-get info :niwa-claude-context-pending) :route))
               (plist-get (plist-get info :niwa-claude-context-pending) :state)
+              (plist-get (plist-get info :niwa-claude-context-pending) :delivery-commits)
               (plist-get (plist-get info :niwa-claude-context-pending) :commits))
       (error "Claude did not acknowledge required context before continuing"))))
 
@@ -365,6 +384,8 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
              (observations (unless (eq prompt-p t)
                              (niwa-claude-code-context--observations owner)))
              (previous (unless (eq prompt-p 'fresh) (plist-get info :niwa-claude-observations)))
+             (rebuild (and (not prompt-p) (plist-get info :niwa-claude-rebuild)))
+             (instructions (when rebuild (niwa-claude-code-context--workspace-context owner)))
              (events (niwa-reminders--stage-turn-events (plist-get info :buffer)))
              (roster (and context (niwa-tools-agent-roster owner)))
              (reminders (when prompt-p (niwa-reminders-collect owner)))
@@ -378,8 +399,9 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
              (steering (unless (or pending claimed)
                          (niwa-claude-code-context--steering owner)))
              (meter (unless pending (niwa-claude-code-context--meter owner (memq prompt-p '(start fresh)))))
-             (entries (append (niwa-context-delivery-entries observations previous)
+             (entries (append (niwa-context-delivery-entries observations previous rebuild)
                               (plist-get events :entries)
+                              (plist-get instructions :entries)
                               (plist-get extra :entries)
                               (plist-get reminders :entries)
                               (plist-get meter :entries)
@@ -438,9 +460,11 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                                      :images (plist-get steering :images)
                                      :transcript transcript
                                      :state state
-                                     :commits (append (and entries (plist-get events :commits))
-                                                      (plist-get extra :commits)
-                                                      (plist-get reminders :commits)
+                                     :delivery-commits (append (and entries (plist-get events :commits))
+                                                               (plist-get instructions :commits)
+                                                               (plist-get extra :commits))
+                                     :event-commits (and entries (plist-get events :event-commits))
+                                     :commits (append (plist-get reminders :commits)
                                                       (plist-get meter :commits)
                                                       (plist-get steering :commits)
                                                       (when roster (list (plist-get roster :commit))))
@@ -590,6 +614,9 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
          (message (when (and (equal "_claude/sdkMessage" (alist-get 'method notification))
                              (or (not id) (equal id (alist-get 'sessionId params))))
                     (alist-get 'message params))))
+    (when (and (equal "system" (alist-get 'type message))
+               (equal "compact_boundary" (alist-get 'subtype message)))
+      (niwa-claude-code-context-compacted owner))
     (when-let* ((pending (plist-get info :niwa-claude-input-pending))
                 ((niwa-claude-code-context--input-received-p (plist-get pending :content) message)))
       (setf (niwa-engine-info owner)
@@ -626,12 +653,13 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
               (setf (niwa-engine-info owner)
                     (plist-put (niwa-engine-info owner) key nil))
               (when-let* ((state (plist-get pending :state)))
+                (plist-put (niwa-engine-info owner) :niwa-claude-rebuild nil)
                 (setf (niwa-engine-info owner)
                       (plist-put (niwa-engine-info owner) :niwa-claude-observations
                                  (niwa-context-delivery-effective
                                   state (plist-get (niwa-engine-info owner) :niwa-claude-observations)))))
               (niwa-attachment-delivered owner (plist-get pending :attachments) (plist-get pending :content))
-              (dolist (commit (plist-get pending :commits))
+              (dolist (commit (append (plist-get pending :delivery-commits) (plist-get pending :commits)))
                 (funcall commit))
               (when (plist-get pending :context)
                 (niwa-tools-acknowledge-turn-mail

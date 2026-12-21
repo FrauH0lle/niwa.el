@@ -311,10 +311,11 @@
 
 ;;; Direct delivery seams
 
-(defun niwa-claude-code-context-test--hook-receipt (body)
-  "Return a successful SDK PostToolBatch receipt for hook BODY."
+(defun niwa-claude-code-context-test--hook-receipt (body &optional id)
+  "Return a successful SDK PostToolBatch receipt for hook BODY and session ID."
   `((method . "_claude/sdkMessage")
-    (params (message (type . "system") (subtype . "hook_response")
+    (params (sessionId . ,id)
+            (message (type . "system") (subtype . "hook_response")
                      (hook_event . "PostToolBatch") (outcome . "success") (exit_code . 0)
                      (stdout . ,(json-serialize
                                  (list :hookSpecificOutput
@@ -361,9 +362,79 @@
   (should (niwa-claude-code-context-hook-fits-p (make-string 5000 #x1F600)))
   (should-not (niwa-claude-code-context-hook-fits-p (make-string 5001 #x1F600))))
 
+(niwa-deftest niwa-claude-code-context-compacted (:quiet t)
+  (dolist (signal '(acp sdk hook))
+    (niwa-engine-test--with-session
+      (let* ((config (file-name-concat root "AGENTS.md"))
+             (line "AFTER-ROTATION-8821")
+             (file (file-name-concat root "sub" "AGENTS.md"))
+             (completed '((sessionUpdate . "compaction_update") (compactionId . "rotate")
+                          (status . "completed") (summary . [((type . "text") (text . "Retained"))]))))
+        (insert "Question?\n\n")
+        (make-directory (file-name-directory file))
+        (write-region "PATH-ROTATION-8821" nil file nil 'silent)
+        (setq-local niwa-context-components '(workspace-config))
+        (write-region (niwa-claude-code-context-test--guidance "BEFORE-ROTATION-8821") nil config nil 'silent)
+        (setf (niwa-session-workspace-instruction-hashes session) (list (cons (list "/root" file) nil))
+              (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)
+                                               :niwa-claude-history '(:id "native" :state ready)))
+        (let ((content (niwa-claude-code-context-prompt request [((type . "text") (text . "hi"))])))
+          (niwa-claude-code-context-observe request (niwa-claude-code-context-test--user-receipt content "native")))
+        (should (assq 'context-workspace-config (niwa-context-delivery-native "native")))
+        (write-region (niwa-claude-code-context-test--guidance line) nil config nil 'silent)
+        (ert-info ((format "signal=%S" signal))
+          (pcase signal
+            ('acp (niwa-acp-compaction-observe request "native" completed))
+            ('sdk (niwa-claude-code-context-observe
+                   request '((method . "_claude/sdkMessage")
+                             (params (sessionId . "native") (message (type . "system") (subtype . "compact_boundary"))))))
+            ('hook (niwa-claude-code-context-restore request)))
+          (should-not (plist-get (niwa-engine-info request) :niwa-claude-observations))
+          (should-not (niwa-context-delivery-native "native"))
+          (unless (eq signal 'hook)
+            (let ((body (niwa-claude-code-context-prepare request)))
+              (should (string-search line body))
+              (should (string-search "STABLE-2763-01" body))
+              (should (string-search "PATH-ROTATION-8821" body))
+              (should-not (niwa-context-delivery-native "native"))
+              (niwa-claude-code-context-observe request (niwa-claude-code-context-test--hook-receipt body "native")))
+            (when (eq signal 'acp) (niwa-acp-compaction-observe request "native" completed))
+            (should (equal (niwa-context-delivery-native "native")
+                           (plist-get (niwa-engine-info request) :niwa-claude-observations)))
+            (should-not (niwa-claude-code-context-prepare request))))))))
+
 (niwa-deftest niwa-claude-code-context-prepare (:quiet t)
   ,test
   (test)
+  :doc "late pre-compaction receipts commit only events, leaving paths for full redelivery"
+  (niwa-engine-test--with-session
+    (setq-local niwa-context-components nil)
+    (setf (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)
+                                          :niwa-claude-history '(:id "native" :state ready)))
+    (let ((events 0) (paths 0))
+      (niwa-reminders-queue-turn-event buffer 'pending-events "EVENT-7911" (lambda () (cl-incf events)))
+      (niwa-reminders-queue-turn-event buffer '(workspace-instructions . "/lib/AGENTS.md")
+                                       "PATH-7911" (lambda () (cl-incf paths)))
+      (let* ((body (niwa-claude-code-context-prepare request))
+             (receipt (niwa-claude-code-context-test--hook-receipt body "native")))
+        (should (string-search "EVENT-7911" body))
+        (should (string-search "PATH-7911" body))
+        (niwa-claude-code-context-observe
+         request '((method . "_claude/sdkMessage")
+                   (params (sessionId . "native") (message (type . "system") (subtype . "compact_boundary")))))
+        (niwa-claude-code-context-observe request receipt)
+        (niwa-claude-code-context-observe request receipt)
+        (should (= 1 events))
+        (should (zerop paths))
+        (should-not (niwa-context-delivery-native "native"))
+        (should-not (plist-get (niwa-engine-info request) :niwa-claude-observations)))
+      (let ((body (niwa-claude-code-context-prepare request)))
+        (should-not (string-search "EVENT-7911" body))
+        (should (string-search "PATH-7911" body))
+        (niwa-claude-code-context-observe request (niwa-claude-code-context-test--hook-receipt body "native"))
+        (should (= 1 paths))
+        (should (= 1 events)))))
+
   :doc "hook guidance uses the same broad-to-narrow order as a fresh snapshot"
   (niwa-engine-test--with-session
     (setq-local niwa-context-components '(environment))
@@ -999,24 +1070,20 @@
 
   :doc "a late hook advances effective state only for its own ID and exact event"
   (niwa-engine-test--with-session
-    (let* ((niwa-system--prompt-components (copy-tree niwa-system--prompt-components))
-           (line "FIRST-2763")
+    (let* ((config (file-name-concat root "AGENTS.md"))
+           (line "SECOND-2763")
            (history '(:id "one" :state ready)))
       (setq-local niwa-context-components '(workspace-config))
-      (setf (alist-get 'workspace-config niwa-system--prompt-components)
-            (niwa-system-prompt-component--create :name 'workspace-config
-                                                  :producer (lambda (_) (niwa-claude-code-context-test--guidance line)))
-            (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)
+      (write-region (niwa-claude-code-context-test--guidance "FIRST-2763") nil config nil 'silent)
+      (setf (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)
                                             :niwa-claude-history history))
       (cl-labels ((effective () (plist-get (niwa-engine-info request) :niwa-claude-observations))
                   (echo (id text)
-                    (let ((event (niwa-claude-code-context-test--hook-receipt text)))
-                      (setf (alist-get 'sessionId (alist-get 'params event)) id)
-                      (niwa-claude-code-context-observe request event))))
+                    (niwa-claude-code-context-observe request (niwa-claude-code-context-test--hook-receipt text id))))
         (let ((first (niwa-claude-code-context-prepare request)))
           (echo "one" first)
           (should (equal (niwa-claude-code-context--observations request) (effective))))
-        (setq line "SECOND-2763")
+        (write-region (niwa-claude-code-context-test--guidance line) nil config nil 'silent)
         (niwa-reminders-queue-turn-event buffer 'pending-events "EVENT-2763")
         (let ((before (copy-tree (effective))) (body (niwa-claude-code-context-prepare request)))
           (should (string-search "EVENT-2763" body))

@@ -3,8 +3,8 @@
 ;;; Commentary:
 ;; ACP compaction describes the external model's effective history.  Archive
 ;; the replaced transcript through ordinary segment publication, preserving
-;; output received since compaction began as a recent tail.  It neither
-;; starts another model request nor changes native context acknowledgements.
+;; output received since compaction began as a recent tail.  Publication
+;; retires native context acknowledgements without starting another request.
 
 ;;; Code:
 
@@ -17,6 +17,9 @@
 
 ;; `niwa-agents'
 (declare-function niwa-agent-invocation-parent-session "niwa-agents" (invocation))
+
+;; `niwa-claude-code-context'
+(autoload 'niwa-claude-code-context-compacted "niwa-claude-code-context")
 
 ;; `niwa-reminders'
 (declare-function niwa-reminders-make-pending-events "niwa-reminders" ())
@@ -42,6 +45,7 @@ These identify repeated lifecycle events, not summaries reissued under new IDs."
   (setf (niwa-engine-info owner)
         (plist-put (niwa-engine-info owner) :niwa-native-no-edit t))
   (niwa-claude-code-usage-meter-compacted owner)
+  (niwa-claude-code-context-compacted owner t)
   (dolist (field '(:tracking-marker :reasoning-marker :tool-marker :reasoning-block))
     (setf (niwa-engine-info owner)
           (plist-put (niwa-engine-info owner) field nil))))

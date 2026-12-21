@@ -53,8 +53,8 @@
 (declare-function niwa-goal-active-context "niwa-goal" (session))
 
 ;; `niwa-journal-index'
-(declare-function niwa-journal-index-prompt "niwa-journal-index" (workspace))
-(autoload 'niwa-journal-index-prompt "niwa-journal-index")
+(declare-function niwa-journal-index-observation "niwa-journal-index" (workspace))
+(autoload 'niwa-journal-index-observation "niwa-journal-index")
 
 ;; `niwa-prompt-overrides'
 (autoload 'niwa-prompt-overrides-snapshot "niwa-prompt-overrides")
@@ -86,10 +86,12 @@
 (autoload 'niwa-tool-prompt-source "niwa-tool-registry")
 
 ;; `niwa-tools'
+(declare-function niwa-tools-agent-choices "niwa-tools" (engine))
 (declare-function niwa-tools-limited-read "niwa-tools" (engine &optional source))
 (declare-function niwa-tools-listing-section "niwa-tools" ())
 (declare-function niwa-tools-resource-route "niwa-tools" (name))
 (defvar niwa-tools--current-engine)
+(autoload 'niwa-tools-agent-choices "niwa-tools")
 (autoload 'niwa-tools-limited-read "niwa-tools")
 (autoload 'niwa-tools-listing-section "niwa-tools")
 (autoload 'niwa-tools-resource-route "niwa-tools")
@@ -184,10 +186,6 @@ REPLACEMENTS is an alist of (NAME . VALUE), where NAME is a string."
 (defvar niwa-system--prompt-profiles nil
   "Alist mapping names to ordered prompt profile plists.")
 
-(defvar niwa-system-unavailable-components :untracked
-  "Bind to nil while rendering to collect component names with failed reads.
-Outside a delivery render, do not retain failures across requests.")
-
 (defvar niwa-system--prompt-component-cache (make-hash-table :test #'equal)
   "Memoized prompt component values keyed by component name and cache key.")
 
@@ -234,8 +232,9 @@ Outside a delivery render, do not retain failures across requests.")
   "Define reusable prompt component NAME from PROPS.
 
 Exactly one of `:file', `:text', or `:producer' is required.  Producers
-receive a `niwa-system-context'.  `:cache' may be `global', `keyed',
-or nil; keyed components also require a `:cache-key' function."
+receive a `niwa-system-context' and return text, nil or a
+`niwa-system-observation' plist.  `:cache' may be `global', `keyed', or
+nil; keyed components also require a `:cache-key' function."
   `(niwa-system--register-prompt-component
     ',name
     (list ,@props)))
@@ -289,8 +288,8 @@ When NAME is nil, clear all prompt component cache entries."
     (funcall (niwa-system-prompt-component-producer component) context))
    (t (niwa-system-prompt-component-text component))))
 
-(defun niwa-system--render-component (component context)
-  "Return rendered COMPONENT for CONTEXT."
+(defun niwa-system--component-output (component context)
+  "Return COMPONENT's text or structured observation for CONTEXT."
   (let ((key (niwa-system--component-cache-key component context)))
     (if (not key)
         (niwa-system--render-component-value component context)
@@ -302,6 +301,24 @@ When NAME is nil, clear all prompt component cache entries."
                         component context)))
             (puthash key value niwa-system--prompt-component-cache)
             value))))))
+
+(defun niwa-system--render-component (component context)
+  "Return the ordinary prompt text of COMPONENT in CONTEXT."
+  (let ((output (niwa-system--component-output component context)))
+    (if (consp output) (plist-get output :body) output)))
+
+(defun niwa-system-observation (name context)
+  "Observe NAME in CONTEXT for retained delivery.
+Return a plist with `:status' present, empty or unavailable and `:body'
+text for present or unavailable sources.  Workspace configuration also
+includes ordered `:files' pairs of absolute path and raw file content."
+  (let ((output (if (eq name 'agent-choices)
+                    (niwa-tools-agent-choices (bound-and-true-p niwa-tools--current-engine))
+                  (niwa-system--component-output (alist-get name niwa-system--prompt-components) context))))
+    (cond
+     ((consp output) output)
+     ((or (null output) (string-blank-p output)) '(:status empty))
+     (t (list :status 'present :body output)))))
 
 
 ;;
@@ -456,21 +473,26 @@ trips on every send.  Link metadata does not track the target's content."
 
 (defun niwa-system--memory-context-prompt (workspace &optional session)
   "Return WORKSPACE memory indexes visible to SESSION, or nil with no news."
+  (plist-get (niwa-system--memory-observation workspace session) :body))
+
+(defun niwa-system--memory-observation (workspace session)
+  "Return WORKSPACE's visible memory observation for SESSION."
   (let* ((roots (niwa-system--memory-roots workspace session))
+         (status 'present)
          (sections
           (cl-loop for entry in roots
                    for root = (niwa-system--memory-discovery-root workspace entry roots)
                    for links = (and root (niwa-system--memory-root-content root))
-                   when (and (eq links 'unavailable) (listp niwa-system-unavailable-components))
-                   do (cl-pushnew 'memory niwa-system-unavailable-components)
+                   when (eq links 'unavailable) do (setq status 'unavailable)
                    when links collect (niwa-resource-memory-discovery root links))))
     (when sections
       (let* ((template "prompts/system/memory-context.md")
              (file (niwa-system--prompt-path template)))
-        (niwa-system-render-template
-         (niwa-system--cached-file 'memory file (niwa-system--file-cache-key file)
-                                   (lambda () (niwa-system--read-prompt-file template)))
-         `(("MEMORY_CONTENT" . ,(string-join sections "\n\n"))))))))
+        (list :status status
+              :body (niwa-system-render-template
+                     (niwa-system--cached-file 'memory file (niwa-system--file-cache-key file)
+                                               (lambda () (niwa-system--read-prompt-file template)))
+                     `(("MEMORY_CONTENT" . ,(string-join sections "\n\n")))))))))
 
 (defun niwa-system--working-directory
     (workspace working-directory &optional session)
@@ -524,26 +546,30 @@ present."
 
 (defun niwa-system--workspace-config-prompt (workspace &optional working-directory)
   "Return config prompt for WORKSPACE and WORKING-DIRECTORY, or nil."
+  (plist-get (niwa-system--workspace-config-observation workspace working-directory) :body))
+
+(defun niwa-system--workspace-config-observation (workspace working-directory)
+  "Observe all instructions from WORKSPACE through WORKING-DIRECTORY."
   (condition-case nil
-      (let (sections)
+      (let (files)
         (dolist (file (niwa-system--workspace-config-candidates workspace working-directory))
           (when-let* ((version (niwa-system--file-cache-key file)))
-            (push (niwa-system--cached-file
-                   'workspace-config file version
-                   (lambda ()
-                     (with-temp-buffer
-                       (insert-file-contents file)
-                       (concat "### " file "\n\n" (buffer-string)))))
-                  sections)))
-        (when sections
-          (concat "## Workspace Configuration\n\n"
-                  "The following configuration files apply to the session, "
-                  "ordered from broadest to closest scope:\n\n"
-                  (string-join (nreverse sections) "\n\n"))))
-    (file-error
-     (when (listp niwa-system-unavailable-components)
-       (cl-pushnew 'workspace-config niwa-system-unavailable-components))
-     "Workspace configuration currently unavailable.")))
+            (push (cons file (niwa-system--cached-file
+                              'workspace-config file version
+                              (lambda ()
+                                (with-temp-buffer
+                                  (insert-file-contents file)
+                                  (buffer-string)))))
+                  files)))
+        (when files
+          (setq files (nreverse files))
+          (list :status 'present :files files
+                :body (concat "## Workspace Configuration\n\n"
+                              "The following configuration files apply to the session, "
+                              "ordered from broadest to closest scope:\n\n"
+                              (mapconcat (lambda (pair) (concat "### " (car pair) "\n\n" (cdr pair)))
+                                         files "\n\n")))))
+    (file-error '(:status unavailable :body "Workspace configuration currently unavailable."))))
 
 (defun niwa-system--environment-prompt
     (workspace &optional working-directory execution-target)
@@ -682,7 +708,7 @@ catalog rather than its root session's."
 
 (niwa-define-prompt-component workspace-config
   :producer (lambda (context)
-              (niwa-system--workspace-config-prompt
+              (niwa-system--workspace-config-observation
                (niwa-system-context-workspace context)
                (niwa-system-context-working-directory context))))
 
@@ -700,14 +726,14 @@ catalog rather than its root session's."
 
 (niwa-define-prompt-component memory
   :producer (lambda (context)
-              (niwa-system--memory-context-prompt
+              (niwa-system--memory-observation
                (niwa-system-context-workspace context)
                (niwa-system-context-session context))))
 
 (niwa-define-prompt-component journal
   :producer (lambda (context)
               (unless (niwa-coordination-externally-triggered-p (niwa-system-context-session context))
-                (niwa-journal-index-prompt
+                (niwa-journal-index-observation
                  (niwa-system-context-workspace context)))))
 
 (niwa-define-prompt-component environment

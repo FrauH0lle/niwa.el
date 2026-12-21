@@ -608,7 +608,7 @@ them are set, so the committing save keeps them."
                              (niwa-session-workspace-instruction-hashes session)))
               (make-directory (file-name-directory kept) t)
               (write-region "current guidance" nil kept nil 'silent)
-              (let ((entries (plist-get (niwa-tool-fs-read-workspace-context session "/root" t) :entries)))
+              (let ((entries (plist-get (niwa-tool-fs-read-workspace-context session "/root") :entries)))
                 (should (= 1 (length entries)))
                 (should (string-search "current guidance" (plist-get (car entries) :body))))
               (with-current-buffer data-buf

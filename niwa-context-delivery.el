@@ -25,17 +25,15 @@
 (autoload 'niwa-history-reminder-messages "niwa-history")
 (autoload 'niwa-history--message-key "niwa-history")
 (defvar gptel-cache)
-(defvar niwa-system-unavailable-components)
 
 (declare-function niwa-agent-invocation-path "niwa-agents" (cl-x) t)
 
 ;; `niwa-tool-fs-read'
-(declare-function niwa-tool-fs-read-workspace-context "niwa-tool-fs-read" (scope owner &optional changed))
+(declare-function niwa-tool-fs-read-workspace-context "niwa-tool-fs-read" (scope owner &optional previous))
 (autoload 'niwa-tool-fs-read-workspace-context "niwa-tool-fs-read")
 
 ;; `niwa-tools'
 (defvar niwa-tools--current-engine)
-(autoload 'niwa-tools-agent-choices "niwa-tools")
 
 ;; `niwa-utilities'
 (defvar niwa--hook-audit-close)
@@ -44,6 +42,9 @@
 (defvar-local niwa-context-delivery--cache nil
   "Derived transcript deliveries: (SCANNED-END . RECORDS).
 Records are newest first.")
+
+(defvar-local niwa-context-delivery--folds nil
+  "Latest folded receipt cursor and values per conversation in the scan.")
 
 (defvar-local niwa-context-delivery--edit-tick nil
   "Last character modification tick observed through normal edit hooks.")
@@ -76,7 +77,8 @@ and compaction reconstruct solely from retained records."
   (unless (and niwa-context-delivery--cache
                (marker-position (car niwa-context-delivery--cache))
                (<= (point-min) (car niwa-context-delivery--cache) (point-max)))
-    (setq niwa-context-delivery--cache (list (copy-marker (point-min)))))
+    (setq niwa-context-delivery--folds nil
+          niwa-context-delivery--cache (list (copy-marker (point-min)))))
   (save-excursion
     (goto-char (car niwa-context-delivery--cache))
     (while (search-forward niwa--hook-audit-open nil t)
@@ -264,6 +266,13 @@ guidance that merely ends with the same sentence is still delivered."
   (niwa-context-delivery--format
    (intern (string-remove-prefix "context-" (symbol-name type))) niwa-context-delivery--empty-body))
 
+(defconst niwa-context-delivery--patch-limit 8
+  "Maximum consecutive deltas between self-contained receipts per key.")
+
+(defun niwa-context-delivery--cleared (type)
+  "Return the exact wire notice for clearing TYPE."
+  (format "## %s\nCleared. %s" (niwa-context-delivery--title type) niwa-context-delivery--empty-body))
+
 (defun niwa-context-delivery-entries (observations previous &optional full)
   "Select OBSERVATIONS changed from PREVIOUS, or all when FULL.
 An unavailable source is not an authoritative empty observation."
@@ -277,8 +286,9 @@ An unavailable source is not an authoritative empty observation."
              (list :type type :unknown t :body (cdr value)))
             ((and old (equal value (niwa-context-delivery--empty type)))
              (list :type type :cleared t
-                   :body (format "## %s\nCleared. %s" (niwa-context-delivery--title type)
-                                 niwa-context-delivery--empty-body)))
+                   :body (niwa-context-delivery--cleared type)))
+            ((and (eq type 'context-workspace-config) (get-text-property 0 'niwa-scopes value))
+             (list :type type :body (substring-no-properties value) :scopes (get-text-property 0 'niwa-scopes value)))
             (t (list :type type :body value)))))
 
 (defun niwa-context-delivery--edits (before after)
@@ -303,17 +313,34 @@ back to a full section at the wire size check."
              (setq start (1+ i) next (1+ j)))
     (nreverse edits)))
 
-(defun niwa-context-delivery--note (type lines edits)
-  "Render EDITS against LINES for TYPE, or nil for ambiguous scope."
-  (let ((catalog (memq type '(context-skills context-agent-choices context-memory context-resources)))
-        (at 0) scope notes)
+(defun niwa-context-delivery--scopes (body files)
+  "Map raw FILES in BODY to (PATH BEGIN END) line intervals."
+  (let ((at 0) scopes)
+    (catch 'ambiguous
+      (pcase-dolist (`(,path . ,content) files)
+        (let* ((block (concat "### " path "\n\n" content))
+               (start (string-search block body at)))
+          (unless (and start (not (string-search "\n" path))) (throw 'ambiguous nil))
+          (setq at (+ start (length block)))
+          (push (list path (+ 2 (cl-count ?\n body :end start)) (1+ (cl-count ?\n body :end at))) scopes)))
+      (nreverse scopes))))
+
+(defun niwa-context-delivery--file-at (scopes start count)
+  "Return the file in SCOPES containing COUNT lines at START."
+  (cl-loop for (path begin end) in scopes
+           when (and (<= begin start) (<= (+ start count) end)) return path))
+
+(defun niwa-context-delivery--note (type lines edits old scopes)
+  "Render EDITS against LINES for TYPE with OLD and new SCOPES, or nil."
+  (let ((catalog (memq type '(context-tools context-skills context-agent-choices context-memory context-resources)))
+        (at 0) (offset 0) scope notes)
     (catch 'ambiguous
       (pcase-dolist (`(,start ,count ,added) edits)
         (while (< at start)
           (let ((line (aref lines at)))
-            (when (if (eq type 'context-agent-choices)
-                      (member line '("Named roles:" "Tiers:"))
-                    (string-prefix-p "### " line))
+            (when (pcase type
+                    ('context-agent-choices (member line '("Named roles:" "Tiers:")))
+                    ('context-memory (string-prefix-p "### " line)))
               (setq scope line)))
           (cl-incf at))
         (let ((removed (seq-subseq lines start (+ start count))))
@@ -322,6 +349,12 @@ back to a full section at the wire size check."
                          (seq-some (lambda (line) (not (string-prefix-p "- " line)))
                                    (vconcat removed added))))
             (throw 'ambiguous nil))
+          (when (eq type 'context-workspace-config)
+            (let ((path (niwa-context-delivery--file-at old start count)))
+              (unless (and path (equal path (niwa-context-delivery--file-at scopes (+ start offset) (length added))))
+                (throw 'ambiguous nil))
+              (setq scope (concat "### " path))
+              (cl-incf offset (- (length added) count))))
           (when scope (push scope notes))
           (push (format "At line %d:" (1+ start)) notes)
           (when (and (not catalog) (> start 0))
@@ -332,11 +365,12 @@ back to a full section at the wire size check."
               "\nChanges only (− remove, + add); all else unchanged.\n"
               (string-join (nreverse notes) "\n")))))
 
-(defun niwa-context-delivery--patch (type old value)
-  "Return a sparse receipt for TYPE from OLD to VALUE if short enough."
+(defun niwa-context-delivery--patch (type old value scopes)
+  "Return a short receipt for TYPE from OLD to VALUE with file SCOPES."
   (let* ((before (vconcat (split-string old "\n")))
          (edits (niwa-context-delivery--edits before (vconcat (split-string value "\n"))))
-         (note (and edits (niwa-context-delivery--note type before edits))))
+         (note (and edits (niwa-context-delivery--note
+                           type before edits (get-text-property 0 'niwa-scopes old) scopes))))
     (when (and note (<= (* 2 (length note)) (length value)))
       (list :base (secure-hash 'sha256 old) :edits edits :body note))))
 
@@ -349,7 +383,9 @@ back to a full section at the wire size check."
            if (or (not (niwa-context-delivery-state-p entry)) (plist-get entry :unknown)) collect entry
            else unless (equal old value)
            collect (let* ((patch (and (stringp old) (not (plist-get entry :cleared))
-                                      (niwa-context-delivery--patch type old value)))
+                                      (< (or (get-text-property 0 'niwa-depth old) 0)
+                                         niwa-context-delivery--patch-limit)
+                                      (niwa-context-delivery--patch type old value (plist-get entry :scopes))))
                           (item (copy-sequence entry)))
                      (when patch (cl-remf item :body))
                      (append item patch (list :result (secure-hash 'sha256 value))))))
@@ -361,11 +397,14 @@ back to a full section at the wire size check."
          (value
           (cond
            ((plist-get entry :unknown) nil)
-           ((plist-get entry :cleared) (niwa-context-delivery--empty type))
+           ((plist-get entry :cleared)
+            (and (equal body (niwa-context-delivery--cleared type)) (niwa-context-delivery--empty type)))
            ((or edits (plist-get entry :base))
             (when (and edits result (stringp old) (equal (plist-get entry :base) (secure-hash 'sha256 old)))
               (let ((lines (vconcat (split-string old "\n"))) (cursor 0) parts)
-                (when (equal body (niwa-context-delivery--note type lines edits))
+                (when (equal body (niwa-context-delivery--note
+                                   type lines edits (get-text-property 0 'niwa-scopes old)
+                                   (plist-get entry :scopes)))
                   (pcase-dolist (`(,start ,delete ,insert) edits)
                     (push (seq-subseq lines cursor start) parts)
                     (push insert parts)
@@ -374,7 +413,12 @@ back to a full section at the wire size check."
                   (mapconcat #'identity (apply #'vconcat (nreverse parts)) "\n")))))
            (t body))))
     (cond ((plist-get entry :unknown) (cons 'unknown body))
-          ((and (stringp value) (or (not result) (equal result (secure-hash 'sha256 value)))) value)
+          ((and (stringp value) (or (not result) (equal result (secure-hash 'sha256 value))))
+           ;; Derived metadata stays on the effective value, never the canonical receipt.
+           (if (or edits (plist-get entry :scopes))
+               (propertize value 'niwa-scopes (plist-get entry :scopes)
+                           'niwa-depth (if edits (1+ (or (get-text-property 0 'niwa-depth old) 0)) 0))
+             value))
           (t 'unknown))))
 
 (defun niwa-context-delivery-effective (entries previous)
@@ -388,34 +432,53 @@ back to a full section at the wire size check."
                     (niwa-context-delivery--apply entry (alist-get type values nil nil #'equal))
                   (error 'unknown))))))))
 
+(defun niwa-context-delivery--fold (records &optional native owner)
+  "Fold newest-first RECORDS for NATIVE, gptel OWNER or the entire buffer.
+Each cursor points into the append-only scan.  Invalidation discards all
+cursors.  On cold reads, never replay a chain past a newer full copy."
+  (let* ((key (if owner (cons 'gptel owner) native))
+         (cached (assoc key niwa-context-delivery--folds))
+         (cursor (cadr cached)) (rest records) (values (cddr cached)) done items)
+    ;; A realized gptel selection need not share list structure with its predecessor.
+    (when (and owner cursor)
+      (let ((tail (nthcdr (max 0 (- (length records) (length cursor))) records)))
+        (if (equal tail cursor) (setq cursor tail)
+          (setq cursor nil values nil))))
+    (while (and rest (not (eq rest cursor)))
+      (let ((record (pop rest)))
+        (when (or (not native) (equal native (plist-get record :native)))
+          (dolist (item (reverse (plist-get record :items)))
+            (let ((type (plist-get item :type)))
+              (when (and (niwa-context-delivery-state-p item) (not (member type done)))
+                (push item items)
+                (unless (plist-get item :edits) (push type done)))))
+          (when (and native (plist-get record :native-reset))
+            (setq rest nil values nil)))))
+    (when (not (eq cursor records))
+      (setq values (niwa-context-delivery-effective items values))
+      (setf (alist-get key niwa-context-delivery--folds nil nil #'equal) (cons records values)))
+    values))
+
 (defun niwa-context-delivery--previous (types &optional data owner)
   "Return latest trusted delivered bodies for TYPES in this buffer.
 With DATA, require OWNER's live prefix and use only its retained state slots."
   (let* ((records (niwa-context-delivery--records))
          (base (niwa-context-delivery-base (or owner "/root")))
          (messages (and data (plist-get data (niwa-history--message-key data))))
-         (selected (if data
-                       (when (cl-every (lambda (entry)
-                                         (and (niwa-context-delivery--matches entry messages)
-                                              (member (nth 2 entry) records))) base)
-                         (mapcar (lambda (entry) (nth 2 entry)) base))
-                     (reverse records)))
-         result)
-    (dolist (record selected)
-      (setq result (niwa-context-delivery-effective (plist-get record :items) result)))
+         (result
+          (if (not data) (niwa-context-delivery--fold records)
+            (let ((entries (reverse base)))
+              (when (cl-loop for entry in entries
+                             always (and (niwa-context-delivery--matches entry messages)
+                                         (when-let* ((tail (member (nth 2 entry) records)))
+                                           (setq records (cdr tail)) t)))
+                (niwa-context-delivery--fold (mapcar (lambda (entry) (nth 2 entry)) entries)
+                                             nil (or owner "/root")))))))
     (if types (seq-filter (lambda (entry) (member (car entry) types)) result) result)))
 
 (defun niwa-context-delivery-native (id)
-  "Return latest trusted delivered bodies for native conversation ID.
-Derive the alist solely from retained receipt records, in transcript order.
-Records of other conversations, such as isolated turns, never count.
-A nil ID starts without acknowledged observations."
-  (when id
-    (let (latest)
-      (dolist (record (reverse (niwa-context-delivery--records)))
-        (when (equal id (plist-get record :native))
-          (setq latest (niwa-context-delivery-effective (plist-get record :items) latest))))
-      latest)))
+  "Return state acknowledged since the last native rebuild of ID."
+  (when id (niwa-context-delivery--fold (niwa-context-delivery--records) id)))
 
 (defun niwa-context-delivery--message-text (message)
   "Return MESSAGE's plain user text, excluding tool results and other roles."
@@ -435,22 +498,20 @@ A nil ID starts without acknowledged observations."
 Each section replaces only its earlier state; omitted sections stay applicable."
   (mapcar
    (lambda (name)
-     (let* ((niwa-system-unavailable-components nil)
-            (value (if (eq name 'agent-choices)
-                       (niwa-tools-agent-choices niwa-tools--current-engine)
-                     (niwa-system--render-component
-                      (alist-get name niwa-system--prompt-components) context)))
-            (body (if (and value (not (string-blank-p value)))
-                      value niwa-context-delivery--empty-body)))
+     (let* ((result (niwa-system-observation name context))
+            (body (or (plist-get result :body) niwa-context-delivery--empty-body))
+            (session (niwa-system-context-session context)))
        (cons (intern (format "context-%s" name))
-             (if (memq name niwa-system-unavailable-components)
+             (if (eq (plist-get result :status) 'unavailable)
                  (cons 'unknown
                        (concat "## " (capitalize (string-replace "-" " " (symbol-name name)))
                                "\nKeep earlier guidance until a successful refresh.\n"
-                               (when (eq name 'memory)
-                                 (concat (niwa-system-memory-guidance (niwa-system-context-session context)) "\n"))
+                               (when (eq name 'memory) (concat (niwa-system-memory-guidance session) "\n"))
                                body))
-               (niwa-context-delivery--format name body (niwa-system-context-session context))))))
+               (let ((text (niwa-context-delivery--format name body session)))
+                 (when-let* ((files (plist-get result :files)))
+                   (put-text-property 0 1 'niwa-scopes (niwa-context-delivery--scopes text files) text))
+                 text)))))
    (cl-remove-if-not
     (lambda (name) (memq (if (eq name 'agent-choices) 'tools name) names))
     '(workspace-config goal-policy environment active-goal tools agent-choices

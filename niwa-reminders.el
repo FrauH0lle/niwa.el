@@ -561,7 +561,8 @@ context reserved for it is offered to the next request instead of lost."
   "Return live turn-event entries and commits queued for BUFFER.
 The queue is not cleared here: dequeueing is the last of the returned
 `:commits', so staging alone acknowledges nothing.  Receipt removes only the
-captured objects, preserving later events even when they replace the same key."
+captured objects, preserving later events even when they replace the same key.
+Use `:event-commits' instead after native compaction retires staged state."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (let ((owner (niwa-reminders-turn-owner buffer)))
@@ -571,31 +572,30 @@ captured objects, preserving later events even when they replace the same key."
               (setq niwa-reminders--turn-events nil)
               nil)
           (let ((items (plist-get niwa-reminders--turn-events :items))
-                entries commits)
+                entries commits events event-commits)
             (dolist (entry items)
               (when-let* ((value (if-let* ((refresh (plist-get (cdr entry) :refresh)))
                                      (funcall refresh) (cdr entry))))
                 (let ((fields (copy-sequence value)))
                   (cl-remf fields :commit)
                   (push (cons :type (cons (car entry) fields)) entries))
-                (when-let* ((commit (plist-get value :commit))) (push commit commits))))
-            (list
-             :entries (nreverse entries)
-             :commits
-             (append
-              (nreverse commits)
-              ;; Dequeue last, after committing the captured observations.
-              (list
-               (lambda ()
-                 (when (buffer-live-p buffer)
-                   (with-current-buffer buffer
-                     (when (eq owner (plist-get niwa-reminders--turn-events :owner))
-                       (let ((remaining
-                              (cl-remove-if
-                               (lambda (entry) (memq entry items))
-                               (plist-get niwa-reminders--turn-events :items))))
-                         (setq niwa-reminders--turn-events
-                               (and remaining (list :owner owner :items remaining)))))))))))))))))
+                (let ((commit (plist-get value :commit)))
+                  (when commit (push commit commits))
+                  (unless (niwa-context-delivery-state-p (car entries))
+                    (push entry events)
+                    (when commit (push commit event-commits))))))
+            (cl-flet ((dequeue (captured)
+                        (lambda ()
+                          (when (buffer-live-p buffer)
+                            (with-current-buffer buffer
+                              (when (eq owner (plist-get niwa-reminders--turn-events :owner))
+                                (let ((remaining (cl-remove-if (lambda (entry) (memq entry captured))
+                                                               (plist-get niwa-reminders--turn-events :items))))
+                                  (setq niwa-reminders--turn-events
+                                        (and remaining (list :owner owner :items remaining))))))))))
+              (list :entries (nreverse entries)
+                    :commits (nreverse (cons (dequeue items) commits))
+                    :event-commits (when events (nreverse (cons (dequeue events) event-commits)))))))))))
 
 (defun niwa-reminders--injection-record (entries phase)
   "Return the complete delivered reminder record for ENTRIES in PHASE."
