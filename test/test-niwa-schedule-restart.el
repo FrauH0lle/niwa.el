@@ -193,6 +193,49 @@ would; `live' returns the session's live root buffer, or nil."
       (should (niwa-session-durability-delete-abandoned (niwa-session-save-path session) 0))
       (should-not (niwa-schedule-pending-sessions workspace)))))
 
+(niwa-deftest niwa-schedules-list-details ()
+  ,test
+  (test)
+  :doc "RET on a wake-up row or heading acts on the session, job keys explain, short cells fit"
+  (niwa-schedule-restart-test--with-saved
+    (let ((niwa-schedule--snapshots (make-hash-table :test #'equal))
+          (opened nil))
+      (niwa-schedule-create session buffer "20m" "Check CI\nthen the long build log")
+      (restart)
+      (should (niwa-session-persistence-list-sessions workspace))
+      (cl-letf (((symbol-function 'niwa-session-persistence-resume-id)
+                 (lambda (_ws id) (push id opened) nil)))
+        (save-window-excursion
+          (niwa-schedules-list-open (niwa-cockpit-workspace-context workspace (current-buffer)))
+          (let ((wake-id (plist-get (car (plist-get (car (niwa-schedule-pending-sessions workspace)) :entries))
+                                    :id)))
+            ;; Fitting to the window is what shrank columns to their headers.
+            (set-window-buffer (selected-window) (current-buffer))
+            (niwa-cockpit--fit-columns (selected-window))
+            (tabulated-list-print t)
+            (goto-char (point-min))
+            (search-forward wake-id)
+            (should (string-search wake-id (thing-at-point 'line t)))
+            ;; Truncation is a display property over the full text; a long note may still truncate.
+            (should-not (seq-some (lambda (pos) (equal "…" (get-text-property pos 'display)))
+                                  (number-sequence (pos-bol) (save-excursion (search-forward "Check CI")))))
+            (dolist (key '("p" "r" "d"))
+              (let ((err (should-error (call-interactively (key-binding (kbd key))) :type 'user-error)))
+                (should (string-search "managed by their session" (cadr err)))))
+            (call-interactively (key-binding (kbd "RET")))
+            (with-current-buffer "*niwa wake-up details*"
+              (dolist (text (list wake-id "Check CI" "long build log" "pending" "Open session"))
+                (should (string-search text (buffer-string)))))
+            (set-buffer (get-buffer "*niwa standing jobs*"))
+            (goto-char (point-min))
+            (search-forward "Session wake-ups")
+            (forward-line 1)
+            (should (equal 'heading (cdr (tabulated-list-get-id))))
+            ;; The stubbed resume finds nothing, which proves the heading asked for the session.
+            (should-error (call-interactively (key-binding (kbd "RET"))) :type 'user-error))
+          (should (equal (list (niwa-session-session-id session)) opened))
+          (call-interactively (key-binding (kbd "q"))))))))
+
 (niwa-deftest niwa-schedule-pending-sessions ()
   ,test
   (test)

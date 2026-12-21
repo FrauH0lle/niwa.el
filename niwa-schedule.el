@@ -178,8 +178,12 @@ schedules.  Consumers read the new snapshot, including an empty one.")
   "Copy ENTRIES' display fields; session ID selects notes instead of job names."
   (let ((label (if id :note :name)))
     (cl-loop for entry in entries collect
-             (list :id (substring-no-properties (plist-get entry :id)) :due (plist-get entry :due)
-                   label (substring-no-properties (plist-get entry label))))))
+             (append (list :id (substring-no-properties (plist-get entry :id)) :due (plist-get entry :due)
+                           label (substring-no-properties (plist-get entry label)))
+                     (when id          ; wake-up details; jobs keep their own store
+                       (list :timing (copy-tree (plist-get entry :timing))
+                             :expires-at (plist-get entry :expires-at)
+                             :model (plist-get entry :model) :effort (plist-get entry :effort)))))))
 
 (defun niwa-schedule--publish-pending (root id name pending &optional directory)
   "Project committed PENDING entries for ROOT, session ID, NAME and DIRECTORY."

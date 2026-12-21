@@ -95,6 +95,64 @@
              niwa-schedules-list--receipts)
     (sort (hash-table-values groups) :key (lambda (group) (plist-get group :session-id)))))
 
+;; Rows outside the job table: (SESSION-ID . WAKE-ID) and (SESSION-ID . heading).
+(defun niwa-schedules-list--wake-model (wake)
+  "Return WAKE's model and effort, or a dash."
+  (let ((text (string-join (delq nil (list (plist-get wake :model) (plist-get wake :effort))) " ")))
+    (if (string-empty-p text) "—" text)))
+
+(defun niwa-schedules-list--open-session (id)
+  "Open saved or live session ID of the current workspace."
+  (let ((workspace (niwa-cockpit-context-workspace)))
+    (if-let* ((data (niwa-session-persistence-resume-id workspace id)))
+        (niwa--display-chat-buffer data)
+      (niwa-diagnostic-user-error (niwa-diagnostic-scope workspace) "Session unavailable: %s" id))))
+
+(defun niwa-schedules-list--wake-report (group wake)
+  "Return the read-only details report for WAKE of session GROUP."
+  (let ((session (plist-get group :session-id)) (timing (plist-get wake :timing)))
+    (list :title (format "Wake-up %s" (plist-get wake :id))
+          :subtitle (format "%s (%s)" (plist-get group :session-name) session)
+          :sections
+          (list (list :id 'wake-up :title "Session wake-up"
+                      :body (concat
+                             (niwa-report-fields
+                              (list "Session" (format "%s (%s)" (plist-get group :session-name) session))
+                              (list "Wake-up" (plist-get wake :id))
+                              (list "Status" "pending")
+                              (list "Next due" (niwa-schedules-list--time (plist-get wake :due)))
+                              (list "Repeat" (if timing (niwa-schedule-timing-label timing) "—"))
+                              (list "Expires" (niwa-schedules-list--time (plist-get wake :expires-at)))
+                              (when (plist-get wake :model) (list "Model" (plist-get wake :model)))
+                              (when (plist-get wake :effort) (list "Effort" (plist-get wake :effort)))
+                              (list "Note" (plist-get wake :note)))
+                             "\n"
+                             (buttonize "Open session"
+                                        (lambda (_) (niwa-schedules-list--open-session session))
+                                        nil "Open the session that owns this wake-up")))))))
+
+(defun niwa-schedules-list-details ()
+  "Show details of the selected job or wake-up, or open the selected session."
+  (interactive)
+  (pcase (tabulated-list-get-id)
+    (`(,session . heading) (niwa-schedules-list--open-session session))
+    (`(,session . ,wake-id)
+     (let* ((group (seq-find (lambda (g) (equal session (plist-get g :session-id)))
+                             (niwa-schedules-list--session-groups)))
+            (wake (and group (seq-find (lambda (w) (equal wake-id (plist-get w :id)))
+                                       (plist-get group :entries)))))
+       (unless wake (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope)
+                                                "Wake-up %s is no longer pending" wake-id))
+       (niwa-cockpit-show-help "*niwa wake-up details*" (niwa-schedules-list--wake-report group wake))))
+    (_ (niwa-cockpit-surface-details))))
+
+(defun niwa-schedules-list--selected-job ()
+  "Return the selected job, refusing session wake-up rows and headings."
+  (when (consp (tabulated-list-get-id))
+    (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope)
+                                "Wake-ups are managed by their session, for example with the schedule tool"))
+  (niwa-cockpit-surface-selected))
+
 (defun niwa-schedules-list--groups ()
   "Keep workspace job rows and controls separate from read-only wake-ups."
   (when-let* ((groups (niwa-schedules-list--session-groups)))
@@ -109,9 +167,9 @@
                                      (list (cons id (plist-get wake :id))
                                            (vector (plist-get wake :id) (niwa-state-cell "pending")
                                                    (niwa-schedules-list--time (plist-get wake :due))
-                                                   "—"
+                                                   (niwa-schedules-list--time (plist-get wake :expires-at))
                                                    (string-join (split-string (plist-get wake :note)) " ")
-                                                   "—"))))))))
+                                                   (niwa-schedules-list--wake-model wake)))))))))
 
 (defun niwa-schedules-list--run-line (workspace run)
   "Describe RUN, linking to its saved session in WORKSPACE when present."
@@ -157,7 +215,7 @@
 
 (defun niwa-schedules-list--set-paused (paused)
   "Set the selected job's PAUSED state and refresh its row."
-  (let ((id (plist-get (niwa-cockpit-surface-selected) :id)))
+  (let ((id (plist-get (niwa-schedules-list--selected-job) :id)))
     (niwa-workspace-schedule-set-paused (niwa-cockpit-context-workspace) id paused)))
 
 (defun niwa-schedules-list-pause ()
@@ -173,7 +231,7 @@
 (defun niwa-schedules-list-delete ()
   "Delete the selected standing job after confirmation."
   (interactive)
-  (let* ((job (niwa-cockpit-surface-selected))
+  (let* ((job (niwa-schedules-list--selected-job))
          (id (plist-get job :id))
          (workspace (niwa-cockpit-context-workspace)))
     (when (yes-or-no-p (format "Delete standing job %s (%s)? " (plist-get job :name) id))
@@ -200,6 +258,7 @@
   "Browse the workspace's standing jobs."
   (niwa-cockpit-setup-tabulated-surface niwa-schedules-list--surface)
   (keymap-local-set "g" #'niwa-schedules-list-refresh)
+  (keymap-local-set "RET" #'niwa-schedules-list-details)
   (setq-local tabulated-list-groups #'niwa-schedules-list--groups))
 
 (defun niwa-schedules-list--anchor (position)

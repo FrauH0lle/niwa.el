@@ -323,7 +323,12 @@ up to a third of the line.  PADDING is `tabulated-list-padding'."
   (when (window-live-p window)
     (let ((format (niwa-cockpit--fit-format
                    (plist-get niwa-cockpit--surface :format)
-                   tabulated-list-entries tabulated-list-padding
+                   ;; Grouped rows are not in `tabulated-list-entries' but share its columns.
+                   (append tabulated-list-entries
+                           (and (functionp tabulated-list-groups)
+                                (mapcan (lambda (group) (copy-sequence (cdr group)))
+                                        (funcall tabulated-list-groups))))
+                   tabulated-list-padding
                    (window-max-chars-per-line window))))
       (unless (equal format tabulated-list-format)
         (setq tabulated-list-format format)
