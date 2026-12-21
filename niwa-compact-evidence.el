@@ -581,18 +581,18 @@ compaction was in flight remain in place."
           (add-text-properties (plist-get range :start) (plist-get range :end)
                                '(gptel ignore)))))))
 
-(defun niwa-compact-evidence-cleared-through ()
-  "Return the end of an explicitly discarded nonempty conversation prefix."
-  (when-let* ((resolved (niwa-working-context-resolve))
-              (record (plist-get resolved :record))
+(defun niwa-compact-evidence-cleared-through (resolved)
+  "Return the end of a discarded nonempty prefix in RESOLVED."
+  (when-let* ((record (plist-get resolved :record))
               ((null (plist-get record :selection)))
               ((> (plist-get record :frontier) 0)))
     (plist-get resolved :end)))
 
-(defun niwa-compact-evidence-previous-summary ()
-  "Return the leading compaction summary body, or nil."
+(defun niwa-compact-evidence-previous-summary (&optional resolved)
+  "Return the leading compaction summary body, or nil, using RESOLVED."
   (when-let* ((bounds (niwa-session-artifacts-segment-summary-bounds))
-              ((not (niwa-compact-evidence-cleared-through))))
+              ((not (niwa-compact-evidence-cleared-through
+                     (or resolved (niwa-working-context-resolve))))))
     (niwa-session-artifacts-strip-summary-handoff-prefix
      (string-trim
       (niwa--strip-hook-audit-blocks
@@ -691,7 +691,10 @@ pending continuation."
 (defun niwa-compact-evidence-select (target limit aggressive)
   "Return TARGET's projected evidence selection ending at LIMIT.
 AGGRESSIVE selects whether to preserve the ordinary recent-turn tail."
-  (let* ((resolved (niwa-working-context-resolve))
+  (when (and (plist-get target :resolved)
+             (not (equal (plist-get target :source-tick) (buffer-modified-tick))))
+    (niwa-selection-fail))
+  (let* ((resolved (or (plist-get target :resolved) (niwa-working-context-resolve)))
          (record (plist-get resolved :record))
          (body-start (plist-get target :body-start))
          ;; A child's first response can follow its batch opening audit.

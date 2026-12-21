@@ -64,6 +64,9 @@
 (declare-function niwa--compact-target-resume
                   "niwa-compact" (target fsm))
 
+;; `niwa-working-context'
+(autoload 'niwa-working-context-resolve "niwa-working-context")
+
 ;; `niwa-compact-evidence'
 (declare-function niwa-compact-evidence-agent-summary-bounds
                   "niwa-compact-evidence" (&optional invocation))
@@ -72,7 +75,7 @@
 (declare-function niwa-compact-evidence-body-start
                   "niwa-compact-evidence" ())
 (declare-function niwa-compact-evidence-previous-summary
-                  "niwa-compact-evidence" ())
+                  "niwa-compact-evidence" (&optional resolved))
 (declare-function niwa-compact-evidence-turn-starts-before
                   "niwa-compact-evidence" (limit &optional body-start))
 (autoload 'niwa-compact-evidence-agent-summary-bounds
@@ -390,14 +393,15 @@ inherited history.  Neither idle nor parked wake prompts are assignments."
            (anchor-end (or (plist-get summary-bounds :begin)
                            (cadr first-output))))
       (when (<= task-heading anchor-end)
-        (let ((previous-summary
-               (when (and summary-bounds (not (niwa-compact-evidence-cleared-through)))
-                 (niwa-session-artifacts-strip-summary-handoff-prefix
-                  (string-trim
-                   (niwa--strip-hook-audit-blocks
-                    (buffer-substring
-                     (plist-get summary-bounds :body-begin)
-                     (plist-get summary-bounds :body-end))))))))
+        (let* ((resolved (niwa-working-context-resolve))
+               (previous-summary
+                (when (and summary-bounds (not (niwa-compact-evidence-cleared-through resolved)))
+                  (niwa-session-artifacts-strip-summary-handoff-prefix
+                   (string-trim
+                    (niwa--strip-hook-audit-blocks
+                     (buffer-substring
+                      (plist-get summary-bounds :body-begin)
+                      (plist-get summary-bounds :body-end))))))))
           (list :buffer buffer
                 :invocation invocation
                 :session session
@@ -412,6 +416,7 @@ inherited history.  Neither idle nor parked wake prompts are assignments."
                 (niwa-compact-target--latest-assignment
                  invocation (or (plist-get summary-bounds :end) anchor-end))
                 :body-start (or (plist-get summary-bounds :end) anchor-end)
+                :resolved resolved :source-tick (buffer-modified-tick)
                 :previous-summary previous-summary
                 :prompt-session session
                 :skill-agent-path
@@ -471,7 +476,7 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
           (niwa-compact-target--agent-archive-path
            (plist-get target :session) canonical-path))
          (summary (niwa-compact-target--append-hook-audits summary hook-audits))
-         (cleared (niwa-compact-evidence-cleared-through))
+         (cleared (niwa-compact-evidence-cleared-through (plist-get target :resolved)))
          (anchor (if cleared (niwa-agent-conversation-task-anchor invocation)
                    (niwa-transcript-without-state (plist-get target :anchor-text))))
          (assignment (if cleared (niwa-compact-target--latest-assignment invocation cleared)
@@ -620,7 +625,9 @@ buffer under their live projection, as main compaction does for its view."
 
 (defun niwa-compact-target-main-target ()
   "Return the private target adapter for the current main-session segment."
-  (let ((session niwa--session))
+  (let ((session niwa--session)
+        (resolved (and (niwa-session-artifacts-segment-summary-bounds)
+                       (niwa-working-context-resolve))))
     (list :buffer (current-buffer)
           :session session
           :workspace (and session (niwa-session-workspace session))
@@ -628,7 +635,8 @@ buffer under their live projection, as main compaction does for its view."
           :transcript-path (and session (niwa-session-save-path session))
           :origin "/root"
           :body-start (niwa-compact-evidence-body-start)
-          :previous-summary (niwa-compact-evidence-previous-summary)
+          :resolved resolved :source-tick (buffer-modified-tick)
+          :previous-summary (niwa-compact-evidence-previous-summary resolved)
           :prompt-session session
           :skill-agent-path "/root"
           :tool-results-dir

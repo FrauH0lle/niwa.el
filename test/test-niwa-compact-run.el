@@ -24,6 +24,7 @@
 (require 'niwa-hooks)
 (require 'niwa-session-persistence)
 (require 'niwa-structs)
+(require 'niwa-selection)
 (require 'niwa-system)
 (require 'niwa-utilities)
 (require 'niwa-view)
@@ -415,17 +416,22 @@
   :doc "rotation retires a provisional selection whose sources are now archived"
   (test-niwa-compact--with-persisted-buffer (chat-buf session)
     (setq-local niwa--current-request (niwa-request--create :session session))
-    (insert "Selected task.\n" (propertize "Selected answer.\n" 'gptel 'response))
-    (let ((record (niwa-selection-receipt nil nil (point-max))) outcome)
+    (insert (niwa-session-artifacts-summary-block "Prior summary")
+            "Selected task.\n" (propertize "Selected answer.\n" 'gptel 'response))
+    (let ((record (niwa-selection-receipt nil nil (point-max))) outcome
+          (original (symbol-function 'niwa-selection--sources)) (calls 0))
       (setq-local niwa-working-context--pending
                   (list niwa--current-request (point-marker) record nil))
       (should (eq record (niwa-working-context-record)))
-      (cl-letf (((symbol-function 'niwa-hooks-run-event)
+      (cl-letf (((symbol-function 'niwa-selection--sources)
+                 (lambda (&rest args) (cl-incf calls) (apply original args)))
+                ((symbol-function 'niwa-hooks-run-event)
                  (lambda (_event _payload callback &rest _) (funcall callback nil)))
                 ((symbol-function 'niwa--run-session-start-hooks) #'ignore))
         (niwa-compact-run-start :aggressive t :prepared-summary "New summary"
                                 :callback (lambda (err) (setq outcome (or err 'success)))))
       (should (eq outcome 'success))
+      (should (= 1 calls))
       (should (string-search "New summary" (buffer-string)))
       (should-not (niwa-working-context-record))))
 
