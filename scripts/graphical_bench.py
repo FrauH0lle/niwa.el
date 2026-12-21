@@ -80,9 +80,18 @@ def client_command(load_path, bench, form, probe_form, probes):
 
 def callbacks(log):
     """Return (frame requests, completed frame callbacks) in a WAYLAND_DEBUG LOG."""
-    text = log.read_text(errors="replace")
-    return (len(re.findall(r"-> wl_surface[#@]\d+\.frame\(", text)),
-            len(re.findall(r"wl_callback[#@]\d+\.done\(", text)))
+    pending = set()
+    requested = done = 0
+    for line in log.read_text(errors="replace").splitlines():
+        frame = re.search(r"-> wl_surface[#@]\d+\.frame\(new id wl_callback[#@](\d+)", line)
+        if frame:
+            requested += 1
+            pending.add(frame[1])
+        callback = re.search(r"wl_callback[#@](\d+)\.done\(", line)
+        if callback and callback[1] in pending:
+            pending.remove(callback[1])
+            done += 1
+    return requested, done
 
 
 def median(values):
@@ -96,6 +105,12 @@ def quantile(values, q):
 
 def metrics(record):
     """Return RECORD's per-run metrics as {name: (unit, value)}."""
+    if "reopened" in record:
+        return {"latency (run median)": ("ms", median(record["samples-ms"])),
+                "worst key": ("ms", max(record["samples-ms"])),
+                "publication": ("bytes", record["saved"]),
+                **{name: ("ms", value) for name, value in record.items()
+                   if name.endswith("-ms") and name != "samples-ms"}}
     rows = {"Emacs CPU": ("ms", record["emacs-ns"] / 1e6),
             "KWin CPU": ("ms", record["kwin-ns"] / 1e6),
             "Xwayland CPU": ("ms", record["xwayland-ns"] / 1e6),
@@ -155,7 +170,7 @@ def report(data, comparisons):
                     paired(name, ours, base, rounds)
 
 
-def run_benchmark(root, bench, run_form, probe_form):
+def run_benchmark(root, bench, run_form, probe_form, *, wrap=None):
     """Run BENCH (an Elisp file) with ROOT's sources; return raw JSON data.
 
     RUN_FORM takes the raw output path and returns the benchmark Lisp form.
@@ -167,9 +182,10 @@ def run_benchmark(root, bench, run_form, probe_form):
         load_path = compile_build(root, temporary, bench)
         output = temporary / "raw.json"
         probes = [temporary / "probe-before.log", temporary / "probe-after.log"]
-        status = kwin.run_session(client_command(load_path, bench.stem, run_form(output),
-                                                 probe_form, probes),
-                                  session_timeout=7200)
+        command = client_command(load_path, bench.stem, run_form(output), probe_form, probes)
+        if wrap:
+            command = wrap(command, temporary)
+        status = kwin.run_session(command, session_timeout=7200)
         for probe in probes:
             requested, done = callbacks(probe) if probe.exists() else (0, 0)
             print(f"- presentation probe {probe.stem}; frame requests {requested}; "

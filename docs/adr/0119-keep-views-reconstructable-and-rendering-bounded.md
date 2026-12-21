@@ -106,6 +106,37 @@ measure first paint, worst key delay, post-GC residency, transcript bytes
 per save and remote round trips separately. Neither target is a measured
 latency guarantee.
 
+## Measuring the current renderer
+
+Run `python scripts/session_replay.py [--batch] SNAPSHOT` from a bootstrapped
+Linux checkout with Bubblewrap. Use a **trusted, released, current-format
+copy under `.scratch/`**, including its publications, child transcripts and
+child archives. Never pass a live session. If a capture needs interruption
+recovery, diagnose it and open and close a separate offline copy first. Use
+its released publication as the control. Each run copies the snapshot again,
+uses a network-isolated, byte-compiled `emacs -Q`, and discards its changes.
+The driver prepares the native module before timing, reusing the local build
+for the same revision, sources, Emacs and platform. It checks the binary
+hash and rejects in-run builds and prompts. It compares the first restored
+history against published text and role/tool bounds, then reads child
+transcripts and archives independently of the retained agent registry.
+The graphical run uses the [private KWin runner](../development.md#testing)
+with native presentation and matched Wayland frame callbacks before and
+after the workload. Check the recorded revision, library and dependency
+hashes when comparing runs. `python scripts/test_session_replay.py` exercises
+the batch route with a synthetic published session.
+
+Compare the first redisplay with visible transcript rows (not a hardware
+presentation timestamp) with time through projection and preparation drain.
+Allocation counts are `memory-use-counts` deltas; the post-GC estimate is
+used Lisp heap bytes,
+not RSS. The workload expands a tool, scrolls both ways and queues three
+composer keys, one across a 64 KiB tool arrival and synchronous rebuild.
+Save bytes cover the changed publication generation, not I/O amplification
+or close-time housekeeping. Reopen must preserve ordered source, metadata and
+child evidence without publishing another repair. Record load, suspend and
+any instrumentation separately; local runs do not measure TRAMP latency.
+
 ## Current decision
 
 The data buffer and session records own durable conversation and runtime facts.
