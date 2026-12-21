@@ -338,19 +338,19 @@
               part))
           content))
 
-(defun niwa-claude-code-context-test--user-receipt (content)
-  "Return a top-level SDK user receipt for submitted ACP CONTENT."
+(defun niwa-claude-code-context-test--user-receipt (content &optional id)
+  "Return a top-level SDK user receipt for ACP CONTENT in session ID."
   `((method . "_claude/sdkMessage")
-    (params (message (type . "user")
+    (params (sessionId . ,id)
+            (message (type . "user")
                      (message (role . "user")
                               (content . ,(niwa-claude-code-context-test--echo content)))))))
 
-(defun niwa-claude-code-context-test--prompt-text (owner history)
-  "Return the text OWNER's prompt with native HISTORY submits."
-  (mapconcat (lambda (part) (or (alist-get 'text part) ""))
-             (niwa-claude-code-context-prompt
-              owner (vector '((type . "text") (text . "hi"))) history)
-             "\n"))
+(defun niwa-claude-code-context-test--guidance (line)
+  "Return a guidance file with one variable LINE among stable instructions."
+  (mapconcat (lambda (n)
+               (if (= n 15) line (format "STABLE-2763-%02d: Keep paragraph %d unchanged." n n)))
+             (number-sequence 1 30) "\n"))
 
 (niwa-deftest niwa-claude-code-context-hook-fits-p ()
   ,test
@@ -899,7 +899,7 @@
                                    request (vector '((type . "text") (text . "hi"))) history))
                          (text (mapconcat (lambda (part) (alist-get 'text part)) content "\n")))
                     (niwa-claude-code-context-observe
-                     request (niwa-claude-code-context-test--user-receipt content))
+                     request (niwa-claude-code-context-test--user-receipt content id))
                     text))))
       (let* ((first (send "native"))
              (context (list :buffer buffer :engine request :session session))
@@ -948,29 +948,89 @@
                    (string-search "ACP-SECOND-MAIL" text)))
         (should (= 2 (length (niwa-agent-record-mailbox record))))
         (should (eq history (plist-get (niwa-engine-info owner) :niwa-claude-history)))
-        (let ((receipt `((method . "_claude/sdkMessage")
-                         (params (message (type . "user")
-                                          (message (role . "user") (content . ,content)))))))
+        (let ((receipt (niwa-claude-code-context-test--user-receipt content "retained-child")))
           (niwa-claude-code-context-observe owner receipt)
           (niwa-claude-code-context-observe owner receipt))
         (should-not (niwa-agent-record-mailbox record))
         (should (= 2 (length (niwa-transcript-audit-buffer-spans 'mailbox-receipt)))))))
 
-  :doc "acknowledged unchanged path instructions are not re-sent"
+  :doc "path patches need native proof; a matching session hash alone is not a receipt"
   (niwa-engine-test--with-session
     (let* ((dir (file-name-concat root "sub"))
-           (file (file-name-concat dir "AGENTS.md")))
+           (file (file-name-concat dir "AGENTS.md"))
+           (key (cons 'workspace-instructions file))
+           (initial (niwa-claude-code-context-test--guidance "SUBDIR-INSTRUCTIONS-8812")))
+      (setq-local niwa-context-components '(environment))
       (make-directory dir t)
-      (write-region "SUBDIR-INSTRUCTIONS-8812" nil file nil 'silent)
-      (setf (niwa-session-workspace-instruction-hashes session)
-            (list (cons (list "/root" file) (secure-hash 'sha256 "SUBDIR-INSTRUCTIONS-8812"))))
-      (dolist (case '((nil . nil) ("SUBDIR-CHANGED-4410" . t)))
-        (when (car case) (write-region (car case) nil file nil 'silent))
-        (setf (niwa-engine-info request) (list :buffer buffer))
-        (niwa-claude-code-context-system request "sys")
-        (let ((text (niwa-claude-code-context-test--prompt-text request '(:id "native" :state ready))))
-          (should-not (string-search "SUBDIR-INSTRUCTIONS-8812" text))
-          (should (eq (cdr case) (and (string-search "SUBDIR-CHANGED-4410" text) t)))))))
+      (write-region initial nil file nil 'silent)
+      (cl-labels ((send (id)
+                    (let ((history (list :id id :state 'ready)))
+                      (setf (niwa-engine-info request)
+                            (list :buffer buffer :position (point-max-marker) :niwa-claude-history history))
+                      (niwa-claude-code-context-system request "sys" nil id)
+                      (niwa-claude-code-context-prompt request [((type . "text") (text . "hi"))] history)))
+                  (accept (content)
+                    (niwa-claude-code-context-observe
+                     request (niwa-claude-code-context-test--user-receipt content "native")))
+                  (current ()
+                    (plist-get (car (plist-get (niwa-tool-fs-read-workspace-context session "/root") :entries)) :body))
+                  (effective ()
+                    (cdr (assoc key (plist-get (niwa-engine-info request) :niwa-claude-observations)))))
+        (accept (send "native"))
+        (should (assq 'context-environment (niwa-context-delivery-native "native")))
+        (setf (niwa-session-workspace-instruction-hashes session)
+              (list (cons (list "/root" file) (secure-hash 'sha256 initial))))
+        (let ((first (send "native")))
+          (should (string-search "SUBDIR-INSTRUCTIONS-8812" (json-serialize first)))
+          (should-not (effective))
+          (accept first)
+          (should (equal (current) (effective))))
+        (should (= 1 (length (send "native"))))
+        (dolist (line '("SUBDIR-CHANGED-4410" "SUBDIR-INSTRUCTIONS-8812"))
+          (write-region (niwa-claude-code-context-test--guidance line) nil file nil 'silent)
+          (let* ((content (send "native")) (wire (json-serialize content)))
+            (should (string-search line wire))
+            (should-not (string-search "STABLE-2763-01" wire))
+            (should-not (equal (current) (effective)))
+            (accept content)
+            (should (equal (current) (effective)))
+            (should (equal (current) (cdr (assoc key (niwa-context-delivery-native "native")))))))
+        (should (string-search "STABLE-2763-01" (json-serialize (send "another")))))))
+
+  :doc "a late hook advances effective state only for its own ID and exact event"
+  (niwa-engine-test--with-session
+    (let* ((niwa-system--prompt-components (copy-tree niwa-system--prompt-components))
+           (line "FIRST-2763")
+           (history '(:id "one" :state ready)))
+      (setq-local niwa-context-components '(workspace-config))
+      (setf (alist-get 'workspace-config niwa-system--prompt-components)
+            (niwa-system-prompt-component--create :name 'workspace-config
+                                                  :producer (lambda (_) (niwa-claude-code-context-test--guidance line)))
+            (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)
+                                            :niwa-claude-history history))
+      (cl-labels ((effective () (plist-get (niwa-engine-info request) :niwa-claude-observations))
+                  (echo (id text)
+                    (let ((event (niwa-claude-code-context-test--hook-receipt text)))
+                      (setf (alist-get 'sessionId (alist-get 'params event)) id)
+                      (niwa-claude-code-context-observe request event))))
+        (let ((first (niwa-claude-code-context-prepare request)))
+          (echo "one" first)
+          (should (equal (niwa-claude-code-context--observations request) (effective))))
+        (setq line "SECOND-2763")
+        (niwa-reminders-queue-turn-event buffer 'pending-events "EVENT-2763")
+        (let ((before (copy-tree (effective))) (body (niwa-claude-code-context-prepare request)))
+          (should (string-search "EVENT-2763" body))
+          (should (string-search line body))
+          (should-not (string-search "STABLE-2763-01" body))
+          (niwa-claude-code-context-observe request (niwa-claude-code-context-test--hook-receipt body))
+          (echo "two" body)
+          (echo "one" (concat body "wrong"))
+          (should (equal before (effective)))
+          (should-error (niwa-claude-code-context-check request))
+          (echo "one" body)
+          (should (equal (niwa-claude-code-context--observations request) (effective)))
+          (should-not (niwa-claude-code-context-prepare request))
+          (should (string-search "STABLE-2763-01" (niwa-claude-code-context-restore request)))))))
 
   :doc "selected user context is sent once per native conversation until it changes"
   (niwa-engine-test--with-session
@@ -1000,9 +1060,7 @@
             ;; The exact user echo commits the dedup mark.
             (when (plist-get (niwa-engine-info request) :niwa-claude-input-pending)
               (niwa-claude-code-context-observe
-               request `((method . "_claude/sdkMessage")
-                         (params (message (type . "user")
-                                          (message (role . "user") (content . ,content)))))))))))))
+               request (niwa-claude-code-context-test--user-receipt content "native-1")))))))))
 
 ;;; Model-directed meter
 
@@ -1198,7 +1256,8 @@ MODE is the buffer's `niwa-compaction'."
       (let* ((content [((type . "text") (text . "Continue.\n"))])
              (before (json-serialize content)))
         (niwa-claude-code-usage-observe request (niwa-claude-code-context-test--sample "m1" 10 30 5))
-        (should (equal before (json-serialize (niwa-claude-code-context-prompt request content))))
+        (should (equal before (json-serialize (niwa-claude-code-context-prompt
+                                              request content '(:id "native" :state ready)))))
         (should-not niwa-claude-code-usage--meter))))
 
   :doc "a receipted hook batch cannot veto the next edit"

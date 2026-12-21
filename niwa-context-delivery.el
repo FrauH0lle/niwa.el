@@ -25,6 +25,7 @@
 (autoload 'niwa-history-reminder-messages "niwa-history")
 (autoload 'niwa-history--message-key "niwa-history")
 (defvar gptel-cache)
+(defvar niwa-system-unavailable-components)
 
 (declare-function niwa-agent-invocation-path "niwa-agents" (cl-x) t)
 
@@ -221,52 +222,6 @@ Selected sections precede path guidance, always from broad to narrow."
     (niwa-history-reminder-messages
      backend (cl-remove-if-not #'niwa-context-delivery-state-p (plist-get record :items)))))
 
-(defun niwa-context-delivery--previous (types &optional data owner)
-  "Return latest trusted delivered bodies for TYPES in this buffer.
-With DATA, require OWNER's live prefix and use only its retained state slots."
-  (let* ((records (niwa-context-delivery--records))
-         (base (niwa-context-delivery-base (or owner "/root")))
-         (messages (and data (plist-get data (niwa-history--message-key data))))
-         (selected (if data
-                       (when (cl-every (lambda (entry)
-                                         (and (niwa-context-delivery--matches entry messages)
-                                              (member (nth 2 entry) records))) base)
-                         (mapcar (lambda (entry) (nth 2 entry)) base))
-                     (reverse records)))
-         result)
-    (dolist (record selected)
-      (dolist (item (plist-get record :items))
-        (when (and (or (not data) (niwa-context-delivery-state-p item))
-                   (or (not types) (member (plist-get item :type) types)))
-          (setf (alist-get (plist-get item :type) result nil nil #'equal) (plist-get item :body)))))
-    result))
-
-(defun niwa-context-delivery-native (id)
-  "Return latest trusted delivered bodies for native conversation ID.
-Derive the alist solely from retained receipt records, in transcript order.
-Records of other conversations, such as isolated turns, never count.
-A nil ID starts without acknowledged observations."
-  (when id
-    (let (latest)
-      (dolist (record (reverse (niwa-context-delivery--records)))
-        (when (equal id (plist-get record :native))
-          (dolist (item (plist-get record :items))
-            (setf (alist-get (plist-get item :type) latest nil nil #'equal) (plist-get item :body)))))
-      latest)))
-
-(defun niwa-context-delivery--message-text (message)
-  "Return MESSAGE's plain user text, excluding tool results and other roles."
-  (when (equal (plist-get message :role) "user")
-    (let ((content (or (plist-get message :content) (plist-get message :parts))))
-      (cond
-       ((stringp content) content)
-       ((and (vectorp content)
-             (cl-every (lambda (part)
-                         (and (stringp (plist-get part :text))
-                              (member (plist-get part :type) '(nil "text" "input_text"))))
-                       content))
-        (mapconcat (lambda (part) (plist-get part :text)) content ""))))))
-
 (defconst niwa-context-delivery--empty-body "None currently available or active."
   "Body of an observation that has nothing to report.")
 
@@ -297,23 +252,205 @@ guidance that merely ends with the same sentence is still delivered."
       (and (memq (car observation) niwa-context-delivery--skip-first-empty)
            (not (alist-get (car observation) previous))
            (equal (cdr observation)
-                  (niwa-context-delivery--format
-                   (intern (string-remove-prefix "context-" (symbol-name (car observation))))
-                   niwa-context-delivery--empty-body)))))
+                  (niwa-context-delivery--empty (car observation))))))
+
+(defun niwa-context-delivery--title (type)
+  "Return the section label for TYPE, including path scope."
+  (if (consp type) (concat "Workspace instructions: " (cdr type))
+    (capitalize (string-replace "-" " " (string-remove-prefix "context-" (symbol-name type))))))
+
+(defun niwa-context-delivery--empty (type)
+  "Return the canonical empty section for TYPE."
+  (niwa-context-delivery--format
+   (intern (string-remove-prefix "context-" (symbol-name type))) niwa-context-delivery--empty-body))
+
+(defun niwa-context-delivery-entries (observations previous &optional full)
+  "Select OBSERVATIONS changed from PREVIOUS, or all when FULL.
+An unavailable source is not an authoritative empty observation."
+  (cl-loop for observation in observations
+           for (type . value) = observation
+           for old = (alist-get type previous)
+           when (or full (not (niwa-context-delivery-unchanged-p observation previous)))
+           collect
+           (cond
+            ((eq (car-safe value) 'unknown)
+             (list :type type :unknown t :body (cdr value)))
+            ((and old (equal value (niwa-context-delivery--empty type)))
+             (list :type type :cleared t
+                   :body (format "## %s\nCleared. %s" (niwa-context-delivery--title type)
+                                 niwa-context-delivery--empty-body)))
+            (t (list :type type :body value)))))
+
+(defun niwa-context-delivery--edits (before after)
+  "Return ordered (START DELETE INSERT) line edits from BEFORE to AFTER.
+Use unique common rows as anchors; a large unmatched region simply falls
+back to a full section at the wire size check."
+  (let ((positions (make-hash-table :test #'equal)) (start 0) (next 0) edits)
+    (cl-loop for line across before for i from 0 do
+             (puthash line (if (gethash line positions) 'multiple i) positions))
+    (cl-loop for j from 0 to (length after)
+             for i = (if (= j (length after)) (length before)
+                       (gethash (aref after j) positions))
+             when (and (integerp i) (>= i start)) do
+             (while (and (< start i) (< next j) (equal (aref before start) (aref after next)))
+               (cl-incf start) (cl-incf next))
+             (unless (and (= start i) (= next j))
+               (let ((end i) (limit j))
+                 (while (and (< start end) (< next limit)
+                             (equal (aref before (1- end)) (aref after (1- limit))))
+                   (cl-decf end) (cl-decf limit))
+                 (push (list start (- end start) (seq-subseq after next limit)) edits)))
+             (setq start (1+ i) next (1+ j)))
+    (nreverse edits)))
+
+(defun niwa-context-delivery--note (type lines edits)
+  "Render EDITS against LINES for TYPE, or nil for ambiguous scope."
+  (let ((catalog (memq type '(context-skills context-agent-choices context-memory context-resources)))
+        (at 0) scope notes)
+    (catch 'ambiguous
+      (pcase-dolist (`(,start ,count ,added) edits)
+        (while (< at start)
+          (let ((line (aref lines at)))
+            (when (if (eq type 'context-agent-choices)
+                      (member line '("Named roles:" "Tiers:"))
+                    (string-prefix-p "### " line))
+              (setq scope line)))
+          (cl-incf at))
+        (let ((removed (seq-subseq lines start (+ start count))))
+          (when (and catalog
+                     (or (and (memq type '(context-memory context-agent-choices)) (not scope))
+                         (seq-some (lambda (line) (not (string-prefix-p "- " line)))
+                                   (vconcat removed added))))
+            (throw 'ambiguous nil))
+          (when scope (push scope notes))
+          (push (format "At line %d:" (1+ start)) notes)
+          (when (and (not catalog) (> start 0))
+            (push (concat "  " (aref lines (1- start))) notes))
+          (seq-doseq (line removed) (push (concat "− " line) notes))
+          (seq-doseq (line added) (push (concat "+ " line) notes))))
+      (concat "## " (niwa-context-delivery--title type)
+              "\nChanges only (− remove, + add); all else unchanged.\n"
+              (string-join (nreverse notes) "\n")))))
+
+(defun niwa-context-delivery--patch (type old value)
+  "Return a sparse receipt for TYPE from OLD to VALUE if short enough."
+  (let* ((before (vconcat (split-string old "\n")))
+         (edits (niwa-context-delivery--edits before (vconcat (split-string value "\n"))))
+         (note (and edits (niwa-context-delivery--note type before edits))))
+    (when (and note (<= (* 2 (length note)) (length value)))
+      (list :base (secure-hash 'sha256 old) :edits edits :body note))))
+
+(defun niwa-context-delivery-updates (entries previous)
+  "Render ENTRIES against PREVIOUS acknowledged values.  Keep events intact."
+  (cl-loop for entry in entries for type = (plist-get entry :type)
+           for old = (alist-get type previous nil nil #'equal)
+           for value = (if (plist-get entry :cleared) (niwa-context-delivery--empty type)
+                         (plist-get entry :body))
+           if (or (not (niwa-context-delivery-state-p entry)) (plist-get entry :unknown)) collect entry
+           else unless (equal old value)
+           collect (let* ((patch (and (stringp old) (not (plist-get entry :cleared))
+                                      (niwa-context-delivery--patch type old value)))
+                          (item (copy-sequence entry)))
+                     (when patch (cl-remf item :body))
+                     (append item patch (list :result (secure-hash 'sha256 value))))))
+
+(defun niwa-context-delivery--apply (entry old)
+  "Recover ENTRY's value from OLD; never trust a severed or damaged patch."
+  (let* ((type (plist-get entry :type)) (body (plist-get entry :body))
+         (result (plist-get entry :result)) (edits (plist-get entry :edits))
+         (value
+          (cond
+           ((plist-get entry :unknown) nil)
+           ((plist-get entry :cleared) (niwa-context-delivery--empty type))
+           ((or edits (plist-get entry :base))
+            (when (and edits result (stringp old) (equal (plist-get entry :base) (secure-hash 'sha256 old)))
+              (let ((lines (vconcat (split-string old "\n"))) (cursor 0) parts)
+                (when (equal body (niwa-context-delivery--note type lines edits))
+                  (pcase-dolist (`(,start ,delete ,insert) edits)
+                    (push (seq-subseq lines cursor start) parts)
+                    (push insert parts)
+                    (setq cursor (+ start delete)))
+                  (push (seq-drop lines cursor) parts)
+                  (mapconcat #'identity (apply #'vconcat (nreverse parts)) "\n")))))
+           (t body))))
+    (cond ((plist-get entry :unknown) (cons 'unknown body))
+          ((and (stringp value) (or (not result) (equal result (secure-hash 'sha256 value)))) value)
+          (t 'unknown))))
+
+(defun niwa-context-delivery-effective (entries previous)
+  "Return PREVIOUS after applying acknowledged state ENTRIES in order."
+  (let ((values (copy-alist previous)))
+    (dolist (entry entries values)
+      (when (niwa-context-delivery-state-p entry)
+        (let ((type (plist-get entry :type)))
+          (setf (alist-get type values nil nil #'equal)
+                (condition-case nil
+                    (niwa-context-delivery--apply entry (alist-get type values nil nil #'equal))
+                  (error 'unknown))))))))
+
+(defun niwa-context-delivery--previous (types &optional data owner)
+  "Return latest trusted delivered bodies for TYPES in this buffer.
+With DATA, require OWNER's live prefix and use only its retained state slots."
+  (let* ((records (niwa-context-delivery--records))
+         (base (niwa-context-delivery-base (or owner "/root")))
+         (messages (and data (plist-get data (niwa-history--message-key data))))
+         (selected (if data
+                       (when (cl-every (lambda (entry)
+                                         (and (niwa-context-delivery--matches entry messages)
+                                              (member (nth 2 entry) records))) base)
+                         (mapcar (lambda (entry) (nth 2 entry)) base))
+                     (reverse records)))
+         result)
+    (dolist (record selected)
+      (setq result (niwa-context-delivery-effective (plist-get record :items) result)))
+    (if types (seq-filter (lambda (entry) (member (car entry) types)) result) result)))
+
+(defun niwa-context-delivery-native (id)
+  "Return latest trusted delivered bodies for native conversation ID.
+Derive the alist solely from retained receipt records, in transcript order.
+Records of other conversations, such as isolated turns, never count.
+A nil ID starts without acknowledged observations."
+  (when id
+    (let (latest)
+      (dolist (record (reverse (niwa-context-delivery--records)))
+        (when (equal id (plist-get record :native))
+          (setq latest (niwa-context-delivery-effective (plist-get record :items) latest))))
+      latest)))
+
+(defun niwa-context-delivery--message-text (message)
+  "Return MESSAGE's plain user text, excluding tool results and other roles."
+  (when (equal (plist-get message :role) "user")
+    (let ((content (or (plist-get message :content) (plist-get message :parts))))
+      (cond
+       ((stringp content) content)
+       ((and (vectorp content)
+             (cl-every (lambda (part)
+                         (and (stringp (plist-get part :text))
+                              (member (plist-get part :type) '(nil "text" "input_text"))))
+                       content))
+        (mapconcat (lambda (part) (plist-get part :text)) content ""))))))
 
 (defun niwa-context-delivery--observations (names context)
   "Render selected NAMES in CONTEXT as independently retained observations.
 Each section replaces only its earlier state; omitted sections stay applicable."
   (mapcar
    (lambda (name)
-     (let* ((value (if (eq name 'agent-choices)
+     (let* ((niwa-system-unavailable-components nil)
+            (value (if (eq name 'agent-choices)
                        (niwa-tools-agent-choices niwa-tools--current-engine)
                      (niwa-system--render-component
                       (alist-get name niwa-system--prompt-components) context)))
             (body (if (and value (not (string-blank-p value)))
                       value niwa-context-delivery--empty-body)))
        (cons (intern (format "context-%s" name))
-             (niwa-context-delivery--format name body (niwa-system-context-session context)))))
+             (if (memq name niwa-system-unavailable-components)
+                 (cons 'unknown
+                       (concat "## " (capitalize (string-replace "-" " " (symbol-name name)))
+                               "\nKeep earlier guidance until a successful refresh.\n"
+                               (when (eq name 'memory)
+                                 (concat (niwa-system-memory-guidance (niwa-system-context-session context)) "\n"))
+                               body))
+               (niwa-context-delivery--format name body (niwa-system-context-session context))))))
    (cl-remove-if-not
     (lambda (name) (memq (if (eq name 'agent-choices) 'tools name) names))
     '(workspace-config goal-policy environment active-goal tools agent-choices
@@ -349,14 +486,13 @@ Use the recipient's selected components; never give a worker the root Goal."
                            (niwa-context-delivery--previous nil (plist-get info :data) owner)))
                (paths (and owner scope (niwa-tool-fs-read-workspace-context scope owner previous))))
           ;; A retry replaces both the staged facts and their deferred path commits.
+          (plist-put info :niwa-state-previous previous)
           (plist-put info :niwa-state-prefix (unless previous (current-time)))
           (plist-put info :niwa-state-commits (plist-get paths :commits))
           (plist-put info :niwa-reminder-entries
                      (append (cl-remove-if #'niwa-context-delivery-state-p
                                            (plist-get info :niwa-reminder-entries))
-                             (cl-loop for observation in observations
-                                      unless (niwa-context-delivery-unchanged-p observation previous)
-                                      collect (list :type (car observation) :body (cdr observation)))
+                             (niwa-context-delivery-entries observations previous)
                              (plist-get paths :entries))))))))
 
 (provide 'niwa-context-delivery)

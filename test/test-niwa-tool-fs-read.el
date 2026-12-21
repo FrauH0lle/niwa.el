@@ -959,6 +959,10 @@ An error result is signalled, as a read that failed before waiting does."
                                             :entries)))
           (mapc #'funcall (plist-get pending :commits))
           (should-not (plist-get (niwa-tool-fs-read-workspace-context session owner t) :entries))
+          ;; A retained hash alone cannot prove delivery on the selected wire.
+          (let ((other '((context-memory . "other"))))
+            (should (equal entries (plist-get (niwa-tool-fs-read-workspace-context session owner other)
+                                              :entries))))
           (should (equal entries (plist-get (niwa-tool-fs-read-workspace-context session owner)
                                             :entries)))))
       (should (equal (cdar (niwa-session-workspace-instruction-hashes session))

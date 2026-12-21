@@ -4,7 +4,7 @@ Status: experimental, opt-in. Extends [ADR 0115](0115-retain-delivered-conversat
 
 ## Draft revision for review: edit the conversation, refresh the reminders
 
-**Compact discovery, current-state rebuilds and durable selection replay are implemented.**
+**Compact discovery, current-state rebuilds, incremental delivery and durable selection replay are implemented.**
 The remaining draft replaces the tool-only editor and excerpt
 rebuild in the [current decision](#current-decision). It keeps the opt-in,
 admission, cancellation, publication and native stop contracts below.
@@ -83,12 +83,11 @@ not its parent's roster or Goal. Rebuilding does not repeat delivery effects.
 An ordinary continuation that retains its base is not a rebuild; neither is
 a [storage-only cut](0119-keep-views-reconstructable-and-rendering-bounded.md#draft-revision-for-review-page-the-original-conversation).
 
-Ordinary continuations still send each changed section in full. A live gptel
-turn replays the admitted prefix bytes plus later updates. Cold gptel restore
+A live gptel turn replays the admitted prefix bytes plus later updates. Cold gptel restore
 starts a new prefix; native resume on the same ID keeps its receipts. Niwa
 cannot remove state inside a provider-owned opaque summary.
 
-### Incremental delivery (draft)
+### Incremental delivery (implemented)
 
 Between rebuilds, compare each section with its last acknowledged effective
 value, not just the previous wire fragment:
@@ -107,6 +106,11 @@ gptel payload or receipts for that native conversation. Preserve the existing
 delivery commit boundaries; a refused request or unacknowledged hook cannot
 advance the base. On loss, send a full current section rather than guessing.
 No Claude restart solely to remove obsolete state.
+
+Each sparse receipt stores the rendered note, ordered line edits and digests
+of the base and result, not a second snapshot. Reconstruct in delivery order,
+checking both the note and the resulting text. Use full delivery again after
+an unavailable notice; repeated identical notices need not be sent.
 
 ### Compact catalog discovery (implemented)
 

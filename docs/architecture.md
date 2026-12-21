@@ -837,11 +837,14 @@ working directory without probing. Container, VM, and WSL environments beyond
 what the TRAMP method identifies are not detected.
 
 Environment, active Goal, long-running work, the specialist tool listing, skills,
-memory, journal and resource availability are independent sections. If one
-selected section changes, the next
-request appends that section's complete current contents. Its notice explicitly
-replaces only that section and says other previously supplied state remains
-applicable. Unchanged sections are not repeated; unchanged turns add no update.
+memory, journal and resource availability are independent sections. Between rebuilds,
+Niwa compares each section with its acknowledged value, reconstructed from
+retained deliveries. It names added and removed catalog entries or shows the
+changed lines of text with their scope. A note longer than half the current
+section, an ambiguous scope or an unverified base requires a full replacement.
+A removal explicitly clears the section. Failed reads do not withdraw guidance;
+after an unavailable notice the next successful read supplies the full section.
+Unchanged turns add no update.
 Workspace guidance and Goal procedures also update independently, so a counter
 change repeats neither their instructions nor the other fact sections.
 

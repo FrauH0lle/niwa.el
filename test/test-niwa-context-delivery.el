@@ -135,6 +135,72 @@
         (should-not (niwa-context-delivery--previous
                      '(context-memory) (list :messages (vector b))))))))
 
+(niwa-deftest niwa-context-delivery-updates ()
+  ,test
+  (test)
+  :doc "reconstruct sparse scoped list replacements and reject a severed chain"
+  (let* ((stable (make-string 800 ?λ))
+         (prefix (concat stable "\n### Local: memory://local-niwa/\n- [Same](topic.md)\n"
+                         "### Global: memory://global-niwa/\n"))
+         (a (concat prefix "- [Same](topic.md)"))
+         (b (concat prefix "- [New](topic.md)"))
+         (first (list (cons 'context-memory a)))
+         (second (list (cons 'context-memory b)))
+         (change (lambda (to from)
+                   (niwa-context-delivery-updates (niwa-context-delivery-entries to from) from)))
+         (ab (funcall change second first))
+         (ba (funcall change first second))
+         (body (plist-get (car ab) :body)))
+    (should (plist-get (car ab) :edits))
+    (should (string-search "memory://global-niwa/" body))
+    (should-not (string-search "local-niwa" body))
+    (should (string-search "[Same]" body))
+    (should (string-search "[New]" body))
+    (should-not (string-search stable (prin1-to-string ab)))
+    (should (equal second (niwa-context-delivery-effective ab first)))
+    (should (equal first (niwa-context-delivery-effective ba second)))
+    (should-not (funcall change second (niwa-context-delivery-effective ab first)))
+    (dolist (broken (list (niwa-context-delivery-effective ba nil)
+                          (niwa-context-delivery-effective ba first)
+                          (niwa-context-delivery-effective
+                           (list (plist-put (copy-sequence (car ab)) :body "damaged")) first)))
+      (should (equal a (plist-get (car (funcall change first broken)) :body))))
+    (with-temp-buffer
+      (dolist (entries (list (funcall change first nil) ab ba))
+        (insert (niwa--format-hook-audit-record
+                 (list :type 'injected-reminders :native "x" :items entries))))
+      (should (equal first (niwa-context-delivery-native "x")))
+      (should (equal first (niwa-context-delivery--previous nil)))))
+
+  :doc "scope agent changes to named roles or tiers even when the keys coincide"
+  (let* ((prefix (concat (make-string 800 ?x) "\nNamed roles:\n- same: role\nTiers:\n"))
+         (old (list (cons 'context-agent-choices (concat prefix "- same: old"))))
+         (new (list (cons 'context-agent-choices (concat prefix "- same: new"))))
+         (change (niwa-context-delivery-updates (niwa-context-delivery-entries new old) old))
+         (body (plist-get (car change) :body)))
+    (should (string-search "Tiers:" body))
+    (should-not (string-search "Named roles:" body))
+    (should (equal new (niwa-context-delivery-effective change old))))
+
+  :doc "compare the rendered note including labels at exactly half, and clear explicitly"
+  (let ((change (lambda (n)
+                  (let* ((prefix (concat (make-string n ?x) "\nnear\n"))
+                         (before (list (cons 'context-environment (concat prefix "old"))))
+                         (after (list (cons 'context-environment (concat prefix "new")))))
+                    (car (niwa-context-delivery-updates
+                          (niwa-context-delivery-entries after before) before))))))
+    (let* ((probe (funcall change 800))
+           (edge (- (* 2 (length (plist-get probe :body))) (length "\nnear\nnew"))))
+      (should (plist-get probe :edits))
+      (should-not (plist-get (funcall change (1- edge)) :edits))
+      (should (plist-get (funcall change edge) :edits))
+      (should (plist-get (funcall change (1+ edge)) :edits))))
+  (let* ((empty (niwa-context-delivery--format 'memory niwa-context-delivery--empty-body))
+         (old '((context-memory . "prior")))
+         (entries (niwa-context-delivery-entries (list (cons 'context-memory empty)) old)))
+    (should (string-search "Cleared" (plist-get (car entries) :body)))
+    (should (equal empty (alist-get 'context-memory (niwa-context-delivery-effective entries old))))))
+
 (niwa-deftest niwa-context-delivery--observations (:quiet t)
   ,test
   (test)
@@ -473,7 +539,7 @@
                 (should (eq observation (niwa-workspace-journal-observation workspace)))
                 (let ((updates (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries)))
                   (should (equal '(context-journal) (mapcar (lambda (row) (plist-get row :type)) updates)))
-                  (should (string-search "replaces earlier Journal state" (plist-get (car updates) :body)))
+                  (should (string-search "Cleared. None currently available or active." (plist-get (car updates) :body)))
                   (should-not (string-search "RETAINED-JOURNAL-CANARY" (plist-get (car updates) :body)))))
               (niwa-reminders--handle-inject fsm)
               (niwa-context-delivery-stage fsm)

@@ -184,6 +184,10 @@ REPLACEMENTS is an alist of (NAME . VALUE), where NAME is a string."
 (defvar niwa-system--prompt-profiles nil
   "Alist mapping names to ordered prompt profile plists.")
 
+(defvar niwa-system-unavailable-components :untracked
+  "Bind to nil while rendering to collect component names with failed reads.
+Outside a delivery render, do not retain failures across requests.")
+
 (defvar niwa-system--prompt-component-cache (make-hash-table :test #'equal)
   "Memoized prompt component values keyed by component name and cache key.")
 
@@ -308,25 +312,18 @@ When NAME is nil, clear all prompt component cache entries."
   (niwa-workspace-root (or workspace (niwa-workspace))))
 
 (defun niwa-system--file-cache-key (file)
-  "Return metadata cache key for FILE.
-
-One `file-attributes' answers existence, mtime, and size together.  Asking
-`file-exists-p' and `file-truename' as well cost three target round trips
-per file where one does, and this runs for every memory and workspace
-configuration file on every send -- while the connection is the one the
-request itself needs.
-
-The key is keyed on the expanded name rather than the true name.  It exists
-to notice that a file changed, which mtime and size already report; sharing
-one entry between two paths that symlink to the same file was never worth a
-round trip per file to discover."
-  (let* ((expanded (expand-file-name file))
-         (attrs (file-attributes expanded)))
-    (if attrs
-        (list :file expanded
-              :mtime (file-attribute-modification-time attrs)
-              :size (file-attribute-size attrs))
-      (list :missing expanded))))
+  "Return FILE's version, nil if missing, or `uncached' for a symlink.
+One `file-attributes' probe per candidate avoids additional remote round
+trips on every send.  Link metadata does not track the target's content."
+  (when-let* ((attrs (file-attributes file)))
+    (cond
+     ((stringp (file-attribute-type attrs)) 'uncached)
+     ((string-prefix-p "-" (file-attribute-modes attrs))
+      (list (file-attribute-modification-time attrs)
+            (file-attribute-status-change-time attrs)
+            (file-attribute-size attrs)
+            (file-attribute-file-identifier attrs)))
+     (t (signal 'file-error (list "Not a regular file" file))))))
 
 (defun niwa-system--memory-components (dir)
   "Return DIR's prefix and leaf-first components, expanding only local homes."
@@ -409,22 +406,19 @@ round trip per file to discover."
 (defun niwa-system--memory-index-key (file)
   "Return FILE's version, nil if absent, or `unavailable' on an access error."
   (condition-case nil
-      (when-let* ((attrs (file-attributes file)))
-        (if (string-prefix-p "-" (file-attribute-modes attrs))
-            (list (file-attribute-modification-time attrs)
-                  (file-attribute-status-change-time attrs)
-                  (file-attribute-size attrs)
-                  (file-attribute-file-identifier attrs))
-          'unavailable))
+      (let ((version (niwa-system--file-cache-key file)))
+        ;; Unlike workspace instructions, memory resources reject symlinks.
+        (if (eq version 'uncached) 'unavailable version))
     (file-error 'unavailable)))
 
-(defun niwa-system--memory-cached (file version read)
-  "Return the value from READ for FILE, replacing it when VERSION changes."
-  (let* ((key (list 'memory :file file))
+(defun niwa-system--cached-file (component file version read)
+  "Cache COMPONENT's value from READ for FILE until VERSION changes."
+  (let* ((key (list component :file file))
          (cached (gethash key niwa-system--prompt-component-cache)))
-    (if (and cached (equal version (car cached)))
-        (cdr cached)
-      (cdr (puthash key (cons version (funcall read)) niwa-system--prompt-component-cache)))))
+    (cond
+     ((eq version 'uncached) (funcall read))
+     ((and cached (equal version (car cached))) (cdr cached))
+     (t (cdr (puthash key (cons version (funcall read)) niwa-system--prompt-component-cache))))))
 
 (defun niwa-system--memory-root-content (root)
   "Read and parse ROOT's index once per version, retrying failed reads."
@@ -433,8 +427,8 @@ round trip per file to discover."
            (version (niwa-system--memory-index-key file)))
       (if (memq version '(nil unavailable)) version
         (condition-case nil
-            (niwa-system--memory-cached
-             file version
+            (niwa-system--cached-file
+             'memory file version
              (lambda ()
                (let ((text (niwa-system--read-memory-index file)))
                  (unless (string-blank-p text) (niwa-resource-memory-discovery-links text)))))
@@ -467,13 +461,15 @@ round trip per file to discover."
           (cl-loop for entry in roots
                    for root = (niwa-system--memory-discovery-root workspace entry roots)
                    for links = (and root (niwa-system--memory-root-content root))
+                   when (and (eq links 'unavailable) (listp niwa-system-unavailable-components))
+                   do (cl-pushnew 'memory niwa-system-unavailable-components)
                    when links collect (niwa-resource-memory-discovery root links))))
     (when sections
       (let* ((template "prompts/system/memory-context.md")
              (file (niwa-system--prompt-path template)))
         (niwa-system-render-template
-         (niwa-system--memory-cached file (niwa-system--file-cache-key file)
-                                     (lambda () (niwa-system--read-prompt-file template)))
+         (niwa-system--cached-file 'memory file (niwa-system--file-cache-key file)
+                                   (lambda () (niwa-system--read-prompt-file template)))
          `(("MEMORY_CONTENT" . ,(string-join sections "\n\n"))))))))
 
 (defun niwa-system--working-directory
@@ -487,8 +483,8 @@ round trip per file to discover."
              (niwa-session-working-directory session))
         (niwa-system--workspace-root workspace)))))
 
-(defun niwa-system-workspace-config-files (workspace &optional working-directory)
-  "Return layered workspace instruction files for WORKSPACE.
+(defun niwa-system--workspace-config-candidates (workspace working-directory)
+  "Return possible layered workspace instruction paths for WORKSPACE.
 
 Files are ordered from workspace root to WORKING-DIRECTORY, or from the
 validated agent checkout's instruction root for an external worktree.  Within a
@@ -517,53 +513,37 @@ present."
              (unless (equal (file-name-as-directory cursor) root)
                (file-name-directory
                 (directory-file-name cursor)))))
-      (apply #'append
-             (mapcar
-              (lambda (dir)
-                (let* ((agents-md (expand-file-name "AGENTS.md" dir))
-                       (local-md (expand-file-name "AGENTS.local.md" dir)))
-                  (delq nil
-                        (list (and (file-readable-p agents-md)
-                                   agents-md)
-                              (and (file-readable-p local-md)
-                                   local-md)))))
-              dirs)))))
+      (cl-loop for dir in dirs
+               collect (expand-file-name "AGENTS.md" dir)
+               collect (expand-file-name "AGENTS.local.md" dir)))))
 
-(defun niwa-system--workspace-config-content (workspace &optional working-directory)
-  "Return guidance for WORKSPACE and WORKING-DIRECTORY, or nil."
-  (when-let* ((files (niwa-system-workspace-config-files
-                     workspace working-directory)))
-    (string-join
-     (mapcar
-      (lambda (file)
-        (concat "### " file "\n\n"
-                (with-temp-buffer
-                  (insert-file-contents file)
-                  (buffer-string))))
-      files)
-     "\n\n")))
+(defun niwa-system-workspace-config-files (workspace &optional working-directory)
+  "List readable instructions from WORKSPACE through WORKING-DIRECTORY."
+  (seq-filter #'file-readable-p
+              (niwa-system--workspace-config-candidates workspace working-directory)))
 
 (defun niwa-system--workspace-config-prompt (workspace &optional working-directory)
   "Return config prompt for WORKSPACE and WORKING-DIRECTORY, or nil."
-  (when-let* ((content (niwa-system--workspace-config-content
-                       workspace working-directory)))
-    (concat "## Workspace Configuration\n\n"
-            "The following configuration files apply to the session, "
-            "ordered from broadest to closest scope:\n\n"
-            content)))
-
-(defun niwa-system--workspace-config-cache-key (context)
-  "Return cache key for the workspace configuration section in CONTEXT."
-  (or
-   (mapcar #'niwa-system--file-cache-key
-           (niwa-system-workspace-config-files
-            (niwa-system-context-workspace context)
-            (niwa-system-context-working-directory context)))
-   (list :none
-         (and (niwa-system-context-workspace context)
-              (niwa-workspace-root
-               (niwa-system-context-workspace context)))
-         (niwa-system-context-working-directory context))))
+  (condition-case nil
+      (let (sections)
+        (dolist (file (niwa-system--workspace-config-candidates workspace working-directory))
+          (when-let* ((version (niwa-system--file-cache-key file)))
+            (push (niwa-system--cached-file
+                   'workspace-config file version
+                   (lambda ()
+                     (with-temp-buffer
+                       (insert-file-contents file)
+                       (concat "### " file "\n\n" (buffer-string)))))
+                  sections)))
+        (when sections
+          (concat "## Workspace Configuration\n\n"
+                  "The following configuration files apply to the session, "
+                  "ordered from broadest to closest scope:\n\n"
+                  (string-join (nreverse sections) "\n\n"))))
+    (file-error
+     (when (listp niwa-system-unavailable-components)
+       (cl-pushnew 'workspace-config niwa-system-unavailable-components))
+     "Workspace configuration currently unavailable.")))
 
 (defun niwa-system--environment-prompt
     (workspace &optional working-directory execution-target)
@@ -701,8 +681,6 @@ catalog rather than its root session's."
      :refresh-buffer refresh-buffer)))
 
 (niwa-define-prompt-component workspace-config
-  :cache 'keyed
-  :cache-key #'niwa-system--workspace-config-cache-key
   :producer (lambda (context)
               (niwa-system--workspace-config-prompt
                (niwa-system-context-workspace context)

@@ -682,11 +682,12 @@ before any transcript receipt or consumption is committed."
              (meter (and (niwa-working-context-buffer-p buffer)
                          (niwa-reminders--stage-meter buffer info)))
              (prefix (plist-get info :niwa-state-prefix))
-             (entries (niwa-context-delivery-coalesce
-                       (append (cl-remove-if #'niwa-context-delivery-state-p initial)
-                               (plist-get events :entries)
-                               (cl-remove-if-not #'niwa-context-delivery-state-p initial)
-                               (plist-get meter :entries)))))
+             (coalesced (niwa-context-delivery-coalesce
+                         (append (cl-remove-if #'niwa-context-delivery-state-p initial)
+                                 (plist-get events :entries)
+                                 (cl-remove-if-not #'niwa-context-delivery-state-p initial)
+                                 (plist-get meter :entries))))
+             (entries (niwa-context-delivery-updates coalesced (plist-get info :niwa-state-previous))))
         (when (and validate (not entries) (not prefix)) (funcall validate data))
         (when (or entries prefix)
           (let* ((backend (plist-get info :backend))
@@ -739,6 +740,7 @@ before any transcript receipt or consumption is committed."
             (error (niwa-diagnostic-message (niwa-diagnostic-scope buffer)
                                               "Reminder commit failed: %S" commit-error))))
         (plist-put info :niwa-state-commits nil)
+        (plist-put info :niwa-state-previous nil)
         (when meter (setq info (plist-put info :niwa-meter-turn (plist-get meter :turn))))
         (setf (gptel-fsm-info fsm)
               (plist-put

@@ -395,8 +395,9 @@ separate; writes are a subset of normalized input.
 
 Named workspace guidance, environment/date, memory indexes, compact skill
 catalogs, resource availability and active Goal facts are separate from the stable
-system prefix. Each changed section delivers its complete current contents with
-an explicit notice that other previously supplied state remains applicable.
+system prefix. An update names only the entries or lines that changed when a
+short note suffices. Otherwise it replaces that section in full. An explicit
+clear withdraws the section; an unavailable notice does not.
 Unchanged sections remain in retained history. Delivery is checked against actual
 selected history; missing current observations can be redelivered after compaction,
 filtering or restore. Both built-ins deliver `context-memory` automatically.

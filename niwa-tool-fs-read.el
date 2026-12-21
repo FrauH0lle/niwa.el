@@ -1739,14 +1739,18 @@ withdraws earlier instructions; other read failures must not clear them."
   "Prepare current path instructions already learned by OWNER in SCOPE.
 SCOPE is the session, or the request for a fresh isolated conversation.
 With CHANGED, omit paths whose current value OWNER already acknowledged.
+An effective state alist requires a proven delivered body; t checks hashes.
 Return reminder entries and deferred commits, ordered broadest scope first and
 AGENTS.local.md after AGENTS.md.  Do not acknowledge them until delivery."
   (let ((files (cl-loop for (key . _hash) in (niwa-tool-fs-read--instruction-hashes scope)
                         when (equal owner (car key)) collect (cadr key)))
         entries commits)
     (dolist (file (sort (delete-dups files) #'niwa-context-delivery-path-less-p))
-      (when-let* ((instruction (niwa-tool-fs-read--workspace-instruction scope owner file changed)))
-        (push (list :type (cons 'workspace-instructions file) :recipient owner
+      (when-let* ((instruction (niwa-tool-fs-read--workspace-instruction scope owner file (eq changed t)))
+                  (type (cons 'workspace-instructions file))
+                  ((not (and (consp changed)
+                             (equal (alist-get type changed nil nil #'equal) (plist-get instruction :body))))))
+        (push (list :type type :recipient owner
                     :body (plist-get instruction :body)
                     :hash (plist-get instruction :hash))
               entries)
