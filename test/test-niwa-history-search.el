@@ -358,6 +358,17 @@ SEEN-SCRATCHES extended with this query's root."
         (delete-directory root t)
         (niwa-workspace-clear-registry)))))
 
+(niwa-deftest niwa-history-search--conversation-proof ()
+  (let* ((artifacts '(("session.meta.eld" :published "old") ("segment-0001.chat.org" :sha256 "old")))
+         (publication (list :artifacts artifacts))
+         (proof (niwa-history-search--conversation-proof publication nil)))
+    (should (equal proof (niwa-history-search--conversation-proof
+                          (list :artifacts (cdr artifacts)) '(:updated-at "later"))))
+    (should-not (equal proof (niwa-history-search--conversation-proof
+                              '(:artifacts (("segment-0001.chat.org" :sha256 "new"))) nil)))
+    (dolist (key '(:prompt-index :history-copy-boundary :output-bindings))
+      (should-not (equal proof (niwa-history-search--conversation-proof publication (list key '(changed))))))))
+
 (niwa-deftest niwa-history-search--remember ()
   ,test
   (test)

@@ -13,6 +13,7 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-engine-test-support"))
 (require 'niwa-acp)
+(require 'niwa-attachment)
 (require 'niwa-chat)
 (require 'niwa-coordination)
 (require 'niwa-models)
@@ -146,6 +147,36 @@
             (let ((result (test-niwa-attachment--call t "read" :file_path second)))
               (should (string-search "unavailable" result))
               (should-not (string-search "Replaced" result)))))))))
+
+(niwa-deftest niwa-attachment-read-publication
+  (:doc "Recheck the exchange, not a queued-input save, before delivering text" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (with-current-buffer (niwa-coordination-chat workspace)
+      (let* ((niwa-session-persistence-agent-save-debounce 120)
+             (session niwa--session)
+             (project (symbol-function 'niwa-attachment-document)))
+        (test-niwa-attachment--send
+         (list (list :name "proof.txt" :mime "text/plain" :data (base64-encode-string "Evidence"))))
+        (let ((link (string-trim (test-niwa-attachment--call
+                                  t "glob" :path "sessions://current/attachments/" :pattern "proof.txt"))))
+          (cl-flet ((read-during (ok publish)
+                      (let ((head (plist-get (niwa-session-publication session) :head)))
+                        (cl-letf (((symbol-function 'niwa-attachment-document)
+                                   (lambda (&rest args)
+                                     (prog1 (apply project args) (funcall publish)))))
+                          (prog1 (test-niwa-attachment--call ok "read" :file_path link)
+                            (should-not (equal head (plist-get (niwa-session-publication session) :head))))))))
+            ;; Fire the guest queue's real timer after projection, before delivery.
+            (niwa-session-set-pending-input-paused session t)
+            (let ((timer (gethash session niwa-session-persistence--deferred-agent-saves)))
+              (should (timerp timer))
+              (should (string-search "Evidence" (read-during t (lambda () (timer-event-handler timer))))))
+            (let ((result (read-during
+                           nil (lambda ()
+                                 (test-niwa-session-persistence--edit-sidecar
+                                  session (lambda (data) (plist-put data :forked-from-session-id "parent")))))))
+              (should (string-search "Conversation changed" result))
+              (should-not (string-search "Evidence" result)))))))))
 
 (niwa-deftest niwa-attachment-bounds
   (:doc "Unsent text has no search hit or invented continuation target" :quiet t)

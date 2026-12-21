@@ -598,6 +598,18 @@ segment's index may change in DATA without invalidating the prefix."
             (setq niwa-history-search--archive (list caller proof (copy-sequence parts) size)))))
       parts)))
 
+(defun niwa-history-search--conversation-proof (publication data)
+  "Return the committed inputs to a root projection from PUBLICATION and DATA.
+Keep the exact immutable transcript and output entries, but compare only
+the sidecar facts that identify the source, exchanges and private links.
+An agent or queue save republishes the sidecar even between read steps."
+  (cons (cl-remove "session.meta.eld" (plist-get publication :artifacts)
+                   :key #'car :test #'equal)
+        (mapcar (lambda (key) (plist-get data key))
+                '(:session-id :workspace :target-incarnation :current-segment
+                  :prompt-index :forked-from-session-id :history-copy-boundary
+                  :output-bindings))))
+
 (iter-defun niwa-history-search--conversation (caller components root operation &optional links)
   "Yield CALLER's conversation for COMPONENTS at ROOT for OPERATION and LINKS."
   (pcase-let* ((`(,publication ,data) (niwa-history-search--observed-root caller (car components)))
@@ -658,7 +670,7 @@ segment's index may change in DATA without invalidating the prefix."
                                (iter-yield-from
                                 (niwa-history-search--root-document root (apply #'append (nreverse parts)))))
                               (t (string-join (nreverse parts) "\n\n")))
-                      :head (plist-get publication :head)))))
+                      :proof (niwa-history-search--conversation-proof publication data)))))
 
 ;;;###autoload
 (defun niwa-history-search-start (callback args descriptor)
@@ -680,7 +692,7 @@ handler result; owner teardown drops delivery and releases owned resources."
          (invocation niwa--agent-invocation)
          (view (null args))
          (args (plist-put (copy-sequence args) :operation operation))
-         directory iterator timer helper finished stepping delivery skipped resume-step head)
+         directory iterator timer helper finished stepping delivery skipped resume-step proof)
     (cl-labels
      ((cleanup ()
         ;; A producer may settle or be cancelled while its launch is still
@@ -704,8 +716,9 @@ handler result; owner teardown drops delivery and releases owned resources."
           (when (and caller (not (eq (plist-get result :status) 'error))
                      (not (condition-case nil
                               (and (if root
-                                       (equal head (plist-get (car (niwa-history-search--observed-root
-                                                                    caller (car components))) :head))
+                                       (equal proof (apply #'niwa-history-search--conversation-proof
+                                                           (niwa-history-search--observed-root
+                                                            caller (car components))))
                                      (equal allowed-ids (niwa-coordination-external-task-ids caller)))
                                    (equal caller-id (niwa-session-session-id caller))
                                    (eq workspace (niwa-session-workspace (niwa-session-audit-target caller))))
@@ -726,7 +739,7 @@ handler result; owner teardown drops delivery and releases owned resources."
           (cleanup)))
       (teardown () (cancel t))
       (conversation (value)
-        (setq head (plist-get value :head) skipped (plist-get value :skipped))
+        (setq proof (plist-get value :proof) skipped (plist-get value :skipped))
         (let ((text (plist-get value :ready)))
           (cond
            ((and (eq operation 'read) (listp text) (plist-get text :bytes))
