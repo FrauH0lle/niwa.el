@@ -155,6 +155,7 @@ fast tier decides on its own when a change needs the full suite.
 | When | Command | Tests run |
 |---|---|---|
 | Before every commit | `eask run script check -- --affected` | the affected tier |
+| Before the next commit on a checked stack | `NIWA_AFFECTED_BASE=HEAD eask run script check -- --affected` | pending changes only, plus smoke tests or the automatic full fallback |
 | Before merging a branch into `master` | `eask run script check`, then `eask run script test -- --fresh-files` | full suite, then every file in a fresh Emacs |
 | Every push and pull request (CI) | both of the merge-time commands, as parallel jobs | full suite and fresh-file lane |
 | While iterating on a change | `python3 test/run_tests.py FILES` | the named files |
@@ -164,6 +165,11 @@ fast tier decides on its own when a change needs the full suite.
   cross-cutting change: `--affected` selects the full suite itself when the
   change touches shared test support, a broadly required library or code it
   cannot map (see [the affected tier](#affected-tier)).
+- On a stack, use `HEAD` only when earlier commits already passed their checks.
+  Set `NIWA_AFFECTED_BASE=HEAD` on `git commit` too for the installed hook.
+  To include the tip commit as well as pending edits, use `--affected HEAD^`.
+  Both revisions are ancestors, so their merge base with `HEAD` is the revision
+  itself. Neither shortcut changes the full and fresh-file merge checks.
 - A commit made directly on `master` is checked by the fast tier locally and by
   CI after the push; the merge-time commands apply when a branch is merged.
 - A failure in either tier blocks the commit or merge. Do not switch tiers to
