@@ -369,6 +369,16 @@
         (should (equal '(user summary user)
                        (mapcar (lambda (item) (plist-get item :role)) (plist-get record :sources))))))))
 
+(ert-deftest niwa-selection-receipt/normalized-padding ()
+  (dolist (suffix '("  indented prompt\n" "\n  \nprompt\n" "\tprompt\n" "\n \r\nprompt\n"))
+    (with-temp-buffer
+      (niwa--transcript-org-mode)
+      (insert "Question")
+      (let ((record (niwa-selection-receipt nil nil (point-max))))
+        (insert (niwa--format-hook-audit-record record) suffix)
+        (niwa-transcript-normalize-properties)
+        (should (equal record (plist-get (niwa-working-context-resolve) :record)))))))
+
 (ert-deftest niwa-selection-receipt/damaged ()
   (with-temp-buffer
     (niwa--transcript-org-mode)

@@ -359,6 +359,9 @@ render allocation."
                 spans)))
       (nreverse spans))))
 
+(defconst niwa-transcript-audit-padding-regexp "[ \t]*\\(?:\n[ \t\r]*\\)*"
+  "Trailing whitespace normalized as part of a complete audit block.")
+
 (defun niwa-transcript-audit--check-gap (start end unreadable)
   "Reject trusted data outside decoded blocks in START..END via UNREADABLE."
   (dolist (property '((niwa-hook-audit . t) (gptel . niwa-hook-audit)))
@@ -389,7 +392,8 @@ only pure decoding.  Never copy the whole transcript."
                 ;; Strict scans must account for every trusted run, even if
                 ;; a damaged opening delimiter made the search skip it.
                 (when strict (niwa-transcript-audit--check-gap cursor open strict))
-                (setq cursor finish)
+                (setq cursor (if (and strict (looking-at niwa-transcript-audit-padding-regexp))
+                                 (match-end 0) finish))
                 (push (list :record record :start open :end finish) spans)))))
         (when strict (niwa-transcript-audit--check-gap cursor (point-max) strict))
         (nreverse spans)))))

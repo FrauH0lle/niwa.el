@@ -598,13 +598,14 @@ PENDING-START, when non-nil, begins the continuation batch that must survive."
                       estimate target-policy))))
           (cond
            (target
-            (niwa--compact-handle-target-wait
-             fsm target admission
-             ;; Only an admitted run reads the batch start; finding it
-             ;; segments the whole transcript.
-             (and admission
-                  (niwa-compact-evidence-current-tool-batch-start
-                   info (plist-get target :body-start)))))
+            (condition-case err
+                (niwa--compact-handle-target-wait
+                 fsm target admission
+                 (and admission
+                      (niwa-compact-evidence-current-tool-batch-start
+                       info (plist-get target :body-start))))
+              (user-error
+               (niwa-compact-target-call target :fail fsm (error-message-string err)))))
            ((and auto-ready
                  (>= estimate
                      (niwa-compact-estimation-policy-threshold-tokens

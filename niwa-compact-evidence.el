@@ -688,13 +688,24 @@ pending continuation."
           (setq batch-start (caddr segment)))))
     found))
 
+(defun niwa-compact-evidence-resolution (target)
+  "Resolve TARGET once on selection or direct native application.
+Agent WAIT constructs a private target even when no compaction is admitted."
+  (or (plist-get target :resolved)
+      (let ((resolved (niwa-working-context-resolve)))
+        (when (plist-get target :invocation)
+          (setf (plist-get target :resolved) resolved)
+          (when (niwa-compact-evidence-cleared-through resolved)
+            (setf (plist-get target :previous-summary) nil)))
+        resolved)))
+
 (defun niwa-compact-evidence-select (target limit aggressive)
   "Return TARGET's projected evidence selection ending at LIMIT.
 AGGRESSIVE selects whether to preserve the ordinary recent-turn tail."
   (when (and (plist-get target :resolved)
              (not (equal (plist-get target :source-tick) (buffer-modified-tick))))
     (niwa-selection-fail))
-  (let* ((resolved (or (plist-get target :resolved) (niwa-working-context-resolve)))
+  (let* ((resolved (niwa-compact-evidence-resolution target))
          (record (plist-get resolved :record))
          (body-start (plist-get target :body-start))
          ;; A child's first response can follow its batch opening audit.

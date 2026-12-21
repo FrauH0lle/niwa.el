@@ -83,6 +83,7 @@
 (autoload 'niwa-compact-evidence-agent-task-heading
   "niwa-compact-evidence")
 (autoload 'niwa-compact-evidence-body-start "niwa-compact-evidence")
+(autoload 'niwa-compact-evidence-resolution "niwa-compact-evidence")
 (autoload 'niwa-compact-evidence-cleared-through "niwa-compact-evidence")
 (autoload 'niwa-compact-evidence-previous-summary
   "niwa-compact-evidence")
@@ -393,9 +394,8 @@ inherited history.  Neither idle nor parked wake prompts are assignments."
            (anchor-end (or (plist-get summary-bounds :begin)
                            (cadr first-output))))
       (when (<= task-heading anchor-end)
-        (let* ((resolved (niwa-working-context-resolve))
-               (previous-summary
-                (when (and summary-bounds (not (niwa-compact-evidence-cleared-through resolved)))
+        (let* ((previous-summary
+                (when summary-bounds
                   (niwa-session-artifacts-strip-summary-handoff-prefix
                    (string-trim
                     (niwa--strip-hook-audit-blocks
@@ -416,7 +416,7 @@ inherited history.  Neither idle nor parked wake prompts are assignments."
                 (niwa-compact-target--latest-assignment
                  invocation (or (plist-get summary-bounds :end) anchor-end))
                 :body-start (or (plist-get summary-bounds :end) anchor-end)
-                :resolved resolved :source-tick (buffer-modified-tick)
+                :resolved nil :source-tick (buffer-modified-tick)
                 :previous-summary previous-summary
                 :prompt-session session
                 :skill-agent-path
@@ -476,7 +476,7 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
           (niwa-compact-target--agent-archive-path
            (plist-get target :session) canonical-path))
          (summary (niwa-compact-target--append-hook-audits summary hook-audits))
-         (cleared (niwa-compact-evidence-cleared-through (plist-get target :resolved)))
+         (cleared (niwa-compact-evidence-cleared-through (niwa-compact-evidence-resolution target)))
          (anchor (if cleared (niwa-agent-conversation-task-anchor invocation)
                    (niwa-transcript-without-state (plist-get target :anchor-text))))
          (assignment (if cleared (niwa-compact-target--latest-assignment invocation cleared)

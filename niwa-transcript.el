@@ -467,8 +467,12 @@ the existing parsers still validate each complete marker."
                niwa-transcript--control-kinds "\\|"))
   "Classify an indexed control line by the group of its kind.")
 
+(defconst niwa-transcript--audit-close-regexp
+  (concat "^" (regexp-quote niwa--hook-audit-close) niwa-transcript-audit-padding-regexp)
+  "Closing delimiter and padding of a normalized audit block.")
+
 (defconst niwa-transcript--control-search-kinds
-  '(("^#\\+begin_reasoning\\b" begin-reasoning)
+  `(("^#\\+begin_reasoning\\b" begin-reasoning)
     ("^#\\+end_reasoning[^\n]*\n?" end-reasoning)
     ("^#\\+begin_tool\\b" begin-tool)
     ("^#\\+end_tool[^\n]*\n?" end-tool)
@@ -487,7 +491,7 @@ the existing parsers still validate each complete marker."
     ("^:PROMPT:[ \t]*$" prompt)
     ("^:END:[ \t]*\n?" end)
     ("^<!-- niwa-hook-audit -->[ \t]*$" hook-audit)
-    ("^<!-- /niwa-hook-audit -->[ \t]*\\(?:\n[ \t\r]*\\)*" hook-audit))
+    (,niwa-transcript--audit-close-regexp hook-audit))
   "Control searches whose every match starts a line of one of the listed kinds.
 Other searches visit every indexed line.")
 
@@ -706,7 +710,7 @@ call inside a reasoning block, and a tool block really does carry its
 own render-data.")
 
 (defconst niwa-transcript--range-scans
-  '((reasoning "^#\\+begin_reasoning\\b" "^#\\+end_reasoning[^\n]*\n?")
+  `((reasoning "^#\\+begin_reasoning\\b" "^#\\+end_reasoning[^\n]*\n?")
     (mailbox)
     (reminder)
     (hook-context "^<hook-context>[ \t]*$" "^</hook-context>[ \t]*\n?")
@@ -715,7 +719,7 @@ own render-data.")
                  "^<!-- /niwa-render-data -->[ \t]*\\(?:\n\\(?:[ \t\r]*\n\\)*\\)?")
     (prompt "^:PROMPT:[ \t]*$" "^:END:[ \t]*\n?")
     (ignored "^<!-- niwa-hook-audit -->[ \t]*$"
-             "^<!-- /niwa-hook-audit -->[ \t]*\\(?:\n[ \t\r]*\\)*"))
+             ,niwa-transcript--audit-close-regexp))
   "Canonical control searches in structural precedence order.")
 
 (defun niwa-transcript--next-raw-range (spec pos end)

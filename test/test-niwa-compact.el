@@ -35,6 +35,7 @@
 (require 'niwa-view-composer)
 (require 'niwa-view-render)
 (require 'niwa-view-stream)
+(require 'niwa-working-context)
 (require 'niwa-workspace)
 (require 'helpers
          (file-name-concat
@@ -1448,6 +1449,35 @@
 (niwa-deftest niwa--compact-handle-agent-wait ()
   ,test
   (test)
+  :doc "only admitted compaction resolves the selection; a refusal settles WAIT"
+  (test-niwa-compact--with-persisted-agent
+      (agent-buffer invocation session canonical-path parent-buffer)
+    (test-niwa-compact--insert-agent-task invocation "inspect" "Task.")
+    (insert (propertize "Old response.\n" 'gptel 'response)
+            (propertize "Old result.\n" 'gptel '(tool . "old"))
+            (propertize "New response.\n" 'gptel 'response)
+            (propertize "Pending result.\n" 'gptel '(tool . "pending")))
+    (should (niwa-agent-conversation-save invocation))
+    (let ((fsm (gptel-make-fsm :info (list :buffer agent-buffer :history '(TRET)
+                                           :data '(:messages []) :tool-use '((:id "pending"))
+                                           :niwa-agent-invocation invocation
+                                           :niwa-compaction-target-policy '(:model test))))
+          (niwa-compact-auto t) (waits 0) (calls 0) admitted failure)
+      (cl-letf (((symbol-function 'niwa-compact-estimation-admission) (lambda (&rest _) admitted))
+                ((symbol-function 'niwa-working-context-resolve)
+                 (lambda () (cl-incf calls) (user-error "Damaged receipt")))
+                ((symbol-function 'niwa--compact-provider-wait) (lambda (_) (cl-incf waits)))
+                ((symbol-function 'niwa--compact-agent-terminal-failure)
+                 (lambda (_target _fsm err) (setq failure err))))
+        (niwa--compact-handle-agent-wait fsm)
+        (should (= 1 waits))
+        (should (zerop calls))
+        (setq admitted '(:target-pressure t))
+        (niwa--compact-handle-agent-wait fsm)
+        (should (= 1 calls))
+        (should (= 1 waits))
+        (should (string-search "Damaged receipt" failure)))))
+
   :doc "archives, compacts, rebuilds, and resumes one persisted continuation"
   (test-niwa-compact--with-persisted-agent
       (agent-buffer invocation session canonical-path parent-buffer)
