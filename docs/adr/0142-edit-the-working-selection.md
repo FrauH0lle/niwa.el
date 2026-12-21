@@ -111,10 +111,15 @@ No Claude restart solely to remove obsolete state.
 Each native compaction advances that conversation's delivery generation
 once, whichever of its ACP update, SDK boundary or `SessionStart(compact)`
 hook arrives first, and records a hidden `native-state-reset` (never a
-reminder row). Batches and receipts carry the generation they were rendered
-in. An unsent continuation from an older generation is re-rendered against
-the current base before sending; a late receipt from one confirms only its
-events and never replaces a newer base.
+reminder row). A signal kind the open compaction already had, a new ACP
+compaction ID or the next delivery preparation starts another. Batches and
+receipts carry the generation they were rendered in. An unsent continuation
+from an older generation is re-rendered as a full rebuild (current sections
+and learned path instructions) against the current base before sending; a
+late receipt from one confirms only its events and never replaces a newer
+base. Only a receipt for a batch carrying that full set ends the rebuild. A
+tool boundary during an unacknowledged restoration renders against it and
+joins a pending restoration continuation.
 
 Each sparse receipt stores the rendered note, ordered line edits and digests
 of the base and result, not a second snapshot. Reconstruct in delivery order,

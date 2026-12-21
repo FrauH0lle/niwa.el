@@ -470,6 +470,82 @@ EVENT names the hook, PostToolBatch by default."
                request (niwa-claude-code-context-test--user-receipt content "native"))))
           (niwa-claude-code-context-test--settled request "RESTORED-4410")))))
 
+  :doc "a stale continuation re-sends the whole rebuild set, including learned path instructions"
+  (dolist (signal '(sdk acp))
+    (niwa-engine-test--with-session
+      (let ((config (file-name-concat root "AGENTS.md"))
+            (file (file-name-concat root "sub" "AGENTS.md")))
+        (insert "Question?\n\n")
+        (make-directory (file-name-directory file))
+        (write-region "PATH-9001" nil file nil 'silent)
+        (setq-local niwa-context-components '(workspace-config))
+        (write-region (niwa-claude-code-context-test--guidance "BEFORE-9001") nil config nil 'silent)
+        (setf (niwa-session-workspace-instruction-hashes session) (list (cons (list "/root" file) nil))
+              (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)
+                                               :niwa-claude-history '(:id "native" :state ready)))
+        (let ((content (niwa-claude-code-context-prompt request [((type . "text") (text . "hi"))])))
+          (should (= 1 (niwa-claude-code-context-test--count "PATH-9001" content)))
+          (niwa-claude-code-context-observe request (niwa-claude-code-context-test--user-receipt content "native")))
+        (write-region (niwa-claude-code-context-test--guidance "AFTER-9001") nil config nil 'silent)
+        (niwa-reminders-queue-turn-event buffer 'pending-events (concat "EVENT-9001 " (make-string 11000 ?e)))
+        (ert-info ((format "signal=%S" signal))
+          (should (eq 'continuation (progn (niwa-claude-code-context-prepare request)
+                                           (plist-get (plist-get (niwa-engine-info request)
+                                                                 :niwa-claude-context-pending)
+                                                      :route))))
+          (if (eq signal 'sdk)
+              (niwa-claude-code-context-observe request niwa-claude-code-context-test--boundary)
+            (niwa-claude-code-context-test--acp request "g3" "completed"))
+          (let ((content (niwa-claude-code-context-next-prompt request)))
+            (dolist (needle '("PATH-9001" "AFTER-9001" "STABLE-2763-01" "EVENT-9001"))
+              (should (= 1 (niwa-claude-code-context-test--count needle content))))
+            (niwa-claude-code-context-observe
+             request (niwa-claude-code-context-test--user-receipt content "native")))
+          (should (seq-some (lambda (entry) (and (consp (car entry)) (string-search "PATH-9001" (cdr entry))))
+                            (niwa-context-delivery-native "native")))
+          (niwa-claude-code-context-test--settled request "AFTER-9001")))))
+
+  :doc "a second compaction before any delivery preparation still retires the restored state"
+  (dolist (signal '(sdk acp hook))
+    (niwa-claude-code-context-test--acknowledged "TWICE-7730"
+      (ert-info ((format "signal=%S" signal))
+        (cl-flet ((compact (id)
+                    (pcase signal
+                      ('sdk (niwa-claude-code-context-observe request niwa-claude-code-context-test--boundary))
+                      ('acp (niwa-claude-code-context-test--acp request id "completed"))
+                      ('hook nil))))
+          (compact "first")
+          (niwa-claude-code-context-observe
+           request (niwa-claude-code-context-test--hook-receipt
+                    (niwa-claude-code-context-restore request) "native" "SessionStart"))
+          (should (plist-get (niwa-engine-info request) :niwa-claude-observations))
+          (compact "second")
+          (when (eq signal 'hook) (niwa-claude-code-context-restore request))
+          (should (= 2 (plist-get (niwa-engine-info request) :niwa-claude-generation)))
+          (unless (eq signal 'hook)
+            (should-not (plist-get (niwa-engine-info request) :niwa-claude-observations))
+            (should-not (niwa-context-delivery-native "native")))))))
+
+  :doc "a tool boundary during an unsent restoration renders against it and rides the same prompt"
+  (niwa-claude-code-context-test--acknowledged (concat "RESTORING-2081 " (make-string 11000 ?r))
+    (let ((events 0))
+      (niwa-claude-code-context-observe request niwa-claude-code-context-test--boundary)
+      (niwa-claude-code-context-restore request)
+      (should (eq 'continuation (plist-get (plist-get (niwa-engine-info request)
+                                                      :niwa-claude-restoration-pending)
+                                           :route)))
+      (niwa-reminders-queue-turn-event buffer 'pending-events "EVENT-2081" (lambda () (cl-incf events)))
+      (let ((body (niwa-claude-code-context-prepare request)))
+        (should (zerop (niwa-claude-code-context-test--count "STABLE-2763-01" body)))
+        (should (= 1 (niwa-claude-code-context-test--count "EVENT-2081" body))))
+      (let ((content (niwa-claude-code-context-next-prompt request)))
+        (dolist (needle '("RESTORING-2081" "STABLE-2763-01" "EVENT-2081"))
+          (should (= 1 (niwa-claude-code-context-test--count needle content))))
+        (niwa-claude-code-context-observe
+         request (niwa-claude-code-context-test--user-receipt content "native")))
+      (should (= 1 events))
+      (niwa-claude-code-context-test--settled request "RESTORING-2081")))
+
   :doc "a late receipt from an older generation never replaces the restored baseline"
   (niwa-claude-code-context-test--acknowledged "BEFORE-5520"
     (let ((events 0))

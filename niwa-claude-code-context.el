@@ -241,13 +241,19 @@ TURN-START selects the incoming model.  Only the receipt commits delivery."
   "Return INFO's native delivery generation; each compaction advances it."
   (or (plist-get info :niwa-claude-generation) 0))
 
-(defun niwa-claude-code-context-compacted (owner)
+(defun niwa-claude-code-context-compacted (owner signal)
   "Retire OWNER's acknowledged state once per native compaction.
-Its ACP update, SDK boundary and SessionStart hook arrive in any order; the
-first advances the generation and the rest find it open, so a restoration
-delivered meanwhile survives.  The next delivery preparation closes it."
-  (let ((info (niwa-engine-info owner)))
-    (unless (plist-get info :niwa-claude-compacting)
+SIGNAL is `boundary' (SDK), `restore' (SessionStart) or an ACP compaction ID.
+One compaction's signals arrive in any order; the first advances the
+generation and the rest join its window, so a restoration delivered meanwhile
+survives.  A signal the window already holds starts the next compaction, as
+does delivery preparation."
+  (let* ((info (niwa-engine-info owner))
+         (kind (if (stringp signal) 'acp signal))
+         (window (plist-get info :niwa-claude-compacting))
+         (seen (assq kind window)))
+    (if (and window (or (not seen) (and (stringp signal) (equal signal (cdr seen)))))
+        (plist-put info :niwa-claude-compacting (cons (cons kind signal) window))
       (let* ((id (niwa-claude-code-context--native-id info))
              (buffer (plist-get info :buffer))
              (generation
@@ -264,7 +270,7 @@ delivered meanwhile survives.  The next delivery preparation closes it."
                 (plist-put :niwa-claude-observations nil)
                 (plist-put :niwa-claude-rebuild t)
                 (plist-put :niwa-claude-generation generation)
-                (plist-put :niwa-claude-compacting t)))
+                (plist-put :niwa-claude-compacting (list (cons kind signal)))))
         (when-let* ((key (niwa-claude-code-context--selected-key owner))
                     (shown (niwa-session-mentions-shown (niwa-claude-code-context--session owner))))
           (remhash key shown))
@@ -275,11 +281,20 @@ delivered meanwhile survives.  The next delivery preparation closes it."
            (list :type 'native-state-reset :native id :generation generation)))))))
 
 (defun niwa-claude-code-context--rerender (owner pending baseline)
-  "Render OWNER's unsubmitted PENDING typed entries against BASELINE afresh.
-Its batch leads both body and transcript; mail and steering follow unchanged."
+  "Render OWNER's unsubmitted PENDING as a rebuild against BASELINE.
+Its events join all current observations and learned path instructions.  Its
+batch leads both body and transcript; mail and steering follow unchanged."
   (let* ((info (niwa-engine-info owner))
          (old (plist-get pending :batch))
-         (entries (niwa-context-delivery-updates (plist-get pending :entries) baseline))
+         (instructions (niwa-claude-code-context--workspace-context owner baseline))
+         ;; Coalescing keeps the last copy of each state key: the fresh one.
+         (entries (niwa-context-delivery-updates
+                   (niwa-context-delivery-coalesce
+                    (append (plist-get pending :entries)
+                            (niwa-context-delivery-entries
+                             (niwa-claude-code-context--observations owner) baseline t)
+                            (plist-get instructions :entries)))
+                   baseline))
          (batch (niwa-claude-code-context--batch
                  entries 'mid-turn (niwa-claude-code-context--native-id info))))
     (plist-put pending :body (concat (car batch) (substring (plist-get pending :body) (length (car old)))))
@@ -287,6 +302,9 @@ Its batch leads both body and transcript; mail and steering follow unchanged."
                (concat (cdr batch) (substring (plist-get pending :transcript) (length (cdr old)))))
     (plist-put pending :batch batch)
     (plist-put pending :state (seq-filter #'niwa-context-delivery-state-p entries))
+    (plist-put pending :delivery-commits
+               (append (plist-get pending :delivery-commits) (plist-get instructions :commits)))
+    (plist-put pending :rebuild t)
     (plist-put pending :generation (niwa-claude-code-context--generation info))))
 
 (defun niwa-claude-code-context-restore (owner)
@@ -295,7 +313,7 @@ An oversized update requires a prompt continuation, never a preview accepted
 as full restoration.  Compaction retires earlier observation reminders, so
 every current observation is delivered again."
   (niwa-claude-code-usage-meter-compacted owner)
-  (niwa-claude-code-context-compacted owner)
+  (niwa-claude-code-context-compacted owner 'restore)
   (let* ((info (niwa-engine-info owner))
          (selected (plist-get info :niwa-claude-selected-context))
          (selected-text (and (eq 'user (plist-get selected :mode))
@@ -332,6 +350,7 @@ every current observation is delivered again."
                                           'hook 'continuation)
                                :event "SessionStart" :body (car batch) :transcript (cdr batch)
                                :entries coalesced :batch batch
+                               :rebuild t
                                :generation (niwa-claude-code-context--generation info)
                                :state (seq-filter #'niwa-context-delivery-state-p entries)
                                :delivery-commits (plist-get instructions :commits)
@@ -419,8 +438,15 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                           (niwa-request-session owner))))
              (observations (unless (eq prompt-p t)
                              (niwa-claude-code-context--observations owner)))
-             (previous (unless (eq prompt-p 'fresh) (plist-get info :niwa-claude-observations)))
-             (rebuild (and (not prompt-p) (plist-get info :niwa-claude-rebuild)))
+             ;; An unacknowledged restoration of this generation precedes this batch.
+             (restoring (let ((restoration (plist-get info :niwa-claude-restoration-pending)))
+                          (and (eql (plist-get restoration :generation)
+                                    (niwa-claude-code-context--generation info))
+                               restoration)))
+             (previous (unless (eq prompt-p 'fresh)
+                         (niwa-context-delivery-effective
+                          (plist-get restoring :state) (plist-get info :niwa-claude-observations))))
+             (rebuild (and (not prompt-p) (not restoring) (plist-get info :niwa-claude-rebuild)))
              (instructions (when rebuild (niwa-claude-code-context--workspace-context owner)))
              (events (niwa-reminders--stage-turn-events (plist-get info :buffer)))
              (roster (and context (niwa-tools-agent-roster owner)))
@@ -458,7 +484,8 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                  (transcript (concat (cdr batch) (plist-get steering :transcript)))
                  ;; Authored steering needs a user prompt, never hook context.
                  (overflow (and (not prompt-p)
-                                (or claimed steering
+                                ;; Patches against a continuation restoration share its prompt.
+                                (or claimed steering (eq 'continuation (plist-get restoring :route))
                                     (not (niwa-claude-code-context-hook-fits-p body)))))
                  (messages (and context (niwa-tools--mailbox-new-messages
                                          context (plist-get info :buffer) t)))
@@ -498,6 +525,7 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                                      :transcript transcript
                                      :state state
                                      :entries coalesced :batch batch
+                                     :rebuild (or rebuild (and (memq prompt-p '(start fresh)) t))
                                      :generation (niwa-claude-code-context--generation info)
                                      :delivery-commits (append (and entries (plist-get events :commits))
                                                                (plist-get instructions :commits)
@@ -662,7 +690,7 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
                     (alist-get 'message params))))
     (when (and (equal "system" (alist-get 'type message))
                (equal "compact_boundary" (alist-get 'subtype message)))
-      (niwa-claude-code-context-compacted owner))
+      (niwa-claude-code-context-compacted owner 'boundary))
     (when-let* ((pending (plist-get info :niwa-claude-input-pending))
                 ((niwa-claude-code-context--input-received-p (plist-get pending :content) message)))
       (setf (niwa-engine-info owner)
@@ -704,7 +732,9 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
               (setf (niwa-engine-info owner)
                     (plist-put (niwa-engine-info owner) key nil))
               (when-let* (((not stale)) (state (plist-get pending :state)))
-                (plist-put (niwa-engine-info owner) :niwa-claude-rebuild nil)
+                ;; Only the complete current set ends a rebuild.
+                (when (plist-get pending :rebuild)
+                  (plist-put (niwa-engine-info owner) :niwa-claude-rebuild nil))
                 (setf (niwa-engine-info owner)
                       (plist-put (niwa-engine-info owner) :niwa-claude-observations
                                  (niwa-context-delivery-effective

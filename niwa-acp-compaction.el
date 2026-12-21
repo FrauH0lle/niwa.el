@@ -45,7 +45,7 @@ These identify repeated lifecycle events, not summaries reissued under new IDs."
   (setf (niwa-engine-info owner)
         (plist-put (niwa-engine-info owner) :niwa-native-no-edit t))
   (niwa-claude-code-usage-meter-compacted owner)
-  (niwa-claude-code-context-compacted owner)
+  (niwa-claude-code-context-compacted owner (cdr key))
   (dolist (field '(:tracking-marker :reasoning-marker :tool-marker :reasoning-block))
     (setf (niwa-engine-info owner)
           (plist-put (niwa-engine-info owner) field nil))))
