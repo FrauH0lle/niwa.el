@@ -96,6 +96,10 @@ complex solutions; most do not.
   at-most-once (a lost run over a repeated one). A count or check guarding a
   commit must be part of what that commit proves, not an earlier read that a
   concurrent writer can invalidate.
+- In review, look for one predicate per authority or eligibility rule, applied
+  where the effect happens, not repeated at several stages. For each new yield
+  or asynchronous boundary, name the competing mutations and test the
+  interleaving.
 - A plan or slice that grows well beyond its original estimate is paused and
   re-justified with the person who owns the goal before work continues.
 
