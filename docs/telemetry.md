@@ -51,6 +51,37 @@ workflow. Local session events are appended synchronously as UTF-8, one write
 per event. Session persistence creates the directory; a late append cannot
 recreate it after cleanup or deletion.
 
+## Agent meter and context refusals
+
+Meter lines are encoded in transcript receipts, not in the telemetry log or
+searchable history. Open the [retained agent view](agents.md#transcript-persistence-and-views)
+and evaluate this with `M-:` to list delivered readings in transcript order.
+It scans only the current segment after the agent's own task heading, not
+inherited context. A missing heading is not evidence of an empty history.
+
+```elisp
+(with-current-buffer niwa--data-buffer
+  (require 'niwa-compact-evidence)
+  (let ((start (or (niwa-compact-evidence-agent-task-heading)
+                   (user-error "No retained agent task heading"))))
+    (cl-loop for span in (niwa-transcript-audit-buffer-spans 'injected-reminders start)
+             append (cl-loop for item in (plist-get (plist-get span :record) :items)
+                             when (eq (plist-get item :type) 'context-meter)
+                             collect (plist-get item :body)))))
+```
+
+For [request refusals and summaries](compaction.md#user-model), search the
+parent session's `telemetry-log.eld` by canonical path. For example:
+
+```sh
+grep -E ':event (context-refused|compaction) ' telemetry-log.eld |
+  grep -E ':(agent-path|target-origin) "/root/review"'
+```
+
+`context-refused` gives `:estimate` and `:target-usable-tokens` for `:agent-path`.
+Pair `compaction` start and finish by `:span-id`; `:target-origin` identifies
+the agent. These are Niwa events, not Claude's native compaction history.
+
 ## Data policy
 
 Telemetry records lifecycle metadata, sizes, classifications, hashes, and
