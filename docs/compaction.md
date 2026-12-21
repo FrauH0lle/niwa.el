@@ -163,10 +163,10 @@ In both strategies the root and agent chat dispatchers check the realized
 request, including staged reminders and tool results, against usable input.
 Replayed Responses reasoning ciphertext (`encrypted_content`) counts only after
 the last user item, in the current tool chain; the provider drops reasoning of
-earlier turns. An over-budget estimate
-records `context-refused` with the estimated and usable tokens, not a dispatch
-or a new usage baseline. That conversation then gets one automatic summary at
-target pressure, even with model-directed context, because the model cannot
+earlier turns. An over-budget estimate records `context-refused` with the
+estimated and usable tokens and, for an agent, `:agent-path`. It does not
+record a dispatch or a new usage baseline. Even with model-directed context,
+that conversation gets one automatic summary because the model cannot
 edit before its request is sent. This is also the fallback after a switch to a
 model with a smaller window, which is checked first (below). The summary needs
 `niwa-compact-auto` and compactable history; a legacy
@@ -178,6 +178,11 @@ the summary ran, was skipped or did not start, without consuming
 its reminders or undoing completed tools. The estimate is not a provider token
 count. Compact manually or use a larger window; the summary request must also
 fit its own budget.
+
+In telemetry, `compaction` spans distinguish `:trigger overflow` after a size
+refusal from `:trigger auto` at the ordinary threshold. `:tokens-before` is
+the buffer estimate, not the refused payload estimate. Both automatic paths
+still report `"auto"` to compaction hooks.
 
 A root conversation's switch to a model or preset whose usable input is below
 both the current model's and the current context is settled at switch time.

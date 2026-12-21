@@ -45,6 +45,7 @@
 (defvar gptel-max-tokens)
 (defvar gptel-model)
 (defvar gptel-reasoning-effort)
+(defvar gptel-system-prompt)
 (defvar gptel-tools)
 (defvar gptel-use-tools)
 
@@ -59,7 +60,10 @@
 (autoload 'niwa-agent-exec-request-snapshot "niwa-agent-exec")
 
 ;; `niwa-agents'
+(declare-function niwa-agent-invocation-agent "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-p "niwa-agents" (cl-x))
+(declare-function niwa-agent-invocation-path "niwa-agents" (cl-x) t)
+(declare-function niwa-agent-system-prompt "niwa-agents" (cl-x) t)
 
 ;; `niwa-chat'
 (declare-function niwa--active-chat-buffer
@@ -194,6 +198,8 @@
          (when (bound-and-true-p niwa--session)
            (niwa-telemetry-record niwa--session 'context-refused
                                   :request-id (plist-get info :niwa-request-id)
+                                  :agent-path (when-let* ((agent (plist-get info :niwa-agent-invocation)))
+                                                (niwa-agent-invocation-path agent))
                                   :estimate (cadr err) :target-usable-tokens (caddr err)))
          (unless (niwa--compact-overflow-retry fsm)
            (plist-put info :niwa-context-refused t)
@@ -245,7 +251,7 @@ it finishes."
               (niwa--compact-handle-target-wait
                fsm target
                (list :summary-policy (niwa-compact-estimation-workload-policy)
-                     :target-pressure t)
+                     :target-pressure t :overflow t)
                pending-start)
               t)
           (error
@@ -428,6 +434,14 @@ set already stored on FSM's info plist."
                 (niwa-reminders-stage-entry
                  fsm 'agent-roster (plist-get roster :body) (plist-get roster :commit)))
               (with-current-buffer prompt-buffer
+                (when-let* ((invocation (plist-get info :niwa-agent-invocation)))
+                  ;; The inheritable buffer directive lacks the child's editor guidance.
+                  (setq-local gptel-system-prompt
+                              (niwa-agent-system-prompt (niwa-agent-invocation-agent invocation)))
+                  ;; Neither the first replay item nor the dispatched prefix
+                  ;; can identify messages in the new realization.
+                  (dolist (key '(:niwa-agent-history-first :niwa-agent-history-prefix))
+                    (cl-remf (gptel-fsm-info fsm) key)))
                 (when backend
                   (setq-local gptel-backend backend))
                 (when model

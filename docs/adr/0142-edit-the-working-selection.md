@@ -85,7 +85,7 @@ tool exchanges. The selection and meter belong to that agent, not the parent.
 | Staged edit cannot be applied | Notify the user and queue a notice for the same model turn, never for a replacement request. |
 | Next response reaches tool preparation or completion | Record the selection if the same request and segment still own it. |
 | Failure, cancellation or loss of ownership before acceptance, or agent tool limit without redispatch | Discard the provisional selection. No tools are undone. |
-| Rotation | Summarize selected evidence, archive canonical history and retire selections whose sources were archived. |
+| Rotation | Summarize selected evidence, archive canonical history and retire selections whose sources were archived. Rebuild with the agent's frozen system prompt and protect the new prefix for later edits. |
 | Source no longer matches a saved selection | Replay without the selection, keep the ordinary compaction tail boundary and start the next edit from the remaining intact batches. |
 
 Reopening uses the last saved selection only if its sources still match.

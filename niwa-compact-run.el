@@ -560,7 +560,9 @@ task-relevance data for a handoff summary.  SOURCE-TRANSFORM filters the
             (and session
                  (apply #'niwa-telemetry-start
                         session 'compaction
-                        :trigger (if auto 'auto 'manual)
+                        :trigger (cond ((plist-get admission :overflow) 'overflow)
+                                       (auto 'auto)
+                                       (t 'manual))
                         :aggressive (and aggressive t)
                         :tokens-before tokens-before
                         :target-origin (plist-get target :origin)
