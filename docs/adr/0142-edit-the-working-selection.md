@@ -6,12 +6,15 @@ Status: experimental, opt-in. Extends [ADR 0115](0115-retain-delivered-conversat
 
 `niwa-compaction` selects `legacy` (default) or `t` before opening a root
 session. The experiment couples the editor and meter. On gptel it disables
-automatic summaries, rather than asking users to coordinate three independent
+threshold summaries, rather than asking users to coordinate three independent
 flags. Otherwise automatic rotation could retire the very evidence the model
 is selecting. Manual summaries and the final estimated input limit remain
 available in either strategy for root gptel chats. A retained gptel agent
-bypasses automatic summaries only when its own request qualifies for the
+bypasses threshold summaries only when its own request qualifies for the
 editor. The final input limit still applies, including on the first request.
+If the realized request exceeds that limit, the model cannot edit it before
+dispatch. Both roots and agents can get [one emergency summary](../compaction.md#user-model)
+before the dispatcher checks the rebuilt request again.
 
 ### Claude Code
 

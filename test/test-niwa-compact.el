@@ -21,6 +21,7 @@
 (require 'niwa-execution-transcript)
 (require 'niwa-goal)
 (require 'niwa-gptel-retry)
+(require 'niwa-history)
 (require 'niwa-models)
 (require 'niwa-reminders)
 (require 'niwa-hooks)
@@ -1283,13 +1284,29 @@
         ('run-error (should (equal "run failed" failure)))
         ('rebuild-error (should (equal "rebuild failed" failure)))))))
 
-(niwa-deftest niwa--compact-handle-agent-wait ()
-  ,test
-  (test)
-  :doc "a metered Codex continuation bypasses 80%, then keeps its editor across an overflow summary"
+(defun test-niwa-compact--record-eval (info id output)
+  "Record one completed Eval with ID and OUTPUT in INFO and the transcript."
+  (plist-put info :tool-use (list (list :id id :name "eval")))
+  (gptel--inject-prompt
+   gptel-backend (plist-get info :data)
+   (list (list :type "function_call" :name "eval" :call_id id :arguments "{}")
+         (list :type "function_call_output" :call_id id :output output)))
+  (goto-char (point-max))
+  (insert "\n#+begin_tool (eval)"
+          (propertize (concat "\n(:name \"eval\" :args nil)\n\n" output) 'gptel (cons 'tool id))
+          "\n#+end_tool\n")
+  (set-marker (plist-get info :position) (point-max))
+  (niwa-history-record-tool-batch info))
+
+(niwa-deftest niwa--compact-handle-agent-wait/context-replay
+  (:vars ((installed (advice-member-p #'niwa-history--prepare-buffer-advice
+                                     'gptel--create-prompt-buffer)))
+   :before-each (unless installed (niwa-history-install))
+   :after-each (unless installed (niwa-history-uninstall)))
   (test-niwa-compact--with-persisted-agent
       (agent-buffer invocation session canonical-path parent-buffer)
-    (let* ((gptel--known-backends nil)
+    (let* ((followup ,followup)
+           (gptel--known-backends nil)
            (backend (gptel-make-openai-oauth "Test Codex" :models '(fixture)))
            (niwa-model-context-limit 27200) (niwa-model-reserve-tokens 2000)
            (niwa-compact-auto t) (niwa-compact-estimation-token-threshold 0.8)
@@ -1332,13 +1349,16 @@
               (niwa-compact-estimation-record-token-baseline fsm)
               (setf (gptel-fsm-state fsm) 'WAIT)
               (plist-put info :history '(TRET))
-              (let ((id (number-to-string turn)))
-                (gptel--inject-prompt
-                 backend (plist-get info :data)
-                 (list (list :type "function_call" :name "eval" :call_id id :arguments "{}")
-                       (list :type "function_call_output" :call_id id
-                             :output (make-string (if (= turn 1) 100 20000) ?y)))))
-              (niwa--compact-handle-agent-wait fsm)
+              (test-niwa-compact--record-eval info (number-to-string turn)
+                                             (if (= turn 1) "small" (make-string 20000 ?y)))
+              ;; A fresh WAIT has a first replay item but no dispatched prefix yet.
+              (if (and followup (= turn 2))
+                  (progn
+                    (goto-char (point-max))
+                    (insert "\nContinue inspecting.\n")
+                    (setq fsm (niwa-agent-exec-run #'ignore "explorer" "resume" invocation agent-buffer)
+                          info (gptel-fsm-info fsm)))
+                (niwa--compact-handle-agent-wait fsm))
               (should (= (1- turn) summaries))
               (should (= (1+ turn) (length sent)))
               (let ((last (aref (car sent) (1- (length (car sent))))))
@@ -1346,9 +1366,27 @@
                 (should (string-prefix-p (format "[harness] turn %d | context 21,500 / 25,200" turn)
                                          (plist-get (aref (plist-get last :content) 0) :text)))))
             (should (equal (plist-get (aref (car sent) 0) :content) (niwa-agent-system-prompt agent)))
-            (let ((prefix (plist-get info :niwa-agent-history-prefix)))
-              (should (vectorp prefix))
-              (should (equal prefix (seq-take (car sent) (length prefix))))))))
+            (let* ((before (copy-tree (car sent) t))
+                   (protected (seq-remove (lambda (item) (plist-get item :call_id)) before))
+                   ;; After the system prompt and task, replay starts at a call or its preceding meter.
+                   (first (cl-position-if (lambda (item)
+                                            (or (plist-get item :call_id)
+                                                (equal "developer" (plist-get item :role))))
+                                          before :start 1))
+                   (edit (niwa-working-context-evaluate
+                          fsm nil invocation
+                          (lambda ()
+                            (with-current-buffer (niwa-context-buffer)
+                              (should (search-forward "yyyy" nil t))
+                              (erase-buffer))
+                            (list :status 'success :result "edited")))))
+              (should (member "2" (niwa-working-context--result-ids before)))
+              (should (eq 'success (plist-get (niwa-working-context-stage edit) :status)))
+              (should (equal (seq-take before first) (plist-get info :niwa-agent-history-prefix)))
+              (test-niwa-compact--record-eval info "edit" "edited")
+              (niwa--compact-handle-agent-wait fsm)
+              (should (equal '("edit") (niwa-working-context--result-ids (car sent))))
+              (should (equal (vconcat protected) (seq-take (car sent) (length protected))))))))
       (let* ((events (test-niwa-compact--read-telemetry session))
              (refusal (cl-find 'context-refused events :key (lambda (e) (plist-get e :event))))
              (spans (seq-filter (lambda (e) (eq (plist-get e :event) 'compaction)) events)))
@@ -1356,7 +1394,15 @@
         (should (equal (plist-get refusal :agent-path) "/root/explorer"))
         (should (= 2 (length spans)))
         (dolist (event spans) (should (eq (plist-get event :trigger) 'overflow))))))
+  (followup)
+  :doc "a metered Codex continuation bypasses 80% and can edit the overflow tail"
+  nil
+  :doc "an oversized retained follow-up can edit the replayed tail after its first WAIT"
+  t)
 
+(niwa-deftest niwa--compact-handle-agent-wait ()
+  ,test
+  (test)
   :doc "archives, compacts, rebuilds, and resumes one persisted continuation"
   (test-niwa-compact--with-persisted-agent
       (agent-buffer invocation session canonical-path parent-buffer)
