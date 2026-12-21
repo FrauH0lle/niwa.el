@@ -113,6 +113,23 @@ class OnboardingTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.app.poll("dev123")
 
+    def test_poll_offers_repositories_beyond_five_pages(self):
+        def paged(request, timeout):
+            uri = urlsplit(request.full_url)
+            if not uri.path.endswith("/repositories"):
+                return self.forge(request, timeout)
+            page = int(parse_qs(uri.query).get("page", [1])[0])
+            result = Response(dict(repositories=[dict(id=i, full_name=f"acme/{i}", private=False)
+                                                 for i in range(100 * (page - 1) + 1, 100 * page + 1)]))
+            if page < 6:
+                result.headers["Link"] = f'<https://api.github.com{uri.path}?page={page + 1}>; rel="next"'
+            return result
+
+        self.forge.device = dict(access_token="usertoken")
+        self.app.opener = paged
+        choices = self.app.poll("dev123")["choices"]
+        self.assertEqual([row["repository_id"] for row in choices], list(range(1, 601)))
+
     def test_bind_reports_gaps_then_verified_identity(self):
         self.forge.permissions.pop("contents")
         gap = self.app.bind(42, 400)

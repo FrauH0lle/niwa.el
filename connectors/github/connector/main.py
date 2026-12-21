@@ -198,13 +198,15 @@ class HTTP:
                     raise Rejected() from None
                 raise FetchError(err.code, deadline) from None
 
-    def pages(self, path, *, cache=False, accept=None):
+    def pages(self, path, *, cache=False, accept=None, key=None):
         seen = set()
         while path:
             if path in seen:
                 raise ValueError("GitHub pagination loop")
             seen.add(path)
             data, links, _ = self.call(path, cache=cache, accept=accept)
+            if key is not None:
+                data = data[key]
             if not isinstance(data, list):
                 raise ValueError("Expected a GitHub result list")
             yield from data

@@ -230,20 +230,24 @@ managed, so a manual connection of the same name never matches."
        (when managed (list :rev (car snapshot)))
        (when renewal (list :renewal renewal))))))
 
-(defun niwa-github-onboarding--status (workspace)
-  "Return the owner-visible state of WORKSPACE as a plist."
-  (let ((flow (gethash (niwa-workspace-state-dir workspace) niwa-github-onboarding--flows)))
+(defun niwa-github-onboarding--status (workspace &optional page)
+  "Return WORKSPACE's owner status, including zero-based PAGE of verified choices."
+  (let* ((flow (gethash (niwa-workspace-state-dir workspace) niwa-github-onboarding--flows))
+         (ids (niwa-github-onboarding--ids workspace)))
     (append
      (list :ok t :configured (if niwa-github-onboarding-command t :json-false)
-           :rows (vconcat (delq nil (mapcar (lambda (id) (niwa-github-onboarding--row workspace id))
-                                            (niwa-github-onboarding--ids workspace)))))
+           :rows (vconcat (delq nil (mapcar (lambda (id) (niwa-github-onboarding--row workspace id)) ids))))
      (when-let* ((user (plist-get flow :user)))
-       (list :verified
-             (list :user user :installUrl (plist-get flow :install-url)
-                   :choices (cl-remove-if
-                             (lambda (row) (file-exists-p
-                                            (niwa-github-onboarding--directory workspace (plist-get row :repository_id))))
-                             (plist-get flow :choices))))))))
+       ;; Keep the full selection authority on the host, not in a single sealed frame.
+       (let* ((all (plist-get flow :choices))
+              (choices (if ids (cl-remove-if (lambda (row) (memq (plist-get row :repository_id) ids)) all) all))
+              (size 100)
+              (pages (max 1 (ceiling (length choices) size)))
+              (page (if (natnump page) (min page (1- pages)) 0))
+              (start (* page size)))
+         (list :verified
+               (list :user user :installUrl (plist-get flow :install-url) :page page :pages pages
+                     :choices (cl-subseq choices start (min (+ start size) (length choices))))))))))
 
 (defun niwa-github-onboarding--fail (reply message)
   "Call REPLY with a failure carrying MESSAGE."
@@ -259,23 +263,33 @@ Signal when it is gone or replaced."
       (user-error "This connection changed; reload and try again"))
     record))
 
+(defun niwa-github-onboarding--run-flow (key flow request reply callback)
+  "Run REQUEST for FLOW at KEY.  Call CALLBACK only while FLOW is current.
+A newer verification leaves the previous tab a failure through REPLY."
+  (niwa-github-onboarding--run
+   request (lambda (result)
+             (if (eq flow (gethash key niwa-github-onboarding--flows))
+                 (funcall callback result)
+               (niwa-github-onboarding--fail reply "Another verification replaced this one")))))
+
 (defun niwa-github-onboarding--begin (workspace reply)
   "Start device verification for WORKSPACE and REPLY with the code to enter."
-  (niwa-github-onboarding--run
-   '(:op "begin")
-   (lambda (result)
-     (if (not (eq (plist-get result :ok) t))
-         (funcall reply result)
-       (puthash (niwa-workspace-state-dir workspace)
-                (list :device-code (plist-get result :device_code)
-                      :expires (+ (float-time) (plist-get result :expires_in))
-                      :next (+ (float-time) (plist-get result :interval))
-                      :install-url (plist-get result :install_url))
-                niwa-github-onboarding--flows)
-       (funcall reply (list :ok t :userCode (plist-get result :user_code)
-                            :verificationUri (plist-get result :verification_uri)
-                            :installUrl (plist-get result :install_url)
-                            :interval (plist-get result :interval)))))))
+  (let ((key (niwa-workspace-state-dir workspace)) (flow (list :starting t)))
+    (puthash key flow niwa-github-onboarding--flows)
+    (niwa-github-onboarding--run-flow
+     key flow '(:op "begin") reply
+     (lambda (result)
+       (if (not (eq (plist-get result :ok) t))
+           (progn (remhash key niwa-github-onboarding--flows) (funcall reply result))
+         (puthash key (list :device-code (plist-get result :device_code)
+                            :expires (+ (float-time) (plist-get result :expires_in))
+                            :next (+ (float-time) (plist-get result :interval))
+                            :install-url (plist-get result :install_url))
+                  niwa-github-onboarding--flows)
+         (funcall reply (list :ok t :userCode (plist-get result :user_code)
+                              :verificationUri (plist-get result :verification_uri)
+                              :installUrl (plist-get result :install_url)
+                              :interval (plist-get result :interval))))))))
 
 (defun niwa-github-onboarding--poll (workspace reply)
   "Check in WORKSPACE whether the owner finished GitHub's device authorization.
@@ -284,11 +298,11 @@ Call REPLY with the result."
          (flow (gethash key niwa-github-onboarding--flows)))
     (cond
      ((or (null (plist-get flow :device-code)) (> (float-time) (plist-get flow :expires)))
-      (remhash key niwa-github-onboarding--flows)
+      (when (plist-get flow :device-code) (remhash key niwa-github-onboarding--flows))
       (niwa-github-onboarding--fail reply "Verification expired. Start again"))
      ((< (float-time) (plist-get flow :next)) (funcall reply (list :ok t :status "pending")))
-     (t (niwa-github-onboarding--run
-         (list :op "poll" :device_code (plist-get flow :device-code))
+     (t (niwa-github-onboarding--run-flow
+         key flow (list :op "poll" :device_code (plist-get flow :device-code)) reply
          (lambda (result)
            (let ((status (plist-get result :status)))
              (cond
@@ -339,6 +353,7 @@ Call REPLY with the result."
            (cond
             ;; A later selection, or a binding made meanwhile, wins; this result is stale.
             ((or (not (eq selection (gethash selection-key niwa-github-onboarding--selections)))
+                 (not (eq flow (gethash key niwa-github-onboarding--flows)))
                  (file-exists-p (niwa-github-onboarding--directory workspace id)))
              (niwa-github-onboarding--fail reply "Another selection replaced this one"))
             ((not (eq (plist-get result :ok) t)) (funcall reply result))
@@ -629,7 +644,7 @@ nothing is forgotten and REPLY gets the failure."
   "Apply the owner-authorized FRAME in WORKSPACE and call REPLY with a plist."
   (condition-case err
       (pcase (plist-get frame :action)
-        ("status" (funcall reply (niwa-github-onboarding--status workspace)))
+        ("status" (funcall reply (niwa-github-onboarding--status workspace (plist-get frame :page))))
         ("begin" (niwa-github-onboarding--begin workspace reply))
         ("poll" (niwa-github-onboarding--poll workspace reply))
         ("select" (niwa-github-onboarding--select workspace frame reply))

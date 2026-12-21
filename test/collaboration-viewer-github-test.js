@@ -63,6 +63,8 @@ vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-github.js', 'utf8'), con
   }
   console.log('viewer-github ok');
   await viewSmokeTest();
+  await viewRaces();
+  await duringVerification();
 })().catch(error => { console.error(error); process.exit(1); });
 
 // A minimal DOM: enough to render the panel, read its text and press its buttons.
@@ -149,6 +151,7 @@ async function viewSmokeTest() {
                      choices: [{installation_id: 42, repository_id: 400, full_name: 'acme/widget', private: true}]};
   await view.refresh();
   assert.match(container.textContent, /Verified as tester/);
+  assert.ok(container.find('Check again'));
   await container.find('Connect & check out acme/widget (private)').listeners.click();
   assert.equal(sent.at(-2).action, 'select');
   assert.equal(sent.at(-1).action, 'status');
@@ -212,4 +215,84 @@ async function viewSmokeTest() {
   assert.equal(container.hidden, true);
   assert.throws(() => { context.window.niwaGithubView.create = null; }, TypeError, 'frozen');
   console.log('viewer-github view ok');
+}
+
+async function viewRaces() {
+  const doc = {createElement: tag => new Node(tag)};
+  const container = new Node('div');
+  const sent = [];
+  const view = context.window.niwaGithubView.create({container, doc, send: frame => sent.push(frame)});
+  const reply = (frame, data) => view.reply({...frame, ok: true, configured: true, ...data});
+  const choices = page => ({verified: {page, pages: 2, user: {login: 'tester'},
+    choices: [{full_name: `acme/repo-${page}`, repository_id: page + 1, installation_id: 42}]}});
+  const initial = view.refresh();
+  reply(sent.shift(), choices(0));
+  await initial;
+
+  // An automatic refresh overtakes the page request, not the user's intended page.
+  const next = container.find('Next page').listeners.click();
+  const refresh = view.refresh();
+  const [first, second] = sent.splice(0);
+  assert.deepEqual([first.page, second.page], [1, 1]);
+  reply(second, choices(1));
+  await refresh;
+  reply(first, choices(0));
+  await next;
+  assert.ok(container.find('Connect & check out acme/repo-1'));
+
+  const old = view.refresh();
+  const check = container.find('Check again').listeners.click();
+  const [stale, begin] = sent.splice(0);
+  reply(begin, {ok: false, error: 'Verification failed'});
+  await check;
+  reply(stale, choices(1));
+  await old;
+  assert.match(container.textContent, /Verification failed/);
+  assert.doesNotMatch(container.textContent, /Connect & check out/);
+
+  const starting = container.find('Connect GitHub').listeners.click();
+  const lost = sent.shift();
+  assert.equal(lost.action, 'begin');
+  view.disconnected();
+  await Promise.race([starting, new Promise((_, reject) => setImmediate(() => reject(new Error('begin not retired'))))]);
+  assert.equal(reply(lost, {userCode: 'STALE'}), false);
+  assert.doesNotMatch(container.textContent, /Starting GitHub verification|STALE/);
+  assert.ok(container.find('Connect GitHub'));
+}
+
+async function duringVerification() {
+  const doc = {createElement: tag => new Node(tag)};
+  const container = new Node('div');
+  const notices = [];
+  let view, polling, begins = 0;
+  const firstPoll = new Promise(resolve => { polling = resolve; });
+  let row = {id: 400, repository: 'acme/widget', checkout: 'github-400', rev: 'r1', enabled: true, watching: true, status: 'Ready'};
+  const reply = (frame, data) => view.reply({...frame, ok: true, configured: true, ...data});
+  const send = frame => {
+    if (frame.action === 'poll') { polling(frame); return true; }
+    if (frame.action === 'pause') row = {...row, enabled: false, watching: false, status: 'Paused'};
+    if (frame.action === 'begin') reply(frame, {userCode: `CODE-${++begins}`, interval: 0.001});
+    else if (frame.action === 'status' && begins) reply(frame, {rows: [row], verified: {
+      user: {login: 'tester'}, choices: [{full_name: 'acme/stale', installation_id: 42, repository_id: 501}]}});
+    else reply(frame, {rows: [row]});
+    return true;
+  };
+  view = context.window.niwaGithubView.create({container, doc, send, notice: text => notices.push(text)});
+  await view.refresh();
+  const first = container.find('Add repository').listeners.click();
+  const oldPoll = await firstPoll;
+  await container.find('Pause').listeners.click();
+  await view.refresh();
+  assert.match(container.textContent, /CODE-1/);
+  await container.find('Cancel').listeners.click();
+  assert.doesNotMatch(container.textContent, /Connect & check out acme\/stale/);
+  const showsPause = Boolean(container.find('Resume')) && container.textContent.includes('Paused');
+  const second = container.find('Add repository').listeners.click();
+  reply(oldPoll, {ok: false, error: 'Another verification replaced this one'});
+  await first;
+  assert.match(container.textContent, /CODE-2/);
+  const staleError = container.textContent.includes('Another verification') || notices.length > 0;
+  view.disconnected();
+  await second;
+  assert.deepEqual({showsPause, staleError}, {showsPause: true, staleError: false});
 }

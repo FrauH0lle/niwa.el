@@ -10,6 +10,8 @@
 
 ;;; Code:
 
+(require 'helpers
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name)) "helpers"))
 (require 'ert)
 (require 'cl-lib)
 (require 'niwa-collaboration)
@@ -147,6 +149,26 @@ With CHECKED-OUT the record also says it is checked out."
     (should-not (equal (plist-get (niwa-github-onboarding--read workspace 400) :bind_id)
                        (plist-get (niwa-github-onboarding--read workspace 501) :bind_id)))))
 
+(niwa-deftest niwa-github-onboarding--status/large-installation ()
+  (niwa-github-test--with-workspace nil
+    (let ((choices (vconcat (cl-loop for id from 1 to 10000 collect
+                                     (list :installation_id 42 :account "acme" :repository_id id
+                                           :full_name (format "acme/repository-%05d" id) :private t)))))
+      (should (> (string-bytes (json-serialize choices)) 1048576))
+      (setq replies (list (list :ok t :status "ok" :user '(:login "tester" :id 11) :choices choices)
+                          (niwa-github-test--bound 10000 "acme/repository-10000")
+                          (list :ok t :head niwa-github-test--head)))
+      (puthash (niwa-workspace-state-dir workspace)
+               (list :device-code "code" :expires (+ (float-time) 60) :next 0) niwa-github-onboarding--flows)
+      (act '(:action "poll"))
+      (should (< (string-bytes (json-serialize result :false-object :json-false)) 1048576))
+      (should (= 100 (plist-get (plist-get result :verified) :pages)))
+      (act '(:action "status" :page 99))
+      (should (< (string-bytes (json-serialize result :false-object :json-false)) 1048576))
+      (should (= 10000 (plist-get (aref (plist-get (plist-get result :verified) :choices) 99) :repository_id)))
+      (act '(:action "select" :installation 42 :repository 10000))
+      (should (equal "github-10000" (plist-get (aref (plist-get result :rows) 0) :checkout))))))
+
 (ert-deftest niwa-github-onboarding-checks-out-beside-existing-workspace-files ()
   (niwa-github-test--with-workspace
       (list (niwa-github-test--bound 400 "acme/widget") (list :ok t :path "x" :head niwa-github-test--head))
@@ -267,6 +289,30 @@ With CHECKED-OUT the record also says it is checked out."
                 (lambda (request callback) (setq held (append held (list (cons request callback)))))))
        (cl-flet ((release (reply) (funcall (cdr (pop held)) reply)))
          ,@body))))
+
+(niwa-deftest niwa-github-onboarding--run-flow/replaced-by-failed-begin ()
+  (dolist (action '("begin" "poll"))
+    (niwa-github-test--with-workspace nil
+      (niwa-github-test--held
+        (let ((key (niwa-workspace-state-dir workspace)))
+          (puthash key (list :device-code "old" :expires (+ (float-time) 60) :next 0) niwa-github-onboarding--flows)
+          (act (list :action action))
+          (act '(:action "begin"))
+          (setq held (reverse held))
+          (release '(:ok :json-false :error "Verification failed"))
+          (should (equal (plist-get result :error) "Verification failed"))
+          (release (if (equal action "begin") '(:ok t :device_code "old" :expires_in 60 :interval 5)
+                     niwa-github-test--verified))
+          (should (string-match-p "Another verification" (plist-get result :error)))
+          (should-not (gethash key niwa-github-onboarding--flows)))))))
+
+(niwa-deftest niwa-github-onboarding--begin/failed-recheck ()
+  (niwa-github-test--with-workspace (list '(:ok :json-false :error "Verification unavailable"))
+    (niwa-github-test--verify workspace)
+    (act '(:action "begin"))
+    (should (equal "Verification unavailable" (plist-get result :error)))
+    (act '(:action "status"))
+    (should-not (plist-get result :verified))))
 
 (ert-deftest niwa-github-onboarding-the-latest-selection-wins-whatever-order-the-helper-answers ()
   (dolist (order '(oldest-first newest-first))

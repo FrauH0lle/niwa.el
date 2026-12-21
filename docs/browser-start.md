@@ -27,8 +27,11 @@ instance. Ask your administrator for a replacement if it leaks.
    workspace, so its repositories, notes and tasks stay together.
 5. **Connect GitHub.** Open the workspace's **Connections** tab. In its GitHub
    panel choose **Connect GitHub**, enter the shown code on github.com, install
-   the Niwa GitHub App on your test repository and pick it. **Connect & check
-   out** verifies the repository, clones it into its own `github-<id>` folder
+   the Niwa GitHub App on your test repository and pick it. If approval comes later,
+   choose **Check again** and verify again to refresh the entire list, even
+   when other repositories already appear. This replaces the previous choices.
+   Use **Next page** and **Previous page** for long lists. **Connect & check out**
+   verifies the repository, clones it into its own `github-<id>` folder
    in the workspace (existing files stay untouched) and shows it as a row.
    Then **Start watching**. Use **Add repository** for more repositories;
    **Pause** and **Resume** stop and restart watching. GitHub access is

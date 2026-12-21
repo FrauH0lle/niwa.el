@@ -42,10 +42,12 @@
     /* Resolves with the verified status, or {stopped} with a reason to show. */
     async function verify({onCode, cancelled = () => false}) {
       const code = await request('begin');
+      if (cancelled()) return {stopped: 'Cancelled.'};
       onCode({userCode: code.userCode, uri: code.verificationUri, installUrl: code.installUrl});
       let interval = code.interval || 5;
       while (!cancelled()) {
         await wait(interval * 1000);
+        if (cancelled()) break;
         const reply = await request('poll');
         if (reply.status === 'ok') return reply;
         if (reply.status !== 'pending') return {stopped: STOPS[reply.status] || 'GitHub verification stopped.'};
@@ -59,7 +61,11 @@
     const target = (row, extra = {}) => ({repository: row.id, generation: row.generation, rev: row.rev, ...extra});
     return {
       onFrame, verify,
-      status: () => request('status'),
+      disconnected() {
+        for (const entry of pending.values()) entry.reject(new Error('Disconnected. Try again after reconnecting.'));
+        pending.clear();
+      },
+      status: page => request('status', page ? {page} : {}),
       select: (installation, repository) => request('select', {installation, repository}),
       clone: row => request('clone', target(row)),
       watch: (row, accept) => request('watch', target(row, accept ? {accept} : {})),
@@ -76,7 +82,9 @@
     let status = null;
     let review = null;
     let code = null;
-    let cancelled = false;
+    let generation = 0;
+    let latestStatus = null;
+    let requestedPage = 0;
     let message = '';
 
     const el = (tag, text, attrs = {}) => {
@@ -98,16 +106,41 @@
       try { await action(); } catch (error) { message = error.message; notice(error.message); }
       render();
     }
-    const reload = async () => { status = await client.status(); };
+    async function currentReply(request, isCurrent) {
+      try {
+        const result = await request;
+        if (isCurrent()) return result;
+      } catch (error) {
+        if (isCurrent()) throw error;
+      }
+    }
+    async function reload(page = requestedPage) {
+      const flow = generation;
+      requestedPage = page;
+      const request = client.status(page);
+      latestStatus = request;
+      const result = await currentReply(request, () => latestStatus === request);
+      if (!result) return;
+      // Watchers stay live during verification; only choices belong to the flow.
+      status = code || flow !== generation ? {...result, verified: null} : result;
+      requestedPage = status.verified?.page || 0;
+    }
     // A change to one connection also shows in the Connections list below.
     const reloadAll = async () => { await reload(); changed(); };
 
     async function connect() {
-      cancelled = false;
+      const flow = ++generation;
+      const isCurrent = () => flow === generation;
+      requestedPage = 0;
+      status = {...status, verified: null};
+      code = {};
+      render();
       try {
-        const result = await client.verify({cancelled: () => cancelled, onCode: next => { code = next; render(); }});
+        const result = await currentReply(client.verify({cancelled: () => !isCurrent(),
+          onCode: next => { code = next; render(); }}), isCurrent);
+        if (!result) return;
         if (result.stopped) message = result.stopped;
-      } finally { code = null; }
+      } finally { if (isCurrent()) code = null; }
       await reload();
     }
     async function watch(row, accept) {
@@ -173,27 +206,35 @@
       body.push(...rows.map(repository));
       if (status.restricted) {
         // Connecting and checking out belong to the host owner.
+      } else if (code && !code.userCode) {
+        line('Starting GitHub verification…');
       } else if (code) {
         const step = (label, href) => { const p = el('p'); p.append(link(label, href)); body.push(p); };
         step('First time? Install the Niwa GitHub App on one repository.', code.installUrl);
         step('Open github.com/login/device and enter this code:', code.verificationUri);
         body.push(el('p', code.userCode, {class: 'github-code'}));
         line('This page continues by itself once GitHub confirms. The code is not a password; Niwa never sees your GitHub login.');
-        body.push(button('Cancel', async () => { cancelled = true; }, true));
+        body.push(button('Cancel', () => { generation++; code = null; }, true));
       } else if (review) {
         const {row, accept: {disclosure, changes, digest}} = review;
         line(disclosure || 'Review what this connection may do.');
         for (const change of changes || []) line(`${change.label}: ${change.from} → ${change.to}`);
         body.push(button('Accept and start watching', () => watch(row, digest)), button('Cancel', reload, true));
       } else if (status.verified) {
-        const {user, choices, installUrl} = status.verified;
+        const {user, choices, installUrl, page, pages} = status.verified;
         line(`Verified as ${user.login}. Choose a repository:`);
+        body.push(button('Check again', connect, true));
+        if (pages > 1) {
+          line(`Page ${page + 1} of ${pages}`);
+          if (page > 0) body.push(button('Previous page', () => reload(page - 1), true));
+          if (page + 1 < pages) body.push(button('Next page', () => reload(page + 1), true));
+        }
         for (const row of choices) {
           body.push(button(`Connect & check out ${row.full_name}${row.private ? ' (private)' : ''}`, () => choose(row)));
         }
         if (!choices.length) {
           line('The Niwa GitHub App is not installed on another repository you can access.');
-          body.push(link('Install the app', installUrl), button('Check again', connect, true));
+          body.push(link('Install the app', installUrl));
         }
       } else {
         body.push(button(rows.length ? 'Add repository' : 'Connect GitHub', connect, rows.length > 0));
@@ -214,7 +255,16 @@
     }
 
     return {
-      refresh: () => run(reload),
+      refresh: async () => {
+        try { await reload(); render(); } catch (error) { notice(error.message); }
+      },
+      disconnected() {
+        generation++;
+        latestStatus = null;
+        code = null;
+        client.disconnected();
+        render();
+      },
       frame: () => {},
       reply: frame => client.onFrame(frame)
     };

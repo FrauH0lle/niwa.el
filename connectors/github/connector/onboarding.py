@@ -19,7 +19,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener
 
 from issue_token import assertion, renew
-from main import API, HTTP, NEXT, NoRedirect, check_repo
+from main import API, HTTP, NoRedirect, check_repo
 from wire import FetchError, NETWORK_ERRORS
 
 GITHUB = "https://github.com"
@@ -34,18 +34,6 @@ STOPPED = ("expired_token", "access_denied", "device_flow_disabled", "incorrect_
 
 def positive(value):
     return type(value) is int and value > 0
-
-
-def listing(http, path, key, pages=5):
-    rows = []
-    for _ in range(pages):
-        data, links, _ = http.call(path)
-        rows += data[key]
-        link = NEXT.search(links)
-        if not link:
-            break
-        path = link[1]
-    return rows
 
 
 def form_post(url, fields, opener=None):
@@ -132,15 +120,15 @@ class Onboarding:
         user_http = HTTP(reply["access_token"], self.opener)  # Verification only; never stored.
         user, _, _ = user_http.call("/user")
         choices = []
-        for installation in listing(user_http, "/user/installations?per_page=100", "installations"):
+        for installation in user_http.pages("/user/installations?per_page=100", key="installations"):
             if installation["app_slug"] != slug:
                 continue
             path = f"/user/installations/{installation['id']}/repositories?per_page=100"
             choices += [dict(installation_id=installation["id"], account=installation["account"]["login"],
                              repository_id=row["id"], full_name=row["full_name"], private=row["private"])
-                        for row in listing(user_http, path, "repositories")
+                        for row in user_http.pages(path, key="repositories")
                         if not (row.get("archived") or row.get("disabled"))]
-        return dict(status="ok", user=dict(id=user["id"], login=user["login"]), choices=choices[:100])
+        return dict(status="ok", user=dict(id=user["id"], login=user["login"]), choices=choices)
 
     def token(self, installation_id, repository_id, preset):
         """Mint a one-repository token with exactly PRESET's permissions, or fail."""
