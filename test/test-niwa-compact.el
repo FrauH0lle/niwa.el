@@ -1472,11 +1472,22 @@
         (niwa--compact-handle-agent-wait fsm)
         (should (= 1 waits))
         (should (zerop calls))
+        (cl-letf (((symbol-function 'niwa--compact-provider-wait)
+                   (lambda (_) (user-error "Provider refusal"))))
+          (should (equal '(user-error "Provider refusal")
+                         (should-error (niwa--compact-handle-agent-wait fsm) :type 'user-error)))
+          (should-not failure))
         (setq admitted '(:target-pressure t))
         (niwa--compact-handle-agent-wait fsm)
         (should (= 1 calls))
         (should (= 1 waits))
-        (should (string-search "Damaged receipt" failure)))))
+        (should (string-search "Damaged receipt" failure))
+        ;; Overflow reports why the one emergency summary could not start.
+        (should-not (niwa--compact-overflow-retry fsm))
+        (should (= 2 calls))
+        (should (= 1 waits))
+        (should (string-search "Damaged receipt"
+                               (plist-get (gptel-fsm-info fsm) :niwa-overflow-summary))))))
 
   :doc "archives, compacts, rebuilds, and resumes one persisted continuation"
   (test-niwa-compact--with-persisted-agent
