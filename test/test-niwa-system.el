@@ -9,6 +9,7 @@
 
 (require 'cl-lib)
 (require 'gptel-request)
+(require 'gptel-openai-responses)
 (require 'niwa-claude-code-backend)
 (require 'niwa-coordination)
 (require 'niwa-execution-target)
@@ -169,16 +170,21 @@
   (test)
   :doc "an eligible opt-in conversation is told to manage its context; others are not"
   (with-temp-buffer
-    (dolist (case '((t t t) (t nil nil) (legacy t nil)))
-      (pcase-let ((`(,mode ,eligible ,expected) case))
-        (cl-letf (((symbol-function 'niwa-working-context-enabled-p) (lambda (&rest _) eligible)))
-          (let ((niwa-compaction mode))
-            (dolist (profile '(standard minimal))
-              (let ((prompt (niwa-system-build-prompt profile :retained t
-                                                      :refresh-buffer (current-buffer))))
-                (should (eq expected (and (string-search "Your working context is yours to manage" prompt)
-                                          (string-search "(niwa-context-buffer)" prompt)
-                                          t)))))))))))
+    (setq-local niwa--session (niwa-session--create :workspace (niwa-workspace--create :type (quote file) :id default-directory :root default-directory)))
+    (dolist (case '(supported filtered unsupported legacy))
+      (let ((niwa-compaction (if (eq case 'legacy) 'legacy t))
+            (gptel-backend (unless (eq case 'unsupported) (gptel--make-openai-responses)))
+            (gptel-tools (unless (eq case 'filtered)
+                           (list (niwa-tool-gptel-tool (niwa-tool-ensure "eval"))))))
+        (dolist (profile '(standard minimal))
+          (let ((prompt (niwa-system-build-prompt profile :retained t
+                                                  :refresh-buffer (current-buffer))))
+            (if (eq case 'supported)
+                (progn
+                  (should (string-search "current question" prompt))
+                  (should (string-search "(niwa-context-buffer)" prompt)))
+              (should-not (string-search "(niwa-context-buffer)" prompt))
+              (should-not (string-search "current question" prompt)))))))))
 
 (niwa-deftest niwa-system-build-prompt/verdict-scope ()
   ,test

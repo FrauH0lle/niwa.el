@@ -56,7 +56,7 @@ Transport credentials are not retained.
 
 Retention does not require sending every completed batch. The opt-in
 [working selection](0142-edit-the-working-selection.md) can omit or reorder
-whole batches, or replace them with assistant notes. It does not edit the
+conversation parts, including whole batches, or replace them with assistant notes. It does not edit the
 stored originals or grant notes the authority of retained reminders.
 
 Prompt-copy preparation removes hidden audit/render metadata between runs of

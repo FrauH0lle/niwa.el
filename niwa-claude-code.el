@@ -443,7 +443,14 @@ Labelling changes nothing about the stop."
   (niwa-claude-code-usage-observe owner notification)
   (when (niwa-agent-invocation-p owner)
     (niwa-goal-charge-agent-progress owner))
-  (niwa-claude-code-context-observe owner notification))
+  (let* ((info (niwa-engine-info owner))
+         (input (plist-get info :niwa-claude-input-pending))
+         (context (plist-get info :niwa-claude-context-pending)))
+    (niwa-claude-code-context-observe owner notification)
+    ;; Include newly acknowledged deliveries, never the unfinished response.
+    (when (or (and input (not (plist-get (niwa-engine-info owner) :niwa-claude-input-pending)))
+              (and context (not (plist-get (niwa-engine-info owner) :niwa-claude-context-pending))))
+      (niwa-claude-code--note-edit-boundary owner))))
 
 ;;; Native history restart (opt-in)
 
@@ -596,7 +603,7 @@ Totals, turn count and `:niwa-native-edit' persist."
 ;;; Boundary bookkeeping for native edits
 
 (defun niwa-claude-code--note-edit-boundary (request)
-  "Record REQUEST's completed tool boundary for the opted-in editor.
+  "Record REQUEST's completed dispatch boundary for the opted-in editor.
 Only text up to this nonadvancing marker may be edited; it is the cheap,
 scan-free counterpart of the transcript the next batch is still extending."
   (let ((info (niwa-engine-info request)))

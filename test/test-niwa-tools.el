@@ -31,6 +31,7 @@
 (require 'niwa-transcript)
 (require 'niwa-transcript-audit)
 (require 'niwa-tools)
+(require 'niwa-selection)
 (require 'niwa-pending-inputs)
 (require 'niwa-tool-task)
 (require 'niwa-tool-goal)
@@ -460,6 +461,12 @@
           (should-not (niwa-session-pending-steering session))
           (should (equal (list dropped)
                          (niwa-session-active-dropped-file-grants session)))
+          (with-current-buffer buf
+            (let* ((span (car (niwa-transcript-audit-buffer-spans 'transformed-dispatch)))
+                   (id (car (plist-get (plist-get span :record) :images))))
+              (should id)
+              (should (equal (base64-encode-string "pixels" t)
+                             (plist-get (niwa-selection-image session id) :data)))))
           ;; Later turns must not inherit the steering image as chat context.
           (with-current-buffer buf
             (should-not (local-variable-p 'gptel-context))))

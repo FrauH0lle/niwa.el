@@ -118,6 +118,7 @@ Only the same prompt object can retain its slot; never match by content."
               ("text" (push (alist-get 'text part) text))
               ("image" (push (cons (alist-get 'mimeType part) (alist-get 'data part)) media)))
           (let ((source (plist-get part :source))
+                (image (plist-get part :image))
                 (inline (plist-get part :inline_data))
                 (url (plist-get part :image_url)))
             (cond
@@ -126,6 +127,8 @@ Only the same prompt object can retain its slot; never match by content."
                    (equal (plist-get part :type)
                           (if (equal (plist-get source :media_type) "application/pdf") "document" "image")))
               (push (cons (plist-get source :media_type) (plist-get source :data)) media))
+             (image (push (cons (concat "image/" (plist-get image :format))
+                                (plist-get (plist-get image :source) :bytes)) media))
              (inline (push (cons (plist-get inline :mime_type) (plist-get inline :data)) media))
              (url
               (unless (stringp url) (setq url (plist-get url :url)))

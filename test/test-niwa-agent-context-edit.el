@@ -118,7 +118,8 @@
                  (lambda ()
                    (dolist (copy (list (niwa-context-buffer t) (niwa-context-buffer)))
                      (with-current-buffer copy
-                       (should (equal (string-trim (buffer-string)) "result-own"))))
+                       (should (string-search "Task" (buffer-string)))
+                       (should (string-search "result-own" (buffer-string)))))
                    (with-current-buffer (niwa-context-buffer) (erase-buffer) (insert "own note"))
                    (list :status 'success :result "edited")))))
       (should (eq (plist-get (niwa-working-context-stage edit) :status) 'success)))
@@ -157,7 +158,7 @@
           (should (string-search "Parent-only goal" (prin1-to-string (plist-get info :data))))
           (niwa-history-note-dispatch info)
           (niwa-agent-context-test--batch info path)
-          (let ((groups (niwa-selection-groups (niwa-working-context--begin) (point-max))))
+          (let ((groups (niwa-selection-groups (point-min) (point-max))))
             (insert (niwa--format-hook-audit-record
                      (niwa-selection-receipt groups '(("parent note")) (point-max)))))
           (setq snapshot (niwa-compact-evidence-context-snapshot 'all)))))
@@ -187,7 +188,8 @@
                              :history-prefix-regions (list (cons (point-min) task))))
                (evidence (plist-get (niwa-compact-evidence-select target (point-max) t) :content)))
           (should-not (string-search "result-/root/a/b" evidence))
-          (should (string-search "parent note" evidence))
+          (should-not (string-search "parent note" evidence))
+          (should-not (string-search "Task" evidence))
           (should (string-search "own note" evidence))
           (should (string-search "result-tail" evidence))
           (should-not (string-search "result-own" evidence)))
@@ -211,7 +213,7 @@
                     (should-not niwa-compact-estimation--usage-totals)
                     (should (equal live (niwa-agent-context-test--parse)))))
               (delete-file file)))))))
-  :doc "a copied batch identical to the agent's stays untouched, even on a follow-up"
+  :doc "a child can drop its own copy of an identical ancestor batch, even on follow-up"
   (dolist (backend (list (gptel--make-openai-responses) (gptel--make-openai) (gptel--make-anthropic)))
     (let ((snapshot
            (with-temp-buffer
@@ -230,7 +232,7 @@
             (niwa-agent-context-test--edit fsm followup)
             (let* ((data (plist-get (gptel-fsm-info fsm) :data))
                    (key (niwa-history--message-key data)) (items (plist-get data key)))
-              (should (equal '("own" "tail") (niwa-working-context--result-ids items)))
+              (should (equal '("tail") (niwa-working-context--result-ids items)))
               (should (equal data (niwa-agent-context-test--parse)))))))))
   :doc "a detached child carries its superseding selection through a native history fork"
   (with-temp-buffer

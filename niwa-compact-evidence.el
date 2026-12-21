@@ -582,9 +582,8 @@ compaction was in flight remain in place."
                                '(gptel ignore)))))))
 
 (defun niwa-compact-evidence-cleared-through (resolved)
-  "Return the end of a discarded nonempty prefix in RESOLVED."
+  "Return the end of a selected nonempty prefix in RESOLVED."
   (when-let* ((record (plist-get resolved :record))
-              ((null (plist-get record :selection)))
               ((> (plist-get record :frontier) 0)))
     (plist-get resolved :end)))
 
@@ -708,14 +707,10 @@ AGGRESSIVE selects whether to preserve the ordinary recent-turn tail."
   (let* ((resolved (niwa-compact-evidence-resolution target))
          (record (plist-get resolved :record))
          (body-start (plist-get target :body-start))
-         ;; A child's first response can follow its batch opening audit.
-         ;; Project the complete group even when the task anchor ends inside it.
-         (task (and record (plist-get target :invocation)
-                    (niwa-compact-evidence-agent-task-heading)))
-         (first (and task (car (plist-get resolved :groups))))
-         (body-start (if (and first (< (cadr first) (- body-start task) (caddr first)))
-                         (+ task (cadr first)) body-start))
-         (covered (and record (plist-get resolved :end)))
+         ;; A reordered selection is one indivisible prefix, including any
+         ;; inherited task and prior summary.  Neither may be restored twice.
+         (covered (niwa-compact-evidence-cleared-through resolved))
+         (body-start (if covered (plist-get resolved :begin) body-start))
          (ordinary (niwa-compact-evidence-tail-start limit aggressive body-start))
          ;; Keep moved groups together; an unprojected tail must not resurrect
          ;; a discarded result or split an exchange across the rotation.
@@ -725,7 +720,7 @@ AGGRESSIVE selects whether to preserve the ordinary recent-turn tail."
                              limit)
                        ordinary))
          (regions (niwa-compact-evidence--regions-without-isolated-turns
-                   (append (plist-get target :history-prefix-regions)
+                   (append (unless covered (plist-get target :history-prefix-regions))
                            (list (cons body-start (max body-start tail-start))))))
          (turns (niwa-compact-evidence-preserved-tail-turn-count tail-start limit aggressive)))
     (when (and record (or (not (eq (plist-get target :invocation) niwa--agent-invocation))

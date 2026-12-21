@@ -1302,5 +1302,18 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
             (when (buffer-live-p restored)
               (test-niwa-session-persistence--release-and-kill restored session))))))))
 
+(niwa-deftest niwa-claude-code-send/first-edit (:quiet t)
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" '((toolBatches . [[((name . "eval") (id . "first")
+                                                (args . ((expression . "(with-current-buffer (niwa-context-buffer) (erase-buffer) (insert \"MODEL NOTE\"))"))))]])
+                               (suppressResponseOnStop . t) (terminalReasons . t)))
+            (cons "fresh" '((responseText . "FINAL-ANSWER"))))
+    (send "QUESTION-TO-DROP")
+    (let ((fresh (car (niwa-claude-code-rollover-test--prompts trace "fresh"))))
+      (should fresh)
+      (should (string-search "MODEL NOTE" fresh))
+      (should-not (string-search "QUESTION-TO-DROP" fresh))
+      (should (string-search "QUESTION-TO-DROP" (buffer-string))))))
+
 (provide 'test-niwa-claude-code-rollover)
 ;;; test-niwa-claude-code-rollover.el ends here

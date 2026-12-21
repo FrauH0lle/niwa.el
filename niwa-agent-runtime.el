@@ -237,7 +237,7 @@
 (autoload 'niwa-view-agent-live-transcript-start "niwa-view-agent")
 
 ;; `niwa-working-context'
-(autoload 'niwa-working-context-agent-engine "niwa-working-context")
+(autoload 'niwa-working-context-engine "niwa-working-context")
 (autoload 'niwa-working-context-settle "niwa-working-context")
 (defvar niwa-compaction)
 (defvar niwa-working-context--pending)
@@ -627,7 +627,7 @@ next turn started in the same buffer; that turn's state is left alone."
                   (info (gptel-fsm-info fsm))
                   ((or (not (plist-get info :niwa-agent-invocation))
                        (eq invocation (plist-get info :niwa-agent-invocation)))))
-        (dolist (key '(:data :niwa-edit :niwa-agent-history-prefix :niwa-agent-history-first))
+        (dolist (key '(:data :niwa-edit))
           (when (plist-get info key) (plist-put info key nil))))
       (setq niwa-transcript-audit--buffer-records nil
             niwa-transcript-audit--buffer-record-bytes 0))))
@@ -1332,7 +1332,7 @@ conversation's optional execution directory, never a resource grant."
                     (setf (niwa-agent-configuration-context-editing-p configuration)
                           (eq niwa-compaction t))
                     (setf (niwa-agent-configuration-context-editing-p configuration)
-                          (and (niwa-working-context-agent-engine
+                          (and (niwa-working-context-engine
                                 gptel-backend gptel-tools)
                                t))
                     (setf (niwa-agent-system-prompt child)

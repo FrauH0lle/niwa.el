@@ -72,6 +72,12 @@ submits without admitting the turn."
         (setq result (niwa-model-switch-test--run ?q))
         (should (equal '(?t ?c ?q) (plist-get result :asked)))
         (should-not (funcall (plist-get result :switched)))
+        (let ((gptel-tools nil))
+          (should (equal '(?c ?q) (plist-get (niwa-model-switch-test--run ?q) :asked))))
+        (setf (niwa-session-plan-mode niwa--session) t)
+        (unwind-protect
+            (should (equal '(?c ?q) (plist-get (niwa-model-switch-test--run ?q) :asked)))
+          (setf (niwa-session-plan-mode niwa--session) nil))
         ;; Compact switches; Niwa summarizes local history at once and leaves
         ;; Claude's native history to the first gptel request.
         (setq result (niwa-model-switch-test--run ?c))

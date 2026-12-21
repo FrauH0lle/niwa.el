@@ -141,9 +141,9 @@ is appended after this immutable snapshot; parent turns added later are not
 synchronized into the child.
 
 An eligible retained agent can [edit its working context](reminders.md#working-context-opt-in)
-only for completed tool exchanges after its own initial task. The task's
-`NIWA_AGENT_PATH` identifies that boundary even in a nested fork. Inherited
-dialogue and tool results stay outside both Eval copies. On gptel, replay omits
+including its initial task and its private copy of inherited dialogue. Removing
+a task from the selection does not change the agent's assignment or its
+host-owned task marker. On gptel, replay omits
 ancestors' hidden reminder deliveries, including their meter readings. Claude
 Code can [continue in a fresh conversation](compaction.md#working-selection-on-claude-code).
 A child's edits never change the parent's conversation or file-read state.

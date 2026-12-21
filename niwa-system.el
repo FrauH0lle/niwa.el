@@ -107,8 +107,7 @@
 
 ;; `niwa-working-context'
 (defvar niwa-compaction)
-(autoload 'niwa-working-context-agent-engine "niwa-working-context")
-(autoload 'niwa-working-context-enabled-p "niwa-working-context")
+(autoload 'niwa-working-context-engine "niwa-working-context")
 
 (defvar niwa-system--source-dir
   (niwa-library-source-directory (or load-file-name buffer-file-name))
@@ -813,10 +812,7 @@ possibly empty, selects those names instead; presets set it with
                           (buffer (niwa-system-context-refresh-buffer context))
                           ((buffer-live-p buffer))
                           (engine (with-current-buffer buffer
-                                    (if niwa--agent-invocation
-                                        (niwa-working-context-agent-engine gptel-backend gptel-tools)
-                                      (when (niwa-working-context-enabled-p)
-                                        (if (niwa-engine-external-p gptel-backend) 'claude-code 'gptel))))))
+                                    (niwa-working-context-engine gptel-backend gptel-tools))))
                 (concat (niwa-system-render-prompt-file "prompts/system/context-management.md")
                         (niwa-system-render-prompt-file
                          (if (eq engine 'claude-code)

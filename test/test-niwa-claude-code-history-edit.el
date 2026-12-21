@@ -159,7 +159,13 @@
       (funcall call "a" "DROP-ME")
       (funcall call "b" (concat (make-string 9200 ?x) "KEEP-TAIL"))
       ;; Even an earlier sibling in the editing Eval's batch must be retained.
-      (should-error (niwa-working-context-evaluate request request nil #'niwa-context-buffer))
+      (niwa-working-context-evaluate
+       request request nil
+       (lambda ()
+         (with-current-buffer (niwa-context-buffer)
+           (should (string-search "ORIGINAL-QUESTION" (buffer-string)))
+           (should-not (string-search "DROP-ME" (buffer-string))))
+         nil))
       (plist-put info :niwa-native-edit-limit (copy-marker (point-max)))
       (funcall call "sibling" "UNSEEN-SIBLING")
       (should (= 2 (length (niwa-selection-groups (point-min) (plist-get info :niwa-native-edit-limit)))))
@@ -201,7 +207,7 @@
       (let* ((rows (lambda () (mapcar (lambda (span) (plist-get span :record))
                                       (niwa-transcript-audit-buffer-spans 'working-context-edit))))
              (row (car (funcall rows))))
-        (should (equal (list 'applied 'claude-code 1 1)
+        (should (equal (list 'applied 'claude-code 1 2)
                        (mapcar (lambda (key) (plist-get row key)) '(:status :engine :removed :kept))))
         (should (string-suffix-p "· fresh Claude conversation\n" (niwa-view--format-hook-audit-block row nil)))
         (should-not (string-search (niwa--hook-audit-record-payload row) (funcall excerpt))))

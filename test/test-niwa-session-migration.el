@@ -116,6 +116,37 @@
              (list :type kind :keys (list (cons id (if stale "changed" hash))) :slots slots))
             (niwa--format-hook-audit-record '(:type working-context-edit :before 123 :after 45)))))
 
+(niwa-deftest niwa-migrate-session--v0.13.0-sidecar/prompts (:quiet t)
+  (dolist (suffix '("Your working context is yours to manage.
+In live eval, `(niwa-context-buffer)` returns an Org buffer of your completed tool exchanges.
+You can edit it to remove, shorten or reorganize anything and add notes; your version is what gets sent next.
+`(niwa-context-buffer t)` returns the unedited originals for recovering passages.
+Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work.
+After each turn the harness appends one line with the turn number, the current context size against its limit, tokens so far and elapsed time.
+A request over the limit gets one automatic summary as a last resort and stops before sending if it still does not fit."
+                    "Your working context is yours to manage.
+In live eval, `(niwa-context-buffer)` returns an Org buffer of your completed tool exchanges.
+You can edit it to remove, shorten or reorganize anything and add notes; your version is what gets sent next.
+`(niwa-context-buffer t)` returns the unedited originals for recovering passages.
+Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work.
+The harness reports measured context usage when available.
+After a confirmed stop, edits start a fresh Claude conversation with selected text evidence, not native history or prior tool images.
+Native auto-compaction can still occur."))
+    (dolist (kind '(enabled disabled custom))
+      (let* ((prompt (concat "Private instructions\n\n" suffix (when (eq kind 'custom) "!")))
+             (agent (list :system-prompt prompt))
+             (configuration (list :agent agent :context-editing (not (eq kind 'disabled))))
+             (registry (list (list :configuration configuration))))
+        (niwa-migrate-session--v0.13.0-sidecar (list :agent-registry registry))
+        (let ((updated (plist-get agent :system-prompt)))
+          (if (eq kind 'enabled)
+              (progn
+                (should (string-prefix-p "Private instructions\n\n" updated))
+                (should (string-search "current question" updated))
+                (should-not (string-search "completed tool exchanges" updated)))
+            (should (equal prompt updated)))
+          (should (eq (plist-get configuration :context-editing) (not (eq kind 'disabled)))))))))
+
 (niwa-deftest niwa-migrate-session--v0.13.0-sidecar (:quiet t)
   (dolist (source '(nil "/repo" "/ssh:example:/repo/"))
     (let ((data (niwa-migrate-session--v0.13.0-sidecar (list :worktree-source-root source))))
@@ -302,6 +333,7 @@
                          (let* ((row (plist-get (car (last (niwa-transcript-audit-buffer-spans 'working-context))) :record))
                                 (group (car (niwa-selection-groups (point) (point-max))))
                                 (batch (car (last (plist-get row :sources)))))
+                           (should (niwa-selection-resolve (point-min) (point-max) row nil nil (point)))
                            (should (eq 'batch (plist-get batch :role)))
                            (should (= (plist-get batch :begin)
                                       (+ (cadr group) (plist-get (cdar (plist-get data :agent-transcripts)) :task-offset))))))

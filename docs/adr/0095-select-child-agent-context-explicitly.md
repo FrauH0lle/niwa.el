@@ -6,7 +6,8 @@ Status: accepted
 
 `agent-start` requires `task_name` and `message`, with optional `role`, `context`,
 `model`, and `effort`. Omitted or `none` context isolates the child. `all` and
-positive decimal values copy an immutable selection of effective parent dialogue;
+positive decimal values copy a snapshot of effective parent dialogue;
+the child can [trim its copy](0142-edit-the-working-selection.md) without changing the parent;
 `summary` supplies task-focused generated background without a verbatim tail.
 Selection never reconstructs raw turns replaced by compaction.
 

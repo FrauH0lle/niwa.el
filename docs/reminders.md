@@ -250,17 +250,19 @@ works for a particular file.
 
 Set `niwa-compaction` to `t` before opening an experimental root
 session (default `legacy`). When available, live `eval` can use
-`(niwa-context-buffer)` to edit a temporary Org copy of completed tool
-exchanges, and `(niwa-context-buffer t)` to recover passages from the
-read-only originals in the active segment. Both copies expire after that
-Eval. User messages, harness guidance and the current batch are outside the
-copy. The editor requires Niwa's live Eval in the filtered request. Plan
+`(niwa-context-buffer)` to edit a temporary Org copy of the conversation
+through the last dispatch, even on the first tool call. It includes the current
+question, reasoning available to Niwa, complete tool batches and deliveries
+such as mail and meter readings. It excludes the system prompt, current state
+and unfinished work. `(niwa-context-buffer t)` returns read-only originals in
+the active segment, including previously omitted passages. Both copies expire
+after that Eval. The editor requires live Eval in the filtered request. Plan
 mode and segments with isolated shared-item turns do not get it.
 
 Following [Freehand's prompt](https://github.com/microsoft/FreeHand/blob/f0e2395f46d07c3b55b51c285fd200db9df9979c/src/freehand/prompt.md),
 eligible roots and retained agents get the `context-management` component
 once in their system prompt, not as a recurring editor reminder. It explains
-how to manage completed exchanges with live Eval and how the harness reports
+how to manage the conversation with live Eval and how the harness reports
 usage. Claude Code gets the fresh-conversation caveat instead of the gptel
 request limit warning.
 
@@ -280,8 +282,8 @@ On Claude Code, edits can start a [fresh native conversation](compaction.md#work
 with selected text evidence. Native compaction can still occur.
 
 On gptel, only `input` and `messages` support editing, not Gemini's `contents`.
-Keep a whole exchange intact to preserve its tool identity. Other text is
-an assistant note. A successful edit affects the next request, not the
+Unchanged parts keep their roles once. Rewriting, splitting or duplicating a
+part produces literal assistant notes, not new tools or user instructions. A successful edit affects the next request, not the
 displayed conversation. After acceptance, a read without a demonstrably
 retained result can return the file again. See [ADR 0142](adr/0142-edit-the-working-selection.md)
 for the receipt and recovery rules.

@@ -1413,12 +1413,6 @@
                                          (plist-get (aref (plist-get last :content) 0) :text)))))
             (should (equal (plist-get (aref (car sent) 0) :content) (niwa-agent-system-prompt agent)))
             (let* ((before (copy-tree (car sent) t))
-                   (protected (seq-remove (lambda (item) (plist-get item :call_id)) before))
-                   ;; After the system prompt and task, replay starts at a call or its preceding meter.
-                   (first (cl-position-if (lambda (item)
-                                            (or (plist-get item :call_id)
-                                                (equal "developer" (plist-get item :role))))
-                                          before :start 1))
                    (edit (niwa-working-context-evaluate
                           fsm nil invocation
                           (lambda ()
@@ -1428,11 +1422,11 @@
                             (list :status 'success :result "edited")))))
               (should (member "2" (niwa-working-context--result-ids before)))
               (should (eq 'success (plist-get (niwa-working-context-stage edit) :status)))
-              (should (equal (seq-take before first) (plist-get info :niwa-agent-history-prefix)))
               (test-niwa-compact--record-eval info "edit" "edited")
               (niwa--compact-handle-agent-wait fsm)
               (should (equal '("edit") (niwa-working-context--result-ids (car sent))))
-              (should (equal (vconcat protected) (seq-take (car sent) (length protected))))))))
+              (should (equal (aref before 0) (aref (car sent) 0)))
+              (should-not (string-search "yyyy" (prin1-to-string (car sent))))))))
       (let* ((events (test-niwa-compact--read-telemetry session))
              (refusal (cl-find 'context-refused events :key (lambda (e) (plist-get e :event))))
              (spans (seq-filter (lambda (e) (eq (plist-get e :event) 'compaction)) events)))

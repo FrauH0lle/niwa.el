@@ -233,19 +233,19 @@ other input commitments installed by mention expansion."
   (let* ((info (niwa-engine-info request)) (tx (plist-get info :niwa-native-edit))
          (limit (plist-get tx :limit)) (groups (plist-get tx :groups)))
     (plist-put info :niwa-native-edit nil)
-    (unless (and groups (plist-get info :niwa-native-restart)
+    (unless (and tx (plist-get info :niwa-native-restart)
                  (niwa-claude-code-history-editable-p request)
                  (eq (plist-get tx :start) (plist-get info :niwa-claude-history))
                  (eq (marker-buffer limit) (current-buffer)))
       (error "Stale Claude working context edit"))
     (niwa-transcript-normalize-properties)
-    (let* ((begin (niwa-working-context--begin))
+    (let* ((begin (point-min))
            (all (niwa-selection-groups begin (point-max)))
            ;; Stream insertion can advance even the copied marker past Eval.
            (current (seq-take all (length groups)))
            (next (nth (length groups) all)))
-      (let ((receipt (niwa-working-context-revalidate
-                      tx (if next (min limit (+ begin (cadr next))) limit) current)))
+      (let ((receipt (plist-get (niwa-working-context-revalidate
+                      tx (if next (min limit (+ begin (cadr next))) limit) current) :record)))
         (save-excursion
           (goto-char (point-max))
           (insert (niwa--format-hook-audit-record receipt)
@@ -272,7 +272,8 @@ other input commitments installed by mention expansion."
                 :hide-render-data t :tool-results-dir directory :item-function emit)))
            (dispatch (record preceding)
              (format-parts preceding)
-             (funcall emit "user" (plist-get record :text) (plist-get record :images))))
+             (funcall emit (if (eq (plist-get record :type) 'summary) "compaction-summary" "user")
+                      (plist-get record :text) (plist-get record :images))))
         (mapconcat (lambda (range)
                      (format-parts (niwa-selection-project (car range) (cdr range) resolved
                                                            (and selected #'dispatch))))
@@ -314,7 +315,7 @@ Without an edit, keep the bounded excerpt.  Reuse RESOLVED if supplied."
          (record (plist-get resolved :record))
          (bounds (if child (niwa-compact-evidence-agent-summary-bounds)
                    (niwa-session-artifacts-segment-summary-bounds)))
-         (bounds (and bounds (<= (plist-get bounds :end) end) bounds))
+         (bounds (and (not record) bounds (<= (plist-get bounds :end) end) bounds))
          (ranges (if bounds
                      (list (cons (point-min) (plist-get bounds :begin))
                            (cons (plist-get bounds :end) end))

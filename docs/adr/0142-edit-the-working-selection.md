@@ -4,9 +4,8 @@ Status: experimental, opt-in. Extends [ADR 0115](0115-retain-delivered-conversat
 
 ## Draft revision for review: edit the conversation, refresh the reminders
 
-**Compact discovery, current-state rebuilds, incremental delivery, durable selection replay and Claude seeds are implemented.**
-The remaining draft replaces the tool-only editor and token
-audit in the [current decision](#current-decision). It keeps the opt-in,
+**Compact discovery, current-state rebuilds, incremental delivery, durable replay, Claude seeds and full live editing are implemented.**
+The remaining draft replaces the token audit in the [current decision](#current-decision). It keeps the opt-in,
 admission, cancellation, publication and native stop contracts below.
 
 A long Claude conversation reportedly restarted near 290k input tokens from
@@ -30,7 +29,7 @@ mail unread, repeat a tool or change what a history link identifies.
 
 In live Eval, `(niwa-context-buffer)` gives an ordinary temporary Org buffer
 in sent order through the last request. `(niwa-context-buffer t)` gives
-read-only originals for recovering passages, paged with the source history.
+read-only originals for recovering passages in the active segment.
 Both expire with Eval. No tool exchange is required before editing. Describe
 the boundary once in eligible prompts; the meter reports status, not a
 threshold for pruning. The editor does not confer Eval access or relax Plan,
@@ -192,8 +191,8 @@ before the dispatcher checks the rebuilt request again.
 A hidden receipt names the covered parts of this conversation in order,
 with role-sensitive digests, body-relative positions, selected references
 and literal assistant notes. Positions help locate a part, but do not prove
-its identity. The editor still changes only complete tool exchanges. The
-receipt also covers the intervening dialogue. Keep later work once. An
+its identity. The [live editor](#model-interface-and-trust) covers the entire
+dispatched conversation, including the latest question. Keep later work once. An
 explicitly empty selection drops the covered prefix; no receipt leaves it
 intact. Record a changed user input alongside its authored source when Niwa
 observes the transformation at dispatch. Rewrites inside a native provider
@@ -252,7 +251,7 @@ never prepend a full excerpt or independently resend the original question.
 The transcript and native files are not
 rewritten to match the selection. This is not a segment rotation.
 
-A retained agent edits only exchanges after its persisted task heading.
+A retained agent can omit its task text without removing its host identity.
 For both engines the host marks that heading and checkpoints its position;
 text alone, including the correct path in an inherited example, is not proof.
 Publish its private transcript and scoped detachment together. The same
@@ -268,15 +267,13 @@ native reference and the single parent RESULT together.
 ### gptel
 
 Root chats and eligible retained agents can use live Eval to edit disposable
-Org copies of completed tool exchanges. The stored conversation remains the
-source for display, recovery
-and provider replay. There is no second editable history file. Segments with
+Org copies through the last dispatch, even before a completed batch. The
+stored conversation remains the source for display, recovery and replay. There is no second editable history file. Segments with
 isolated shared-item turns and externally managed history are excluded.
 
-An [eligible agent](../reminders.md#working-context-opt-in) owns only the
-exchanges after its initial task. Its invocation and request must match.
-Protect the inherited prefix even when an ancestor and child have identical
-tool exchanges. The selection and meter belong to that agent, not the parent.
+An [eligible agent](../reminders.md#working-context-opt-in) edits its own
+copy of inherited dialogue as well as its task and subsequent exchanges.
+Its invocation and request must match. The selection and meter belong to that agent, not the parent.
 
 | Event | Effect |
 | --- | --- |
@@ -285,7 +282,7 @@ tool exchanges. The selection and meter belong to that agent, not the parent.
 | Staged edit cannot be applied | Notify the user and queue a notice for the same model turn, never for a replacement request. |
 | Next response reaches tool preparation or completion | Record the selection if the same request and segment still own it. |
 | Failure, cancellation or loss of ownership before acceptance, or agent tool limit without redispatch | Discard the provisional selection. No tools are undone. |
-| Rotation | Summarize selected evidence, archive canonical history and retire selections whose sources were archived. Rebuild with the agent's frozen system prompt and protect the new prefix for later edits. |
+| Rotation | Summarize selected evidence, archive canonical history and retire selections whose sources were archived. Rebuild with the agent's frozen system prompt and a fresh state prefix. |
 | Source no longer matches a saved selection | Refuse replay without changing the saved selection. Restore the original transcript or clear the conversation. |
 
 Use the full topic without a region: an excluding topic, branch or region

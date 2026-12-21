@@ -14,6 +14,7 @@
 (autoload 'niwa-transcript--tool-id-in-range "niwa-transcript")
 (require 'niwa-selection-address)
 (require 'niwa-tool-media)
+(require 'niwa-attachment)
 
 ;; `niwa-history'
 (autoload 'niwa-history-source "niwa-history")
@@ -22,6 +23,7 @@
 ;; `niwa-working-context'
 (autoload 'niwa-working-context--begin "niwa-working-context")
 (autoload 'niwa-working-context-resolve "niwa-working-context")
+(autoload 'niwa-transcript-summary-body "niwa-transcript")
 (autoload 'niwa-transcript-summary-source "niwa-transcript")
 (autoload 'niwa-context-delivery-state-p "niwa-context-delivery")
 
@@ -61,6 +63,16 @@ Use STAGING instead during fork publication."
     (if dir (niwa-tool-media--write-media-store-record record dir (unless staging session))
       (niwa-tool-media--cache-put id record))
     id))
+
+(defun niwa-selection-prompt-images (session prompt media)
+  "Retain the images actually serialized for SESSION in PROMPT from MEDIA."
+  (let* ((body (or (plist-get prompt :content) (plist-get prompt :parts)))
+         (parts (nreverse (cdr (niwa-attachment--wire body nil)))))
+    (when-let* ((images (plist-get prompt :images)))
+      (unless (= (length images) (length media)) (error "Unverified image count"))
+      (setq parts (cl-map 'list (lambda (item bytes) (cons (cadr item) bytes)) media images)))
+    (cl-loop for (mime . data) in parts when (string-prefix-p "image/" mime)
+             collect (niwa-selection-store-image session mime data))))
 
 (defun niwa-selection-image (session id)
   "Resolve submitted image ID in SESSION, refusing missing or changed data."
@@ -116,7 +128,10 @@ Measure backwards from each attached audit so leading drawers can move."
                (list :type 'inherited-note :length (- end start)
                      :digest (secure-hash 'sha256 (substring-no-properties text start end)))) parts)
         (setq at end)))
-    (if parts (apply #'concat (nreverse (cons (substring text at) parts))) text)))
+    (let ((copy (if parts (apply #'concat (nreverse (cons (substring text at) parts)))
+                  (copy-sequence text))))
+      (remove-text-properties 0 (length copy) '(niwa-selection-dispatch nil) copy)
+      copy)))
 
 (defun niwa-selection--changes (begin end)
   "Return ordered replacements for trusted metadata within BEGIN and END."
@@ -146,53 +161,74 @@ Measure backwards from each attached audit so leading drawers can move."
                                            (substring raw (length (string-trim-right raw)))) record) changes)))))))
     (nreverse changes)))
 
-(defun niwa-selection--sources (groups begin limit)
-  "Index authored parts and GROUPS from BEGIN through LIMIT."
+(defun niwa-selection--sources (groups begin limit &optional resolved task)
+  "Index authored parts and GROUPS from BEGIN through LIMIT.
+Keep materialized parts only on RESOLVED.  TASK separates an inherited
+copy from its owner's first prompt; never inherit a parent's deliveries."
   (let* ((origin (niwa-session-artifacts-content-start (current-buffer)))
-         (at (max begin origin)) (index 0) (print-level nil) (print-length nil) sources)
-    (cl-labels ((add (role start end data)
-                  (push (list :id nil :role role :begin (- start origin) :end (- end origin)
-                              :digest (secure-hash 'sha256 (prin1-to-string (cons role data)))) sources)))
-      ;; A compacted child keeps its task before the summary.
-      (when-let* ((summary (car (niwa-transcript-summary-source
-                                 at (or (> begin (point-min)) (get-text-property begin 'niwa-agent-task)))))
+         (at (max begin origin)) (index 0) (print-level nil) (print-length nil)
+         (task (or task (and (> begin (point-min)) begin))) sources parts)
+    (cl-labels
+        ((add (role start end data &optional text record)
+           (push (list :id (cl-incf index) :role role :begin (- start origin) :end (- end origin)
+                       :digest (secure-hash 'sha256 (prin1-to-string (cons role data)))) sources)
+           (when resolved (push (list (or text (buffer-substring start end)) record) parts)))
+         (ordinary (start end)
+           (when (< start end)
+             (save-excursion
+               (save-restriction
+                 (narrow-to-region start end)
+                 (pcase-dolist (`(,role ,from ,to) (niwa-transcript-segments start end))
+                   (unless (memq role '(ignored render-data))
+                     (let ((text (string-trim (buffer-substring-no-properties from to))))
+                       (unless (string-empty-p text) (add role from to text)))))))))
+         (dialogue (start end)
+           (let ((changes (niwa-selection--changes start end)))
+             (unless (and task (<= end task))
+               (dolist (span (niwa-transcript-audit-buffer-spans 'injected-reminders start end))
+                 (let ((record (plist-get span :record)))
+                   (dolist (event (plist-get record :items))
+                     (unless (niwa-context-delivery-state-p event)
+                       (push (list (niwa-transcript--audit-block-start (current-buffer) (plist-get span :start))
+                                   (niwa-transcript--audit-block-end (current-buffer) (plist-get span :end))
+                                   (niwa--format-hook-audit-record (list :type 'injected-reminders :items (list event)))
+                                   nil event) changes))))))
+             (dolist (change (cl-stable-sort (nreverse changes) #'< :key #'car))
+               (pcase-let ((`(,from ,to ,text . ,metadata) change))
+                 (ordinary start from)
+                 (cond ((cadr metadata) (add 'event from to (cadr metadata) text (cadr metadata)))
+                       ((car metadata)
+                        ;; Batched steering can contain trusted attribution blocks.
+                        (unless (cl-loop with stop = (+ from (plist-get (car metadata) :length))
+                                         for at = from then (next-single-property-change at 'gptel nil stop)
+                                         while (< at stop) always (memq (get-text-property at 'gptel) '(nil niwa-hook-audit)))
+                          (niwa-selection-fail))
+                        (add 'dispatch from to (car metadata) text (car metadata)))
+                       ((not (string-empty-p text)) (add 'note from to text text)))
+                 (setq start to)))
+             (ordinary start end))))
+      (when-let* ((summary (car (niwa-transcript-summary-source at task)))
                   ((<= (cdr summary) (if groups (+ begin (cadar groups)) limit))))
         (push (list 'summary (- (car summary) begin) (- (cdr summary) begin)) groups))
       (dolist (group (append groups '(nil)))
         (let ((to (if group (+ begin (cadr group)) limit)))
-          (when (< at to)
-            ;; The role scanner can otherwise extend a live user run into
-            ;; the following tool wrapper, which changes at first save.
-            (pcase-dolist (`(,role ,start ,end) (save-excursion
-                                                  (save-restriction
-                                                    (narrow-to-region at to)
-                                                    (niwa-transcript-segments at to))))
-              (unless (memq role '(ignored render-data))
-                (let ((text (string-trim (buffer-substring-no-properties start end))))
-                  (unless (string-empty-p text) (add role start end text)))))
-            (dolist (span (niwa-transcript-audit-buffer-spans 'injected-reminders at to))
-              (when-let* ((events (cl-remove-if #'niwa-context-delivery-state-p
-                                               (plist-get (plist-get span :record) :items))))
-                (add 'event (plist-get span :start) (plist-get span :end) events)))
-            (dolist (change (niwa-selection--changes at to))
-              (unless (string-empty-p (caddr change))
-                (add 'dispatch (car change) (cadr change)
-                     (cons (substring-no-properties (caddr change)) (plist-get (nth 3 change) :images))))))
+          (when (and task (< at task to)) (dialogue at task) (setq at task))
+          (when (< at to) (dialogue at to))
           (when group
             (setq at (+ begin (caddr group)))
             (let ((record (car group)))
               (if (eq record 'summary)
-                  (add 'summary to at (string-trim (buffer-substring-no-properties to at)))
+                  (let ((text (niwa-transcript-summary-body (cons to at))))
+                    (add 'summary to at text text (list :type 'summary :text text)))
                 (add 'batch to at (list (plist-get record :id) (plist-get record :source-hash)
-                                        (plist-get record :messages)))))))))
-    ;; The role scanner skips hidden dispatches and deliveries.
-    (let ((ordered (sort sources (lambda (a b) (< (plist-get a :end) (plist-get b :end))))))
-      (dolist (source ordered) (plist-put source :id (cl-incf index)))
-      ordered)))
+                                        (plist-get record :messages)) nil record)))))))
+    (when resolved (plist-put resolved :parts (vconcat (nreverse parts))))
+    (nreverse sources)))
 
 (defun niwa-selection-receipt (groups slots limit &optional begin)
   "Freeze GROUPS with ephemeral editor SLOTS between BEGIN and LIMIT."
-  (niwa-selection-freeze groups slots (niwa-selection--sources groups (or begin (niwa-working-context--begin)) limit)))
+  (niwa-selection-freeze groups slots (niwa-selection--sources groups (or begin (point-min)) limit nil
+                                                              (when (bound-and-true-p niwa--agent-invocation) (niwa-working-context--begin)))))
 
 (defun niwa-selection-freeze (groups slots sources)
   "Freeze validated GROUPS and SLOTS against the resolved SOURCES."
@@ -223,79 +259,63 @@ Measure backwards from each attached audit so leading drawers can move."
         (niwa-selection-fail)))
     actual))
 
-(defun niwa-selection-slots (groups record)
-  "Derive editable tool slots from validated RECORD and current GROUPS."
-  (if (not record) (cl-loop for i below (length groups) collect (list i))
-    (let ((ids (make-hash-table :test #'eql)) (i 0) (slot 0)
-          (slots (make-vector (length groups) nil)) (items (plist-get record :selection)))
-      (dolist (source (plist-get record :sources))
-        (when (eq (plist-get source :role) 'batch)
-          (puthash (plist-get source :id) i ids) (cl-incf i)))
-      (unless (and (plist-member record :selection) (<= i (length groups))) (niwa-selection-fail))
-      (dolist (source (plist-get record :sources))
-        (if (eq (plist-get source :role) 'batch)
-            (progn
-              (while (and items (or (consp (car items)) (gethash (car items) ids)))
-                (let ((item (pop items)))
-                  (push (if (consp item) (cadr item) (gethash item ids)) (aref slots slot))))
-              (cl-incf slot))
-          (unless (equal (pop items) (plist-get source :id)) (niwa-selection-fail))))
-      (when items (niwa-selection-fail))
-      (cl-loop for index from i below (length groups) do (aset slots index (list index)))
-      (mapcar #'nreverse slots))))
-
 (defun niwa-selection-note (text)
   "Return TEXT as literal assistant context, not Org control syntax."
   (propertize (concat "\n" (substring-no-properties text) "\n")
               'gptel 'response 'niwa-history-fragment 'working-note 'niwa-selection-note (list text)))
 
-(defun niwa-selection-resolve (begin limit record &optional groups editing)
-  "Resolve RECORD in BEGIN..LIMIT once, including GROUPS when EDITING."
+(defun niwa-selection-resolve (begin limit record &optional groups editing task)
+  "Resolve RECORD in BEGIN..LIMIT once, including GROUPS when EDITING.
+TASK marks the first owned child prompt after inherited material."
   (let* ((groups (or groups (and (or editing record) (niwa-selection-groups begin limit))))
-         (sources (and (or editing record) (niwa-selection--sources groups begin limit)))
-         (count (plist-get record :frontier)))
+         (resolved (list :record record :begin begin :groups groups :project (and record t)))
+         (sources (and (or editing record) (niwa-selection--sources groups begin limit resolved task)))
+         (count (or (plist-get record :frontier) 0)))
     (when record (niwa-selection--validate record sources))
-    (list :record record :begin begin :groups groups :sources sources
-          :project (and record t)
-          :slots (when (or editing (plist-get record :selection)) (niwa-selection-slots groups record))
-          :end (when record
-                 (if (zerop count) begin
-                   (+ (niwa-session-artifacts-content-start (current-buffer))
-                      (plist-get (nth (1- count) sources) :end)))))))
+    (plist-put resolved :sources sources)
+    (when record
+      (plist-put resolved :end (if (zerop count) begin
+                                 (+ (niwa-session-artifacts-content-start (current-buffer))
+                                    (plist-get (nth (1- count) sources) :end)))))
+    (when editing
+      (plist-put resolved :old
+                 (append (mapcar (lambda (item) (if (integerp item) (1- item) (cadr item)))
+                                 (plist-get record :selection))
+                         (number-sequence count (1- (length sources))))))
+    resolved))
+
+(defun niwa-selection-edit (resolved items limit)
+  "Install ITEMS through LIMIT on ephemeral RESOLVED, returning it."
+  (let ((sources (plist-get resolved :sources)))
+    (plist-put resolved :record
+               (list :type 'working-context :frontier (length sources) :sources sources
+                     :selection (mapcar (lambda (item) (if (integerp item) (1+ item) (list :note item))) items)))
+    (plist-put resolved :end limit)
+    resolved))
 
 (defun niwa-selection-project (begin end &optional resolved dispatch)
   "Return selected source within BEGIN and END using RESOLVED evidence.
-When DISPATCH is supplied, pass each retained transformed input record and
+When DISPATCH is supplied, pass each retained transformed input or summary and
 its preceding text separately, returning the final remainder."
   (let* ((resolved (or resolved (niwa-working-context-resolve)))
-         (changes (niwa-selection--changes begin end))
+         (record (plist-get resolved :record)) (covered (plist-get resolved :end))
+         (start (max (or (plist-get resolved :begin) begin) (niwa-session-artifacts-content-start (current-buffer))))
          (cursor begin) parts)
-    (when-let* ((record (plist-get resolved :record)) (start (plist-get resolved :begin))
-                (covered (plist-get resolved :end)) ((and (< start end) (> covered begin))))
-      (let ((groups (plist-get resolved :groups)))
-        (if (null (plist-get record :selection))
-            (push (list (max begin start (niwa-session-artifacts-content-start (current-buffer)))
-                        (min end covered) "") changes)
-          (cl-loop with by-index = (vconcat groups)
-                   for group in groups for slot in (plist-get resolved :slots)
-                   for from = (+ start (cadr group)) for to = (+ start (caddr group))
-                   when (and (< from end) (> to begin)) do
-                   (unless (and (>= from begin) (<= to end)) (niwa-selection-fail))
-                   (push (list from to
-                               (mapconcat (lambda (item)
-                                            (if (stringp item) (niwa-selection-note item)
-                                              (let ((g (aref by-index item)))
-                                                (buffer-substring (+ start (cadr g)) (+ start (caddr g))))))
-                                          slot "")) changes)))))
-    (dolist (change (sort changes (lambda (a b) (if (= (car a) (car b)) (> (cadr a) (cadr b)) (< (car a) (car b))))))
-      (when (> (cadr change) cursor)
+    (cl-labels ((emit (text meta)
+                  (if (and dispatch (memq (plist-get meta :type) '(transformed-dispatch summary)))
+                      (progn (funcall dispatch meta (apply #'concat (nreverse parts))) (setq parts nil))
+                    (push text parts))))
+      (when (and record (< start end) (> covered begin))
+        (unless (and (<= begin start) (<= covered end)) (niwa-selection-fail))
+        (push (buffer-substring begin start) parts)
+        (dolist (item (plist-get record :selection))
+          (if (integerp item) (apply #'emit (aref (plist-get resolved :parts) (1- item)))
+            (push (niwa-selection-note (cadr item)) parts)))
+        (setq cursor covered))
+      (dolist (change (niwa-selection--changes cursor end))
         (when (< (car change) cursor) (niwa-selection-fail))
         (push (buffer-substring cursor (car change)) parts)
-        (if (and dispatch (nth 3 change))
-            (progn
-              (funcall dispatch (nth 3 change) (apply #'concat (nreverse parts)))
-              (setq parts nil))
-          (push (caddr change) parts))
+        (emit (caddr change) (nth 3 change))
         (setq cursor (cadr change))))
     (apply #'concat (nreverse (cons (buffer-substring cursor end) parts)))))
 

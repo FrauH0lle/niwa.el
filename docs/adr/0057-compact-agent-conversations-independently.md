@@ -8,7 +8,7 @@ archives rather than new transcript identities. Parent compaction does not mutat
 
 The original task anchor is not sufficient for a retained agent: a later
 assignment can supersede it, and a generated summary can omit that assignment.
-Compaction therefore carries the latest direct follow-up task or immediate-parent
+Without a working selection, compaction carries the latest direct follow-up task or immediate-parent
 MAIL verbatim outside the summary, unless the preserved tail or pending input
 already includes it. Selection uses canonical transcript spans after the child's
 own task marker, excluding inherited history, peer mail, quoted controls, and

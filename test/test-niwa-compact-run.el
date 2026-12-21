@@ -291,28 +291,30 @@
 (niwa-deftest niwa-compact-run--prepare ()
   ,test
   (test)
-  :doc "an empty selection does not supply an omitted previous summary or skill registry"
-  (with-temp-buffer
-    (niwa--transcript-org-mode)
-    (setq-local niwa--session (niwa-session--create :turn-count 3))
-    (setf (niwa-session-invoked-skills niwa--session)
-          (list (niwa-skill-invocation-record--create
-                 :name "old" :turn 1 :agent-path "/root" :prepared-body "Omitted skill")))
-    (insert (niwa-session-artifacts-summary-block "Omitted summary")
-            "Omitted task.\n" (propertize "Omitted answer.\n" 'gptel 'response))
-    (let ((record (niwa-selection-receipt nil nil (point-max))))
-      (insert (niwa--format-hook-audit-record (plist-put record :selection nil))
-              (propertize "Fresh evidence.\n" 'gptel 'response)))
-    (let ((state (niwa-compact-run--state-create
-                  :aggressive t :purpose 'continuation :target (niwa-compact-target-main-target))))
-      (niwa-compact-run--prepare state (point-max) '(:summary-policy policy) nil nil nil nil)
-      (should-not (plist-get (niwa-compact-run--state-target state) :previous-summary))
-      (should (string-search "Fresh evidence" (niwa-compact-run--state-old-content state)))
-      (should-not (string-search "Omitted" (niwa-compact-run--state-old-content state))))
-    (erase-buffer)
-    (insert (niwa-session-artifacts-summary-block "Summary of fresh evidence")
-            "New task.\n" (propertize "New reply.\n" 'gptel 'response))
-    (should-not (string-search "Omitted" (niwa-compact-evidence-summary-context-evidence "absent"))))
+  :doc "an edited selection does not supply an omitted previous summary or skill registry"
+  (dolist (selection '(nil ((:note "My note"))))
+    (with-temp-buffer
+      (niwa--transcript-org-mode)
+      (setq-local niwa--session (niwa-session--create :turn-count 3))
+      (setf (niwa-session-invoked-skills niwa--session)
+            (list (niwa-skill-invocation-record--create
+                   :name "old" :turn 1 :agent-path "/root" :prepared-body "Omitted skill")))
+      (insert (niwa-session-artifacts-summary-block "Omitted summary")
+              "Omitted task.\n" (propertize "Omitted answer.\n" 'gptel 'response))
+      (let ((record (niwa-selection-receipt nil nil (point-max))))
+        (insert (niwa--format-hook-audit-record (plist-put record :selection selection))
+                (propertize "Fresh evidence.\n" 'gptel 'response)))
+      (let ((state (niwa-compact-run--state-create
+                    :aggressive t :purpose 'continuation :target (niwa-compact-target-main-target))))
+        (niwa-compact-run--prepare state (point-max) '(:summary-policy policy) nil nil nil nil)
+        (should-not (plist-get (niwa-compact-run--state-target state) :previous-summary))
+        (when selection (should (string-search "My note" (niwa-compact-run--state-old-content state))))
+        (should (string-search "Fresh evidence" (niwa-compact-run--state-old-content state)))
+        (should-not (string-search "Omitted" (niwa-compact-run--state-old-content state))))
+      (erase-buffer)
+      (insert (niwa-session-artifacts-summary-block "Summary of fresh evidence")
+              "New task.\n" (propertize "New reply.\n" 'gptel 'response))
+      (should-not (string-search "Omitted" (niwa-compact-evidence-summary-context-evidence "absent")))))
 
   :doc "a receipt committed in later work cannot restore a discarded tool or cross rotation"
   (with-temp-buffer

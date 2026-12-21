@@ -60,8 +60,8 @@ workloads have no transcript segments and do not advertise this capability.
 ### Working selection on Claude Code
 
 With `niwa-compaction` set to `t`, an eligible root or retained agent can use
-[live Eval](reminders.md#working-context-opt-in) to select completed tool
-exchanges and add notes. After a confirmed stop at a tool boundary, Niwa
+[live Eval](reminders.md#working-context-opt-in) to select conversation
+parts and add notes. After a confirmed stop at a tool boundary, Niwa
 continues that request in a fresh Claude conversation in the same chat.
 Niwa quotes the selected conversation and adds subsequent work, without
 separately repeating the question. Retained user images come from verified
@@ -161,8 +161,8 @@ Retained gptel agents bypass their continuation summary gate only for
 requests [eligible for the editor](reminders.md#working-context-opt-in).
 Other gptel agents keep their usual automatic policy, even when the root
 uses model-directed context. Eligible Claude children can [edit their own
-selection](#working-selection-on-claude-code) without changing inherited
-context, parent or sibling history. Claude's automatic compaction stays on.
+selection](#working-selection-on-claude-code) without changing the history
+of a parent or sibling. Claude's automatic compaction stays on.
 
 In both strategies the root and agent chat dispatchers check the realized
 request, including staged reminders and tool results, against usable input.
@@ -617,10 +617,11 @@ ignored Org property drawer; follow-up headings do not. Niwa marks the initial
 heading at insertion and saves its body-relative offset in that agent's
 sidecar entry. Only the marked heading with the matching path can anchor
 selection or compaction. A literal drawer in inherited text cannot grant
-access, and a transcript without a saved mark has no editable suffix. On
-the child's first compaction, inherited live context is included in the summary
-input but removed from the rewritten transcript; only the child's own task
-block, the new summary, and its configured recent tail remain verbatim.
+access. On first compaction, inherited context enters the summary input
+rather than the rewritten transcript. With a working selection, use only
+selected content through the cut. Do not copy an omitted task, summary or
+mail back from the original transcript. Retain the host's task anchor even
+when the assignment text is gone.
 
 Later continuation compactions update the existing anchored summary in place:
 the previous summary is supplied as authoritative retained context, the latest

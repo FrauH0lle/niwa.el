@@ -370,8 +370,29 @@ Only note settings and session metadata used the NOTE marker."
   "Keep existing sessions in DATA on the user retention policy."
   (plist-put data :origin 'user))
 
+(defun niwa-migrate-session--v0.13.0-guidance (configuration)
+  "Update the exact frozen built-in Eval suffix of eligible CONFIGURATION."
+  (when-let* (((eq (plist-get configuration :context-editing) t))
+              (agent (plist-get configuration :agent))
+              (prompt (plist-get agent :system-prompt))
+              ((stringp prompt)))
+    ;; The hashes pin the two shipped sections including the engine-specific tail.
+    (dolist (spec
+             '((736 . "627967d53ba7706d0e7704c664d94e94de4d1752ece82c276ab415df4540c268")
+           (706 . "f33c078db270ba173260449218e82a21e04c2b6caea8a3694b78b8da8e189554")))
+      (let ((start (- (length prompt) (car spec))))
+        (when (and (or (zerop start) (and (>= start 2) (equal (substring prompt (- start 2) start) "\n\n")))
+                   (equal (secure-hash 'sha256 (substring prompt start)) (cdr spec)))
+          (setf (plist-get agent :system-prompt)
+                (concat (substring prompt 0 start)
+                        (string-replace "your completed tool exchanges."
+                                        "your conversation through the last request, including the current question but not the system prompt or current state reminders."
+                                        (substring prompt start)))))))))
+
 (defun niwa-migrate-session--v0.13.0-sidecar (data)
   "Seed checkout ancestry, reset delivery bases and index DATA by publication."
+  (dolist (entry (plist-get data :agent-registry))
+    (niwa-migrate-session--v0.13.0-guidance (plist-get entry :configuration)))
   (dolist (entry (plist-get data :workspace-instruction-hashes)) (setcdr entry nil))
   (setf (plist-get data :ancestor-checkout-roots)
         (when-let* ((source (plist-get data :worktree-source-root)))
@@ -876,8 +897,19 @@ Return ordered (FROM TO DELTA) edits in original body coordinates."
                 ((or 'working-context 'native-selection)
                  (setq records (cons record (cl-remove kind records :key (lambda (r) (plist-get r :type)))))
                  (let* ((to (niwa-transcript--audit-block-start (current-buffer) (+ at shift)))
-                        (groups (niwa-selection-groups begin to)))
-                   (niwa-selection-receipt groups (niwa-migrate-session--slots groups records) to begin)))
+                        (groups (niwa-selection-groups (point-min) to))
+                        (task (and (> begin (point-min)) begin))
+                        (count (cl-loop for group in groups while (<= (+ (point-min) (caddr group)) begin) count t))
+                        (owned (nthcdr count groups))
+                        (slots (niwa-migrate-session--slots owned records)))
+                   (when (and owned (< (+ (point-min) (cadar owned)) begin))
+                     (error "Tool batch crosses task boundary"))
+                   (niwa-selection-freeze
+                    groups
+                    (append (cl-loop for i below count collect (list i))
+                            (cl-loop for slot in slots collect
+                                     (cl-loop for part in slot collect (if (integerp part) (+ count part) part))))
+                    (niwa-selection--sources groups (point-min) to nil task))))
                 ('injected-reminders
                  (when-let* ((id (plist-get record :native)))
                    (setq record (copy-sequence record))

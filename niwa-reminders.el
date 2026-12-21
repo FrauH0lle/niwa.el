@@ -711,13 +711,6 @@ before any transcript receipt or consumption is committed."
                       (niwa-reminders--write-injection-record info buffer entries phase record))
                     (when prefix
                       (niwa-attachment-rebase (plist-get info :niwa-attachments) previous data)
-                      (when-let* ((old (plist-get info :niwa-agent-history-prefix)))
-                        ;; Refresh only the state part of the frozen ancestor prefix.
-                        (let ((end (+ (length (niwa-context-delivery-without-state old base))
-                                      (length state))))
-                          (plist-put info :niwa-agent-history-prefix
-                                     (seq-subseq (plist-get data (niwa-history--message-key data)) 0 end))))
-
                       (plist-put info :niwa-refresh-context nil)
                       (plist-put info :niwa-state-prefix nil))
                     (when (or prefix state)

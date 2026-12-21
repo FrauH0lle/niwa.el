@@ -1,10 +1,9 @@
-;;; niwa-working-context.el --- Editable completed tool exchanges -*- lexical-binding: t -*-
+;;; niwa-working-context.el --- Editable conversation selection -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
 ;; A live Eval gets a disposable Org copy, never the source or provider data.
-;; Each original batch owns a slot between immutable messages.  A slot may
-;; become empty, assistant text, or complete originals in a different order.
+;; Unchanged parts keep their roles.  Other text becomes assistant notes.
 ;; Only the selection is recorded, using the transcript's existing audit log.
 ;; Each edit or refusal also leaves a `working-context-edit' audit row for the
 ;; view; like every audit block it is never part of provider data.
@@ -49,7 +48,7 @@
 ;; `niwa-context-delivery'
 (autoload 'niwa-context-delivery-realized "niwa-context-delivery")
 (autoload 'niwa-context-delivery-owner "niwa-context-delivery")
-(autoload 'niwa-context-delivery-without-state "niwa-context-delivery")
+(autoload 'niwa-history-serialize "niwa-history")
 
 ;; `niwa-engine'
 (declare-function niwa-engine-info "niwa-engine" (owner))
@@ -103,12 +102,12 @@ RECORD is nil when only a failed edit's AUDIT row is pending.")
   (when-let* ((tool (niwa-tool-get "eval" "niwa")))
     (cl-find tool tools :key #'niwa-tool-for-gptel)))
 
-(defun niwa-working-context-agent-engine (backend tools)
-  "Return the editor engine for a new agent with frozen BACKEND and TOOLS.
-The task boundary must already exist.  Before serialization only advertise
+(defun niwa-working-context-engine (backend tools)
+  "Return the editor engine for this transcript with BACKEND and TOOLS.
+An agent task boundary must already exist.  Before serialization only advertise
 known input/messages providers or Claude's native editor.  Dispatch still
 checks the actual payload and filtered roster."
-  (when (and niwa--agent-invocation (niwa-working-context-enabled-p nil t)
+  (when (and (niwa-working-context-enabled-p nil t)
              (niwa-working-context--live-eval-p tools))
     (cond
      ((niwa-engine-external-p backend)
@@ -134,19 +133,19 @@ with its prompt, so a later change cannot expose it to an unguided editor."
 With INFO, also require Niwa's live Eval in the filtered gptel roster.
 NATIVE allows Claude to check the same transcript boundary independently."
   (and (niwa-working-context-buffer-p (current-buffer)) (bound-and-true-p niwa--session)
+       (not (niwa-session-plan-mode niwa--session))
        (or (not niwa--agent-invocation)
            (and (niwa-agent-invocation-p niwa--agent-invocation)
                 (eq (current-buffer) (niwa-agent-invocation-buffer niwa--agent-invocation))
                 (niwa-agent-invocation-transcript-relative-path niwa--agent-invocation)
                 (not (niwa-agent-invocation-plan-read-only niwa--agent-invocation))
-                (not (niwa-session-plan-mode niwa--session))
                 (or native (not (niwa-engine-external-p gptel-backend)))
                 (or (not info)
-                    (and (eq niwa--agent-invocation (plist-get info :niwa-agent-invocation))
-                         (niwa-working-context-editable-payload-p (plist-get info :data))))
+                    (eq niwa--agent-invocation (plist-get info :niwa-agent-invocation)))
                 (niwa-working-context--begin)))
        (or (not info)
-           (niwa-working-context--live-eval-p (plist-get info :tools)))
+           (and (niwa-working-context-editable-payload-p (plist-get info :data))
+                (niwa-working-context--live-eval-p (plist-get info :tools))))
        (not (niwa-shared-conversation-ranges))))
 
 (defun niwa-working-context-resolve (&optional groups limit)
@@ -170,7 +169,7 @@ an initial edit.  GROUPS can supply already collected tool batches."
           ('inherited-note (setq project t)))))
     (when (and (nth 2 pending) (eq (car pending) (or niwa--agent-invocation niwa--current-request)))
       (setq owned (nth 2 pending)))
-    (let ((resolved (niwa-selection-resolve begin end owned groups limit)))
+    (let ((resolved (niwa-selection-resolve (point-min) end owned groups limit (and niwa--agent-invocation begin))))
       (when project (plist-put resolved :project t))
       (when dispatches (plist-put resolved :dispatches dispatches))
       resolved)))
@@ -183,53 +182,62 @@ an initial edit.  GROUPS can supply already collected tool batches."
   "Verify TX at LIMIT against current dialogue and optional GROUPS."
   (let ((now (niwa-working-context-resolve groups limit)))
     (unless (and (equal (plist-get tx :record) (plist-get now :record))
-                 (equal (plist-get tx :slots) (plist-get now :slots))
                  (equal (plist-get tx :sources) (plist-get now :sources)))
       (error "Stale working context edit"))
-    (niwa-selection-freeze (plist-get now :groups) (plist-get tx :new) (plist-get now :sources))))
+    (niwa-selection-edit now (plist-get tx :new) limit)))
 
-(defun niwa-working-context--visible (text group)
-  "Return editable Org for GROUP in TEXT, without metadata or properties."
-  (let ((at (cadr group)) (end (caddr group)) parts)
-    (while (< at end)
-      (let ((next (next-single-property-change at 'gptel text end)))
-        (unless (memq (get-text-property at 'gptel text) '(niwa-hook-audit niwa-render-data))
-          (push (substring-no-properties text at next) parts))
-        (setq at next)))
-    (string-trim-left (apply #'concat (nreverse parts)))))
+(defun niwa-working-context--visible (source part)
+  "Return editable Org for SOURCE and its materialized PART."
+  (let* ((role (plist-get source :role)) (text (car part)) (record (cadr part))
+         (name (pcase role ('event (plist-get record :type)) ('dispatch 'user) ('response 'assistant)
+                      ('batch 'tool) (_ role)))
+         (body (pcase role
+                 ('event (plist-get record :body))
+                 ('batch (let ((at 0) parts)
+                           (while (< at (length text))
+                             (let ((next (next-single-property-change at 'gptel text (length text))))
+                               (unless (memq (get-text-property at 'gptel text) '(niwa-hook-audit niwa-render-data))
+                                 (push (substring-no-properties text at next) parts))
+                               (setq at next)))
+                           (apply #'concat (nreverse parts))))
+                 (_ (substring-no-properties text)))))
+    (concat "* " (capitalize (symbol-name name)) "\n" (string-trim body) "\n"
+            (when (eq role 'batch)
+              (when (cl-loop for entry across (plist-get record :messages)
+                             thereis (or (plist-get entry :encrypted_content)
+                                         (and (vectorp (plist-get entry :content))
+                                              (cl-loop for item across (plist-get entry :content)
+                                                       thereis (plist-get item :signature)))))
+                "[Opaque reasoning bound to this batch]\n"))
+            (mapconcat (lambda (_) "[User image]\n") (plist-get record :images) ""))))
 
 (defun niwa-context-buffer (&optional originals)
   "Return this live Eval's working Org buffer.
-With ORIGINALS, return a separate read-only copy of all completed batches
-for recovering passages.  Both copies expire when this Eval finishes."
+With ORIGINALS, return a separate read-only copy of all conversation parts
+through the last dispatch.  Both copies expire when this Eval finishes."
   (let* ((tx niwa-working-context--eval) (key (if originals :originals :buffer))
          (info (plist-get tx :info)))
     (unless info (error "Working context requires enabled live Eval"))
     (or (plist-get tx key)
         (with-current-buffer (plist-get info :buffer)
-          (unless (plist-get tx :groups)
-            ;; The editor may have been enabled since the last tool batch.
+          (unless (plist-get tx :limit)
             (niwa-transcript-normalize-properties)
             (let* ((native (plist-get tx :native))
                    (limit (if native (or (plist-get info :niwa-native-edit-limit) (plist-get info :position))
                             (plist-get info :niwa-history-start)))
-                   (text (buffer-substring (niwa-working-context--begin) limit))
-                   (resolved (niwa-working-context-resolve nil limit))
-                   (groups (plist-get resolved :groups)))
-              (plist-put tx :record (plist-get resolved :record))
-              (plist-put tx :sources (plist-get resolved :sources))
+                   (resolved (niwa-working-context-resolve nil limit)))
+              (dolist (field '(:record :sources :old :groups)) (plist-put tx field (plist-get resolved field)))
               (plist-put tx :limit (copy-marker limit nil))
-              (unless groups (error "No completed tool exchanges yet"))
-              (plist-put tx :groups groups)
-              (plist-put tx :visible (vconcat (mapcar (lambda (g) (niwa-working-context--visible text g)) groups)))
-              (plist-put tx :slots (plist-get resolved :slots))))
+              (plist-put tx :visible
+                         (vconcat (cl-map 'list #'niwa-working-context--visible
+                                          (plist-get resolved :sources) (plist-get resolved :parts))))))
           (let ((buffer (generate-new-buffer " *niwa working context*")))
             (plist-put tx key buffer)
             (with-current-buffer buffer
               (niwa--transcript-org-mode)
-              (dolist (item (if originals (number-sequence 0 (1- (length (plist-get tx :groups))))
-                              (apply #'append (plist-get tx :slots))))
-                (insert (if (stringp item) item
+              (dolist (item (if originals (number-sequence 0 (1- (length (plist-get tx :visible))))
+                              (plist-get tx :old)))
+                (insert (if (stringp item) (concat item "\n")
                           (propertize (aref (plist-get tx :visible) item) 'niwa-source item))))
               (goto-char (point-min))
               (setq buffer-read-only originals)
@@ -249,17 +257,8 @@ for recovering passages.  Both copies expire when this Eval finishes."
               ((stringp (car pieces)) (setcar pieces (concat (car pieces) text)))
               (t (push text pieces)))
         (setq at end)))
-    ;; Keep surviving exchanges in place when possible.  Never move or
-    ;; overwrite the intervening user messages and harness observations.
-    (let* ((old (plist-get tx :slots)) (new (make-vector (length old) nil))
-           (slot (cl-position-if #'identity old)))
-      (unless slot (error "No completed exchange to anchor edits"))
-      (dolist (piece (nreverse pieces))
-        (if (integerp piece)
-            (setq slot (max slot (or (cl-position-if (lambda (s) (memq piece s)) old) slot)))
-          (setq piece (string-trim piece)))
-        (unless (equal piece "") (push piece (aref new slot))))
-      (mapcar #'nreverse new))))
+    (cl-loop for item in (nreverse pieces) for value = (if (stringp item) (string-trim item) item)
+             unless (equal value "") collect value)))
 
 (defun niwa-working-context--owner (info)
   "Return INFO's current turn owner, or nil after replacement or release."
@@ -274,7 +273,7 @@ for recovering passages.  Both copies expire when this Eval finishes."
 (defun niwa-working-context-evaluate (engine request invocation evaluate)
   "Run EVALUATE for ENGINE, REQUEST and INVOCATION in a fresh edit scope."
   (let* ((info (and (or invocation request) (gptel-fsm-p engine)
-                    (niwa-working-context-enabled-p (and invocation (gptel-fsm-info engine)))
+                    (niwa-working-context-enabled-p (gptel-fsm-info engine))
                     (gptel-fsm-info engine)))
          (niwa-working-context--eval
           (if (and request (eq request niwa--current-request)
@@ -299,7 +298,7 @@ for recovering passages.  Both copies expire when this Eval finishes."
               (save-restriction
                 (widen)
                 (let ((slots (niwa-working-context--selection tx)))
-                  (unless (equal slots (plist-get tx :slots))
+                  (unless (equal slots (plist-get tx :old))
                     (plist-put tx :new slots)
                     (plist-put result :niwa-edit tx))))))
           result)
@@ -323,11 +322,18 @@ for recovering passages.  Both copies expire when this Eval finishes."
                                     (niwa-claude-code-history-editable-p native))
                       (niwa-working-context--owner info))
               (error "Working context request expired"))
-            (unless native (niwa-working-context--splice tx info)))
+            (unless native
+              (niwa-working-context--splice tx info (niwa-working-context-revalidate tx (plist-get tx :limit)))))
           (plist-put tx :audit (niwa-working-context--audit tx))
           (plist-put tx :native nil)
           (plist-put tx :info nil)
           (plist-put tx :visible nil)
+          (when (cl-some (lambda (item) (and (stringp item) (not (member item (plist-get tx :old)))))
+                         (plist-get tx :new))
+            (plist-put result :result
+                       (concat (plist-get result :result)
+                               "\nChanged or duplicated parts become literal assistant commentary;"
+                               " their bound media and opaque reasoning are not copied.")))
           (plist-put info key tx))
       (error (plist-put result :status 'error)
              (plist-put result :result (error-message-string err)))))
@@ -337,8 +343,8 @@ for recovering passages.  Both copies expire when this Eval finishes."
   "Return the row describing TX's accepted edit, measured from its :visible text.
 Counts and sizes compare the selection before this edit, not the full history."
   (let* ((visible (plist-get tx :visible))
-         (old (apply #'append (plist-get tx :slots)))
-         (items (apply #'append (plist-get tx :new)))
+         (old (plist-get tx :old))
+         (items (plist-get tx :new))
          (kept (cl-remove-if-not #'integerp items))
          (size (lambda (items)
                  (/ (apply #'+ (mapcar (lambda (i) (length (if (integerp i) (aref visible i) i))) items)) 4))))
@@ -371,56 +377,35 @@ Counts and sizes compare the selection before this edit, not the full history."
       (setf (plist-get (car messages) :phase) "commentary"))
     messages))
 
-(defun niwa-working-context--messages (slot groups backend)
-  "Serialize SLOT from GROUPS on BACKEND without parsing notes as Org."
-  (cl-loop for item in slot append
-           (if (integerp item)
-               (append (plist-get (car (nth item groups)) :messages) nil)
-             (niwa-working-context-note-messages backend item))))
-
 (defun niwa-working-context-editable-payload-p (data)
   "Return non-nil for DATA with a supported conversation array."
   (let ((key (niwa-history--message-key data)))
     (and (memq key '(:input :messages)) (vectorp (plist-get data key)))))
 
-(defun niwa-working-context--splice (tx info)
-  "Return INFO's message vector with TX applied only to matched prefix runs."
+(defun niwa-working-context--splice (tx info resolved)
+  "Rebuild INFO's dispatched prefix with TX, preserving its unedited tail.
+RESOLVED is the revalidated selection, ending just before the Eval batch."
   (let* ((data (plist-get info :data)) (key (niwa-history--message-key data))
          (messages (plist-get data key)) (limit (plist-get info :niwa-history-count))
-         (backend (plist-get info :backend)) (groups (plist-get tx :groups))
-         (prefix (and niwa--agent-invocation (plist-get info :niwa-agent-history-prefix)))
-         (at (length prefix)) parts)
-    (unless (and (niwa-working-context-editable-payload-p data) (<= limit (length messages))
-                 (or (not niwa--agent-invocation)
-                     (and (vectorp prefix) (<= at limit)
-                          (equal prefix (seq-subseq messages 0 at))))
-                 (cl-every (lambda (group)
-                             (let ((record (car group)))
-                               (and (equal (plist-get record :backend) (niwa-history--provider backend))
-                                    (eq (plist-get record :model) (plist-get info :model))
-                                    (equal (plist-get record :cache) gptel-cache))))
-                           groups))
+         (backend (plist-get info :backend))
+         (base (car (niwa-context-delivery-realized info)))
+         ;; Responses carries instructions as a plain developer message;
+         ;; its editable meter uses typed input blocks instead.
+         (system (cl-loop for entry across messages
+                          while (or (equal (plist-get entry :role) "system")
+                                    (and (equal (plist-get entry :role) "developer")
+                                         (stringp (plist-get entry :content)))) count t))
+         (start (+ system (length (cadr base)))))
+    (unless (and (niwa-working-context-editable-payload-p data)
+                 (<= start limit (length messages))
+                 (or (not base) (and (= system (car base))
+                                     (equal (seq-subseq messages system start) (cadr base))))
+                 (not (cl-loop for i from start below limit
+                               thereis (equal (plist-get (aref messages i) :role) "system"))))
       (error "Unsupported working context payload"))
-    ;; Remove updates at their proven slots before tool edits can move them.
-    ;; The leading prefix stays in place for final admission and attachment rebasing.
-    (let* ((base (niwa-context-delivery-realized info))
-           (prior (niwa-context-delivery-without-state (seq-take messages limit) (cdr base))))
-      (setq messages (vconcat prior (seq-drop messages limit)) limit (length prior)))
-    (when prefix (push prefix parts))
-    (cl-loop for old in (plist-get tx :slots) for new in (plist-get tx :new)
-             for before = (niwa-working-context--messages old groups backend)
-             for size = (length before)
-             when old do
-             (let ((start (cl-loop for i from at to (- limit size)
-                                   when (and (equal (aref messages i) (car before))
-                                             (equal (seq-subseq messages i (+ i size)) (vconcat before)))
-                                   return i)))
-               (unless start (error "Working context no longer matches request"))
-               (push (seq-subseq messages at start) parts)
-               (push (niwa-working-context--messages new groups backend) parts)
-               (setq at (+ start size))))
-    (push (seq-subseq messages at) parts)
-    (cons key (apply #'vconcat (nreverse parts)))))
+    (let* ((text (niwa-selection-project (point-min) (plist-get tx :limit) resolved))
+           (selected (niwa-history-serialize text backend)))
+      (cons key (vconcat (seq-take messages start) selected (seq-drop messages limit))))))
 
 (defun niwa-working-context-adopt (info end)
   "Apply INFO's staged edit at END after recording the current tool batch."
@@ -428,13 +413,14 @@ Counts and sizes compare the selection before this edit, not the full history."
     (plist-put info :niwa-edit nil)
     (condition-case err
         (let* ((start (plist-get info :niwa-history-start))
-               (replacement (niwa-working-context--splice tx info)))
-          (unless (and (niwa-working-context-enabled-p (and niwa--agent-invocation info))
+               (resolved (niwa-working-context-revalidate tx start))
+               (replacement (niwa-working-context--splice tx info resolved)))
+          (unless (and (niwa-working-context-enabled-p info)
                        (eq start (plist-get tx :start)) (niwa-working-context--owner info))
             (error "Stale working context edit"))
           (setq niwa-working-context--pending
                 (list (or niwa--agent-invocation niwa--current-request) (copy-marker end nil)
-                      (niwa-working-context-revalidate tx start)
+                      (plist-get resolved :record)
                       (plist-get tx :audit)))
           (plist-put (plist-get info :data) (car replacement) (cdr replacement))
           (plist-put info :niwa-refresh-context 'spliced))
@@ -474,7 +460,7 @@ An agent callback can settle with TERMINAL status before gptel enters DONE."
       (setq niwa-working-context--pending nil)
       (when (and (if terminal (eq terminal 'completed) (memq (gptel-fsm-state fsm) '(TPRE DONE)))
                  ;; A tool-limit stop can reach DONE without another dispatch.
-                 (or (not niwa--agent-invocation) (plist-get info :niwa-history-start))
+                 (plist-get info :niwa-history-start)
                  (or (not selection) (eq record selection))
                  (eq (car pending) (niwa-working-context--owner info))
                  (eq (marker-buffer marker) (current-buffer)) (> marker (point-min)))

@@ -25,14 +25,11 @@
 (declare-function niwa-compact "niwa-compact" (&optional aggressive instructions))
 (declare-function niwa-readiness-assert "niwa-readiness" (session &optional backend))
 (declare-function niwa-turn-busy-p "niwa-turn" (&optional buffer))
-(declare-function niwa-working-context-enabled-p "niwa-working-context" (&optional info native))
-(declare-function niwa-working-context--live-eval-p "niwa-working-context" (tools))
 (autoload 'niwa--submit-generated-turn "niwa-chat")
 (autoload 'niwa-compact "niwa-compact" nil t)
 (autoload 'niwa-readiness-assert "niwa-readiness")
 (autoload 'niwa-turn-busy-p "niwa-turn")
-(autoload 'niwa-working-context-enabled-p "niwa-working-context")
-(autoload 'niwa-working-context--live-eval-p "niwa-working-context")
+(autoload 'niwa-working-context-engine "niwa-working-context")
 
 (defconst niwa-model-switch--trim-prompt
   "This conversation switches to %s next, which accepts about %d input tokens; \
@@ -140,8 +137,7 @@ UNATTENDED selects how to ask or whether to trim automatically."
              ;; Native history only becomes local at the first gptel request,
              ;; whose overflow summary then makes it fit.
              (deferred (or native (niwa-engine-external-p gptel-backend)))
-             (trim (and (niwa-working-context-enabled-p)
-                        (niwa-working-context--live-eval-p gptel-tools))))
+             (trim (niwa-working-context-engine gptel-backend gptel-tools)))
         (niwa-model-switch--ask
          context usable name trim
          (cond (native "Switch; Claude compacts on the next request")

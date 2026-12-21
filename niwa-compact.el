@@ -449,11 +449,7 @@ set already stored on FSM's info plist."
                 (when-let* ((invocation (plist-get info :niwa-agent-invocation)))
                   ;; The inheritable buffer directive lacks the child's editor guidance.
                   (setq-local gptel-system-prompt
-                              (niwa-agent-system-prompt (niwa-agent-invocation-agent invocation)))
-                  ;; Neither the first replay item nor the dispatched prefix
-                  ;; can identify messages in the new realization.
-                  (dolist (key '(:niwa-agent-history-first :niwa-agent-history-prefix))
-                    (cl-remf (gptel-fsm-info fsm) key)))
+                              (niwa-agent-system-prompt (niwa-agent-invocation-agent invocation))))
                 (when backend
                   (setq-local gptel-backend backend))
                 (when model
