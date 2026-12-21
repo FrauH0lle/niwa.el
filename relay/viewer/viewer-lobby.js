@@ -56,7 +56,7 @@
   function create({state, send, el, notice, sessions, files, store, navigate,
                    onTab = () => {}, initialTab = () => null,
                    confirm = text => window.confirm(text), confirmInSheet,
-                   connectionsHead = null, refreshConnections = () => {}}) {
+                   connectionsHead = null, refreshConnections = () => {}, touching = () => false}) {
     const section = document.getElementById('lobby');
     const tabs = document.getElementById('lobby-tabs');
     const sessionsTab = document.getElementById('lobby-tab-sessions');
@@ -95,6 +95,11 @@
     const sessionItems = new Map();
     // The row menu open on a phone, kept open across pushed listings.
     let shownMenu = null;
+    let pointerDown = false;
+    document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+    for (const type of ['pointerup', 'pointercancel']) {
+      document.addEventListener(type, () => { pointerDown = false; }, true);
+    }
     let connectionsTab, connectionsPane, connectionList, addConnection, sheet, editing, request;
     // Installed connectors the host offers for a new connection.
     let connectors = [];
@@ -633,8 +638,12 @@
       // An open row menu opens again on its new row, before focus returns to it.
       if (reopen) {
         const item = replacing(reopen);
-        // Position the popover only after its trigger is back in view.
-        item?.scrollIntoView({block: 'nearest', behavior: 'instant'});
+        const bounds = item?.getBoundingClientRect();
+        if (bounds && (bounds.bottom <= 0 || bounds.top >= window.innerHeight)) {
+          // A promotion can move the trigger several screens. Never undo a drag.
+          if (pointerDown || touching() || item.parentElement === target) return;
+          item.scrollIntoView({block: 'nearest', behavior: 'instant'});
+        }
         item?.querySelector('.lobby-row-menu')?.showPopover();
       }
       if (retain) replacing(row.dataset.id)?.querySelectorAll('button')[index]?.focus({preventScroll: true});

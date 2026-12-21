@@ -1800,8 +1800,9 @@ context.  Other retained agents and their activity remain untouched."
     (list :address address :resource-search-documents (list (cons name text))
           :resource-search-maps (list (cons name (niwa-resource-text-document address text))))))
 
-(defun niwa-resource--session-history (session components operation)
-  "Inspect SESSION's conversation COMPONENTS for OPERATION."
+(defun niwa-resource--session-history (session components operation deferred)
+  "Inspect SESSION's conversation COMPONENTS for OPERATION.
+DEFERRED delivery requires a fresh proof even for an unsaved root."
   (let* ((path (cddr components))
          (own (equal (car components) (niwa-session-session-id session)))
          (address (niwa-resource--logical-address
@@ -1818,6 +1819,9 @@ context.  Other retained agents and their activity remain untouched."
                                    (signal 'niwa-resource-unavailable '("Saved history requires a workspace")))
             :history-components components :history-caller session :history-root address))
      ((and (not path) (eq operation 'read)) (niwa-resource--history-list-result session))
+     ((and deferred (not (cdr path)))
+      (list :history-workspace (niwa-session-workspace (niwa-session-audit-target session))
+            :history-caller session :history-root address :history-live-only t))
      (t
       (let* ((record (when (cdr path)
                        (or (niwa-resource--agent-record (concat "/" (string-join path "/")) session)
@@ -1906,8 +1910,8 @@ the union index read, which already tolerates missing roots."
                  (concat base (niwa-resource--canonical-components (file-name-split file))))
                files "\n")))
 
-(defun niwa-resource--execute-logical (data options)
-  "Execute virtual resource DATA using OPTIONS and return text."
+(defun niwa-resource--execute-logical (data options async)
+  "Execute virtual resource DATA using OPTIONS, deferring delivery for ASYNC."
   (ignore options)
   (let* ((scheme (plist-get data :scheme))
          (operation (plist-get data :operation))
@@ -1979,7 +1983,8 @@ the union index read, which already tolerates missing roots."
        (list :history-workspace (niwa-session-workspace session) :history-components components
              :history-caller session :history-root (plist-get data :address)))
       ((and 'sessions (guard (equal (cadr components) "history")))
-       (let ((result (niwa-resource--session-history session components operation)))
+       (let ((result (niwa-resource--session-history
+                      session components operation (or async (plist-get context :inspect-output)))))
          (if (and (listp result) (plist-get result :history-caller)
                   (niwa-resource-root-caller-p context))
              (plist-put result :attachment-links t)
@@ -2683,7 +2688,7 @@ executor."
                 (signal 'niwa-resource-unavailable
                         '("Resource storage root is not a directory")))
               (if (plist-get data :logical-p)
-                  (let* ((result (niwa-resource--execute-logical data options))
+                  (let* ((result (niwa-resource--execute-logical data options async))
                          (descriptor (niwa-resource--virtual-result data result)))
                     (when (and (listp result) (plist-member result :read-hint))
                       (setf (plist-get descriptor :result) (plist-get result :result)

@@ -1031,7 +1031,10 @@ When a workspace chat has been created, the owner lobby lists it first as
 **Workspace chat**, above **Tasks** and ordinary **Sessions**. Expand
 **Automatic** below the list to see scheduled sessions and, for owners, Router
 and Delegate tasks. The group starts collapsed. Sending a message moves the
-session out of **Automatic** on the next listing. Each task appears once. In Emacs, `M-x niwa-coordination-status` opens the same saved
+session out of **Automatic** on the next listing. Each task appears once.
+On a phone, an open menu follows a promoted session into view unless you are
+scrolling. An update does not pull you back to a row you scrolled past.
+In Emacs, `M-x niwa-coordination-status` opens the same saved
 roots with the normal transcript and composer. Only an owner lobby lists or
 opens those reserved rooms. A separately granted direct room link still works
 at its own tier; it does not confer workspace chat navigation or owner controls.

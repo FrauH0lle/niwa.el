@@ -1209,18 +1209,25 @@
   ,test
   (test)
   :doc "Root searches and reads recheck the live segment, not unrelated sidecar saves"
-  (dolist (operation '(read grep))
+  (pcase-dolist (`(,operation ,storage) '((grep unsaved) (read single) (read rotated) (grep rotated)))
     (let* ((root (make-temp-file "niwa-history-live-proof-" t))
            (workspace (test-niwa-session-persistence--make-workspace root))
-           (source (test-niwa-history-search--source workspace "source" "Saved decision.\n"))
-           (session (car source)) (buffer (cdr source))
+           (session (niwa-session-create "source" workspace nil "source"))
+           (buffer (generate-new-buffer " *live-proof*"))
            (link (format "sessions://%s/history/root" (niwa-session-session-id session)))
            (mapper (if (eq operation 'grep) 'niwa-tool-fs-search--shared-output
                      'niwa-tool-fs-read--virtual-text))
            (original (symbol-function mapper)))
       (unwind-protect
           (with-current-buffer buffer
-            (niwa-session-artifacts-rotate-segment session buffer "Summary")
+            (niwa-chat-prepare-transcript-buffer)
+            (setq-local niwa--session session)
+            (niwa-session-set-root-buffer session buffer)
+            (unless (eq storage 'unsaved)
+              (insert "Saved decision.\n")
+              (niwa-session-artifacts-save session buffer)
+              (when (eq storage 'rotated)
+                (niwa-session-artifacts-rotate-segment session buffer "Summary")))
             (goto-char (point-max))
             (insert "Unsaved decision.\n")
             (dolist (edit '(nil t))
@@ -1233,13 +1240,15 @@
                                    (goto-char (point-min))
                                    (search-forward "Unsaved")
                                    (replace-match "Revised" t t)))
-                               (test-niwa-session-persistence--edit-sidecar session #'identity)))))
+                               (when head (test-niwa-session-persistence--edit-sidecar session #'identity))))))
                   (let ((result (if (eq operation 'grep)
                                     (test-niwa-history-session--call
                                      (not edit) "grep" :path link :pattern "Unsaved" :output_mode "content")
                                   (test-niwa-history-session--call (not edit) "read" :file_path link))))
                     (should (string-search "Unsaved decision." hit))
-                    (should-not (equal head (plist-get (niwa-session-publication session) :head)))
+                    (if head
+                        (should-not (equal head (plist-get (niwa-session-publication session) :head)))
+                      (should-not (niwa-session-save-path session)))
                     (if edit
                         (progn (should (string-search "Conversation changed" result))
                                (should-not (string-search "Unsaved" result)))

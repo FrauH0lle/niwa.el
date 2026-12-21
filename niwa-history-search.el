@@ -683,7 +683,7 @@ An agent or queue save republishes the sidecar even between read steps."
 
 ;;;###autoload
 (defun niwa-history-search-start (callback args descriptor)
-  "Run an authorized saved-history operation from DESCRIPTOR with ARGS.
+  "Run an authorized history operation from DESCRIPTOR with ARGS.
 For a session conversation opened by the view, nil ARGS requests the
 whole filtered document rather than a numbered tool page.
 Return an idempotent canceller immediately. CALLBACK receives one ordinary
@@ -693,6 +693,7 @@ handler result; owner teardown drops delivery and releases owned resources."
          (caller (plist-get descriptor :history-caller))
          (caller-id (and caller (niwa-session-session-id caller)))
          (root (plist-get descriptor :history-root))
+         (live-only (plist-get descriptor :history-live-only))
          (allowed-ids (plist-get descriptor :history-allowed-ids))
          (operation (plist-get descriptor :operation))
          (address (plist-get descriptor :address))
@@ -724,11 +725,12 @@ handler result; owner teardown drops delivery and releases owned resources."
           ;; An audience change or rewind can race the search helper.
           (when (and caller (not (eq (plist-get result :status) 'error))
                      (not (condition-case nil
-                              (and (if root
-                                       (equal proof (apply #'niwa-history-search--conversation-proof
-                                                           (niwa-history-search--observed-root
-                                                            caller (car components))))
-                                     (equal allowed-ids (niwa-coordination-external-task-ids caller)))
+                              (and (cond
+                                    (live-only live-proof)
+                                    (root (equal proof (apply #'niwa-history-search--conversation-proof
+                                                              (niwa-history-search--observed-root
+                                                               caller (car components)))))
+                                    (t (equal allowed-ids (niwa-coordination-external-task-ids caller))))
                                    (or (not live-proof)
                                        (equal live-proof (niwa-history-search--live-proof caller)))
                                    (equal caller-id (niwa-session-session-id caller))
@@ -824,8 +826,17 @@ handler result; owner teardown drops delivery and releases owned resources."
           (when finished (cleanup)))))
      (with-current-buffer origin-buffer (add-hook 'kill-buffer-hook #'teardown nil t))
      (niwa-request-push-canceller request #'teardown)
-     (setq resume-step (niwa-pipeline-handler-resumable #'step)
-           timer (run-at-time 0 nil resume-step))
+     (if live-only
+         (condition-case err
+             (let ((snapshot (niwa-history-search--live-proof caller)))
+               (unless snapshot (error "Root conversation is unavailable"))
+               (conversation (list :live-proof snapshot
+                                   :ready (niwa-agent-conversation-project-history (car snapshot) caller))))
+           ((error quit)
+            (teardown)
+            (signal (car err) (cdr err))))
+       (setq resume-step (niwa-pipeline-handler-resumable #'step)
+             timer (run-at-time 0 nil resume-step)))
      #'cancel)))
 
 (provide 'niwa-history-search)

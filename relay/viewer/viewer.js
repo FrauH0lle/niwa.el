@@ -466,7 +466,7 @@
     {state, send, el, notice: flashNotice, sessions, files, store: lobbyStore, confirmInSheet,
      navigate: link => nav.navigate(link),
      onTab: tab => nav.note({tab}), refreshConnections: () => refreshPanels('connections'),
-     initialTab: () => nav.entry().tab, connectionsHead: githubBox});
+     initialTab: () => nav.entry().tab, connectionsHead: githubBox, touching: () => touching});
   const boardCopy = window.niwaBoardCopy.create({send});
   const hostView = window.niwaHostView.create(
     {state, send, el, notice: flashNotice, navigate: link => nav.navigate(link),

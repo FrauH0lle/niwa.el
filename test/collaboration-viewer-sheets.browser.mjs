@@ -113,6 +113,39 @@ const rect = locator => locator.evaluate(node => {
   return {top, bottom, left, width, height};
 });
 
+for (const promote of [false, true]) {
+  test(`${promote ? 'promotion' : 'an identical listing'} does not pull the menu back during a drag`, async () => {
+    const browser = await chromium.launch();
+    try {
+      const page = await open(browser, PHONE);
+      await page.goto(lobbyRoom.link);
+      await page.locator('#lobby-list > li').first().waitFor();
+      const long = Array.from({length: 29}, (_, i) => ({id: `row${i}`, name: `Job ${i}`}));
+      const job = {id: 'row29', name: 'Job 29'};
+      const initial = {...listing, sessions: [...long, {...job, sessionOrigin: 'auto'}]};
+      await page.push[lobbyRoom.id](initial);
+      await page.locator('#lobby-automatic summary').tap();
+      const row = page.locator('[data-id=row29]');
+      await row.getByRole('button', {name: 'More actions for Job 29'}).tap();
+      await row.locator(':popover-open').waitFor();
+      const cdp = await page.context().newCDPSession(page);
+      const drag = (type, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: y ? [{x: 40, y}] : []});
+      const start = await page.evaluate(() => scrollY);
+      await drag('touchStart', 90);
+      await drag('touchMove', 250);
+      await drag('touchMove', 510);
+      await page.waitForFunction(y => scrollY < y - 250, start);
+      assert.ok((await rect(row)).top > PHONE.height);
+      assert.equal(await row.locator(':popover-open').count(), 1);
+      const before = await row.evaluate(node => { node.dataset.stale = ''; return scrollY; });
+      await page.push[lobbyRoom.id](promote ? {...listing, sessions: [job, ...long]} : initial);
+      await page.waitForFunction(() => !('stale' in document.querySelector('[data-id=row29]').dataset));
+      assert.equal(await page.evaluate(() => scrollY), before);
+      await drag('touchEnd');
+    } finally { await browser.close(); }
+  });
+}
+
 test('a phone lobby row opens its session; Rename, Delete and Refresh wait in menus', async () => {
   const browser = await chromium.launch();
   try {
