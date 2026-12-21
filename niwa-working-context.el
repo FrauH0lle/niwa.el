@@ -40,6 +40,7 @@
 (declare-function niwa-agent-invocation-transcript-relative-path "niwa-agents" (cl-x) t)
 
 ;; `niwa-claude-code-history'
+(autoload 'niwa-claude-code-history-note-selection "niwa-claude-code-history")
 (autoload 'niwa-claude-code-history-editable-p "niwa-claude-code-history")
 
 ;; `niwa-compact-evidence'
@@ -482,6 +483,8 @@ An agent callback can settle with TERMINAL status before gptel enters DONE."
           (let ((inhibit-read-only t))
             (when selection (insert-before-markers (niwa--format-hook-audit-record selection)))
             (insert-before-markers (niwa--format-hook-audit-record (nth 3 pending)))))
+        (when (and selection (niwa-session-external-conversations niwa--session))
+          (niwa-claude-code-history-note-selection niwa--session niwa--agent-invocation))
         (unless (or niwa--agent-invocation (not selection))
           (let* ((data (plist-get info :data))
                  (items (plist-get data (niwa-history--message-key data)))

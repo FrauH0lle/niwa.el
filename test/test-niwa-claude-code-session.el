@@ -89,7 +89,7 @@
                 (should (= 1 (length spans)))
                 (should (equal "Dispatched variant"
                                (plist-get (plist-get (car spans) :record) :text)))
-                (let ((excerpt (niwa-claude-code-history-excerpt session nil (point-max))))
+                (let ((excerpt (alist-get 'text (aref (niwa-claude-code-history-content session nil (point-max)) 0))))
                   (should (string-search "Dispatched variant" excerpt))
                   (should-not (string-search "Authored question" excerpt))))
             (should-not spans)))))))

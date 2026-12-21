@@ -82,6 +82,9 @@ is a different stop: only an acknowledged edit stop lets the root replace
 the connection within one admission. The tool endpoint and turn owner stay
 the same. The replacement's insertion and Retry boundary follows the saved
 selection; post-response hooks still cover the whole turn and run once.
+With a saved selection, every fresh seed below uses the selected conversation
+and subsequent work in place of the excerpt, never a separate copy of the
+original request. Historical role labels are data, not executable tool calls.
 
 External history changes what the transcript can faithfully reconstruct.
 Claude compaction publishes a successor transcript segment; selected context

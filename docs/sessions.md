@@ -853,7 +853,7 @@ Editing earlier response or prompt text in a raw root or retained child
 transcript marks its native history as `diverged`. This state survives saving and
 reopening; sending another Claude turn refuses before prompt dispatch and names
 `niwa-claude-code-recover-history` as the next action. Explicit recovery
-detaches the native history and continues from the edited, labelled excerpt.
+detaches the native history and rebuilds from verified transcript evidence.
 Excerpt recovery includes the effective compaction summary once, read from its
 authoritative root or child bounds. Editing summary text cannot hide it behind
 the wrapper's incidental gptel properties; replaced older archives remain
@@ -884,9 +884,9 @@ entries, including former directive turns in old sessions.
 Missing native history prevents continuation while leaving the transcript
 readable. A history another machine or installation holds cannot resume
 either. The next admitted root send or child follow-up detaches it and
-continues from that conversation's transcript excerpt automatically. A native
+continues from that conversation's transcript automatically. A native
 answer-boundary fork detaches only the foreign scopes in its candidate;
-`/btw` uses the root excerpt without changing the parent. Edited histories
+`/btw` uses the same evidence without changing the parent. Edited histories
 still require explicit recovery.
 
 At startup, Claude Code deletes native transcripts under `~/.claude/projects/`
@@ -906,7 +906,7 @@ effects and chronology remain intact. This command starts no native process or
 Goal continuation. The next normal root send or child follow-up starts a new native
 conversation from labelled current-transcript evidence, never an exact resume.
 Until the replacement native identity is published, a failed startup keeps
-that excerpt continuation for the retry.
+that continuation for the retry.
 Child recovery uses only that child's private conversation. Failed native
 startup retains the original diagnosis and names this
 command as an option when history is unavailable.
@@ -927,8 +927,13 @@ normal transcript serializer. Native reasoning remains readable in the
 transcript but is not replayed as signed API thinking. Archived segments are
 not flattened back into the request.
 
-Sending through Claude after local history starts a new native conversation
-with a labelled excerpt continuation. The excerpt uses current-segment evidence,
+Sending through Claude after local history starts a new native conversation.
+When there is a [working selection](compaction.md#working-selection-on-claude-code),
+it replaces the excerpt on every rebuild, including recovery and `/btw`.
+The native edit publishes its receipt digest on the detached answer boundary;
+subsequent answer boundaries carry it forward. A missing or mismatched receipt
+stops the send, even after a failed restart or explicit history recovery.
+Without an edit Niwa sends a labelled excerpt. The excerpt uses current-segment evidence,
 excludes shared-item turns, and marks shortened tool
 output. Historical calls are evidence, not a replay queue. Subsequent Claude
 turns resume the new native ID. This also applies when a request-only workload
@@ -951,7 +956,7 @@ If the root retains a native identity, the selected reply needs its own
 recorded message ID. An earlier answer or a takeover checkpoint cannot
 stand in for it.
 After takeover, both forks detach unedited foreign answers in the child only.
-Its next Claude request continues from a labelled excerpt
+Its next Claude request continues from the fork’s transcript
 through the selected response, not the source's native session.
 
 Rewind and Redo prepare
@@ -998,7 +1003,7 @@ whether it acquires an unheld or expired lease, takes over a live holder, or
 completes a cooperative request the owner granted after draining its work. The
 next send checks the native installation and history: on the same machine and
 installation it resumes, and history another machine or installation holds
-continues from the transcript excerpt (see above). Recovery
+continues from the transcript (see above). Recovery
 after an Emacs crash therefore does not require copying or discarding native
 history. Read-only following remains available.
 For adapter crashes, diagnostic logs default to `~/.niwa/claude-agent-logs`
@@ -1028,7 +1033,7 @@ At Roland's request for cache stability and engine parity, Claude uses the same
 static system instructions and system-placement selected context as gptel.
 Workspace configuration, environment, Goal facts and policy, tools, skills,
 memory, journal and resources reach the conversation as reminders from the
-first prompt, before any excerpt and the user's input on a fresh native ID.
+first prompt, before any history and the user's input on a fresh native ID.
 Resuming an existing ID does not rebuild its history. Later prompts and tool boundaries deliver
 only changed observations, using gptel's shared context renderer and trusted
 [injection records](reminders.md#the-injection-record). Records tagged with the

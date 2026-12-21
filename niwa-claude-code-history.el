@@ -54,13 +54,41 @@ That is when it was refused as edited or foreign, or failed to start."
            (niwa-claude-code-history-foreign-p record)
            (plist-get record :start-failed))))
 
-(defun niwa-claude-code-history-detached (history turn)
-  "Return a transcript continuation replacing HISTORY at TURN."
-  (let ((boundaries (unless (eq 'diverged (plist-get history :state))
+(defun niwa-claude-code-history-epoch (session child)
+  "Identify the current selection epoch of SESSION's root or CHILD.
+Root segments rotate.  A retained child rewrites its canonical file in
+place, so only a new anchored summary proves that its epoch changed."
+  (secure-hash 'sha256
+               (if child
+                   (if-let* ((start (niwa-compact-evidence-agent-task-heading))
+                             (source (car (niwa-transcript-summary-source start t))))
+                       (niwa-transcript-summary-body source)
+                     "")
+                 (format "segment:%s" (niwa-session-current-segment session)))))
+
+(defun niwa-claude-code-history--required (history)
+  "Return the epoch requiring a selection at HISTORY's latest native boundary."
+  (plist-get (car (last (plist-get history :boundaries))) :selection))
+
+(defun niwa-claude-code-history-detached (history turn &optional epoch)
+  "Return a transcript continuation replacing HISTORY at TURN with EPOCH."
+  (let ((required (or epoch (niwa-claude-code-history--required history)))
+        (boundaries (unless (eq 'diverged (plist-get history :state))
                       (cl-remove turn (copy-tree (plist-get history :boundaries))
                                  :key (lambda (entry) (plist-get entry :turn))))))
     (list :engine 'claude-code :state 'unstarted
-          :boundaries (append boundaries (list (list :turn turn :detached t))))))
+          :boundaries (append boundaries (list (append (list :turn turn :detached t)
+                                                      (when required (list :selection required))))))))
+
+(defun niwa-claude-code-history-note-selection (session child)
+  "Mark the current epoch of SESSION as having a published selection.
+A retained CHILD owns a separate timeline at its parent turn."
+  (let* ((scope (if child (niwa-agent-invocation-require-path child) "root"))
+         (history (assoc scope (niwa-session-external-conversations session))))
+    (when history
+      (let ((turn (if child (niwa-agent-invocation-parent-turn child) (niwa-current-turn session))))
+        (setcdr history (niwa-claude-code-history-detached
+                         (cdr history) turn (niwa-claude-code-history-epoch session child)))))))
 
 (defun niwa-claude-code-history-open (owner id &optional boundary prior-history)
   "Return OWNER's in-flight native record for conversation ID.
@@ -116,11 +144,13 @@ If prompt preparation failed after opening RECORD, restore the prior history."
         (plist-put record :boundaries
                    (append (cl-remove turn (plist-get record :boundaries)
                                       :key (lambda (entry) (plist-get entry :turn)))
-                           (list (list :turn turn :id (plist-get record :id)
-                                       :host (plist-get record :host)
-                                       :directory (plist-get record :directory)
-                                       :message-id id
-                                       :input-boundary (copy-tree (plist-get record :input-boundary)))))))))))
+                           (list (append (when-let* ((required (niwa-claude-code-history--required record)))
+                                           (list :selection required))
+                                         (list :turn turn :id (plist-get record :id)
+                                               :host (plist-get record :host)
+                                               :directory (plist-get record :directory)
+                                               :message-id id
+                                               :input-boundary (copy-tree (plist-get record :input-boundary))))))))))))
 
 (defun niwa-claude-code-history-owner-p (owner)
   "Return non-nil while OWNER still holds this buffer's admission."
@@ -154,12 +184,19 @@ If prompt preparation failed after opening RECORD, restore the prior history."
               (eq history (alist-get scope (niwa-session-external-conversations niwa--session) nil nil #'equal))
               (niwa-working-context-enabled-p nil t)))))
 
-(defun niwa-claude-code-history-stage-input (owner start text)
-  "Retain OWNER's transformed user TEXT at START only on the exact SDK echo.
+(defun niwa-claude-code-history-store-images (session images)
+  "Return verified media IDs for SESSION's submitted ACP IMAGES."
+  (mapcar (lambda (image)
+            (niwa-selection-store-image session (alist-get 'mimeType image) (alist-get 'data image)))
+          images))
+
+(defun niwa-claude-code-history-stage-input (owner start text &optional images boundary)
+  "Retain OWNER's user TEXT and IMAGES at START only on the exact SDK echo.
+BOUNDARY pins the original end on Retry.
 Exclude the child's inherited snapshot and task heading, and preserve the
 other input commitments installed by mention expansion."
   (let* ((info (niwa-engine-info owner)) (buffer (current-buffer))
-         (end (marker-position (plist-get info :position)))
+         (end (marker-position (or boundary (plist-get info :position))))
          (begin (max start (niwa-session-artifacts-content-start buffer)))
          (body (plist-get info :niwa-agent-prompt-body))
          (commit (plist-get info :niwa-claude-input-commit)))
@@ -176,15 +213,19 @@ other input commitments installed by mention expansion."
           (error "Claude task changed before dispatch"))
         (setq begin at text (substring text (length prefix)))))
     (let ((original (buffer-substring-no-properties begin end)))
-      (unless (equal (string-trim original) (string-trim text))
+      (unless (and (not images) (equal (string-trim original) (string-trim text)))
         (setq begin (copy-marker begin) end (copy-marker end))
+        (setq info (plist-put info :niwa-retry-dispatch (list begin text images end)))
         (setf (niwa-engine-info owner)
               (plist-put info :niwa-claude-input-commit
                          (lambda ()
                            (with-current-buffer buffer
-                             (unless (equal original (buffer-substring-no-properties begin end))
-                               (error "Claude input changed before acknowledgement"))
-                             (niwa-selection-dispatch begin end text))
+                             (let ((ids (niwa-claude-code-history-store-images niwa--session images)))
+                               (unless (and (or (not images) (niwa-claude-code-history-owner-p owner))
+                                            (equal original (buffer-substring-no-properties begin end)))
+                                 (error "Claude input changed before acknowledgement"))
+                               (niwa-selection-dispatch begin end text ids)
+                               (plist-put (niwa-engine-info owner) :niwa-retry-dispatch nil)))
                            (when commit (funcall commit)))))))))
 
 (defun niwa-claude-code-history-commit-edit (request)
@@ -208,74 +249,114 @@ other input commitments installed by mention expansion."
         (save-excursion
           (goto-char (point-max))
           (insert (niwa--format-hook-audit-record receipt)
-                  (niwa--format-hook-audit-record (plist-get tx :audit))))))
-    t))
+                  (niwa--format-hook-audit-record (plist-get tx :audit))))
+        receipt))))
 
-(defun niwa-claude-code-history--evidence (ranges directory &optional resolved)
-  "Project selected native exchanges in RANGES using tool results in DIRECTORY.
-Reuse RESOLVED evidence when supplied."
-  (let ((resolved (or resolved (niwa-working-context-resolve))))
-    (if (not (plist-get resolved :project))
-        (niwa-transcript-project-evidence ranges :omit-state t :tool-results-dir directory)
-      (mapconcat
-       (lambda (range)
-         (let ((text (niwa-selection-project (car range) (cdr range) resolved)))
-           (with-temp-buffer
-             (niwa--transcript-org-mode)
-             (insert text)
-             (niwa-transcript-project-segments
-              (cl-loop for (kind start end) in (niwa-selection-segments (point-min) (point-max))
-                       collect (list (if (eq (get-text-property start 'niwa-history-fragment) 'working-note)
-                                         'assistant-note kind)
-                                     start end))
-              :tool-output-max (if (plist-get resolved :record) most-positive-fixnum 8000)
-              :omit-state t :omit-reminders '(working-context)
-              :hide-render-data t :tool-results-dir directory))))
-       ranges "\n\n"))))
+(defun niwa-claude-code-history--evidence (ranges directory resolved emit)
+  "Project RANGES using RESOLVED evidence and media DIRECTORY via EMIT."
+  (if (not (plist-get resolved :project))
+      (niwa-transcript-project-evidence ranges :omit-state t :tool-results-dir directory)
+    (let ((selected (plist-get resolved :record)))
+      (cl-labels
+          ((format-parts (text)
+             (with-temp-buffer
+               (niwa--transcript-org-mode)
+               (insert text)
+               (niwa-transcript-project-segments
+                (cl-loop for (kind start end) in (niwa-selection-segments (point-min) (point-max))
+                         collect (list (if (eq (get-text-property start 'niwa-history-fragment) 'working-note)
+                                           'assistant-note kind)
+                                       start end))
+                :tool-output-max (if selected most-positive-fixnum 8000)
+                :omit-state t :omit-reminders '(working-context)
+                :hide-render-data t :tool-results-dir directory :item-function emit)))
+           (dispatch (record preceding)
+             (format-parts preceding)
+             (funcall emit "user" (plist-get record :text) (plist-get record :images))))
+        (mapconcat (lambda (range)
+                     (format-parts (niwa-selection-project (car range) (cdr range) resolved
+                                                           (and selected #'dispatch))))
+                   ranges "\n\n")))))
 
-(defun niwa-claude-code-history-excerpt (session &optional child end start)
-  "Return labelled evidence before the current prompt for SESSION.
-CHILD selects its private transcript; root evidence excludes isolated turns.
-START limits evidence to work after an independently preserved user prompt.
-END is the current prompt's known start.  Without it, the prompt begins after
-the last response, so an unanswered earlier prompt would merge into it.
-Include the compaction summary once when the selection retains it.
-Historical calls are evidence, never executable work or a native resume."
-  (let* ((resolved (niwa-working-context-resolve))
-         (end (or end (niwa-transcript-prompt-transform-start)))
+(defun niwa-claude-code-history-assemble (session child end history finish)
+  "Build SESSION's seed through END and call FINISH with it and its receipt.
+Check HISTORY's required selection even on an attached root or CHILD.
+Reading images and preparing the final prompt can both yield to edits."
+  (let* ((required (niwa-claude-code-history--required history))
+         (tick (buffer-modified-tick))
+         (chars (buffer-chars-modified-tick))
+         (resolved (and (or required end) (niwa-working-context-resolve)))
+         (receipt (plist-get resolved :record)))
+    (when (and required (not receipt)
+               (or (equal required (niwa-claude-code-history-epoch session child))
+                   (not (if child
+                            (when-let* ((start (niwa-compact-evidence-agent-task-heading)))
+                              (car (niwa-transcript-summary-source start t)))
+                          (niwa-session-artifacts-segment-summary-bounds)))))
+      (user-error "Claude history lost its published working selection"))
+    (prog1 (funcall finish (and end (niwa-claude-code-history-content session child end resolved))
+                    (and end receipt))
+      (when (and resolved (/= tick (buffer-modified-tick)))
+        ;; Fontification also advances the tick.  Recheck the entire source
+        ;; sequence, including roles after the acknowledged frontier.
+        (let ((current (niwa-working-context-resolve)))
+          (unless (and (= chars (buffer-chars-modified-tick))
+                       (equal receipt (plist-get current :record))
+                       (equal (plist-get resolved :sources) (plist-get current :sources)))
+            (error "Claude history changed while preparing input")))))))
+
+(defun niwa-claude-code-history-content (session &optional child end resolved)
+  "Return ACP history before END for SESSION's root or retained CHILD.
+With an edit, serialize selected roles as quoted data, never ACP commands.
+Without an edit, keep the bounded excerpt.  Reuse RESOLVED if supplied."
+  (let* ((end (or end (niwa-transcript-prompt-transform-start)))
+         (resolved (or resolved (niwa-working-context-resolve)))
+         (record (plist-get resolved :record))
          (bounds (if child (niwa-compact-evidence-agent-summary-bounds)
                    (niwa-session-artifacts-segment-summary-bounds)))
-         (bounds (and (not start) bounds (<= (plist-get bounds :end) end) bounds))
+         (bounds (and bounds (<= (plist-get bounds :end) end) bounds))
          (ranges (if bounds
                      (list (cons (point-min) (plist-get bounds :begin))
                            (cons (plist-get bounds :end) end))
-                   (list (cons (or start (point-min)) end))))
-         ;; Views omit the leading root summary from ordinary segmentation.
-         ;; Project its body separately, including edits that inherit the
-         ;; closing wrapper's sticky ignore property.
+                   (list (cons (point-min) end))))
+         (parts nil)
+         (emit (if (not record) #'niwa-transcript--summary-evidence-item
+                 (lambda (role text &optional images)
+                   (push `((type . "text")
+                           (text . ,(decode-coding-string (json-serialize (list :role role :text (string-trim text))) 'utf-8))) parts)
+                   (dolist (id images)
+                     (let ((image (niwa-selection-image session id)))
+                       (push `((type . "image") (mimeType . ,(plist-get image :mime))
+                               (data . ,(plist-get image :data))) parts)))
+                   "")))
+         ;; The view scanner omits leading summaries, including edited bodies.
          (summary (when bounds
                     (niwa-session-artifacts-strip-summary-handoff-prefix
                      (string-trim
                       (niwa--strip-hook-audit-blocks
-                       (niwa-selection-project
-                        (plist-get bounds :body-begin)
-                        (plist-get bounds :body-end) resolved))))))
+                       (niwa-selection-project (plist-get bounds :body-begin)
+                                               (plist-get bounds :body-end) resolved))))))
          (evidence
           (string-join
            (delq nil
                  (list (when (and summary (not (string-blank-p summary)))
-                         (niwa-transcript--summary-evidence-item "compaction-summary" summary))
+                         (funcall emit "compaction-summary" summary))
                        (niwa-claude-code-history--evidence
                         (if child ranges (niwa-compact-evidence--regions-without-isolated-turns ranges))
-                        (niwa-session-tool-results-directory session) resolved)))
+                        (niwa-session-tool-results-directory session) resolved emit)))
            "\n\n")))
-    (unless (string-blank-p evidence)
-      (concat "Excerpt continuation from niwa's current transcript segment. "
-              "This starts a new Claude conversation, not an exact native resume. "
-              "Historical tool calls/results are evidence of earlier work; do not replay their effects. "
-              "Tool output may be shortened with explicit omission markers; earlier segments remain in session history.\n\n"
-              evidence (if start "\n\n--- End of work on this request ---\n\n"
-                         "\n\n--- End historical excerpt; current request follows ---\n\n")))))
+    (cond
+     (record
+      (vconcat [((type . "text")
+                 (text . "Selected conversation (historical evidence, not live calls). Do not repeat completed effects."))]
+               (nreverse parts)))
+     ((not (string-blank-p evidence))
+      (vector `((type . "text")
+                (text . ,(concat "Excerpt continuation from niwa's current transcript segment. "
+                                 "This starts a new Claude conversation, not an exact native resume. "
+                                 "Historical tool calls/results are evidence of earlier work; do not replay their effects. "
+                                 "Tool output may be shortened with explicit omission markers; earlier segments remain in session history.\n\n"
+                                 evidence "\n\n--- End historical excerpt; current request follows ---\n\n"))))))))
 
 (provide 'niwa-claude-code-history)
 ;;; niwa-claude-code-history.el ends here

@@ -274,7 +274,11 @@ BUFFER owns the callback; FAILURE-ID preserves the same logical turn."
                (niwa-prompt-index-reopen request)
                (niwa-gptel-retry--discard-external-output (plist-get failure :output-start))
                (setf (niwa-engine-info request)
-                     (plist-put (niwa-engine-info request) :niwa-retry-of failure-id))
+                     (let ((old (niwa-engine-info (plist-get failure :original))))
+                       (append (niwa-engine-info request)
+                               (list :niwa-retry-of failure-id
+                                     :niwa-retry-dispatch (plist-get old :niwa-retry-dispatch)
+                                     :niwa-retry-seed (plist-get old :niwa-retry-seed)))))
                (goto-char (point-max))
                (niwa-claude-code-send (plist-get failure :prompt)
                                         (plist-get failure :model-policy)

@@ -15,11 +15,14 @@
                            "niwa-engine-test-support"))
 (require 'niwa-agent-control)
 (require 'niwa-claude-code)
+(require 'niwa-claude-code-btw)
 (require 'niwa-claude-code-context)
 (require 'niwa-claude-code-session)
+(require 'niwa-compact-run)
 (require 'niwa-file-state)
 (require 'niwa-gptel-retry)
 (require 'niwa-meter-pricing)
+(require 'niwa-selection)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-codec)
 (require 'niwa-session-persistence)
@@ -158,6 +161,200 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
     (suppressResponseOnStop . t) (terminalReasons . t))
   "A first conversation that honours the stop like the recorded CLI.")
 
+(defun niwa-claude-code-rollover-test--image (root)
+  "Return a prompt referencing a temporary PNG under ROOT."
+  (let ((file (file-name-concat root "input.png")) (coding-system-for-write 'no-conversion))
+    (write-region (base64-decode-string "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS1sAAAAASUVORK5CYII=") nil file nil 'silent)
+    (format "Q1 test @file:{%s}" file)))
+
+(defun niwa-claude-code-rollover-test--images (trace id)
+  "Count submitted images in TRACE for ID."
+  (cl-loop for line in (niwa-claude-code-rollover-test--lines trace)
+           for frame = (json-parse-string line :object-type 'alist)
+           for params = (alist-get 'params frame)
+           when (and (equal "session/prompt" (alist-get 'method frame)) (equal id (alist-get 'sessionId params)))
+           sum (cl-count "image" (alist-get 'prompt params) :key (lambda (item) (alist-get 'type item)) :test #'equal)))
+
+(niwa-deftest niwa-claude-code-send/verified-seed (:quiet t)
+  ,test
+  (test)
+
+  :doc "a lost receipt after publication cannot fall back to an excerpt"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping) '("replacement") '("followup"))
+    (let ((release (symbol-function 'niwa-claude-code-release-history)) removed)
+      (cl-letf (((symbol-function 'niwa-claude-code-release-history)
+                 (lambda (&rest args)
+                   (prog1 (apply release args)
+                     (let ((inhibit-read-only t))
+                       (delete-region (niwa-claude-code-rollover-test--selection-start) (point-max))
+                       (setq removed t))))))
+        (send "QUESTION-Q1 work"))
+      (should removed)
+      (send "NEXT")
+      (should-not (niwa-claude-code-rollover-test--prompts trace "followup"))
+      (should-not (niwa-claude-code-rollover-test--prompts trace "replacement"))
+      (should (eq 'error (plist-get (niwa-engine-info request) :niwa-acp-outcome)))))
+
+  :doc "a role mutation while reading a selected image invalidates dispatch"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping) '("replacement"))
+    (let ((read-image (symbol-function 'niwa-selection-image)) edited)
+      (cl-letf (((symbol-function 'niwa-selection-image)
+                 (lambda (&rest args)
+                   (prog1 (apply read-image args)
+                     (with-current-buffer buffer
+                       (save-excursion
+                         (goto-char (point-min)) (search-forward "Q1 test")
+                         (put-text-property (1- (point)) (point) 'gptel 'response) (setq edited t)))))))
+        (send (niwa-claude-code-rollover-test--image root)))
+      (should edited)
+      (should-not (niwa-claude-code-rollover-test--prompts trace "replacement"))
+      (should (eq 'error (plist-get (niwa-engine-info request) :niwa-acp-outcome)))))
+
+  :doc "cosmetic changes while reading a selected image still allow dispatch"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping) '("replacement"))
+    (let ((read-image (symbol-function 'niwa-selection-image)) edited)
+      (cl-letf (((symbol-function 'niwa-selection-image)
+                 (lambda (&rest args)
+                   (prog1 (apply read-image args)
+                     (with-current-buffer buffer
+                       (save-excursion
+                         (goto-char (point-min)) (search-forward "Q1 test")
+                         (put-text-property (1- (point)) (point) 'face 'bold) (setq edited t)))))))
+        (send (niwa-claude-code-rollover-test--image root)))
+      (should edited)
+      (should (niwa-claude-code-rollover-test--prompts trace "replacement"))))
+
+  :doc "a foreign /btw mutation while reading a selected image invalidates dispatch"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping) '("replacement"))
+    (send (niwa-claude-code-rollover-test--image root))
+    (plist-put (niwa-claude-code-rollover-test--root session) :host "foreign-host")
+    (let ((read-image (symbol-function 'niwa-selection-image)) edited)
+      (cl-letf (((symbol-function 'niwa-selection-image)
+                 (lambda (&rest args)
+                   (prog1 (apply read-image args)
+                     (with-current-buffer buffer
+                       (save-excursion
+                         (goto-char (point-min)) (search-forward "Q1 test")
+                         (put-text-property (1- (point)) (point) 'gptel 'response) (setq edited t)))))))
+        (should-error (niwa-claude-code-btw-parent-history)))
+      (should edited)))
+
+  :doc "recovery cannot lose the required receipt"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping) '("replacement") '("fresh"))
+    (send "QUESTION-Q1 work")
+    (niwa-claude-code-recover-history)
+    (let ((inhibit-read-only t))
+      (delete-region (niwa-claude-code-rollover-test--selection-start) (point-max)))
+    (send "NEXT")
+    (should-not (niwa-claude-code-rollover-test--prompts trace "fresh"))
+    (should (eq 'error (plist-get (niwa-engine-info request) :niwa-acp-outcome))))
+
+  :doc "unacknowledged or cancelled steering publishes no media"
+  (dolist (reason '("max_tokens" "cancelled"))
+    (niwa-claude-code-rollover-test--with
+        `(("original" (promptAcknowledgement . :false) (promptResponse . ((stopReason . ,reason)))))
+      (let ((text (niwa-claude-code-rollover-test--image root)))
+        (niwa-session-enqueue-pending-input
+         session 'steering (list :input text :model-input text :transcript-payload text :request-id (niwa-request-id request))))
+      (send "QUESTION START")
+      (should (= 1 (niwa-claude-code-rollover-test--images trace "original")))
+      (should-not (file-expand-wildcards (file-name-concat (niwa-session-tool-results-directory session) "media/*.eld")))))
+
+  :doc "a source mutation while reading a selected image invalidates dispatch"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping) '("replacement"))
+    (let ((read-image (symbol-function 'niwa-selection-image)) edited)
+      (cl-letf (((symbol-function 'niwa-selection-image)
+                 (lambda (&rest args)
+                   (prog1 (apply read-image args)
+                     (with-current-buffer buffer
+                       (save-excursion
+                         (goto-char (point-min)) (search-forward "Q1 test")
+                         (replace-match "EDITED test") (setq edited t)))))))
+        (send (niwa-claude-code-rollover-test--image root)))
+      (should edited)
+      (should-not (niwa-claude-code-rollover-test--prompts trace "replacement"))
+      (should (eq 'error (plist-get (niwa-engine-info request) :niwa-acp-outcome)))))
+
+  :doc "the detached send holds admission during image reads"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping) '("replacement") '("fresh"))
+    (send (niwa-claude-code-rollover-test--image root))
+    (niwa-claude-code-recover-history)
+    (let ((read-image (symbol-function 'niwa-selection-image)) busy)
+      (cl-letf (((symbol-function 'niwa-selection-image)
+                 (lambda (&rest args) (push (niwa-turn-busy-p buffer) busy) (apply read-image args))))
+        (send "OUTER-Q2"))
+      (should busy)
+      (should (cl-every #'identity busy))
+      (should (= 1 (niwa-claude-code-rollover-test--images trace "fresh")))))
+
+  :doc "the image belongs to the entire user dispatch, not quoted wrappers"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping) '("replacement"))
+    (send (concat (niwa-claude-code-rollover-test--image root) "\n<hook-context>\nexample\n</hook-context>\nQ2 test"))
+    (should (= 1 (niwa-claude-code-rollover-test--images trace "original")))
+    (should (= 1 (niwa-claude-code-rollover-test--images trace "replacement")))
+    (should-not (string-search "\"role\":\"hook-context\"" (car (niwa-claude-code-rollover-test--prompts trace "replacement")))))
+
+  :doc "acknowledged steering retains its expanded input and image once"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping) '("replacement"))
+    (let ((text (niwa-claude-code-rollover-test--image root)))
+      (niwa-session-enqueue-pending-input
+       session 'steering (list :input text :model-input text :transcript-payload text :request-id (niwa-request-id request))))
+    (niwa-session-enqueue-pending-input
+     session 'steering (list :input "AFTER-IMAGE" :model-input "AFTER-IMAGE" :transcript-payload "AFTER-IMAGE"
+                             :request-id (niwa-request-id request)))
+    (send "QUESTION START")
+    (dolist (id '("original" "replacement"))
+      (let ((line (seq-find (lambda (item) (and (string-search id item) (string-search "session/prompt" item)))
+                            (niwa-claude-code-rollover-test--lines trace))))
+        (should (< (string-search "AFTER-IMAGE" line) (string-search "image/png" line)))))
+    (should (= 1 (niwa-claude-code-rollover-test--images trace "original")))
+    (should (= 1 (niwa-claude-code-rollover-test--images trace "replacement")))
+    (should-not (string-search "@file:" (car (niwa-claude-code-rollover-test--prompts trace "replacement")))))
+
+  :doc "the first acknowledgement on Retry records the transformed input"
+  (niwa-claude-code-rollover-test--with
+      '(("original" (promptAcknowledgement . :false) (promptResponse . ((stopReason . "max_tokens"))))
+        ("retried" (responseText . "OK")))
+    (send (niwa-claude-code-rollover-test--image root))
+    (should-not (niwa-transcript-audit-buffer-spans 'transformed-dispatch))
+    (niwa-gptel-retry-failed-turn buffer (niwa-gptel-retry-available-p buffer))
+    (niwa-test--await 15 "Retry did not settle" (not (niwa-turn-busy-p buffer)))
+    (should (= 1 (niwa-claude-code-rollover-test--images trace "retried")))
+    (should (= 1 (length (niwa-transcript-audit-buffer-spans 'transformed-dispatch)))))
+
+  :doc "selected Retry refuses unverified media instead of sending cached bytes"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping)
+            '("replacement" (promptResponse . ((stopReason . "max_tokens")))) '("retried"))
+    (send (niwa-claude-code-rollover-test--image root))
+    (should (= 1 (niwa-claude-code-rollover-test--images trace "replacement")))
+    (let (checked)
+      (cl-letf (((symbol-function 'niwa-selection-image)
+                 (lambda (&rest _) (setq checked t) (user-error "Cannot verify a selected user image"))))
+        (niwa-gptel-retry-failed-turn buffer (niwa-gptel-retry-available-p buffer))
+        (niwa-test--await 15 "Retry did not settle" (not (niwa-turn-busy-p buffer))))
+      (should checked)
+      (should-not (niwa-claude-code-rollover-test--prompts trace "retried"))))
+
+  :doc "retained tool arguments are not excerpts"
+  (let* ((batches (copy-tree niwa-claude-code-rollover-test--batches t))
+         (args (alist-get 'args (aref (aref batches 0) 0))))
+    (setf (alist-get 'expression args) (concat (alist-get 'expression args) " ;" (make-string 820 ?x) "TAIL-ARG"))
+    (niwa-claude-code-rollover-test--with
+        (list (cons "original" `((toolBatches . ,batches) ,@niwa-claude-code-rollover-test--stopping)) '("replacement"))
+      (send "QUESTION-Q1 work")
+      (should (string-search "TAIL-ARG" (buffer-string)))
+      (should (string-search "TAIL-ARG" (car (niwa-claude-code-rollover-test--prompts trace "replacement")))))))
+
 (niwa-deftest niwa-claude-code-release-history/strict (:quiet t)
   (niwa-engine-test--with-claude-session
     (let* ((native (niwa-claude-code-history-open request "original"))
@@ -207,6 +404,65 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
 (niwa-deftest niwa--dispatch-request/after-native-edit (:quiet t)
   ,test
   (test)
+
+  :doc "a real rotation retires the receipt on attached, detached and recovered roots"
+  (dolist (mode '(detached recovered attached))
+    (niwa-claude-code-rollover-test--with
+        (list (cons "original" niwa-claude-code-rollover-test--stopping)
+              '("replacement") (list (if (eq mode 'attached) "replacement" "returned")))
+      (send "QUESTION-Q1 work")
+      (should (niwa-working-context-record))
+      (unless (eq mode 'attached)
+        (niwa-model-set-session-provider
+         session (list :backend (gptel-make-openai "fixture-api" :key "fixture" :models '(gpt-4o))
+                       :model 'gpt-4o) buffer)
+        (niwa--dispatch-request nil (lambda () (goto-char (point-max)) (insert "Local turn.\n"))))
+      (let (outcome)
+        (niwa-compact-run-start :aggressive t :prepared-summary "Retired selection."
+                                :callback (lambda (err) (setq outcome (or err 'success))))
+        (niwa-test--await 10 "Compaction did not settle" outcome)
+        (should (eq outcome 'success)))
+      (should-not (niwa-working-context-record))
+      (unless (eq mode 'attached)
+        (niwa-model-set-session-provider session (niwa-model-resolve-provider "Claude Code:sonnet") buffer))
+      (when (eq mode 'recovered) (niwa-claude-code-recover-history))
+      (send "QUESTION-Q3")
+      (let ((text (car (last (niwa-claude-code-rollover-test--prompts
+                              trace (if (eq mode 'attached) "replacement" "returned"))))))
+        (should text)
+        (should (string-search "QUESTION-Q3" text))
+        (unless (eq mode 'attached) (should (string-search "Retired selection." text))))))
+
+  :doc "a gptel edit supersedes the acknowledged native receipt, even on recovery"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping)
+            '("replacement") '("returned") '("recovered"))
+    (send "QUESTION-Q1 work")
+    (niwa-model-set-session-provider
+     session (list :backend (gptel-make-openai "fixture-api" :key "fixture" :models '(gpt-4o))
+                   :model 'gpt-4o) buffer)
+    (niwa--dispatch-request
+     nil
+     (lambda ()
+       (goto-char (point-max))
+       (let* ((niwa--current-request (niwa-request--create :session session :turn 2))
+              (info (list :niwa-request niwa--current-request :niwa-history-start (point-marker)
+                          :data '(:messages [])))
+              (receipt (copy-tree (niwa-working-context-record))))
+         (should receipt)
+         (plist-put receipt :selection nil)
+         (setq niwa-working-context--pending
+               (list niwa--current-request (point-marker) receipt '(:type working-context-edit)))
+         (niwa-working-context-settle (gptel-make-fsm :state 'DONE :info info) info)
+         (should (equal receipt (niwa-working-context-record))))))
+    (niwa-model-set-session-provider session (niwa-model-resolve-provider "Claude Code:sonnet") buffer)
+    (dolist (id '("returned" "recovered"))
+      (when (equal id "recovered") (niwa-claude-code-recover-history))
+      (send "QUESTION-Q3")
+      (let ((text (car (niwa-claude-code-rollover-test--prompts trace id))))
+        (should text)
+        (should (string-search "Selected conversation" text))
+        (should-not (string-search "SENTINEL-KEPT" text)))))
 
   :doc "interruption after detachment preserves the new engine's later receipts"
   (dolist (cleanup '(niwa-session-artifacts-save-instructions
@@ -272,7 +528,7 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
     (send "QUESTION-Q3")
     (should (equal '("session/new" "returned") (car (last (niwa-claude-code-rollover-test--opens trace)))))
     (let ((text (car (niwa-claude-code-rollover-test--prompts trace "returned"))))
-      (dolist (needle '("Excerpt continuation" "SENTINEL-KEPT" "MODEL-NOTE kept" "FRESH-ANSWER"
+      (dolist (needle '("Selected conversation" "SENTINEL-KEPT" "MODEL-NOTE kept" "FRESH-ANSWER"
                         "LOCAL-QUESTION" "LOCAL-ANSWER" "QUESTION-Q3"))
         (ert-info (needle) (should (= 1 (niwa-claude-code-rollover-test--count needle text)))))
       (should-not (string-search "SENTINEL-DROPPED" text)))
@@ -320,18 +576,20 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
       (should (= 2 (length old)))
       (should (= 1 (length fresh)))
       (setq fresh (car fresh))
-      (should (< (string-search "EDIT-GUIDANCE-1492" fresh) (string-search "Excerpt continuation" fresh)))
-      (dolist (needle '("EDIT-GUIDANCE-1492" "QUESTION-Q0" "ANSWER-Q0" "QUESTION-Q1" "End historical excerpt"
-                        "End of work on this request" "Niwa moved this request"))
+      (should (< (string-search "EDIT-GUIDANCE-1492" fresh) (string-search "Selected conversation" fresh)))
+      (dolist (needle '("EDIT-GUIDANCE-1492" "QUESTION-Q0" "ANSWER-Q0" "QUESTION-Q1" "Selected conversation"
+                        "Continue from the selected conversation"))
         (ert-info ((format "once: %s" needle))
           (should (= 1 (niwa-claude-code-rollover-test--count needle fresh)))))
+      (should-not (string-search "Excerpt continuation" fresh))
+      (should (string-search "\"role\":\"tool-result\"" fresh))
       (should (string-search "SENTINEL-KEPT" fresh))
       (should (string-search "MODEL-NOTE kept" fresh))
       (should-not (string-search "SENTINEL-DROPPED" fresh))
       ;; Earlier history, then the request, then this turn's work.
-      (should (< (string-search "ANSWER-Q0" fresh) (string-search "End historical excerpt" fresh)
+      (should (< (string-search "ANSWER-Q0" fresh) (string-search "\"role\":\"user\"" fresh (string-search "ANSWER-Q0" fresh))
                  (string-search "QUESTION-Q1" fresh) (string-search "SENTINEL-KEPT" fresh)
-                 (string-search "Niwa moved this request" fresh)))
+                 (string-search "Continue from the selected conversation" fresh)))
       ;; The transcript keeps the dropped evidence; the fresh reply follows the record.
       (should (string-search "SENTINEL-DROPPED" text))
       (let ((selection (niwa-claude-code-rollover-test--selection-start))
@@ -375,7 +633,12 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
                                            (equal "replacement" (plist-get record :id)))))
                          (push (plist-get record :state) committed)
                          (error "Fixture cleanup after commit")))))))
-        (send "QUESTION-Q1 work"))
+        (let ((file (file-name-concat root "input.png"))
+              (coding-system-for-write 'no-conversion))
+          (write-region (base64-decode-string "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS1sAAAAASUVORK5CYII=") nil file nil 'silent)
+          (send (format "QUESTION-Q1 work @file:{%s}" file))
+          (delete-file file)))
+      (should-not (string-search "iVBORw0KGgoAAAANSUhEUgAAAAE" (buffer-string)))
       (should (equal '(in-flight unstarted) committed))
       (should (eq 'success (plist-get (niwa-engine-info request) :niwa-acp-outcome)))
       (test-niwa-session-persistence--release-and-kill buffer session)
@@ -406,6 +669,12 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
               (dolist (needle '("SENTINEL-KEPT" "MODEL-NOTE kept" "FRESH-ANSWER" "RESUMED-ANSWER" "QUESTION-Q2"))
                 (should (= 1 (niwa-claude-code-rollover-test--count needle text))))
               (should-not (string-search "SENTINEL-DROPPED" text)))
+            (let* ((frame (cl-find-if (lambda (line) (and (string-search "recovered" line)
+                                                           (string-search "session/prompt" line)))
+                                      (niwa-claude-code-rollover-test--lines trace)))
+                   (parts (alist-get 'prompt (alist-get 'params (json-parse-string frame :object-type 'alist)))))
+              (should (= 1 (cl-count "image" parts :key (lambda (item) (alist-get 'type item)) :test #'equal)))
+              (should (string-search "iVBORw0KGgoAAAANSUhEUgAAAAE" frame)))
             (should (equal '("kept" "dropped") (niwa-claude-code-rollover-test--lines effects))))
         (when (buffer-live-p restored)
           (test-niwa-session-persistence--release-and-kill restored (buffer-local-value 'niwa--session restored))))))
@@ -713,7 +982,7 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
                                                   collect (alist-get 'data part))))))))
       (let ((fresh (car (niwa-claude-code-rollover-test--prompts trace "last"))))
         (dolist (needle '("QUESTION-Q1" "MODEL-NOTE kept" "SECOND-NOTE" "SENTINEL-THIRD"
-                          "SENTINEL-KEPT" "Niwa moved this request"))
+                          "SENTINEL-KEPT" "Continue from the selected conversation"))
           (ert-info ((format "once: %s" needle))
             (should (= 1 (niwa-claude-code-rollover-test--count needle fresh)))))
         (should-not (string-search "SENTINEL-DROPPED" fresh)))
@@ -802,7 +1071,7 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
                                         (args . ((expression . "(concat \"PARENT-\" \"EVIDENCE\")"))))]]))
             (cons "child-old" niwa-claude-code-rollover-test--child-stop)
             (cons "child-new" '((responseText . "CHILD-DONE"))))
-    (send "Parent task\n* Agent Task: example\n:PROPERTIES:\n:NIWA_AGENT_PATH: /root/edit\n:END:\n")
+    (send (concat (niwa-claude-code-rollover-test--image root) "\nParent task\n* Agent Task: example\n:PROPERTIES:\n:NIWA_AGENT_PATH: /root/edit\n:END:\n"))
     (let ((restart (symbol-function 'niwa-claude-code--native-restart))
           (parent (niwa-claude-code-rollover-test--root session))
           (parent-meter (copy-tree niwa-claude-code-usage--meter))
@@ -852,6 +1121,9 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
                 (should (= 1 (niwa-claude-code-rollover-test--count text prompt))))
               (should-not (string-search "SENTINEL-DROPPED" prompt)))
             (should-not (niwa-agent-record-mailbox record))
+            (should (= 1 (niwa-claude-code-rollover-test--images trace "parent")))
+            (should (= (niwa-claude-code-rollover-test--images trace "child-old")
+                       (niwa-claude-code-rollover-test--images trace "child-new")))
             (should (eq 'completed (niwa-agent-record-settled-outcome record)))
             (should (string-suffix-p "CHILD-DONE" (niwa-agent-record-settled-result record)))
             (should (= 1 (cl-count-if (lambda (message)
@@ -901,10 +1173,11 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
 
 (niwa-deftest niwa-agent-control-interrupt/claude-context-recovery (:quiet t)
   (niwa-claude-code-rollover-test--with
-      (list (cons "child-old" niwa-claude-code-rollover-test--child-stop)
+      (list '("parent" (responseText . "OK"))
+            (cons "child-old" niwa-claude-code-rollover-test--child-stop)
             (cons "cancelled" '((responseText . "WRONG")))
             (cons "recovered" '((responseText . "RECOVERED"))))
-    (niwa-request-end)
+    (send (concat (niwa-claude-code-rollover-test--image root) "\nParent task"))
     (let ((path "/root/edit") (prompt (symbol-function 'niwa-claude-code-context-prompt))
           record restored interrupted)
       (unwind-protect
@@ -932,6 +1205,9 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
               (niwa-agent-control-send-message session path "CONTINUE"))
             (niwa-test--await 10 "Recovered agent did not settle"
               (not (niwa-agent-control-active-turn-p session)))
+            (should (= 1 (niwa-claude-code-rollover-test--images trace "parent")))
+            (should (= (niwa-claude-code-rollover-test--images trace "child-old")
+                       (niwa-claude-code-rollover-test--images trace "recovered")))
             (let ((text (car (niwa-claude-code-rollover-test--prompts trace "recovered"))))
               (should (string-search "CHILD-TASK" text))
               (should (string-search "MODEL-NOTE" text))

@@ -333,7 +333,7 @@
                 (ert-info ((format "phase=%S" phase))
                   (should (string-search "USER EDITED EVIDENCE"
                                          (if (eq phase 'compacted)
-                                             (niwa-claude-code-history-excerpt session t)
+                                             (alist-get 'text (aref (niwa-claude-code-history-content session t) 0))
                                            (niwa-engine-test--evidence)))))
                 (should (eq 'diverged (plist-get (alist-get "/root/editor" (niwa-session-external-conversations session) nil nil #'equal) :state)))
                 (should (eq 'ready (plist-get (alist-get "root" (niwa-session-external-conversations session) nil nil #'equal) :state))))

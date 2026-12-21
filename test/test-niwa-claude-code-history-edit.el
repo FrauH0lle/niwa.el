@@ -12,11 +12,39 @@
 (require 'niwa-claude-code-session)
 (require 'gptel-openai-responses)
 (require 'niwa-history)
+(require 'niwa-selection)
 (require 'niwa-transcript-restore)
 (require 'niwa-view-audit)
 (require 'niwa-working-context)
 
-(niwa-deftest niwa-claude-code-history-excerpt/summary-selection (:quiet t)
+(defun niwa-claude-code-history-test--text (session)
+  "Return every text block of SESSION's assembled native seed."
+  (mapconcat (lambda (item) (alist-get 'text item))
+             (niwa-claude-code-history-content session nil (point-max)) "\n"))
+
+(niwa-deftest niwa-claude-code-history-stage-input/changed-during-save (:quiet t)
+  (niwa-engine-test--with-claude-session
+    (let ((start (point)))
+      (insert "Authored")
+      (setf (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)))
+      (niwa-claude-code-history-stage-input
+       request start "Expanded" '(((mimeType . "image/png") (data . "dGVzdA=="))))
+      (cl-letf (((symbol-function 'niwa-selection-store-image)
+                 (lambda (&rest _) (goto-char (1+ start)) (insert "changed") "id")))
+        (should-error (funcall (plist-get (niwa-engine-info request) :niwa-claude-input-commit)))
+        (should-not (niwa-transcript-audit-buffer-spans 'transformed-dispatch))))))
+
+(niwa-deftest niwa-selection-image (:quiet t)
+  (niwa-engine-test--with-claude-session
+    (let ((id (niwa-selection-store-image session "image/png" "dGVzdA==")))
+      (should (equal "dGVzdA==" (plist-get (niwa-selection-image session id) :data)))
+      (should-error (niwa-selection-image session (make-string 64 ?a)) :type 'user-error)
+      (niwa-tool-media--write-media-store-record
+       (list :id id :tool-use-id "user-image" :items '((:mime "image/png" :kind image :data "Yg==")))
+       (niwa-session-tool-results-directory session) session)
+      (should-error (niwa-selection-image session id) :type 'user-error))))
+
+(niwa-deftest niwa-claude-code-history-content/summary-selection (:quiet t)
   (dolist (keep '(t nil))
     (niwa-engine-test--with-claude-session
       (insert (niwa-session-artifacts-summary-block "Prior summary")
@@ -26,12 +54,12 @@
         (unless keep (plist-put receipt :selection nil))
         (insert (niwa--format-hook-audit-record receipt)
                 (propertize "Later work\n" 'gptel 'response)))
-      (let ((excerpt (niwa-claude-code-history-excerpt session nil (point-max))))
+      (let ((excerpt (niwa-claude-code-history-test--text session)))
         (should (string-search "Later work" excerpt))
         (should (eq keep (and (string-search "Covered answer" excerpt) t)))
         (with-temp-buffer
           (insert excerpt)
-          (dolist (needle '("Prior summary" "provenance: compaction-summary"))
+          (dolist (needle '("Prior summary" "compaction-summary"))
             (should (= (if keep 1 0) (how-many needle (point-min) (point-max))))))
         (should (string-search "Prior summary" (buffer-string)))))))
 
@@ -117,8 +145,8 @@
                                            (point-max)))
                         (insert "*** literal note\n"))
                       (list :status 'success :result "edited")))))
-           (excerpt (lambda () (niwa-claude-code-history-excerpt session nil (point-max))))
-           (before (copy-marker (point-max))) start)
+           (excerpt (lambda () (niwa-claude-code-history-test--text session)))
+           start)
       (niwa--insert-user-turn "ORIGINAL-QUESTION")
       (setq start (copy-marker (point-max)))
       (setf (niwa-engine-info request) (plist-put info :position start))
@@ -177,10 +205,10 @@
                        (mapcar (lambda (key) (plist-get row key)) '(:status :engine :removed :kept))))
         (should (string-suffix-p "· fresh Claude conversation\n" (niwa-view--format-hook-audit-block row nil)))
         (should-not (string-search (niwa--hook-audit-record-payload row) (funcall excerpt))))
-      (should-not (niwa-claude-code-history-excerpt session nil before))
-      (let ((tail (niwa-claude-code-history-excerpt session nil (point-max) start)))
-        (should-not (string-search "ORIGINAL-QUESTION" tail))
-        (should (string-search "KEEP-TAIL" tail)))
+      ;; No independent user prompt is prepended to selected history.
+      (let ((parts (niwa-claude-code-history-content session nil (point-max))))
+        (should (= 1 (cl-count-if (lambda (part) (string-search "ORIGINAL-QUESTION" (alist-get 'text part))) parts)))
+        (should (string-search "Selected conversation" (alist-get 'text (aref parts 0)))))
       (dotimes (i 2)
         (when (= i 1)
           (gptel--save-state)
@@ -193,7 +221,7 @@
           (should (string-search "HISTORICAL-METER" wire))
           (should (string-search "BUDGET-EVENT" wire))
           (should (string-search "UNSEEN-SIBLING" wire))
-          (should (string-search "provenance: assistant-note ---\n*** literal note" wire))
+          (should (string-search "\"role\":\"assistant-note\",\"text\":\"*** literal note" wire))
           (should (string-search "KEEP-TAIL" wire))
           (should (string-search "CURRENT-EFFECT" wire))))
       ;; Transfer uses the same receipt, not the native editor's eligibility.
@@ -224,14 +252,14 @@
                                    (niwa-transcript-audit-buffer-spans 'working-context-edit)))))
       ;; Without a confirmed stop the edit dies with the turn, visibly.
       (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :niwa-native-edit '(:groups nil)))
-      (niwa-claude-code--native-restart request session buffer nil nil nil nil nil nil)
+      (niwa-claude-code--native-restart request session buffer nil nil nil nil nil)
       (should (equal '("the turn ended without a confirmed stop") (funcall rows)))
       ;; A mid-turn refusal waits for the turn's end instead of editing a streaming transcript.
       (setf (niwa-engine-info request)
             (plist-put (plist-put (niwa-engine-info request) :buffer buffer) :niwa-native-edit '(:groups nil)))
       (niwa-claude-code--drop-ineligible-edit request)
       (should (= 1 (length (funcall rows))))
-      (niwa-claude-code--native-restart request session buffer nil nil nil nil nil nil)
+      (niwa-claude-code--native-restart request session buffer nil nil nil nil nil)
       (should (= 2 (length (funcall rows)))))))
 
 (provide 'test-niwa-claude-code-history-edit)

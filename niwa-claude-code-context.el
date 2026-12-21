@@ -23,6 +23,7 @@
 (require 'niwa-engine)
 (require 'niwa-claude-code-usage)
 (require 'niwa-claude-code-history)
+(require 'niwa-selection)
 (require 'niwa-context-delivery)
 (require 'niwa-gptel-stream-bridge)
 (require 'niwa-tools)
@@ -381,12 +382,12 @@ revocations, including a revocation for an earlier entry."
            (expanded (with-current-buffer (plist-get info :buffer)
                        (cl-loop for entry in entries
                                 for expansion = (niwa-tools-steering-expand session entry fresh (plist-get info :model))
-                                collect (cons expansion
-                                              (niwa-claude-code-context--images
-                                               (plist-get expansion :media-contexts) (plist-get info :model))))))
+                                for media = (niwa-claude-code-context--images
+                                             (plist-get expansion :media-contexts) (plist-get info :model))
+                                collect (list expansion media))))
            texts images transcript reminders commits attachments)
       (dolist (entry entries)
-        (pcase-let ((`(,expansion . ,media) (pop expanded)))
+        (pcase-let ((`(,expansion ,media) (pop expanded)))
           (when (niwa-tools-steering-admit session entry)
             (push (plist-get expansion :text) texts)
             (setq attachments (append attachments (plist-get expansion :attachments)))
@@ -401,9 +402,19 @@ revocations, including a revocation for an earlier entry."
                     reminders))
             (push (lambda () (niwa-tools-steering-commit session entry expansion fresh)) commits))))
       (when texts
-        (list :text (mapconcat #'identity (nreverse texts) "\n\n")
-              :images images :attachments attachments :transcript transcript
-              :entries (nreverse reminders) :commits (nreverse commits))))))
+        (let ((text (mapconcat #'identity (nreverse texts) "\n\n")))
+          ;; One ACP user block followed by all images, not interleaved
+          ;; per queue entry.  Retain authorship in the canonical transcript.
+          (unless fresh
+            (with-temp-buffer
+              (insert transcript)
+              (niwa-selection-dispatch
+               (point-min) (point-max) text
+               (mapcar (lambda (image) (niwa-selection-image-id (alist-get 'mimeType image) (alist-get 'data image)))
+                       images))
+              (setq transcript (buffer-string))))
+          (list :text text :images images :attachments attachments :transcript transcript
+                :entries (nreverse reminders) :commits (nreverse commits)))))))
 
 (defun niwa-claude-code-context-check (owner)
   "Reject tool work for OWNER until required context is acknowledged."
@@ -616,6 +627,22 @@ underlying events remain queued."
             (plist-put (cdr delivery) :content content))
           content)))))
 
+(defun niwa-claude-code-context-assemble (owner input history end)
+  "Assemble OWNER's INPUT for HISTORY, with verified evidence through END."
+  (let ((child (niwa-agent-invocation-p owner)))
+    (niwa-claude-code-history-assemble
+     (niwa-claude-code-context--session owner) child end history
+     (lambda (prefix receipt)
+       (let* ((blocks (vconcat prefix input))
+              (content (niwa-claude-code-context-prompt owner blocks history)))
+         (unless child
+           (let ((info (niwa-engine-info owner)))
+             (setq info (plist-put info :niwa-retry-input (copy-tree blocks t)))
+             (setf (niwa-engine-info owner)
+                   (plist-put info :niwa-retry-seed
+                              (when receipt (list :end (copy-marker end) :blocks input))))))
+         content)))))
+
 (defun niwa-claude-code-context-prompt (owner content &optional history)
   "Assemble OWNER's ACP CONTENT and initial deliveries.
 A fresh native conversation receives current state before any dialogue.
@@ -723,6 +750,9 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
                                          (plist-get specific :additionalContext))))))))
           (let ((buffer (plist-get info :buffer)))
             (with-current-buffer buffer
+              (when (and (plist-get pending :images) (not (plist-get info :niwa-native-isolated)))
+                (niwa-claude-code-history-store-images (niwa-claude-code-context--session owner)
+                                                       (plist-get pending :images)))
               (niwa-gptel-stream-bridge--flush-gptel-stream-insert-batch info)
               (niwa-acp-turn--close-reasoning owner)
               (niwa--insert-user-role-block-at-marker

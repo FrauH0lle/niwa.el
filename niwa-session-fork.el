@@ -52,6 +52,9 @@
 (declare-function niwa-reminders-clone-list "niwa-reminders" (reminders))
 (autoload 'niwa-reminders-clone-list "niwa-reminders")
 
+(autoload 'niwa-selection-copy-images "niwa-selection")
+(autoload 'niwa-transcript-restore-properties "niwa-transcript-restore")
+
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts--live-sidecar "niwa-session-artifacts" (session &optional data-buffer))
 (declare-function niwa-session-artifacts-artifact-present-p "niwa-session-artifacts" (session logical &optional committed-only))
@@ -635,6 +638,7 @@ caches never become fork authority."
               staging-path))
     (with-current-buffer staging-buffer
       (setq-local niwa--session child)
+      (niwa-selection-copy-images source staging-path)
       (niwa-session-rewind-retain-path-scopes source child picked-segment)
       (setq-local niwa-workspace-additional-roots
                   (copy-tree additional-roots t))
@@ -654,6 +658,9 @@ caches never become fork authority."
                                   (with-temp-buffer
                                     (insert-file-contents path)
                                     (prog1 (buffer-string)
+                                      (delay-mode-hooks (org-mode))
+                                      (niwa-transcript-restore-properties)
+                                      (niwa-selection-copy-images source staging-path)
                                       (niwa-session-rewind-retain-path-scopes source child segment))))
                      when text
                      collect (list path text
@@ -695,7 +702,14 @@ caches never become fork authority."
                     ((niwa-agent-persistence-transcript-path-p
                       rel-path staging-path)))
           (niwa-session-fork--materialize-fork-artifact
-           source rel-path staging-path))))
+           source rel-path staging-path)
+          (let ((file (file-name-concat staging-path rel-path)))
+            (when (file-exists-p file)
+              (with-temp-buffer
+                (insert-file-contents file)
+                (delay-mode-hooks (org-mode))
+                (niwa-transcript-restore-properties)
+                (niwa-selection-copy-images source staging-path)))))))
     (niwa-session-fork-record-copy-boundary child staging-path)
     (niwa-session-codec-write
      (niwa-session-artifacts-sidecar-path staging-path)

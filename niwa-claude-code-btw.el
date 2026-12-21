@@ -93,7 +93,8 @@
       (let ((end (or (niwa-compact-evidence-find-boundary)
                      (plist-get (niwa-session-artifacts-segment-summary-bounds) :end))))
         (list :parent-id (plist-get history :id)
-              :prefix (or (and end (niwa-claude-code-history-excerpt niwa--session nil end))
+              :prefix (or (and end (niwa-claude-code-history-assemble
+                                    niwa--session nil end history (lambda (parts _receipt) parts)))
                           (user-error "No retained Claude transcript for /btw")))))
      (t (copy-tree history)))))
 
@@ -220,9 +221,10 @@ turn pins an exact answer, so later streaming cannot change the fork."
                       (niwa-claude-code-btw--fork-prefix niwa-claude-code-btw--fork)))
          (expansion (niwa-mentions-expand-user-input input niwa--session t model)))
     (vconcat
+     (when (vectorp prefix) prefix)
      (list `((type . "text")
              (text . ,(string-join
-                       (delq nil (append (list prefix (plist-get context :text)
+                       (delq nil (append (list (and (stringp prefix) prefix) (plist-get context :text)
                                                (plist-get expansion :text))
                                          (mapcar (lambda (item)
                                                    (niwa-reminders-format-block

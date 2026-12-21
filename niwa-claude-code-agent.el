@@ -57,7 +57,7 @@ its runtime canceller owns the transport without creating a gptel FSM."
          (history (alist-get scope (niwa-session-external-conversations session)
                              nil nil #'equal))
          (foreign (niwa-claude-code-history-needs-excerpt-p history))
-         record selected input restarted)
+         record selected restarted)
     (niwa-agent-conversation-configure invocation buffer)
     (with-current-buffer buffer
       (unless (niwa-claude-code-backend-p gptel-backend)
@@ -99,28 +99,20 @@ its runtime canceller owns the transport without creating a gptel FSM."
               (when-let* ((next (niwa-claude-code--native-restart
                                  invocation session buffer history record outcome
                                  (plist-get (niwa-engine-info invocation) :niwa-agent-prompt-start)
-                                 nil input)))
+                                 nil)))
                 (setq history (car next) record nil restarted t)
                 (cdr next)))))
          (lambda ()
            (niwa-claude-code-agent-next-sample invocation)
-           (setq input (niwa-claude-code-context-input
-                        invocation (niwa-tool-render-data-strip-non-media
-                                    (plist-get (niwa-engine-info invocation) :niwa-agent-prompt))))
-           (niwa-claude-code-history-stage-input
-            invocation (plist-get (niwa-engine-info invocation) :niwa-agent-prompt-start)
-            (alist-get 'text (aref input 0)))
-           (niwa-claude-code-context-prompt
-            invocation
-            (vconcat
-             (when-let* ((excerpt (and history (not (plist-get history :id))
-                                      (niwa-claude-code-history-excerpt
-                                       session t
-                                       (plist-get (niwa-engine-info invocation)
-                                                  :niwa-agent-prompt-start)))))
-               (vector `((type . "text") (text . ,excerpt))))
-             input)
-            history))
+           (let* ((info (niwa-engine-info invocation))
+                  (start (plist-get info :niwa-agent-prompt-start))
+                  (input (niwa-claude-code-context-input
+                          invocation (niwa-tool-render-data-strip-non-media
+                                      (plist-get info :niwa-agent-prompt)))))
+             (niwa-claude-code-history-stage-input
+              invocation start (alist-get 'text (aref input 0)) (cdr (append input nil)))
+             (niwa-claude-code-context-assemble
+              invocation input history (and history (not (plist-get history :id)) start))))
          tools
          (lambda (id)
            (niwa-claude-code-history-barrier session)

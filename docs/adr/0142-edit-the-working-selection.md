@@ -4,9 +4,9 @@ Status: experimental, opt-in. Extends [ADR 0115](0115-retain-delivered-conversat
 
 ## Draft revision for review: edit the conversation, refresh the reminders
 
-**Compact discovery, current-state rebuilds, incremental delivery and durable selection replay are implemented.**
-The remaining draft replaces the tool-only editor and excerpt
-rebuild in the [current decision](#current-decision). It keeps the opt-in,
+**Compact discovery, current-state rebuilds, incremental delivery, durable selection replay and Claude seeds are implemented.**
+The remaining draft replaces the tool-only editor and token
+audit in the [current decision](#current-decision). It keeps the opt-in,
 admission, cancellation, publication and native stop contracts below.
 
 A long Claude conversation reportedly restarted near 290k input tokens from
@@ -153,17 +153,6 @@ the accepting continuation; cancellation or no redispatch drops the proposal.
 Keep the final emergency summary and input check. Never reinsert discarded
 tasks or tool evidence through a verbatim compaction tail.
 
-**Claude Code.** Keep the confirmed hook receipt → SDK `hook_stopped` →
-ACP `end_turn` handoff below. Publish selection and detachment together,
-then the replacement ID before dispatch. Build ACP content directly from
-the fresh state and selected sequence, subsequent work and a neutral
-continuation cue. Label historical roles as evidence and keep historical
-tools inert. Include retained user text and images once. Neither prepend a
-full evidence excerpt nor automatically restore the original question.
-Require fresh receipts on the new ID. Retry and detached recovery use this
-selection too; recovery alone never dispatches. Native compaction remains
-enabled. One admission still produces at most one terminal RESULT.
-
 **Edit audit.** Show `✂ context edited · request ~331k → ~92k tokens` and
 identify a fresh Claude conversation when applicable. Compare only this edit,
 not the original segment or just editable characters. For gptel compare
@@ -233,7 +222,7 @@ catalog window less the compaction reserve, never the adapter's capacity. A fres
 | Completed tool batch | Request a stop only for an eligible staged edit. Outstanding context, steering or compaction takes priority. |
 | Matching successful hook receipt → SDK `hook_stopped` → ACP `end_turn` | Revalidate ownership and source, then publish the selection and native detachment together. An ordinary reply can also end with `end_turn`; it must never replay the question. |
 | Stop not confirmed | Do not adopt, detach or launch a replacement. If the SDK reports `hook_stopped` after our stop request, `end_turn` is not an answer: report an incomplete turn (one errored RESULT for a child). Otherwise preserve the ordinary outcome. The next root prompt can carry a missed-edit notice. |
-| Detachment published, replacement not yet sent | The saved selection supports excerpt recovery. Publish the new ID before dispatch. Neither a deferred save nor a queued batch authorizes a prompt. |
+| Detachment published, replacement not yet sent | The saved selection supports recovery. Publish the new ID before dispatch. Neither a deferred save nor a queued batch authorizes a prompt. |
 | Replacement dispatched | Keep completed effects. Explicit root Retry of a failed replacement uses its selected input and discards only the failed replacement's prose and reasoning. |
 | Native compaction publishes a new segment | Continue natively for the rest of this turn. The original prompt is archived, even if the SDK boundary or compact hook was absent. A later turn can edit again using the new summary and tail. |
 
@@ -248,10 +237,19 @@ does not send the prompt. Draining saves and assembling context can both run
 cancellation callbacks. Recheck ownership after the drain before installing
 the native ID and after prompt assembly before recording dispatch.
 
-The replacement receives labelled earlier evidence, the original user blocks
-including images, and selected work on this request. Historical tools are text,
-not live calls or image replay. Regenerate current editor and meter guidance
-rather than quoting old readings. The transcript and native files are not
+Native checkpoints remember which transcript epoch requires a receipt,
+not which engine last edited it. Use the latest verified receipt in the
+transcript. If it is absent, refuse unless the root has rotated to a new
+segment with a summary or the child has a new producer-owned summary.
+
+The replacement receives fresh state followed by the selected sequence,
+subsequent work and a neutral continuation cue. Historical roles are quoted
+JSON text, not live calls or tool image replay. Include retained user text
+and images once. Store submitted image digests with acknowledged transformed
+dispatches and verify their session media on reconstruction. Retry and
+detached recovery use this selection too. Unlike the former excerpt path,
+never prepend a full excerpt or independently resend the original question.
+The transcript and native files are not
 rewritten to match the selection. This is not a segment rotation.
 
 A retained agent edits only exchanges after its persisted task heading.

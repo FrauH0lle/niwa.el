@@ -13,6 +13,7 @@
 (autoload 'niwa-transcript-segments "niwa-transcript")
 (autoload 'niwa-transcript--tool-id-in-range "niwa-transcript")
 (require 'niwa-selection-address)
+(require 'niwa-tool-media)
 
 ;; `niwa-history'
 (autoload 'niwa-history-source "niwa-history")
@@ -45,19 +46,64 @@ A provider batch owns all its parallel results.  Other tools are native."
                       (- start begin) (- finish begin)) native))))
     (sort (append batches native) (lambda (a b) (< (cadr a) (cadr b))))))
 
-(defun niwa-selection-dispatch (begin end text)
-  "Map authored BEGIN to END to dispatched TEXT, returning the new end.
+(defun niwa-selection-image-id (mime data)
+  "Return the media identity for MIME and base64 DATA without storing it."
+  (secure-hash 'sha256 (concat mime "\0" data)))
+
+(defun niwa-selection-store-image (session mime data &optional staging)
+  "Retain a submitted image's MIME and base64 DATA in SESSION by digest.
+Use STAGING instead during fork publication."
+  (let* ((id (niwa-selection-image-id mime data))
+         (items (list (list :mime mime :kind 'image :data data)))
+         (record (list :version 1 :id id :tool-use-id "user-image" :items items))
+         (dir (or staging (niwa-session-tool-results-directory session))))
+    (unless (niwa-tool-media-normalize-items items) (niwa-selection-fail))
+    (if dir (niwa-tool-media--write-media-store-record record dir (unless staging session))
+      (niwa-tool-media--cache-put id record))
+    id))
+
+(defun niwa-selection-image (session id)
+  "Resolve submitted image ID in SESSION, refusing missing or changed data."
+  (let* ((dir (niwa-session-tool-results-directory session))
+         (image (car (if dir (niwa-tool-media--read-media-store-record id dir "user-image" session)
+                       (plist-get (cdr (assoc id niwa-tool-media--store)) :items)))))
+    (unless (and (eq 'image (plist-get image :kind))
+                 (equal id (niwa-selection-image-id (plist-get image :mime) (plist-get image :data))))
+      (user-error "Cannot verify a selected user image; restore the original session media or clear the conversation"))
+    image))
+
+(defun niwa-selection-dispatch (begin end text &optional images)
+  "Map authored BEGIN to END to dispatched TEXT and IMAGES, returning the new end.
 Store only the changed variant.  Never borrow properties from input."
   (let ((original (buffer-substring-no-properties begin end)))
-    (if (equal (string-trim original) (string-trim text)) end
+    (if (and (not images) (equal (string-trim original) (string-trim text))) end
       (save-excursion
         (goto-char end)
         (let ((inhibit-read-only t))
           (insert-before-markers
            (niwa--format-hook-audit-record
-            (list :type 'transformed-dispatch :length (length original)
-                  :digest (secure-hash 'sha256 original) :text (substring-no-properties text)))))
+            (append (list :type 'transformed-dispatch :length (length original)
+                          :digest (secure-hash 'sha256 original) :text (substring-no-properties text))
+                    (when images (list :images images))))))
         (point)))))
+
+(defun niwa-selection-copy-images (source staging)
+  "Copy current transcript's referenced images from SOURCE into STAGING."
+  (dolist (span (niwa-transcript-audit-buffer-spans 'transformed-dispatch))
+    (dolist (id (plist-get (plist-get span :record) :images))
+      (let ((image (niwa-selection-image source id)))
+        (niwa-selection-store-image source (plist-get image :mime) (plist-get image :data)
+                                    (file-name-concat staging "tool-results"))))))
+
+(defun niwa-selection-steering (entry text images)
+  "Return authored steering ENTRY with acknowledged TEXT and IMAGES."
+  (let ((authored (or (plist-get entry :transcript-payload) (plist-get entry :input))))
+    (with-temp-buffer
+      (insert (niwa-transcript-audit-steering authored))
+      (niwa-selection-dispatch (- (point) (length authored)) (point) text images)
+      (when-let* ((guest (niwa-transcript-audit-guest-record entry)))
+        (insert (niwa--format-hook-audit-record guest)))
+      (buffer-string))))
 
 (defun niwa-selection-inherit (text)
   "Persist literal note boundaries in projected TEXT for a child copy.
@@ -97,7 +143,7 @@ Measure backwards from each attached audit so leading drawers can move."
                (push (list from to (concat (substring raw 0 (- (length raw) (length (string-trim-left raw))))
                                            (propertize (string-trim (substring-no-properties text))
                                                        'niwa-selection-dispatch record)
-                                           (substring raw (length (string-trim-right raw))))) changes)))))))
+                                           (substring raw (length (string-trim-right raw)))) record) changes)))))))
     (nreverse changes)))
 
 (defun niwa-selection--sources (groups begin limit)
@@ -130,7 +176,8 @@ Measure backwards from each attached audit so leading drawers can move."
                 (add 'event (plist-get span :start) (plist-get span :end) events)))
             (dolist (change (niwa-selection--changes at to))
               (unless (string-empty-p (caddr change))
-                (add 'dispatch (car change) (cadr change) (caddr change)))))
+                (add 'dispatch (car change) (cadr change)
+                     (cons (substring-no-properties (caddr change)) (plist-get (nth 3 change) :images))))))
           (when group
             (setq at (+ begin (caddr group)))
             (let ((record (car group)))
@@ -216,8 +263,10 @@ Measure backwards from each attached audit so leading drawers can move."
                    (+ (niwa-session-artifacts-content-start (current-buffer))
                       (plist-get (nth (1- count) sources) :end)))))))
 
-(defun niwa-selection-project (begin end &optional resolved)
-  "Return selected source within BEGIN and END using RESOLVED evidence."
+(defun niwa-selection-project (begin end &optional resolved dispatch)
+  "Return selected source within BEGIN and END using RESOLVED evidence.
+When DISPATCH is supplied, pass each retained transformed input record and
+its preceding text separately, returning the final remainder."
   (let* ((resolved (or resolved (niwa-working-context-resolve)))
          (changes (niwa-selection--changes begin end))
          (cursor begin) parts)
@@ -242,7 +291,11 @@ Measure backwards from each attached audit so leading drawers can move."
       (when (> (cadr change) cursor)
         (when (< (car change) cursor) (niwa-selection-fail))
         (push (buffer-substring cursor (car change)) parts)
-        (push (caddr change) parts)
+        (if (and dispatch (nth 3 change))
+            (progn
+              (funcall dispatch (nth 3 change) (apply #'concat (nreverse parts)))
+              (setq parts nil))
+          (push (caddr change) parts))
         (setq cursor (cadr change))))
     (apply #'concat (nreverse (cons (buffer-substring cursor end) parts)))))
 

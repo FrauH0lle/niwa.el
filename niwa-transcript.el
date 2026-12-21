@@ -2511,8 +2511,9 @@ trusted native media metadata without returning payload bytes."
             (when (and (listp form) (stringp (plist-get form :name)))
               (setq call
                     (prin1-to-string
-                     (niwa-transcript--summary-truncate-args
-                      form (max 80 (min 800 cap)))))
+                     (if (= cap most-positive-fixnum) form
+                       (niwa-transcript--summary-truncate-args
+                        form (max 80 (min 800 cap))))))
               (let* ((close (string-match "\n#\\+end_tool[^\n]*\n?\\'"
                                           visible form-end))
                      (raw (substring visible form-end close))
@@ -2607,7 +2608,7 @@ when generating a new model context."
 
 (cl-defun niwa-transcript-project-segments
     (segments &key (tool-output-max 8000) tool-results-dir skill-provenance hide-render-data output-links
-              omit-reminders omit-state)
+              omit-reminders omit-state (item-function #'niwa-transcript--summary-evidence-item))
   "Format already classified SEGMENTS from the current buffer as evidence.
 
 SEGMENTS uses the canonical (TYPE START END) representation returned by
@@ -2619,7 +2620,8 @@ as in `niwa-transcript-project-evidence'.  HIDE-RENDER-DATA excludes
 owned tool render metadata from conversation history.  OUTPUT-LINKS may
 project retained destinations from a tool's start, ID and owned facts.
 OMIT-REMINDERS lists transient reminder types replaced by the caller.
-OMIT-STATE excludes trusted current-state items, not visible quotations."
+OMIT-STATE excludes trusted current-state items, not visible quotations.
+ITEM-FUNCTION formats a provenance label and its source text."
   (unless (natnump tool-output-max)
     (error "Tool output maximum must be non-negative"))
   (let (items)
@@ -2636,7 +2638,7 @@ OMIT-STATE excludes trusted current-state items, not visible quotations."
                    (dolist (entry (plist-get record :items))
                      (unless (or (memq (plist-get entry :type) omit-reminders)
                                  (and omit-state (niwa-context-delivery-state-p entry)))
-                       (push (niwa-transcript--summary-evidence-item
+                       (push (funcall item-function
                               "system-reminder" (plist-get entry :body))
                              items)))))
                 ('tool
@@ -2649,17 +2651,17 @@ OMIT-STATE excludes trusted current-state items, not visible quotations."
                         (when output-links
                           (lambda (facts) (setq links (funcall output-links start id facts)))))))
                    (push
-                    (niwa-transcript--summary-evidence-item
+                    (funcall item-function
                      "tool-call" call)
                     items)
                    (push
-                    (niwa-transcript--summary-evidence-item
+                    (funcall item-function
                      "tool-result" result)
                     items)
                    (when links (push links items))))
                 (_
                  (push
-                  (niwa-transcript--summary-evidence-item
+                  (funcall item-function
                    (pcase type
                      ((or 'user 'prompt) "user")
                      ('response "assistant")
@@ -2674,7 +2676,7 @@ OMIT-STATE excludes trusted current-state items, not visible quotations."
     (dolist (skill skill-provenance)
       (unless (stringp skill)
         (error "Skill provenance must be text"))
-      (push (niwa-transcript--summary-evidence-item
+      (push (funcall item-function
              "skill-invocation" skill)
             items))
     ;; Strip provider properties per item, retaining only generated links.

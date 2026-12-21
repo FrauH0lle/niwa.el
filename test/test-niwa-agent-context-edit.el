@@ -15,6 +15,7 @@
 (require 'gptel-openai)
 (require 'gptel-org)
 (require 'gptel-openai-responses)
+(require 'niwa-claude-code-fork)
 (require 'niwa-agent-conversation)
 (require 'niwa-agent-control)
 (require 'niwa-agent-exec)
@@ -231,6 +232,23 @@
                    (key (niwa-history--message-key data)) (items (plist-get data key)))
               (should (equal '("own" "tail") (niwa-working-context--result-ids items)))
               (should (equal data (niwa-agent-context-test--parse)))))))))
+  :doc "a detached child carries its superseding selection through a native history fork"
+  (with-temp-buffer
+    (let* ((fsm (niwa-agent-context-test--start "/root/a")) (info (gptel-fsm-info fsm))
+           (prior (niwa-claude-code-history-detached
+                   nil 1 (niwa-claude-code-history-epoch niwa--session t))) fork)
+      (setf (niwa-agent-invocation-parent-turn niwa--agent-invocation) 2
+            (niwa-session-external-conversations niwa--session) (list (cons "/root/a" prior)))
+      (niwa-agent-context-test--edit fsm)
+      (niwa-history-note-dispatch info)
+      (setf (gptel-fsm-state fsm) 'TPRE)
+      (niwa-working-context-settle fsm info)
+      (niwa-claude-code-fork-histories
+       (niwa-session-external-conversations niwa--session)
+       (lambda (histories failure _) (should-not failure) (setq fork (cdar histories))))
+      (should (niwa-working-context-record))
+      (should (niwa-claude-code-history-assemble niwa--session t nil fork (lambda (&rest _) t)))
+      (should (equal (car (plist-get prior :boundaries)) (car (plist-get fork :boundaries))))))
   :doc "a stale edit blocks summary instead of reviving omitted evidence"
   (with-temp-buffer
     (let* ((fsm (niwa-agent-context-test--start "/root/a")) (info (gptel-fsm-info fsm))

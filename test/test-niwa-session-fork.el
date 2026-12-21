@@ -1302,7 +1302,12 @@
             (org-mode)
             (setq-local niwa--session session niwa--workspace workspace)
             (add-hook 'before-save-hook #'niwa-session-artifacts-stabilize-gptel-bounds nil t)
-            (insert "First prompt\n"
+            (niwa-session-artifacts-save session source t)
+            (goto-char (point-max))
+            (let ((start (point)) (image (niwa-selection-store-image session "image/png" "UElYRUxT")))
+              (insert "First prompt\n")
+              (niwa-selection-dispatch start (point) "First prompt" (list image)))
+            (insert
                     (propertize (concat "#+begin_tool bash\n(:name \"bash\" :args (:command \"make\"))\n\n"
                                         "OMITTED-RESULT\n#+end_tool\n")
                                 'gptel '(tool . "native")))
@@ -1318,6 +1323,10 @@
                    (setf (niwa-session-turn-count session) turn)
                    (niwa-session-artifacts-save session source t))
                  (check (expected rejected)
+                   (let* ((span (car (niwa-transcript-audit-buffer-spans 'transformed-dispatch)))
+                          (id (car (plist-get (plist-get span :record) :images))))
+                     (should id)
+                     (should (equal "UElYRUxT" (plist-get (niwa-selection-image niwa--session id) :data))))
                    (should (string-search "OMITTED-RESULT" (buffer-string)))
                    (let ((text (niwa-selection-project (point-min) (point-max))))
                      (should (string-search expected text))

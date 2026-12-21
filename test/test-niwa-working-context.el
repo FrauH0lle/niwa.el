@@ -186,10 +186,11 @@
                                              (prin1-to-string (niwa-working-test--parse))))
                   (should (equal row (car (niwa-working-test--reopen rows)))))
                 (should (equal items (niwa-working-test--reopen)))
-                (let ((native (niwa-claude-code-history--evidence (list (cons 1 (point-max))) nil)))
+                (let ((native (mapconcat (lambda (item) (alist-get 'text item))
+                                         (niwa-claude-code-history-content niwa--session nil (point-max)) "\n")))
                   (should-not (string-search "result-old" native))
                   (should (string-search "result-tail" native))
-                  (should (string-search note native)))
+                  (should (string-search (json-serialize note) native)))
                 (let ((niwa-compaction 'legacy))
                   (should (equal items (niwa-working-test--parse))))
                 ;; Empty the entire view, then recover the first original.  Each

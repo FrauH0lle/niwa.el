@@ -63,8 +63,11 @@ With `niwa-compaction` set to `t`, an eligible root or retained agent can use
 [live Eval](reminders.md#working-context-opt-in) to select completed tool
 exchanges and add notes. After a confirmed stop at a tool boundary, Niwa
 continues that request in a fresh Claude conversation in the same chat.
-The question and its images travel with selected text evidence, not the
-original tool images. Earlier Reads can return their contents again.
+Niwa quotes the selected conversation and adds subsequent work, without
+separately repeating the question. Retained user images come from verified
+session media, not a fresh read of a possibly changed file. Missing or
+changed media stops replay. Historical tools are text, not live calls or
+image attachments. Earlier Reads can return their contents again.
 The transcript keeps omitted results. A fresh conversation can lose cached
 input and does not disable Claude's own automatic compaction.
 If Claude compacts mid-turn, Niwa lets that turn continue natively without
