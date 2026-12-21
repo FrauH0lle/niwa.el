@@ -464,7 +464,7 @@ SEEN-SCRATCHES extended with this query's root."
 (niwa-deftest niwa-history-search-start/portable-freshness (:quiet t)
   ,test
   (test)
-  :doc "revalidates new portable publications and rejects corrupt committed bytes"
+  :doc "revalidates portable transcript ranges and bytes even on warm cache hits"
   (let* ((root (make-temp-file "niwa-history-publication-" t))
          (workspace (test-niwa-session-persistence--make-workspace root))
          (niwa-history-search--cache (make-hash-table :test #'equal))
@@ -475,6 +475,18 @@ SEEN-SCRATCHES extended with this query's root."
     (unwind-protect
         (progn
           (should (string-search "fact ONE" (plist-get (test-niwa-history-search--query workspace 'grep args) :result)))
+          (let* ((dir (niwa-session-save-path session))
+                 (head (file-name-concat dir (plist-get (niwa-session-publication-read dir) :head)))
+                 (manifest (niwa-session-durability-record-read head))
+                 (broken (copy-tree manifest))
+                 (entry (cdr (assoc "segment-0001.chat.org" (plist-get broken :artifacts)))))
+            (setf (plist-get (plist-get entry :range) :end) 9999)
+            (with-temp-file head (insert (niwa-session-artifacts-printed-value broken)))
+            (let ((result (test-niwa-history-search--query workspace 'grep args)))
+              (should (eq 'error (plist-get result :status)))
+              (should (string-search "verification" (plist-get result :result)))
+              (should-not (string-search "fact ONE" (plist-get result :result))))
+            (with-temp-file head (insert (niwa-session-artifacts-printed-value manifest))))
           (with-current-buffer (cdr source)
             (goto-char (point-min))
             (search-forward "ONE")

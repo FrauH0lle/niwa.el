@@ -96,7 +96,7 @@
 ;;
 ;;; Constants
 
-(defconst niwa-session-codec-format-version "v0.13.0"
+(defconst niwa-session-codec-format-version "v0.14.0"
   "Current on-disk session sidecar format.
 
 The authority profile is part of this format.  Readers accept exactly this
@@ -106,12 +106,12 @@ value and intentionally do not migrate older sidecars.")
   "Maximum characters of authored naming input a session retains.")
 
 (defconst niwa-session-codec--required-sidecar-keys
-  '(:version :session-id :session-name :naming-state :naming-input :workspace :working-directory
+  '(:version :source-index :session-id :session-name :naming-state :naming-input :workspace :working-directory
     :authority-mode :target-incarnation
     :created-at :updated-at :current-segment :total-turn-count
     :last-task-write-turn :task-status-notes :first-user-message
     :latest-user-message :forked-from-session-id :forked-from-turn
-    :fork-type :forked-from-fork-point-id
+    :fork-type :forked-from-fork-point-id :ancestor-checkout-roots
     :worktree-source-root :worktree-directory :worktree-branch
     :worktree-base-commit
     :plan-mode
@@ -457,6 +457,7 @@ The resulting plist is round-trippable via
                                          (niwa-session-naming-input session))
     (list
    :version                niwa-session-codec-format-version
+   :source-index           'manifest
    :session-id             (niwa-session-session-id session)
    :session-name           (niwa-session-name session)
    :naming-state           (niwa-session-naming-state session)
@@ -486,6 +487,7 @@ The resulting plist is round-trippable via
    :forked-from-fork-point-id
    (niwa-session-forked-from-fork-point-id session)
    :history-copy-boundary (niwa-session-history-copy-boundary session)
+   :ancestor-checkout-roots (copy-sequence (niwa-session-ancestor-checkout-roots session))
    :worktree-source-root (niwa-session-worktree-source-root session)
    :worktree-directory   (niwa-session-worktree-directory session)
    :worktree-branch      (niwa-session-worktree-branch session)
@@ -610,6 +612,16 @@ it had then, or nil, and when it closed."
   (dolist (key niwa-session-codec--required-sidecar-keys)
     (unless (plist-member plist key)
       (error "Missing session sidecar key: %s" key)))
+  (unless (eq 'manifest (plist-get plist :source-index))
+    (error "Invalid transcript source index"))
+  (let ((roots (plist-get plist :ancestor-checkout-roots)))
+    (unless (and (proper-list-p roots)
+                 (cl-loop for (root . rest) on roots
+                          always (and (stringp root) (file-name-absolute-p root)
+                                      (not (file-remote-p root))
+                                      (equal root (file-name-as-directory (expand-file-name root "/")))
+                                      (not (member root rest)))))
+      (error "Invalid ancestor checkout roots")))
   (when-let* ((goal (plist-get plist :goal))
               ((listp goal))
               (policy (plist-get goal :implementation-policy)))
@@ -918,6 +930,7 @@ owners is dropped."
                      :forked-from-fork-point-id
                      (plist-get plist :forked-from-fork-point-id)
                      :history-copy-boundary (plist-get plist :history-copy-boundary)
+                     :ancestor-checkout-roots (copy-sequence (plist-get plist :ancestor-checkout-roots))
                      :worktree-source-root
                      (plist-get plist :worktree-source-root)
                      :worktree-directory

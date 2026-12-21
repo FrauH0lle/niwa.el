@@ -151,8 +151,8 @@ Set `niwa-compaction` to `t` before opening a root gptel chat for
 [model-directed context](reminders.md#working-context-opt-in). Both automatic
 gates are then off. **compact manual** is not a toggle. `/compact` still works,
 including when the preset or mode does not offer the live Eval editor.
-Switching back to `legacy` uses ordinary history, not the working selection;
-it does not undo a summary.
+Switching back to `legacy` restores the automatic gates. It does not undo
+a summary or discard an accepted working selection.
 
 Retained gptel agents bypass their continuation summary gate only for
 requests [eligible for the editor](reminders.md#working-context-opt-in).

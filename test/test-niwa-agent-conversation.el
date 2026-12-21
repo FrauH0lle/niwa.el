@@ -37,6 +37,21 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 
+(niwa-deftest niwa-agent-conversation-task-anchor ()
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (let ((invocation (niwa-agent-invocation--create :path "/root/worker")))
+      (insert (niwa-agent-conversation-task-anchor invocation)
+              (niwa-session-artifacts-summary-block "Current summary"))
+      (should (eq 'ignore (get-text-property (point-min) 'gptel)))
+      (should (car (niwa-transcript-summary-source (point-min) t)))
+      (let ((offset (niwa-agent-conversation-task-offset invocation)))
+        (should (equal 0 offset))
+        (remove-text-properties (point-min) (point-max) '(niwa-agent-task nil))
+        (should-not (niwa-agent-conversation-task-offset invocation))
+        (niwa-agent-conversation--restore-task invocation (list :task-offset offset))
+        (should (equal 0 (niwa-agent-conversation-task-offset invocation)))))))
+
 (niwa-deftest niwa-agent-conversation-project-history ()
   ,test
   (test)

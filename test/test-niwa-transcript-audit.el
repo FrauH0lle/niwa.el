@@ -289,6 +289,17 @@
 (niwa-deftest niwa--format-hook-audit-record ()
   ,test
   (test)
+  :doc "long selections round-trip without consuming stack per source or preserving text properties"
+  (let* ((text (propertize "note" 'face 'bold))
+         (ids (number-sequence 1 2500))
+         (record (list :type 'working-context :selection ids :extra (vector (cons text text))))
+         (decoded (car (niwa-transcript-audit-records (niwa--format-hook-audit-record record))))
+         (pair (aref (plist-get decoded :extra) 0)))
+    (should (equal ids (plist-get decoded :selection)))
+    (should (equal pair '("note" . "note")))
+    (should-not (text-properties-at 0 (car pair)))
+    (should-not (text-properties-at 0 (cdr pair)))
+    (should (get-text-property 0 'face text)))
   :doc "the real provider parse drops records of any type, keeping old directive turns ordinary"
   (progn
     (require 'gptel)

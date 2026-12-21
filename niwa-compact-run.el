@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'niwa-telemetry)
+(require 'niwa-transcript-audit)
 (require 'niwa-utilities)
 
 (eval-when-compile (require 'cl-lib))
@@ -105,6 +106,9 @@
                   "niwa-view-stream" (view))
 (autoload 'niwa-view-stream-end-progress "niwa-view-stream")
 
+;; `niwa-working-context'
+(defvar niwa-working-context--pending)
+
 (defcustom niwa-compact-run-warn-on-completion t
   "Whether to show a one-shot accuracy message after compaction."
   :type 'boolean
@@ -139,6 +143,7 @@
   invocation
   journal-captures
   old-content
+  pending-selection
   pending-text
   policy
   prepared-summary
@@ -345,6 +350,10 @@ persistent failure counter unchanged."
            hook-audits
            (niwa-compact-run--state-auto state)
            (niwa-compact-run--state-preserved-tail-turns state))
+          ;; The archived sources cannot be accepted by the replacement turn.
+          (when-let* ((pending (niwa-compact-run--state-pending-selection state))
+                      ((eq pending niwa-working-context--pending)))
+            (setq niwa-working-context--pending nil))
           (setf (niwa-compact-run--state-applied state) t)
           (niwa-compact-estimation-clear-baseline)
           (setq niwa-compact-run-failure-count 0)
@@ -459,6 +468,16 @@ rather than escaping, because the caller may be an asynchronous hook."
          (signal (car err) (cdr err)))))))
 
 
+(defun niwa-compact-run--retained-text (text)
+  "Keep authored TEXT and its dispatch evidence, not retired selections.
+The audit can follow post-edit work, beyond the last covered source."
+  (let ((text (niwa-transcript-without-state text)))
+    (dolist (span (reverse (niwa-transcript-audit-spans text 'working-context)) text)
+      (setq text (concat (substring text 0 (niwa-transcript--audit-block-start
+                                           text (plist-get span :start)))
+                         (substring text (niwa-transcript--audit-block-end
+                                          text (plist-get span :end))))))))
+
 (defun niwa-compact-run--prepare
     (state limit admission instructions pending-start
            prepared-summary summary-ready)
@@ -491,9 +510,10 @@ rather than escaping, because the caller may be an asynchronous hook."
      (plist-get target :invocation)
      (niwa-compact-run--state-old-content state)
      (plist-get selection :content)
+     (niwa-compact-run--state-pending-selection state) niwa-working-context--pending
      (niwa-compact-run--state-pending-text state)
      (and pending-start
-          (niwa-transcript-without-state (buffer-substring pending-start (point-max))))
+          (niwa-compact-run--retained-text (buffer-substring pending-start (point-max))))
      (niwa-compact-run--state-policy state)
      (or (plist-get admission :summary-policy)
          (niwa-compact-estimation-workload-policy))
@@ -503,7 +523,7 @@ rather than escaping, because the caller may be an asynchronous hook."
      preserved-tail-turns
      (niwa-compact-run--state-summary-ready state) summary-ready
      (niwa-compact-run--state-tail-text state)
-     (niwa-transcript-without-state
+     (niwa-compact-run--retained-text
       (if aggressive unanswered
         (concat (niwa-compact-evidence-region-with-tool-output-cap
                  tail-start limit niwa-compact-evidence-tail-tool-output-max)

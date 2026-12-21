@@ -77,6 +77,8 @@ only through a publication, never a plain file under the save path."
                        do (let ((coding-system-for-write 'no-conversion))
                             (write-region bytes nil published nil 'silent))
                        collect (list logical :published published
+                                     :range (niwa-session-artifacts-source-range
+                                             logical (niwa-session-artifacts-source-length bytes))
                                      :sha256 (secure-hash 'sha256 bytes))))))
 
 (niwa-deftest niwa-execution-transcript-terminal-render-data ()

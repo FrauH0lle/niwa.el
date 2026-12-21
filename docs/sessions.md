@@ -328,7 +328,7 @@ Transport and publication scheduling defer metadata work until it can run safely
 It updates the persisted name and buffer/view presentation, without moving files.
 Save As creates a new identity with the explicitly supplied display name.
 
-The closed sidecar schema is `v0.13.0`, including recovery issues, retained input
+The closed sidecar schema is `v0.14.0`, including recovery issues, retained input
 and pause state, naming input, closed chats (`:chapters`),
 the ids of attached [store artifacts](view.md#artifact-store) (`:attached-artifacts`),
 for an artifact's own conversation, that artifact's id (`:dedicated-artifact`),
@@ -337,6 +337,18 @@ and its latest late wake-up receipt (`:latest-late-delivery`), independent of
 unread mail. The runtime rejects other versions; use the
 [standalone migration command](#explicit-session-migration) to upgrade. Recovery records
 contain issue messages, never credentials.
+
+`:source-index manifest` identifies the transcript index in the same committed
+publication. Each root segment, retained child and child archive has a `:range`
+beside its published path and SHA-256. A range names `:conversation` (`"root"`
+or the child's active logical filename), `:segment`, and half-open `:begin`
+and `:end` offsets. The current whole-file ranges start at zero and count
+decoded characters after the leading properties drawer, including hidden
+records. A child archive uses its compact number; the active child follows
+the highest archive, starting at one. Replay verifies the identity and extent
+against the manifest and transcript bytes. Bare inspection of an incompatible
+session verifies its bytes without replaying it.
+
 Every retained-agent registry entry includes `:working-directory`: `nil` means
 no override, while an absolute target-native directory string retains that
 agent's own working directory without a client-specific TRAMP prefix. Resume
@@ -690,7 +702,7 @@ capture gaps; post-turn copies remain alongside them for historical Fork), optio
 `:untracked-effects` (per-turn tools whose file effects bypass those
 checkpoints, reported by Rewind as gaps), workspace identity,
 `:working-directory`, fork lineage (`:fork-type`, `:forked-from-session-id`,
-`:forked-from-turn`, and `:forked-from-fork-point-id`), and Worktree Fork
+`:forked-from-turn`, and `:forked-from-fork-point-id`), `:ancestor-checkout-roots`, Worktree Fork
 origin (`:worktree-source-root`, `:worktree-directory`, `:worktree-branch`, and
 `:worktree-base-commit`), and `:agent-transcripts` presentation metadata and
 the explicit `:agent-registry` containing retained paths, frozen
@@ -700,6 +712,13 @@ currently registered trusted preset, so sidecar data cannot name or populate
 buffer locals. It also records the session's baseline `:model-provider` and
 explicit `:reasoning-effort`, independently of implementation overrides.
 Legacy mode and grant fields are ignored.
+
+`:ancestor-checkout-roots` lists prior target-native checkout directories,
+oldest first. A Worktree or Conversation Fork inherits the list and adds the
+parent's working directory if it differs from the child's and is not already
+listed. Paths copied from these roots map to the child's own working directory.
+The list grants no access and does not make a clone a Worktree Fork.
+
 Other gptel buffer-local settings are request-time state only; niwa does not
 persist them as Org properties. An agent-start `summary` selection is persisted only
 in the child transcript as a labelled `<task-background>` block before the
@@ -1157,7 +1176,7 @@ confirmation; declining aborts resume, while accepting binds the conversation
 to the opened workspace and discards copied additional roots. The next save
 records the opened workspace's identity. Resume rejects superseded sidecar shapes.
 
-The package release is `0.13.0` and the persisted session format is `v0.13.0`:
+The package release is `0.14.0` and the persisted session format is `v0.14.0`:
 the format is named after the package release that last changed it. The top-level `:authority-mode` and
 execution-target incarnation are
 required by that session format:
@@ -2863,7 +2882,34 @@ unreadable-store warning is shown only once while the failure lasts.
 The standalone [migration script](https://github.com/FrauH0lle/niwa.el/blob/master/scripts/migrate-sessions.el)
 accepts a session directory, a project root, or its `.niwa/sessions`
 directory, and with `--user` the user-level state. The session chain is
-`v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0` → `v0.10.0` → `v0.11.0` → `v0.12.0` → `v0.13.0`.
+`v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0` → `v0.10.0` → `v0.11.0` → `v0.12.0` → `v0.13.0` → `v0.14.0`.
+
+The `v0.14.0` step seeds `:ancestor-checkout-roots` from the saved
+`:worktree-source-root`, or leaves the list empty if none was recorded.
+It indexes each retained publication, verifies each old
+working-context edit against that conversation's tool groups, merges native
+and gptel choices in transcript order and converts the hidden records into
+source selections. Before the verified task heading of a retained child,
+migration replaces the copied prefix with the parent's selected evidence.
+It omits deselected tools and current-state deliveries, preserves literal
+assistant notes, and keeps the child's own selection independent. It does
+not modify the parent through this copy. Historical edit-size rows stay intact.
+It resets instruction acknowledgements and preserves native delivery IDs as
+historical only; it creates no dispatch evidence or new grants. Missing or
+ambiguous source proofs stop migration before installation.
+
+Each rewritten transcript has one coordinate map. The migration script
+rebuilds gptel bounds, prompt and continuation positions and rewind cutoffs
+from verified anchors. It maps retained task offsets, copied-prefix proofs
+and both current and historical native submitted-input boundaries through
+the same edits. Root inputs name a numbered segment; child inputs name the
+active private transcript, not its archived copies. An unclassified field
+in a coordinate record or an ambiguous mapping stops installation.
+
+On a rewritten artifact `:migrated-from-sha256` binds the former
+digest to the same immutable published path. An old citation still needs the
+same session and path, and the new bytes must verify. A later replacement
+expires that citation as usual. Exchange and fork-point identities stay intact.
 
 The `v0.13.0` step assigns `:origin user` to existing sessions. A session
 without a recorded origin counts as user-created; neither its name nor its

@@ -70,7 +70,8 @@
                    (list "Incomplete parent turn (reference only). Parent prompt:"
                          (mapconcat (lambda (block) (or (alist-get 'text block) "")) input "\n")
                          "Recent parent progress (may be partial):"
-                         (niwa-claude-code-btw--progress (plist-get info :position))
+                         (niwa-claude-code-btw--progress
+                          (or (plist-get info :niwa-retry-output-start) (plist-get info :position)))
                          "End of parent context. Side question follows.")
                    "\n"))))
 

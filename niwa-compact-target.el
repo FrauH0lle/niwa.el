@@ -29,6 +29,7 @@
                   (invocation item &optional suppress-rerender))
 (declare-function niwa-agent-conversation-save
                   "niwa-agent-conversation" (invocation &optional deferred))
+(autoload 'niwa-agent-conversation-task-anchor "niwa-agent-conversation")
 
 ;; `niwa-agent-persistence'
 (declare-function niwa-agent-persistence-transcript-path-p
@@ -79,6 +80,7 @@
 (autoload 'niwa-compact-evidence-agent-task-heading
   "niwa-compact-evidence")
 (autoload 'niwa-compact-evidence-body-start "niwa-compact-evidence")
+(autoload 'niwa-compact-evidence-cleared-through "niwa-compact-evidence")
 (autoload 'niwa-compact-evidence-previous-summary
   "niwa-compact-evidence")
 (autoload 'niwa-compact-evidence-turn-starts-before
@@ -389,7 +391,7 @@ inherited history.  Neither idle nor parked wake prompts are assignments."
                            (cadr first-output))))
       (when (<= task-heading anchor-end)
         (let ((previous-summary
-               (when summary-bounds
+               (when (and summary-bounds (not (niwa-compact-evidence-cleared-through)))
                  (niwa-session-artifacts-strip-summary-handoff-prefix
                   (string-trim
                    (niwa--strip-hook-audit-blocks
@@ -469,7 +471,11 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
           (niwa-compact-target--agent-archive-path
            (plist-get target :session) canonical-path))
          (summary (niwa-compact-target--append-hook-audits summary hook-audits))
-         (anchor (niwa-transcript-without-state (plist-get target :anchor-text)))
+         (cleared (niwa-compact-evidence-cleared-through))
+         (anchor (if cleared (niwa-agent-conversation-task-anchor invocation)
+                   (niwa-transcript-without-state (plist-get target :anchor-text))))
+         (assignment (if cleared (niwa-compact-target--latest-assignment invocation cleared)
+                       (plist-get target :assignment-text)))
          (execution-archive-text
           (niwa-compact-target--execution-row-archive-text target)))
     (unless (niwa-agent-conversation-save invocation)
@@ -486,13 +492,12 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
       ;; Do not entrust the current assignment to a lossy model summary.
       ;; Keep its original transcript form so the next compaction can find it
       ;; again, including after save/resume.  Tail/pending copies already do so.
-      (when-let* ((assignment (plist-get target :assignment-text))
-                  ((not (equal
-                         assignment
-                         (with-temp-buffer
-                           (insert (or tail-text "") (or pending-text ""))
-                           (niwa-compact-target--latest-assignment
-                            invocation (point-min)))))))
+      (when (and assignment
+                 (not (equal assignment
+                             (with-temp-buffer
+                               (insert (or tail-text "") (or pending-text ""))
+                               (niwa-compact-target--latest-assignment
+                                invocation (point-min))))))
         (insert assignment)
         (unless (bolp) (insert "\n")))
       (let ((tail-start (point)))

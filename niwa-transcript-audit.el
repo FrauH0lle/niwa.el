@@ -32,6 +32,8 @@ OBJECT is a string or buffer and defaults to the current buffer."
   "Return VALUE stripped of text properties in contained strings."
   (cond
    ((stringp value) (substring-no-properties value))
+   ;; Long selections are wide, not deeply nested.  Recurse into items only.
+   ((proper-list-p value) (mapcar #'niwa--plain-hook-audit-data value))
    ((consp value)
     (cons (niwa--plain-hook-audit-data (car value))
           (niwa--plain-hook-audit-data (cdr value))))
@@ -357,10 +359,11 @@ render allocation."
                 spans)))
       (nreverse spans))))
 
-(defun niwa-transcript-audit-buffer-spans (&optional type start end)
+(defun niwa-transcript-audit-buffer-spans (&optional type start end unreadable)
   "Return current buffer audit spans, optionally restricted to TYPE.
 Positions are absolute.  START and END bound the scan, defaulting to the
-whole widened buffer.  Partial records at either bound are excluded.
+whole widened buffer.  With nil TYPE call UNREADABLE on decoding failure.
+An incomplete trusted block also calls UNREADABLE in this mode.
 Check current provenance and exact payload bytes on every scan, reusing
 only pure decoding.  Never copy the whole transcript."
   (save-excursion
@@ -371,13 +374,13 @@ only pure decoding.  Never copy the whole transcript."
       (let (spans)
         (while (search-forward niwa--hook-audit-open nil t)
           (let ((open (match-beginning 0)) (body (point)))
-            (when (and (niwa-transcript-audit-trusted-range-p open body)
-                       (search-forward niwa--hook-audit-close nil t))
-              (let ((close (match-beginning 0)) (finish (point)))
-                (when-let* (((niwa-transcript-audit-trusted-range-p open finish))
-                            (record (niwa-transcript-audit--typed-record
-                                     nil body close type)))
-                  (push (list :record record :start open :end finish) spans))))))
+            (when (niwa-transcript-audit-trusted-range-p open body)
+              (if-let* ((finish (search-forward niwa--hook-audit-close nil t)))
+                  (when (niwa-transcript-audit-trusted-range-p open finish)
+                    (if-let* ((record (niwa-transcript-audit--typed-record nil body (match-beginning 0) type)))
+                        (push (list :record record :start open :end finish) spans)
+                      (when (and unreadable (not type)) (funcall unreadable))))
+                (when (and unreadable (not type)) (funcall unreadable))))))
         (nreverse spans)))))
 
 (defun niwa-transcript-audit-records (text &optional type)

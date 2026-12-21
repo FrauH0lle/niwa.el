@@ -135,6 +135,39 @@
 (niwa-deftest niwa-session-publication--prepare-generation ()
   ,test
   (test)
+  :doc "indexes decoded root and child bodies and verifies identity and extent before replay"
+  (let* ((dir (make-temp-file "niwa-ranges-" t))
+         (root (file-name-concat dir ".publications"))
+         (file (file-name-concat dir "source"))
+         (names '("session.meta.eld" "segment-0002.chat.org" "agents/a.chat.org"
+                  "agents/a.compact-0003.chat.org" "agents/b.chat.org"))
+         (items (mapcar (lambda (name) (list :logical name :source file)) names)))
+    (unwind-protect
+        (progn
+          (write-region ":PROPERTIES:\n:END:\n\u03bb\n" nil file nil 'silent)
+          (pcase-let* ((`(,_ ,entries ,ops)
+                        (niwa-session-publication--prepare-generation
+                         root items dir nil (niwa-session-publication--generation-digests items)))
+                       (manifest (list :sidecar (car names) :artifacts entries))
+                       (pub (niwa-session-publication--capture-publication dir manifest))
+                       (name (cadr names)))
+            (niwa-session-control-fs-run-program ops)
+            (should-not (plist-get (cdar entries) :range))
+            (cl-mapc (lambda (entry conversation epoch)
+                       (should (equal (plist-get (cdr entry) :range)
+                                      (list :conversation conversation :segment epoch :begin 0 :end 2))))
+                     (cdr entries) '("root" "agents/a.chat.org" "agents/a.chat.org" "agents/b.chat.org")
+                     '(2 4 3 1))
+            (should (niwa-session-artifacts--read-published-artifact pub name))
+            (setf (plist-get (plist-get (cdr (assoc name (plist-get pub :artifacts))) :range) :end) 3)
+            (should-error (niwa-session-artifacts--read-published-artifact pub name))
+            (let ((entry (assoc name entries)))
+              (setf (plist-get (cdr entry) :migrated-from-sha256) "bad")
+              (should-error (niwa-session-publication--validate-manifest manifest file))
+              (cl-remf (cdr entry) :migrated-from-sha256))
+            (setf (plist-get (plist-get (cdr (assoc name entries)) :range) :segment) 1)
+            (should-error (niwa-session-publication--validate-manifest manifest file))))
+      (delete-directory dir t)))
   :doc "shares equal payloads, writes changes, and honors replacement snapshots"
   (let* ((directory (make-temp-file "niwa-generation-" t))
          (root (file-name-concat directory ".publications"))

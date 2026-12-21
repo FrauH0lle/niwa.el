@@ -69,6 +69,31 @@
         (should (equal "fixture-session" (nth 3 (car launches))))
         (should (string-search "answer:again" (buffer-string)))))))
 
+(niwa-deftest niwa--send-request/claude-transformed-input (:quiet t)
+  (dolist (ack '(t "mismatch"))
+    (niwa-engine-test--with-claude-session
+      (setq-local gptel-system-prompt "System baseline" gptel-tools nil)
+      (cl-letf (((symbol-function 'niwa-claude-code-launch)
+                 (niwa-engine-test--claude-launch
+                  (lambda (&rest _)
+                    (list :meta `((promptAcknowledgement . ,ack)
+                                  (responseText . "Done")))))))
+        (niwa--insert-user-turn "Authored question")
+        (niwa--send-request "Dispatched variant")
+        (niwa-test--await 5 "Native transformed turn did not settle"
+          (not (niwa-turn-busy-p buffer)))
+        (should (string-search "Authored question" (buffer-string)))
+        (let ((spans (niwa-transcript-audit-buffer-spans 'transformed-dispatch)))
+          (if (eq ack t)
+              (progn
+                (should (= 1 (length spans)))
+                (should (equal "Dispatched variant"
+                               (plist-get (plist-get (car spans) :record) :text)))
+                (let ((excerpt (niwa-claude-code-history-excerpt session nil (point-max))))
+                  (should (string-search "Dispatched variant" excerpt))
+                  (should-not (string-search "Authored question" excerpt))))
+            (should-not spans)))))))
+
 (niwa-deftest niwa-view--forward-input-now/claude (:quiet t)
   (niwa-engine-test--with-claude-session
     (niwa-request-end)

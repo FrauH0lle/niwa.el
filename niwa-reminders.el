@@ -38,6 +38,7 @@
 (declare-function gptel-fsm-info "ext:gptel-request" (cl-x) t)
 
 ;; `niwa-history'
+(autoload 'niwa-history-stage-input "niwa-history")
 (autoload 'niwa-history-reminder-messages "niwa-history")
 
 ;; `niwa-agents'
@@ -775,6 +776,7 @@ Runs after `niwa--transform-expand-mentions'."
   (when-let* ((chat-buffer (plist-get (gptel-fsm-info fsm) :buffer))
               ((buffer-live-p chat-buffer))
               (session (buffer-local-value 'niwa--session chat-buffer)))
+    (niwa-history-stage-input fsm)
     (let ((niwa-reminders--current-chat-buffer chat-buffer))
       (let ((commits nil))
         (when-let* ((contexts (niwa-session-hook-context-pending session)))
@@ -827,6 +829,7 @@ FSM is mandatory for the same arity-dispatch reason as
                (with-current-buffer buffer
                  (and (niwa-agent-invocation-p niwa--agent-invocation)
                       niwa--agent-invocation))))
+    (niwa-history-stage-input fsm)
     (let ((niwa-reminders--current-chat-buffer buffer))
       (let ((staged (niwa-reminders-collect fsm)))
         (niwa-reminders--stage-batch

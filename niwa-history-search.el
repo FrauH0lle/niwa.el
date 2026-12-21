@@ -39,6 +39,9 @@
                   "niwa-resource" (failure &optional address private-paths))
 (declare-function niwa-resource-text-document "niwa-resource" (address text))
 
+;; `niwa-session-artifacts'
+(autoload 'niwa-session-artifacts-valid-range-p "niwa-session-artifacts")
+
 ;; `niwa-session-publication'
 (declare-function niwa-session-publication--valid-published-path-p
                   "niwa-session-publication" (path))
@@ -162,7 +165,8 @@ Only compare recorded provenance; never open a path taken from PROOF."
                (stringp published) (niwa-session-publication--valid-published-path-p published))
       (dolist (entry (plist-get publication :artifacts))
         (when (and (niwa-session-artifacts-segment-number (car entry))
-                   (equal digest (plist-get (cdr entry) :sha256))
+                   (or (equal digest (plist-get (cdr entry) :sha256))
+                       (equal digest (plist-get (cdr entry) :migrated-from-sha256)))
                    (string-suffix-p (concat "/" published) (plist-get (cdr entry) :published)))
           (push (car entry) matches))))
     (unless (length= matches 1) (error "Unverified transcript evidence"))
@@ -391,7 +395,8 @@ For grep, project verified segments into DIRECTORY and yield their maps."
                 ;; Segments of one SID are contiguous, even across read batches.
                 (cond
                  ((equal damaged-sid sid))
-                 ((not (and digest (equal digest (plist-get artifact :sha256))))
+                 ((not (and digest (equal digest (plist-get artifact :sha256))
+                            (niwa-session-artifacts-valid-range-p logical artifact bytes)))
                   (setq damaged-sid sid parts nil)
                   (cl-incf skipped)
                   (dolist (name (niwa-session-artifacts--cold-segments publication))

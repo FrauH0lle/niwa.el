@@ -121,6 +121,31 @@
 (niwa-deftest niwa-compact-target-agent-target ()
   ,test
   (test)
+  :doc "empty child selections do not revive the initial task or follow-up on rotation"
+  (test-niwa-compact--with-persisted-agent
+      (agent-buffer invocation session canonical-path parent-buffer)
+    (setq-local niwa--session session)
+    (insert "Inherited text.\n" (propertize "Parent answer.\n" 'gptel 'response))
+    (test-niwa-compact--insert-agent-task invocation "Omitted description" "Omitted task.")
+    (insert (propertize "Omitted response.\n" 'gptel 'response)
+            "\n* Agent Task: follow-up\n\nOmitted assignment.\n"
+            (propertize "Omitted answer.\n" 'gptel 'response))
+    (let ((record (niwa-selection-receipt nil nil (point-max))))
+      (should (plist-get record :selection))
+      (insert (niwa--format-hook-audit-record (plist-put record :selection nil))
+              (propertize "New work.\n" 'gptel 'response)))
+    (should (niwa-agent-conversation-save invocation))
+    (let* ((target (niwa-compact-target-agent-target invocation))
+           (content (plist-get (niwa-compact-evidence-select target (point-max) t) :content)))
+      (should (string-search "Inherited text" content))
+      (should (string-search "New work" content))
+      (should-not (string-search "Omitted" content))
+      (niwa-compact-target-call target :apply "Summary of new work." nil nil nil)
+      (should (niwa-compact-evidence-agent-task-heading invocation))
+      (should (niwa-agent-conversation-task-offset invocation))
+      (should-not (string-search "Omitted" (buffer-string)))
+      (should-not (niwa-working-context-record))))
+
   :doc "builds a complete adapter only for the live canonical transcript"
   (test-niwa-compact--with-persisted-agent
       (agent-buffer invocation session canonical-path parent-buffer)

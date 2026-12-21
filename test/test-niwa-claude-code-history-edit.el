@@ -10,11 +10,46 @@
                            "niwa-engine-test-support"))
 (require 'niwa-claude-code-history)
 (require 'niwa-claude-code-session)
+(require 'gptel-openai-responses)
+(require 'niwa-history)
 (require 'niwa-transcript-restore)
 (require 'niwa-view-audit)
 (require 'niwa-working-context)
 
-(niwa-deftest niwa-claude-code-history-groups ()
+(niwa-deftest niwa-claude-code-history-excerpt/summary-selection (:quiet t)
+  (dolist (keep '(t nil))
+    (niwa-engine-test--with-claude-session
+      (insert (niwa-session-artifacts-summary-block "Prior summary")
+              (propertize "Covered answer\n" 'gptel 'response))
+      (let ((receipt (niwa-selection-receipt nil nil (point-max))))
+        (should (plist-get receipt :selection))
+        (unless keep (plist-put receipt :selection nil))
+        (insert (niwa--format-hook-audit-record receipt)
+                (propertize "Later work\n" 'gptel 'response)))
+      (let ((excerpt (niwa-claude-code-history-excerpt session nil (point-max))))
+        (should (string-search "Later work" excerpt))
+        (should (eq keep (and (string-search "Covered answer" excerpt) t)))
+        (with-temp-buffer
+          (insert excerpt)
+          (dolist (needle '("Prior summary" "provenance: compaction-summary"))
+            (should (= (if keep 1 0) (how-many needle (point-min) (point-max))))))
+        (should (string-search "Prior summary" (buffer-string)))))))
+
+(niwa-deftest niwa-selection-segments/native ()
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (insert (propertize "prior" 'gptel 'response)
+            (niwa-selection-note "#+begin_tool\nliteral\n#+end_tool")
+            (propertize "later" 'gptel 'response))
+    (let ((end (point))
+          (segments (niwa-selection-segments (point-min) (point-max))))
+      (should (= (point) end))
+      (should (equal (mapcar #'car segments) '(response response response)))
+      (should (equal (buffer-string)
+                     (mapconcat (lambda (segment) (apply #'buffer-substring (cdr segment)))
+                                segments ""))))))
+
+(niwa-deftest niwa-selection-groups/native ()
   ,test
   (test)
   :doc "keeps native keys when a completing execution rewrites render data"
@@ -28,12 +63,12 @@
                      "#+end_tool\n")
              'gptel '(tool . "native")))
     (niwa-transcript-normalize-properties)
-    (let ((keys (mapcar #'car (niwa-claude-code-history-groups))))
+    (let ((keys (mapcar #'car (niwa-selection-groups (point-min) (point-max)))))
       (should (= 1 (length keys)))
       (let ((inhibit-modification-hooks t))
         (should (niwa-tool-render-data-update
                  (current-buffer) "native" '(:status success :output "done"))))
-      (should (equal keys (mapcar #'car (niwa-claude-code-history-groups)))))))
+      (should (equal keys (mapcar #'car (niwa-selection-groups (point-min) (point-max))))))))
 
 (niwa-deftest niwa-claude-code-history-editable-p/agent-launch (:quiet t)
   ,test
@@ -99,7 +134,7 @@
       (should-error (niwa-working-context-evaluate request request nil #'niwa-context-buffer))
       (plist-put info :niwa-native-edit-limit (copy-marker (point-max)))
       (funcall call "sibling" "UNSEEN-SIBLING")
-      (should (= 2 (length (niwa-claude-code-history-groups nil (plist-get info :niwa-native-edit-limit)))))
+      (should (= 2 (length (niwa-selection-groups (point-min) (plist-get info :niwa-native-edit-limit)))))
       (niwa-working-context-evaluate
        request request nil
        (lambda ()
@@ -128,6 +163,13 @@
         (should (niwa-claude-code-history-commit-edit request))
         (should (string-prefix-p original (buffer-string))))
       (should-not (plist-get info :niwa-native-edit))
+      (let ((receipt (niwa-working-context-record)))
+        (should (plist-get receipt :frontier))
+        (should (plist-get receipt :sources))
+        (should (plist-get receipt :selection))
+        (should-not (plist-member receipt :slots)))
+      ;; A saved selection applies even without the editor on the next send.
+      (setq-local niwa-compaction 'legacy)
       (let* ((rows (lambda () (mapcar (lambda (span) (plist-get span :record))
                                       (niwa-transcript-audit-buffer-spans 'working-context-edit))))
              (row (car (funcall rows))))
@@ -154,11 +196,27 @@
           (should (string-search "provenance: assistant-note ---\n*** literal note" wire))
           (should (string-search "KEEP-TAIL" wire))
           (should (string-search "CURRENT-EFFECT" wire))))
+      ;; Transfer uses the same receipt, not the native editor's eligibility.
+      (setq-local gptel-backend (gptel--make-openai-responses) gptel-model 'fixture)
+      (let ((prompt (niwa-history--prepare-buffer-advice #'gptel--create-prompt-buffer (point-max)))
+            (backend gptel-backend))
+        (unwind-protect
+            (with-current-buffer prompt
+              (goto-char (point-max))
+              (let* ((items (niwa-history--parse-buffer-advice #'gptel--parse-buffer backend))
+                     (wire (prin1-to-string items))
+                     (note (cl-find "*** literal note" items :key (lambda (item) (plist-get item :content))
+                                    :test #'equal)))
+                (should (equal "assistant" (plist-get note :role)))
+                (should (equal "commentary" (plist-get note :phase)))
+                (should-not (string-search "DROP-ME" wire))
+                (should (string-search "KEEP-TAIL" wire))
+                (should (string-search "CURRENT-EFFECT" wire))))
+          (kill-buffer prompt)))
       (goto-char (point-min))
       (search-forward "DROP-ME")
       (insert "-EDITED")
-      (should (string-search "DROP-ME-EDITED" (funcall excerpt)))
-      (should-not (string-search "literal note" (funcall excerpt))))))
+      (should-error (funcall excerpt) :type 'user-error))))
 
 (niwa-deftest niwa-claude-code--native-restart/refused-edit-row (:quiet t)
   (niwa-engine-test--with-claude-session

@@ -300,7 +300,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
     lease ownership-epoch
     lease-renewal-timer lease-renewal-job save-path session-id created-at updated-at
     current-segment forked-from-session-id forked-from-turn fork-type
-    forked-from-fork-point-id history-copy-boundary worktree-source-root worktree-directory
+    forked-from-fork-point-id history-copy-boundary ancestor-checkout-roots worktree-source-root worktree-directory
     worktree-branch worktree-base-commit prompt-index output-bindings chapters file-snapshots
     untracked-effects
     durable-tree-ensured allocation-in-progress
@@ -477,9 +477,9 @@ NATIVE-HISTORIES supplies independent histories for a prepared fork."
            (unless fork-p
              (niwa-session-forked-from-fork-point-id session))
            :history-copy-boundary nil
-           ;; Copied receipts can name the checkout before a Worktree Fork.
-           ;; Keep its path mapping, not ownership of the linked worktree.
-           :worktree-source-root (unless origin (niwa-session-worktree-source-root session))
+           :ancestor-checkout-roots
+           (unless origin (copy-sequence (niwa-session-ancestor-checkout-roots session)))
+           :worktree-source-root (unless fork-p (niwa-session-worktree-source-root session))
            :worktree-directory
            (unless fork-p
              (niwa-session-worktree-directory session))
@@ -904,6 +904,15 @@ Return `(:roots ALIST :dropped LIST)'."
 
 (defun niwa-session-fork--retarget-worktree-state (session)
   "Retarget SESSION's working directory and copied file snapshots."
+  ;; The clone still has its parent's working directory, not necessarily
+  ;; the Git root used to retarget file snapshots.
+  (let* ((cwd (niwa-session-working-directory session))
+         (old (file-name-as-directory (or (file-remote-p cwd 'localname 'never) cwd)))
+         (new (niwa-session-worktree-directory session))
+         (roots (niwa-session-ancestor-checkout-roots session)))
+    (unless (or (equal old (file-name-as-directory (or (file-remote-p new 'localname 'never) new)))
+                (member old roots))
+      (setf (niwa-session-ancestor-checkout-roots session) (append roots (list old)))))
   (setf (niwa-session-working-directory session)
         (niwa-session-worktree-directory session)
         (niwa-session-file-snapshots session)

@@ -4,8 +4,8 @@ Status: experimental, opt-in. Extends [ADR 0115](0115-retain-delivered-conversat
 
 ## Draft revision for review: edit the conversation, refresh the reminders
 
-**Compact catalog discovery and current-state rebuilds are implemented.** This draft replaces the
-tool-only selection and excerpt
+**Compact discovery, current-state rebuilds and durable selection replay are implemented.**
+The remaining draft replaces the tool-only editor and excerpt
 rebuild in the [current decision](#current-decision). It keeps the opt-in,
 admission, cancellation, publication and native stop contracts below.
 
@@ -180,6 +180,25 @@ If the realized request exceeds that limit, the model cannot edit it before
 dispatch. Both roots and agents can get [one emergency summary](../compaction.md#user-model)
 before the dispatcher checks the rebuilt request again.
 
+### Durable selection on both engines
+
+A hidden receipt names the covered parts of this conversation in order,
+with role-sensitive digests, body-relative positions, selected references
+and literal assistant notes. Positions help locate a part, but do not prove
+its identity. The editor still changes only complete tool exchanges. The
+receipt also covers the intervening dialogue. Keep later work once. An
+explicitly empty selection drops the covered prefix; no receipt leaves it
+intact. Record a changed user input alongside its authored source when Niwa
+observes the transformation at dispatch. Rewrites inside a native provider
+are not observable. Migration does not invent these variants.
+
+Reopen, transfer, inherited copies and summary evidence use the same
+projection. Fork and Rewind take the last receipt at the retained cutoff.
+After selection or rotation use retained skill content, not unlinked
+registry entries which could revive omitted instructions. The original
+history, citations and edit-size labels remain available. See the
+[session format](../sessions.md) for the offline conversion and range index.
+
 ### Claude Code
 
 Niwa cannot splice Claude's native history. Instead, a successful edit in
@@ -235,9 +254,7 @@ native reference and the single parent RESULT together.
 Root chats and eligible retained agents can use live Eval to edit disposable
 Org copies of completed tool exchanges. The stored conversation remains the
 source for display, recovery
-and provider replay. There is no second editable history file. A hidden
-receipt records a selection by batch identity and source digest, plus literal
-assistant notes. It uses the existing transcript audit format. Segments with
+and provider replay. There is no second editable history file. Segments with
 isolated shared-item turns and externally managed history are excluded.
 
 An [eligible agent](../reminders.md#working-context-opt-in) owns only the
@@ -253,11 +270,12 @@ tool exchanges. The selection and meter belong to that agent, not the parent.
 | Next response reaches tool preparation or completion | Record the selection if the same request and segment still own it. |
 | Failure, cancellation or loss of ownership before acceptance, or agent tool limit without redispatch | Discard the provisional selection. No tools are undone. |
 | Rotation | Summarize selected evidence, archive canonical history and retire selections whose sources were archived. Rebuild with the agent's frozen system prompt and protect the new prefix for later edits. |
-| Source no longer matches a saved selection | Replay without the selection, keep the ordinary compaction tail boundary and start the next edit from the remaining intact batches. |
+| Source no longer matches a saved selection | Refuse replay without changing the saved selection. Restore the original transcript or clear the conversation. |
 
-Reopening uses the last saved selection only if its sources still match.
+Use the full topic without a region: an excluding topic, branch or region
+cannot establish the whole selected sequence.
 A cold agent follow-up cannot recover an unsaved edit or resume the live
-meter counters. Disabling the feature uses normal history. Neither action
+meter counters. Disabling the editor still honors saved selections. Neither action
 undoes a completed compaction. Manual recovery keeps a refused user submission
 in the durable tail, not the live-only pending prompt: otherwise rotation can
 leave the question in the archive but omit it from the next request.

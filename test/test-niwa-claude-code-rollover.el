@@ -98,7 +98,7 @@
 
 (defun niwa-claude-code-rollover-test--selection-start ()
   "Return the start of the latest native selection record, if any."
-  (plist-get (car (last (niwa-transcript-audit-buffer-spans 'native-selection))) :start))
+  (plist-get (car (last (niwa-transcript-audit-buffer-spans 'working-context))) :start))
 
 (defun niwa-claude-code-rollover-test--saved-root (session)
   "Read SESSION's authoritative native record and check the matching Org selection."
@@ -830,7 +830,7 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
               (should-not (plist-get niwa-claude-code-usage--meter :context))
               (should (equal '("first" "select")
                              (mapcar (lambda (group) (plist-get (car group) :id))
-                                     (niwa-claude-code-history-groups))))
+                                     (niwa-selection-groups (niwa-working-context--begin) (point-max)))))
               (should (niwa-claude-code-rollover-test--selection-start))
               (should (string-search "SENTINEL-DROPPED" (buffer-string))))
             (should-not (niwa-claude-code-rollover-test--selection-start))

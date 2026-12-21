@@ -67,6 +67,7 @@
 
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts--live-sidecar "niwa-session-artifacts" (session &optional data-buffer))
+(declare-function niwa-session-artifacts--read-published-artifact "niwa-session-artifacts" (publication logical))
 (declare-function niwa-session-artifacts-assert-mutation-authority "niwa-session-artifacts" (session &optional buffer))
 (declare-function niwa-session-artifacts-collect-prompts "niwa-session-artifacts" (buffer &optional preview-length))
 (declare-function niwa-session-artifacts-fork-point-spans "niwa-session-artifacts" (buffer))
@@ -76,12 +77,14 @@
 (declare-function niwa-session-artifacts-replace-transcript-contents "niwa-session-artifacts" (source))
 (declare-function niwa-session-artifacts-segment-path "niwa-session-artifacts" (save-path n))
 (declare-function niwa-session-artifacts-sidecar-path "niwa-session-artifacts" (save-path))
+(declare-function niwa-session-artifacts-source-range "niwa-session-artifacts" (logical end &optional child-segment))
 (declare-function niwa-session-artifacts-stabilize-gptel-bounds "niwa-session-artifacts" nil)
 (declare-function niwa-session-artifacts-strip-gptel-config-properties "niwa-session-artifacts" nil)
 (declare-function niwa-session-artifacts-update-prompt-index "niwa-session-artifacts" (session buffer))
 (autoload 'niwa-session-artifacts-assert-mutation-authority
   "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts--live-sidecar "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts--read-published-artifact "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-collect-prompts
   "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-fork-point-spans
@@ -98,6 +101,7 @@
   "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-sidecar-path
   "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-source-range "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-stabilize-gptel-bounds
   "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-strip-gptel-config-properties
@@ -859,10 +863,10 @@ STAGING-PATH is created when absent."
       (let* ((logical (car entry))
              (destination (expand-file-name logical root))
              (published (plist-get (cdr entry) :published))
-             ;; A live owner's newer staged bytes win over the manifest in
-             ;; the ordinary reader, so the direct copy needs none pending.
+             ;; SHA-256 alone cannot verify a transcript's decoded range.
              (local-p (and (stringp published) (not (file-remote-p published))
                            (not (file-remote-p staging-path))
+                           (not (niwa-session-artifacts-source-range logical 0))
                            (null (niwa-session-publication-uncommitted-batches session))
                            (not (niwa-session-pending-publication session)))))
         ;; Staging is a fresh directory this operation created, so a lexical
@@ -878,7 +882,7 @@ STAGING-PATH is created when absent."
               (copy-file published destination t)
               (push (list logical destination (plist-get (cdr entry) :sha256))
                     copied))
-          (let ((content (niwa-session-artifacts-read-artifact session logical t))
+          (let ((content (niwa-session-artifacts--read-published-artifact publication logical))
                 (coding-system-for-write 'no-conversion))
             (write-region content nil destination nil 'silent)))))
     ;; One verification pass hashes every copy together.
@@ -928,17 +932,17 @@ TARGET identifies the retained segment and turn."
         (delete-directory plans t)))))
 
 (defun niwa-session-rewind--instruction-path (session file)
-  "Resolve receipt FILE only inside SESSION's own checkout.
-A Conversation Fork can inherit the source mapping without owning a worktree."
-  (when-let* ((directory (or (niwa-session-working-directory session)
-                             (niwa-session-worktree-directory session)))
-              (root (file-name-as-directory (expand-file-name directory)))
-              (path (expand-file-name file)))
-    (if (string-prefix-p root path) path
-      (when-let* ((source (niwa-session-worktree-source-root session))
-                  (from (file-name-as-directory (expand-file-name source)))
-                  ((string-prefix-p from path)))
-        (file-name-concat root (substring path (length from)))))))
+  "Resolve receipt FILE under SESSION's current working directory.
+Match the deepest checkout, including the current one: linked worktrees
+can themselves live below the directory they were forked from."
+  (when-let* ((cwd (niwa-session-working-directory session))
+              (root (file-name-as-directory (or (file-remote-p cwd 'localname 'never) cwd)))
+              (path (expand-file-name (or (file-remote-p file 'localname 'never) file) "/")))
+    (let ((best (and (string-prefix-p root path) root)))
+      (dolist (from (niwa-session-ancestor-checkout-roots session))
+        (when (and (> (length from) (length best)) (string-prefix-p from path))
+          (setq best from)))
+      (when best (file-name-concat cwd (substring path (length best)))))))
 
 (defun niwa-session-rewind-retain-path-scopes (source candidate segment)
   "Add SOURCE's retained root instruction paths in SEGMENT to CANDIDATE.
@@ -963,10 +967,7 @@ records establish when a path was learned; never inherit a delivery hash."
                           ((equal (or (plist-get item :recipient) "/root") "/root"))
                           (file (cdr type))
                           ((stringp file)) ((file-name-absolute-p file))
-                          (original (if (niwa-session-worktree-source-root source)
-                                        (niwa-session-rewind--instruction-path source file)
-                                      file))
-                          (retained (niwa-session-rewind--instruction-path candidate original)))
+                          (retained (niwa-session-rewind--instruction-path candidate file)))
                 (cl-pushnew (list (list "/root" retained))
                             (niwa-session-workspace-instruction-hashes candidate) :test #'equal)))))))))
 

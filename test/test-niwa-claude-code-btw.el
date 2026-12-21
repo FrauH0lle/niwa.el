@@ -330,6 +330,14 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
                '((params (update (sessionUpdate . "agent_message_chunk")
                                  (content (type . "text") (text . "Checking the evidence"))))))
               (niwa-acp-turn--flush niwa--current-request)
+              ;; A restart already supplied selected progress in its retry input.
+              (let ((info (niwa-engine-info niwa--current-request)))
+                (setf (niwa-engine-info niwa--current-request)
+                      (plist-put info :niwa-retry-output-start (point-max-marker)))
+                (unwind-protect
+                    (should-not (string-search "Checking the evidence"
+                                               (plist-get (niwa-claude-code-btw-parent-history) :prefix)))
+                  (plist-put info :niwa-retry-output-start nil)))
               ;; A request-only policy may differ from the saved model.
               (setq-local gptel-model 'opus)
               (niwa-side-conversation-open "What are you checking?")

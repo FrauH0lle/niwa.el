@@ -6253,7 +6253,7 @@
   ,test
   (test)
   :doc "saved working selections stay hidden; their edit row shows instead"
-  (dolist (type '(working-context native-selection))
+  (dolist (type '(working-context transformed-dispatch))
     (should-not (niwa-view-audit-displayed-p (list :type type))))
   (should (niwa-view-audit-displayed-p '(:type working-context-edit :status applied))))
 

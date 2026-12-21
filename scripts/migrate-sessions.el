@@ -26,6 +26,8 @@
 (require 'niwa-session-codec)
 (require 'niwa-session-publication)
 (require 'niwa-history-search)
+(require 'niwa-selection)
+(require 'niwa-session-artifacts)
 (require 'niwa-session-output)
 (require 'niwa-resource)
 (require 'niwa-tool-render-data)
@@ -33,6 +35,9 @@
 (require 'niwa-transcript-audit)
 (require 'niwa-journal-capture)
 (require 'niwa-workspace-schedule)
+
+(defvar niwa-migrate-session--progress nil
+  "Non-nil for command-line progress on standard error.")
 
 (defun niwa-migrate-session--read (file)
   "Read one literal plist from FILE, refusing circular or trailing data."
@@ -365,6 +370,14 @@ Only note settings and session metadata used the NOTE marker."
   "Keep existing sessions in DATA on the user retention policy."
   (plist-put data :origin 'user))
 
+(defun niwa-migrate-session--v0.13.0-sidecar (data)
+  "Seed checkout ancestry, reset delivery bases and index DATA by publication."
+  (dolist (entry (plist-get data :workspace-instruction-hashes)) (setcdr entry nil))
+  (setf (plist-get data :ancestor-checkout-roots)
+        (when-let* ((source (plist-get data :worktree-source-root)))
+          (list (file-name-as-directory (or (file-remote-p source 'localname 'never) source)))))
+  (plist-put data :source-index 'manifest))
+
 (defconst niwa-migrate-session--steps
   '(("v0.6.0" "v0.7.0" identity niwa-migrate-session--v0.6.0-layout)
     ("v0.7.0" "v0.8.0" niwa-migrate-session--v0.7.0-sidecar)
@@ -372,7 +385,8 @@ Only note settings and session metadata used the NOTE marker."
     ("v0.9.0" "v0.10.0" niwa-migrate-session--v0.9.0-sidecar nil niwa-migrate-session--v0.9.0-backfill)
     ("v0.10.0" "v0.11.0" niwa-migrate-session--v0.10.0-sidecar)
     ("v0.11.0" "v0.12.0" niwa-migrate-session--v0.11.0-sidecar)
-    ("v0.12.0" "v0.13.0" niwa-migrate-session--v0.12.0-sidecar))
+    ("v0.12.0" "v0.13.0" niwa-migrate-session--v0.12.0-sidecar)
+    ("v0.13.0" "v0.14.0" niwa-migrate-session--v0.13.0-sidecar))
   "Ordered (SOURCE TARGET FUNCTION [LAYOUT BACKFILL]) format steps.
 Each FUNCTION takes one sidecar plist.  An optional LAYOUT converts a
 session's file names: called with a directory it returns the planned renames,
@@ -663,7 +677,8 @@ Within one copy, reuse the value for the same KIND and recorded bytes."
      (and (stringp digest) (list kind digest))
      (lambda ()
        (with-temp-buffer
-         (niwa-history-search-restore-artifact publication logical)
+         ;; Older steps precede creation of the transcript range index.
+         (niwa-history-search--restore (niwa-session-artifacts--verified-bytes publication logical))
          (funcall function))))))
 
 (defun niwa-migrate-session--output-calls ()
@@ -825,6 +840,284 @@ no exact inherited prefix, so cannot prove a whole exchange."
                                    (if (< n (length raw)) (plist-get (aref raw n) :pos) end)))))
                 (plist-put prompt :exchange-id id)))))))))
 
+(defun niwa-migrate-session--slots (groups records)
+  "Resolve each engine's latest RECORDS against the combined GROUPS."
+  (let ((slots (vconcat (cl-loop for i below (length groups) collect (list i)))))
+    (dolist (record records)
+      (let* ((native (eq (plist-get record :type) 'native-selection))
+             (keys (plist-get record :keys)) (old (plist-get record :slots))
+             (indices (vconcat (cl-loop for (batch) in groups for i from 0
+                                       when (eq native (not (plist-get batch :messages))) collect i)))
+             seen)
+        (unless (and (plist-member record :keys) (plist-member record :slots)
+                     (= (length keys) (length old)) (<= (length keys) (length indices)))
+          (error "Invalid %s slots: %d groups for %d keys" (plist-get record :type) (length indices) (length keys)))
+        (cl-loop for key in keys for slot in old for i across indices
+                 for batch = (car (nth i groups)) do
+                 (unless (equal key (cons (plist-get batch :id) (plist-get batch :source-hash)))
+                   (error "Working context source changed"))
+                 (aset slots i
+                       (cl-loop for item in slot collect
+                                (cond ((stringp item) item)
+                                      ((and (natnump item) (< item (length keys)) (not (memq item seen)))
+                                       (push item seen) (aref indices item))
+                                      (t (error "Invalid working context selection"))))))))
+    (append slots nil)))
+
+(defun niwa-migrate-session--receipts (begin limit base)
+  "Convert trusted records from BEGIN to LIMIT relative to original BASE.
+Return ordered (FROM TO DELTA) edits in original body coordinates."
+  (let (records edits (shift 0))
+    (dolist (span (niwa-transcript-audit-buffer-spans nil begin limit #'niwa-selection-fail))
+      (let* ((record (plist-get span :record)) (kind (plist-get record :type))
+             (at (plist-get span :start)) (end (plist-get span :end))
+             (replacement
+              (pcase kind
+                ((or 'working-context 'native-selection)
+                 (setq records (cons record (cl-remove kind records :key (lambda (r) (plist-get r :type)))))
+                 (let* ((to (niwa-transcript--audit-block-start (current-buffer) (+ at shift)))
+                        (groups (niwa-selection-groups begin to)))
+                   (niwa-selection-receipt groups (niwa-migrate-session--slots groups records) to begin)))
+                ('injected-reminders
+                 (when-let* ((id (plist-get record :native)))
+                   (setq record (copy-sequence record))
+                   (cl-remf record :native)
+                   (plist-put record :historical-native id))))))
+        (when replacement
+          (let* ((block (niwa--format-hook-audit-record replacement))
+                 (delta (- (length block) 2 (- end at))))
+            (goto-char (+ shift at))
+            (delete-region (point) (+ shift end))
+            (insert (substring block 1 -1))
+            (push (list (- at base) (- end base) delta) edits)
+            (cl-incf shift delta)))))
+    (nreverse edits)))
+
+(defun niwa-migrate-session--offset (offset edits)
+  "Map original body OFFSET through ordered receipt EDITS."
+  (let ((new offset))
+    (pcase-dolist (`(,from ,to ,delta) edits)
+      (cond ((>= offset to) (cl-incf new delta))
+            ((> offset from) (error "Transcript coordinate inside rewritten receipt"))))
+    new))
+
+(defun niwa-migrate-session--inherit (origin task inherited)
+  "Project copied evidence from ORIGIN to TASK, preserving INHERITED proof.
+Return the replacement map for the old prefix, before converting owned edits."
+  (save-restriction
+    (narrow-to-region (point-min) task)
+    (let* ((edits (niwa-migrate-session--receipts (point-min) task origin))
+           (record (plist-get (car (last (niwa-transcript-audit-buffer-spans
+                                          'working-context (point-min) (point-max)))) :record)))
+      (if (not record) edits
+        (let ((resolved (niwa-selection-resolve (point-min) (point-max) record))
+              (offset (- task origin)))
+          (cl-flet ((project (end)
+                      (niwa-selection-inherit
+                       (niwa-transcript-without-state (niwa-selection-project (point-min) end resolved)))))
+            (let* ((text (project (point-max)))
+                   (delta (- (length text) (1- task)))
+                   (split (and inherited (< 0 inherited offset)))
+                   (prefix (and split (project (+ origin (niwa-migrate-session--offset inherited edits)))))
+                   (shift (and prefix (- (length prefix) (1- origin) inherited))))
+              (unless (and (string-prefix-p (buffer-substring-no-properties (point-min) origin) text)
+                           (or (not prefix) (string-prefix-p prefix text)))
+                (error "Cannot verify projected inherited prefix"))
+              (delete-region origin (point-max))
+              (goto-char origin)
+              (insert (substring text (1- origin)))
+              (if split
+                  (list (list 0 inherited shift) (list inherited offset (- delta shift)))
+                (list (list 0 offset delta))))))))))
+
+(defun niwa-migrate-session--prefix (end)
+  "Return a body-relative proof through verified position END."
+  (let ((text (buffer-substring-no-properties (niwa-session-artifacts-content-start (current-buffer)) end)))
+    (format "%d %s" (length text) (secure-hash 'sha256 text))))
+
+(defun niwa-migrate-session--convert-transcript (path child offset agent proof)
+  "Convert PATH's old receipts, preserving CHILD's OFFSET for AGENT and copy PROOF.
+Return the new extent, anchors and digest for all manifests sharing PATH."
+  (with-temp-buffer
+    (let* ((bytes (niwa-session-artifacts-read-file-raw path))
+           (length (niwa-session-artifacts-source-length bytes))
+           (inhibit-read-only t))
+      (niwa-history-search--restore bytes)
+      (let* ((origin (niwa-session-artifacts-content-start (current-buffer)))
+             (task (and offset (+ origin offset)))
+             (fork (and proof (- (niwa-history-search--prefix-end proof) origin)))
+             (inherited (and (niwa-transcript-leading-property "NIWA_INHERITED")
+                             (- (niwa-history-search-inherited-end) origin)))
+             changes)
+        (when (and child (or (niwa-transcript-audit-buffer-spans 'native-selection)
+                             (niwa-transcript-audit-buffer-spans 'working-context)))
+          (unless (and task agent (<= origin task (point-max))
+                       (progn (goto-char task)
+                              (looking-at-p (format "^\\* Agent Task: .*\n:PROPERTIES:\n:NIWA_AGENT_PATH: %s\n:END:$"
+                                                    (regexp-quote agent)))))
+            (error "Cannot prove working context task boundary: %s" path)))
+        (let* ((prefix (and task (niwa-migrate-session--inherit origin task inherited)))
+               (begin (if task (+ origin (niwa-migrate-session--offset offset prefix)) (point-min)))
+               (base (if task (- begin offset) origin)))
+          (setq changes (append prefix (niwa-migrate-session--receipts begin (point-max) base))))
+        (when changes
+          (when inherited
+            (niwa-session-artifacts--property-put-direct
+             "NIWA_INHERITED" (niwa-migrate-session--prefix (+ origin (niwa-migrate-session--offset inherited changes)))))
+          (niwa-session-artifacts-stabilize-gptel-bounds)
+          (niwa-migrate--replace path (buffer-substring-no-properties (point-min) (point-max))))
+        (let ((start (niwa-session-artifacts-content-start (current-buffer))))
+          (list :end (if changes (- (point-max) start) length)
+                :edits changes :old-end length
+                :prompts (and changes (not child) (vconcat (niwa-session-artifacts-collect-prompts (current-buffer))))
+                :points (and changes (not child) (niwa-session-artifacts-fork-point-spans (current-buffer)))
+                :continuation (and changes (not child) (niwa-session-artifacts--continuation-start (current-buffer)))
+                :task (list offset agent) :proof proof
+                :new-proof (and fork (niwa-migrate-session--prefix (+ start (niwa-migrate-session--offset fork changes))))
+                :digest (and changes (niwa-migrate-session--hash path))))))))
+
+(defun niwa-migrate-session--coordinates (data)
+  "Register DATA's persisted coordinate owners by canonical transcript name.
+Closed records keep new coordinate fields from silently escaping conversion.
+Do not descend into opaque tool, attachment, or user payloads."
+  (let ((refs (make-hash-table :test #'equal)) (agents (make-hash-table :test #'equal)))
+    (cl-labels ((check (record keys)
+                  (cl-loop for (key _) on record by #'cddr
+                           unless (memq key keys) do (error "Unclassified transcript field: %s" key)))
+                (root (segment) (format "segment-%04d.chat.org" segment))
+                (add (name type record &optional prompt)
+                  (push (list type record prompt) (gethash name refs))))
+      (check data (append niwa-session-codec--required-sidecar-keys
+                          '(:history-copy-boundary :output-bindings :last-outcome :last-turn-trigger
+                            :last-user-turn-at :untracked-effects :origin :note-conversation :latest-late-delivery
+                            :coordination-receipts :permission-mode :permission-rules :resource-grants)))
+      (when-let* ((proof (plist-get data :history-copy-boundary)))
+        (add (root (cadr proof)) :history-copy-boundary proof))
+      (pcase-dolist (`(,segment . ,prompts) (plist-get data :prompt-index))
+        (dolist (prompt prompts)
+          (check prompt '(:turn :file-turn :cum-turn :preview :timestamp :exchange-id :attachments :fork-point-id
+                          :pos :transcript-cutoff :continuation))
+          (add (root segment) :prompt-index prompt prompt)
+          (when-let* ((continued (plist-get prompt :continuation)))
+            (check continued '(:segment :start :fork-point-id :transcript-cutoff))
+            (add (root (plist-get continued :segment)) :continuation continued prompt))))
+      (pcase-dolist (`(,_ . ,child) (plist-get data :agent-transcripts))
+        (check child '(:agent-type :agent-path :description :path :status :created-at :updated-at :parent-turn
+                       :calls :elapsed :reason :verdict :activity :task-offset))
+        (let ((scope (plist-get child :agent-path)) (name (plist-get child :path)))
+          (when scope
+            (unless (equal name (gethash scope agents name)) (error "Ambiguous agent transcript"))
+            (puthash scope name agents))
+          (when (plist-get child :task-offset) (add name :task-offset child))))
+      (pcase-dolist (`(,scope . ,history) (plist-get data :external-conversations))
+        (check history '(:engine :state :host :directory :id :start-failed :input-boundary :boundaries))
+        (dolist (record (cons history (plist-get history :boundaries)))
+          (unless (eq record history)
+            (check record '(:turn :detached :id :host :directory :message-id :input-boundary)))
+          (when-let* ((input (plist-get record :input-boundary)))
+            (add (if (equal scope "root") (root (car input))
+                   (or (and (zerop (car input)) (gethash scope agents))
+                       (error "Cannot identify native child transcript")))
+                 :input-boundary record))))
+      refs)))
+
+(defun niwa-migrate-session--prompt (number layout item prompt)
+  "Rebuild ITEM of PROMPT in segment NUMBER from verified LAYOUT anchors.
+Old absolute offsets can already be stale after a drawer or render change."
+  (let* ((raw (plist-get layout :prompts))
+         (id (plist-get item :fork-point-id))
+         (matches (and id (cl-remove-if-not (lambda (p) (equal (plist-get p :fork-point-id) id))
+                                            (plist-get layout :points))))
+         (point (car matches)))
+    (when (plist-get item :transcript-cutoff)
+      (unless (and (length= matches 1) (eql number (plist-get point :segment))
+                   (eql (plist-get prompt :cum-turn) (plist-get point :cum-turn)))
+        (error "Cannot verify migrated fork point in segment %d" number))
+      (setf (plist-get item :transcript-cutoff) (plist-get point :transcript-cutoff)))
+    (when (plist-get item :start)
+      (setf (plist-get item :start) (plist-get layout :continuation)))
+    (when (plist-get item :pos)
+      (let* ((turn (plist-get prompt :file-turn))
+             (actual (and (integerp turn) (<= 1 turn (length raw)) (aref raw (1- turn)))))
+        (unless (and actual (or (equal (plist-get prompt :preview) (plist-get actual :preview))
+                                (and (eql turn (plist-get point :file-turn))
+                                     (< (plist-get actual :pos) (plist-get point :record-start)
+                                        (if (< turn (length raw)) (plist-get (aref raw turn) :pos)
+                                          most-positive-fixnum)))))
+          (error "Cannot verify migrated prompt in segment %d" number))
+        (setf (plist-get item :pos) (plist-get actual :pos))))))
+
+(defun niwa-migrate-session--reindex (refs number layout)
+  "Rebase REFS through one verified transcript LAYOUT for segment NUMBER."
+  (pcase-dolist (`(,type ,item ,prompt) refs)
+    (pcase-exhaustive type
+      (:history-copy-boundary (setf (caddr item) (plist-get layout :new-proof)))
+      ((or :prompt-index :continuation) (niwa-migrate-session--prompt number layout item prompt))
+      (:task-offset
+       (setf (plist-get item :task-offset)
+             (niwa-migrate-session--offset (plist-get item :task-offset) (plist-get layout :edits))))
+      (:input-boundary
+       (let ((input (plist-get item :input-boundary)))
+         (unless (<= (cdr input) (plist-get layout :old-end)) (error "Native input outside transcript"))
+         (setf (plist-get item :input-boundary)
+               (cons (car input) (niwa-migrate-session--offset (cdr input) (plist-get layout :edits)))))))))
+
+(defun niwa-migrate-session--index-transcript (refs directory entry epochs tasks)
+  "Index ENTRY in DIRECTORY using EPOCHS and TASKS, updating REFS."
+  (let* ((name (car entry)) (props (cdr entry))
+         (path (file-name-concat directory (plist-get props :published)))
+         (number (niwa-session-artifacts-segment-number name))
+         (conversation (car (niwa-selection-identity name epochs)))
+         (task (gethash (cons conversation (plist-get props :sha256)) tasks))
+         (offset (car task)) (agent (cadr task))
+         (proof (caddr (cadr (assq :history-copy-boundary refs))))
+         (layout (niwa-migrate-session--memo
+                  (list 'layout path)
+                  (lambda ()
+                    (when niwa-migrate-session--progress (message "Indexing %s" name))
+                    (niwa-migrate-session--convert-transcript path (not number) offset agent proof)))))
+    (setf (plist-get (cdr entry) :range)
+          (niwa-session-artifacts-source-range name (plist-get layout :end) (gethash name epochs)))
+    (when-let* ((digest (plist-get layout :digest)))
+      (unless (and (equal proof (plist-get layout :proof))
+                   (equal (list offset agent) (plist-get layout :task)))
+        (error "Ambiguous ownership of migrated transcript: %s" name))
+      (setf (plist-get (cdr entry) :migrated-from-sha256) (plist-get props :sha256)
+            (plist-get (cdr entry) :sha256) digest)
+      (niwa-migrate-session--reindex refs number layout))))
+
+(defun niwa-migrate-session--v0.13.0-backfill (directory legacy)
+  "Convert LEGACY publications in DIRECTORY after all earlier steps.
+Archives keep the canonical child's original bytes but not necessarily its
+current task offset.  Only use an offset proved for those very bytes."
+  (let ((tasks (make-hash-table :test #'equal)))
+    (pcase-dolist (`(,file . ,manifests) legacy)
+      (dolist (child (plist-get (niwa-migrate-session--read file) :agent-transcripts))
+        (let ((name (plist-get (cdr child) :path))
+              (task (list (plist-get (cdr child) :task-offset) (plist-get (cdr child) :agent-path))))
+          (dolist (manifest manifests)
+            (when-let* ((entry (assoc name (plist-get manifest :artifacts)))
+                        (key (cons name (plist-get (cdr entry) :sha256))))
+              (unless (equal task (gethash key tasks task)) (error "Ambiguous child task: %s" name))
+              (puthash key task tasks))))))
+    (pcase-dolist (`(,file . ,manifests) legacy)
+      (let (converted)
+        (dolist (manifest manifests)
+          (let* ((entries (plist-get manifest :artifacts))
+                 (epochs (niwa-selection-epochs (mapcar #'car entries)))
+                 (data (niwa-migrate-session--read file))
+                 (refs (niwa-migrate-session--coordinates data)))
+            (dolist (entry entries)
+              (when (niwa-selection-identity (car entry) epochs)
+                (niwa-migrate-session--index-transcript (gethash (car entry) refs) directory entry epochs tasks)
+                (remhash (car entry) refs)))
+            (unless (zerop (hash-table-count refs)) (error "Missing referenced transcript"))
+            (niwa-session-publication--validate-manifest manifest file)
+            (when (and converted (not (equal data converted)))
+              (error "Conflicting transcript positions for shared sidecar: %s" file))
+            (setq converted data)))
+        (niwa-migrate-session--write file (niwa-session-codec-validate-current-sidecar converted))))))
+
 (defun niwa-migrate-session-copy (source destination)
   "Copy closed local SOURCE to new DESTINATION and convert its metadata.
 Retain session identity, transcripts, artifacts and every publication head.
@@ -843,7 +1136,7 @@ the new copy.  The caller must keep SOURCE closed throughout conversion."
          (sidecars (make-hash-table :test #'equal))
          (hashes (make-hash-table :test #'equal))
          (niwa-migrate-session--transcripts (make-hash-table :test #'equal))
-         manifests success)
+         manifests legacy success)
     (dolist (file (cons source files))
       (when (or (file-symlink-p file)
                 (not (or (file-directory-p file) (file-regular-p file))))
@@ -898,13 +1191,15 @@ the new copy.  The caller must keep SOURCE closed throughout conversion."
             (maphash
              (lambda (file owners)
                (condition-case err
-                   (let ((data (niwa-migrate-session--sidecar
-                                (niwa-migrate-session--read file) destination
-                                (when (listp owners)
-                                  (mapcar (lambda (path) (cdr (assoc path manifests))) owners)))))
+                   (let* ((old (niwa-migrate-session--read file))
+                          (heads (when (listp owners)
+                                   (mapcar (lambda (path) (cdr (assoc path manifests))) owners)))
+                          (data (niwa-migrate-session--sidecar old destination heads)))
                      (when (and (eq 'portable (plist-get data :authority-mode)) (not lease))
                        (error "Portable session is missing its released lease"))
-                     (niwa-migrate-session--write file data))
+                     (niwa-migrate-session--write file data)
+                     (when (and heads (not (equal (plist-get old :version) niwa-session-codec-format-version)))
+                       (push (cons file heads) legacy)))
                  (niwa-migrate-invalid-permission-policy (signal (car err) (cdr err)))
                  (error
                   ;; An old retained generation whose sidecar no reader
@@ -922,6 +1217,7 @@ the new copy.  The caller must keep SOURCE closed throughout conversion."
                     (push file dropped)))))
              sidecars)
             (dolist (file dropped) (remhash file sidecars)))
+          (niwa-migrate-session--v0.13.0-backfill destination legacy)
           (clrhash hashes)
           (dolist (row manifests)
             (dolist (entry (plist-get (cdr row) :artifacts))
@@ -1053,6 +1349,7 @@ older backups: the new one is a later state of the same session."
 A SOURCE in an older layout is first copied and converted by the steps'
 layouts, so the rest of the conversion reads and validates the current one.
 The caller owns serialization and reports ordinary failures per session."
+  (when niwa-migrate-session--progress (message "Checking session %s" (file-name-nondirectory source)))
   (let* ((before (niwa-migrate-session--snapshot source))
          (lease (niwa-migrate-session--closed source t))
          (relayout (niwa-migrate-session--layouts source))
@@ -1488,6 +1785,7 @@ Return the session rows of `niwa-migrate-sessions', followed by a
 (defun niwa-migrate-session-main ()
   "Migrate the DIRECTORY, or with `--user' the user state, from the command line."
   (let ((args command-line-args-left)
+        (niwa-migrate-session--progress t)
         (usage (concat "Usage: niwa-migrate-session-main -- DIRECTORY\n"
                        "       niwa-migrate-session-main -- --user\n"
                        "DIRECTORY is a closed session, project, or .niwa/sessions directory;"

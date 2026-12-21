@@ -156,10 +156,9 @@
           (should (string-search "Parent-only goal" (prin1-to-string (plist-get info :data))))
           (niwa-history-note-dispatch info)
           (niwa-agent-context-test--batch info path)
-          (let* ((span (car (last (niwa-transcript-audit-buffer-spans 'provider-tool-batch))))
-                 (key (niwa-working-context--key (plist-get span :record))))
+          (let ((groups (niwa-selection-groups (niwa-working-context--begin) (point-max))))
             (insert (niwa--format-hook-audit-record
-                     (list :type 'working-context :keys (list key) :slots '(("parent note"))))))
+                     (niwa-selection-receipt groups '(("parent note")) (point-max)))))
           (setq snapshot (niwa-compact-evidence-context-snapshot 'all)))))
     (with-temp-buffer
       (let* ((path "/root/a/b/c") (fsm (niwa-agent-context-test--start path snapshot))
@@ -167,6 +166,7 @@
              (parent (niwa-file-interaction--create :read-offset 42)))
         (puthash "parent" parent (niwa-session-touched-files niwa--session))
         (should-not (niwa-working-context-record))
+        (should (= 2 (length (niwa-transcript-audit-buffer-spans 'inherited-note))))
         (should-not (string-search "Parent-only goal" (prin1-to-string data)))
         (should-not (string-search "[harness]" (prin1-to-string data)))
         (should-not (string-search "niwa-context-buffer" (prin1-to-string data)))
@@ -176,7 +176,7 @@
         (niwa-working-context-settle fsm info)
         (should (equal 42 (niwa-file-interaction-read-offset parent)))
         (should (equal data (niwa-agent-context-test--parse)))
-        (should (equal '("/root/a" "/root/a/b" "tail")
+        (should (equal '("tail")
                        (niwa-working-context--result-ids (plist-get data :input))))
         (should (string-search "own note" (prin1-to-string data)))
         (should (string-search "result-own" (buffer-string)))
@@ -185,7 +185,8 @@
                (target (list :invocation niwa--agent-invocation :body-start body
                              :history-prefix-regions (list (cons (point-min) task))))
                (evidence (plist-get (niwa-compact-evidence-select target (point-max) t) :content)))
-          (should (string-search "result-/root/a/b" evidence))
+          (should-not (string-search "result-/root/a/b" evidence))
+          (should (string-search "parent note" evidence))
           (should (string-search "own note" evidence))
           (should (string-search "result-tail" evidence))
           (should-not (string-search "result-own" evidence)))
@@ -230,7 +231,7 @@
                    (key (niwa-history--message-key data)) (items (plist-get data key)))
               (should (equal '("own" "tail") (niwa-working-context--result-ids items)))
               (should (equal data (niwa-agent-context-test--parse)))))))))
-  :doc "a stale edit does not displace a turn from the unedited tail"
+  :doc "a stale edit blocks summary instead of reviving omitted evidence"
   (with-temp-buffer
     (let* ((fsm (niwa-agent-context-test--start "/root/a")) (info (gptel-fsm-info fsm))
            (niwa-compact-evidence-tail-turns 5) (niwa-compact-evidence-tail-budget 1.0))
@@ -248,9 +249,7 @@
         (goto-char body)
         (search-forward "result-own")
         (replace-match "result-new")
-        (let ((stale (niwa-compact-evidence-select target (point-max) nil)))
-          (should (= ordinary (plist-get stale :tail-start)))
-          (should-not (string-search "own note" (plist-get stale :content)))))))
+        (should-error (niwa-compact-evidence-select target (point-max) nil) :type 'user-error))))
   :doc "terminal publication precedes DONE; abort, error and tool-limit stop discard unaccepted edits"
   (dolist (status '(completed aborted error limit))
     (with-temp-buffer

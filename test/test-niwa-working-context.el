@@ -17,10 +17,12 @@
 (require 'gptel-org)
 (require 'gptel-openai-responses)
 (require 'niwa-compact-evidence)
+(require 'niwa-claude-code-history)
 (require 'niwa-file-state)
 (require 'niwa-history)
 (require 'niwa-pipeline)
 (require 'niwa-reminders)
+(require 'niwa-selection)
 (require 'niwa-tool-render-data)
 (require 'niwa-transcript-restore)
 (require 'niwa-utilities)
@@ -76,7 +78,7 @@
   :doc "rejects access outside the owning live Eval"
   (should-error (niwa-context-buffer))
   :doc "preserves the tail and commits only an accepted, literal assistant note"
-  (dolist (state '(ERRS ABRT TPRE DONE))
+  (dolist (state '(ERRS ABRT TPRE DONE stale))
     (with-temp-buffer
       (niwa--transcript-org-mode)
       (setq-local gptel-mode t gptel-backend (gptel--make-openai-responses)
@@ -128,7 +130,13 @@
             (should-not (buffer-live-p originals))
             (should (eq (plist-get (niwa-working-context-stage one) :status) 'success))
             (should (eq (plist-get (niwa-working-context-stage two) :status) 'error))))
+        (when (eq state 'stale)
+          (save-excursion (goto-char 1) (search-forward "User task") (replace-match "EDIT task")))
         (niwa-working-test--batch info "tail")
+        (if (eq state 'stale)
+            (progn
+              (should-not (nth 2 niwa-working-context--pending))
+              (should (string-search "opaque-old" (prin1-to-string data))))
         (let* ((items (append (plist-get data :input) nil))
                (evidence (plist-get (niwa-compact-evidence-select '(:body-start 1) (point-max) t) :content)))
           (should (equal items (niwa-working-test--parse)))
@@ -178,8 +186,12 @@
                                              (prin1-to-string (niwa-working-test--parse))))
                   (should (equal row (car (niwa-working-test--reopen rows)))))
                 (should (equal items (niwa-working-test--reopen)))
+                (let ((native (niwa-claude-code-history--evidence (list (cons 1 (point-max))) nil)))
+                  (should-not (string-search "result-old" native))
+                  (should (string-search "result-tail" native))
+                  (should (string-search note native)))
                 (let ((niwa-compaction 'legacy))
-                  (should (string-search "opaque-old" (prin1-to-string (niwa-working-test--parse)))))
+                  (should (equal items (niwa-working-test--parse))))
                 ;; Empty the entire view, then recover the first original.  Each
                 ;; edit call itself supplies the next protected anchor.
                 (when (eq state 'TPRE)
@@ -208,46 +220,19 @@
                   (insert "New question")
                   (set-mark start)
                   (activate-mark)
-                  (should (equal (mapcar (lambda (m) (plist-get m :content))
-                                         (niwa-working-test--parse)) '("New question"))))
+                  (should-error (niwa-working-test--parse) :type 'user-error))
                 (deactivate-mark)
+                (insert "\n* Topic\n:PROPERTIES:\n:GPTEL_TOPIC: branch\n:END:\nAnother question")
+                (should-error (niwa-working-test--parse) :type 'user-error)
                 (goto-char (point-min))
                 (search-forward "result-old")
                 (replace-match "edited-old")
-                (let ((wire (prin1-to-string (niwa-working-test--parse))))
-                  (let ((niwa-compaction 'legacy))
-                    (should (equal wire (prin1-to-string (niwa-working-test--parse)))))
-                  (should (string-search "edited-old" wire))
-                  (should-not (string-search "opaque-old" wire))
-                  (should-not (string-search note wire)))
-                ;; A stale receipt must not pull the ordinary tail into the summary.
-                (let* ((target '(:body-start 1))
-                       (ordinary (let ((niwa-compaction 'legacy))
-                                   (niwa-compact-evidence-select target (point-max) nil))))
-                  (should (< (plist-get ordinary :tail-start) (point-max)))
-                  (should (equal ordinary (niwa-compact-evidence-select target (point-max) nil))))
-                ;; A stale selection must not strand the remaining exact groups.
-                (when (eq state 'DONE)
-                  (plist-put data :input (vconcat (niwa-working-test--parse)))
-                  (goto-char (point-max))
-                  (set-marker (plist-get info :position) (point))
-                  (niwa-history-note-dispatch info)
-                  (let ((edit (niwa-working-context-evaluate
-                               fsm niwa--current-request nil
-                               (lambda ()
-                                 (with-current-buffer (niwa-context-buffer)
-                                   (should (search-forward "result-tail"))
-                                   (erase-buffer))
-                                 (list :status 'success :result "edited")))))
-                    (should (eq (plist-get (niwa-working-context-stage edit) :status) 'success)))
-                  (niwa-working-test--batch info "next")
-                  (niwa-working-context-settle fsm info)
-                  (let ((wire (prin1-to-string (niwa-working-test--reopen))))
-                    (should (string-search "edited-old" wire))
-                    (should (string-search "opaque-next" wire))
-                    (should-not (string-search "result-tail" wire)))))
+                (should-error (niwa-working-test--parse) :type 'user-error)
+                (should-error (niwa-compact-evidence-select '(:body-start 1) (point-max) nil)
+                              :type 'user-error)
+                (should (niwa-transcript-audit-buffer-spans 'working-context)))
             (should-not (niwa-working-context-record))
-            (should (string-search "opaque-old" (prin1-to-string (niwa-working-test--parse))))))))))
+            (should (string-search "opaque-old" (prin1-to-string (niwa-working-test--parse)))))))))))
 
 (ert-deftest niwa-working-context--audit ()
   "A second edit counts only its own changes against the prior selection."
@@ -307,36 +292,158 @@
       (erase-buffer)
       (should (equal (niwa-working-context--selection tx) '(nil nil))))))
 
-(niwa-deftest niwa-working-context--slots
+(niwa-deftest niwa-selection-slots
   (:quiet t)
   ,test
   (test)
   :doc "rejects stale, repeated and out-of-range references"
   (let ((groups '(((:id "a" :source-hash "original") 0 1))))
-    (should-error (niwa-working-context--slots groups '(:keys (("a" . "stale")) :slots ((0)))))
+    (should-error (niwa-selection-slots groups '(:keys (("a" . "stale")) :slots ((0)))))
     (dolist (slot '((0 0) (1) (-1)))
-      (should-error (niwa-working-context--slots groups (list :keys '(("a" . "original"))
+      (should-error (niwa-selection-slots groups (list :keys '(("a" . "original"))
                                                              :slots (list slot)))))
-    (should (equal (niwa-working-context--slots groups nil) '((0))))))
+    (should (equal (niwa-selection-slots groups nil) '((0))))))
 
-(niwa-deftest niwa-working-context-applies-p
-  (:quiet t)
-  ,test
-  (test)
-  :doc "reports a stale selection once per buffer and segment"
-  (let ((groups '(((:id "a" :source-hash "h") 0 1) ((:id "b" :source-hash "changed") 1 2)))
-        (stale '(:keys (("a" . "h") ("b" . "old")) :slots ((0) (1))))
-        (reports 0))
-    (cl-letf (((symbol-function 'niwa-diagnostic-message)
-               (lambda (&rest _) (cl-incf reports))))
-      (with-temp-buffer
-        (should (niwa-working-context-applies-p groups '(:keys (("a" . "h"))) (current-buffer)))
-        (dotimes (_ 2)
-          (should-not (niwa-working-context-applies-p groups stale (current-buffer))))
-        (should (= 1 reports))
-        ;; Topic selection and rotation exclude the segment start silently.
-        (should-not (niwa-working-context-applies-p (cdr groups) stale (current-buffer)))
-        (should (= 1 reports))))))
+(ert-deftest niwa-selection-receipt/adjacent ()
+  "A live tool wrapper belongs to its batch, never also the preceding user."
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local gptel-mode t gptel-backend (gptel--make-openai-responses)
+                niwa--session (niwa-session--create) gptel-model 'fixture)
+    (insert "Input λ\n\n")
+    (let* ((gptel--known-tools nil) (gptel-cache nil)
+           (tool (gptel-make-tool :name "read" :function #'ignore :description "Fixture" :args nil))
+           (info (list :buffer (current-buffer) :backend gptel-backend :model gptel-model
+                       :position (point-marker) :tools (list tool) :callback #'gptel--insert-response
+                       :data (list :input [(:role "user" :content "Input λ")]))))
+      (dotimes (i 2)
+        (niwa-history-note-dispatch info)
+        (niwa-working-test--batch info (format "omitted-%d" i)))
+      (plist-put info :niwa-history-start (point-marker))
+      (let* ((niwa-working-context--eval (list :info info))
+             (groups (progn (kill-buffer (niwa-context-buffer))
+                            (plist-get niwa-working-context--eval :groups)))
+             (record (niwa-selection-receipt groups '(nil nil) (point-max))))
+        (should (equal '(user batch batch)
+                       (mapcar (lambda (item) (plist-get item :role)) (plist-get record :sources))))
+        (let ((print-length 1) (print-level 1))
+          (should (equal record (niwa-selection-receipt groups '(nil nil) (point-max)))))
+        (insert (niwa--format-hook-audit-record record))
+        (should (equal (niwa-working-test--reopen) '((:role "user" :content "Input λ"))))))))
+
+(ert-deftest niwa-selection-receipt/ordering ()
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (insert "Input λ")
+    (goto-char (niwa-selection-dispatch 1 (point-max) "Expanded"))
+    (insert (propertize "Covered answer" 'gptel 'response))
+    (let ((record (niwa-selection-receipt nil nil (point-max))))
+      (should (equal '(user dispatch response)
+                     (mapcar (lambda (item) (plist-get item :role)) (plist-get record :sources))))
+      (should (string-empty-p (niwa-selection-project 1 (point-max) (niwa-selection-resolve 1 (point-max) (plist-put record :selection nil))))))))
+
+(ert-deftest niwa-selection-receipt/mail ()
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (insert "A" (niwa--format-hook-audit-record
+                 '(:type injected-reminders :items ((:type pending-events :body "MAIL")))) "B")
+    (let* ((groups (list '((:id "a") 0 1) (list '(:id "b") (1- (buffer-size)) (buffer-size))))
+           (record (niwa-selection-receipt groups '(nil (1)) (point-max))))
+      (should (equal '(nil (1)) (niwa-selection-slots groups record))))))
+
+(ert-deftest niwa-selection-receipt/summary ()
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (insert (niwa-session-artifacts-summary-block "Prior work") "Question")
+    (insert (niwa--format-hook-audit-record (niwa-selection-receipt nil nil (point-max))))
+    (goto-char 1) (search-forward "Prior work") (replace-match "Other work")
+    (should-error (niwa-selection-project 1 (point-max)) :type 'user-error)))
+
+(ert-deftest niwa-selection-receipt/child-summary ()
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (insert "Inherited text\n")
+    (let ((task (point)))
+      (insert "* Agent Task: example\n" (niwa-session-artifacts-summary-block "Prior work") "Question")
+      (let ((record (niwa-selection-receipt nil nil (point-max) task)))
+        (should (equal '(user summary user)
+                       (mapcar (lambda (item) (plist-get item :role)) (plist-get record :sources))))))))
+
+(ert-deftest niwa-selection-receipt/damaged ()
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (insert "Question")
+    (dotimes (_ 2)
+      (insert (niwa--format-hook-audit-record (niwa-selection-receipt nil nil (point-max)))))
+    (search-backward niwa--hook-audit-close)
+    (backward-char 8)
+    (let ((inhibit-read-only t)) (subst-char-in-region (point) (1+ (point)) (char-after) ?!))
+    (should-error (niwa-selection-project 1 (point-max)) :type 'user-error)))
+
+(ert-deftest niwa-selection-receipt/truncated ()
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (insert "Question")
+    (insert (niwa--format-hook-audit-record (niwa-selection-receipt nil nil (point-max))))
+    (search-backward niwa--hook-audit-close)
+    (delete-region (point) (point-max))
+    (should-error (niwa-selection-project 1 (point-max)) :type 'user-error)))
+
+(ert-deftest niwa-selection-receipt/one-resolution ()
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local gptel-mode t gptel-backend (gptel--make-openai-responses)
+                niwa--session (niwa-session--create) gptel-model 'fixture)
+    (insert "Question")
+    (insert (niwa--format-hook-audit-record (niwa-selection-receipt nil nil (point-max))))
+    (let ((original (symbol-function 'niwa-selection--sources)) (calls 0))
+      (cl-letf (((symbol-function 'niwa-selection--sources)
+                 (lambda (&rest args) (cl-incf calls) (apply original args))))
+        (niwa-compact-evidence-select '(:body-start 1) (point-max) t)
+        (should (= 1 calls))
+        (setq calls 0)
+        (niwa-working-test--parse)
+        (should (= 1 calls))))))
+
+(ert-deftest niwa-selection-receipt ()
+  "Source roles, empty selections and transformed input survive without Eval."
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (insert "Original λ")
+    (niwa-selection-dispatch 1 (point-max) "Expanded λ")
+    (let ((receipt (niwa-selection-receipt nil nil (point-max))))
+      (should (plist-get receipt :sources))
+      (should-not (plist-member receipt :slots))
+      (should (equal "Expanded λ" (niwa-selection-project 1 (point-max) (niwa-selection-resolve 1 (point-max) receipt))))
+      (let ((empty (plist-put (copy-tree receipt) :selection nil)))
+        (should (string-empty-p (niwa-selection-project 1 (point-max) (niwa-selection-resolve 1 (point-max) empty)))))
+      (put-text-property 1 4 'gptel 'response)
+      (should-error (niwa-selection-project 1 (point-max) (niwa-selection-resolve 1 (point-max) receipt)) :type 'user-error))))
+
+(ert-deftest niwa-history-note-dispatch/transformed ()
+  "Persist the transformed user message once, not the authored placeholder."
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local gptel-mode t gptel-backend (gptel--make-openai-responses)
+                niwa--session (niwa-session--create) gptel-model 'fixture)
+    (insert "Input λ")
+    (let* ((info (list :buffer (current-buffer) :backend gptel-backend :position (point-marker)
+                       :data nil))
+           (fsm (gptel-make-fsm :info info))
+           (prompt (niwa-history--prepare-buffer-advice #'gptel--create-prompt-buffer (point-max))))
+      (unwind-protect
+          (with-current-buffer prompt
+            (erase-buffer)
+            (insert "Expanded λ")
+            (niwa-history-stage-input fsm)
+            (plist-put info :data (list :input (vconcat (niwa-history--parse-buffer-advice
+                                                         #'gptel--parse-buffer gptel-backend)))))
+        (kill-buffer prompt))
+      (should-not (niwa-transcript-audit-buffer-spans 'transformed-dispatch))
+      (dotimes (_ 2) (niwa-history-note-dispatch info))
+      (should (= 1 (length (niwa-transcript-audit-buffer-spans 'transformed-dispatch))))
+      (should (string-prefix-p "Input λ" (buffer-string)))
+      (should (equal (niwa-working-test--reopen) (append (plist-get (plist-get info :data) :input) nil))))))
 
 (provide 'test-niwa-working-context)
 ;;; test-niwa-working-context.el ends here

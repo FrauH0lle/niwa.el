@@ -13,6 +13,7 @@
 
 (require 'cl-lib)
 (require 'niwa-structs)
+(require 'niwa-selection)
 (require 'niwa-transcript-audit)
 (require 'niwa-utilities)
 
@@ -40,8 +41,6 @@
 
 ;; `niwa-claude-code-history'
 (autoload 'niwa-claude-code-history-editable-p "niwa-claude-code-history")
-(autoload 'niwa-claude-code-history-groups "niwa-claude-code-history")
-(autoload 'niwa-claude-code-history-selection "niwa-claude-code-history")
 
 ;; `niwa-compact-evidence'
 (autoload 'niwa-compact-evidence-agent-task-heading "niwa-compact-evidence")
@@ -59,6 +58,8 @@
 (autoload 'niwa-history--message-key "niwa-history")
 (declare-function niwa-history--provider "niwa-history" (backend))
 (declare-function niwa-history--replay-span "niwa-history" (span text backend &optional source-only))
+
+(autoload 'niwa-transcript-normalize-properties "niwa-transcript")
 
 ;; `niwa-reminders'
 (autoload 'niwa-reminders-queue-turn-event "niwa-reminders")
@@ -147,74 +148,39 @@ NATIVE allows Claude to check the same transcript boundary independently."
            (niwa-working-context--live-eval-p (plist-get info :tools)))
        (not (niwa-shared-conversation-ranges))))
 
-(defun niwa-working-context--key (record)
-  "Identify one completed RECORD without storing its provider payload."
-  (cons (plist-get record :id) (plist-get record :source-hash)))
+(defun niwa-working-context-resolve (&optional groups limit)
+  "Resolve the owned selection once for this operation.
+At an edit boundary LIMIT include the whole dialogue proof, even for
+an initial edit.  GROUPS can supply already collected tool batches."
+  (let* ((begin (niwa-working-context--begin))
+         (pending niwa-working-context--pending)
+         (end (or limit (point-max)))
+         owned project)
+    (dolist (span (niwa-transcript-audit-buffer-spans nil (point-min) end #'niwa-selection-fail))
+      (let ((record (plist-get span :record)))
+        (pcase (plist-get record :type)
+          ('working-context
+           (unless (and begin (>= (plist-get span :start) begin)) (niwa-selection-fail))
+           (setq owned record))
+          ((or 'transformed-dispatch 'inherited-note) (setq project t)))))
+    (when (and (nth 2 pending) (eq (car pending) (or niwa--agent-invocation niwa--current-request)))
+      (setq owned (nth 2 pending)))
+    (let ((resolved (niwa-selection-resolve begin end owned groups limit)))
+      (when project (plist-put resolved :project t))
+      resolved)))
 
-(defun niwa-working-context-batch-span (key)
-  "Find the completed batch identified by KEY in this segment."
-  (cl-find key (niwa-transcript-audit-buffer-spans 'provider-tool-batch (niwa-working-context--begin))
-           :key (lambda (span) (niwa-working-context--key (plist-get span :record)))
-           :test #'equal))
+(defun niwa-working-context-record ()
+  "Return the latest verified owned receipt, independent of editor access."
+  (plist-get (niwa-working-context-resolve) :record))
 
-(defun niwa-working-context-record (&optional groups)
-  "Return the current segment's selection, if still applicable to GROUPS."
-  (when (niwa-working-context-enabled-p)
-    (let* ((pending niwa-working-context--pending)
-           (record (or (and (eq (car pending) (or niwa--agent-invocation niwa--current-request))
-                            (nth 2 pending))
-                       (plist-get (car (last (niwa-transcript-audit-buffer-spans
-                                              'working-context (niwa-working-context--begin)))) :record))))
-      ;; An edited batch can precede the first selectable one.  Rotation
-      ;; can copy the receipt without copying even that first batch.
-      (when (and record
-                 (if groups (niwa-working-context-applies-p groups record (current-buffer))
-                   (niwa-working-context-batch-span (car (plist-get record :keys)))))
-        record))))
-
-(defun niwa-working-context--groups (text)
-  "Collect complete source groups in TEXT as (RECORD START END)."
-  (cl-loop for span in (niwa-transcript-audit-spans text 'provider-tool-batch)
-           for range = (niwa-history--replay-span span text gptel-backend t)
-           when range collect (cons (plist-get span :record) (seq-take range 2))))
-
-(defun niwa-working-context--matches-p (groups record)
-  "Return non-nil if GROUPS still begin with RECORD's complete source."
-  (let ((keys (plist-get record :keys)))
-    (equal keys (mapcar (lambda (g) (niwa-working-context--key (car g)))
-                        (seq-take groups (length keys))))))
-
-(defvar-local niwa-working-context--stale nil
-  "First batch keys of segments whose stale selection was reported.")
-
-(defun niwa-working-context-applies-p (groups record owner)
-  "Return non-nil if RECORD still selects from GROUPS.
-Report a stale RECORD once per OWNER buffer and segment.  A missing first
-batch is expected: topic selection or rotation excluded the segment start."
-  (or (niwa-working-context--matches-p groups record)
-      (let ((first (car (plist-get record :keys))))
-        (when (and (member first (mapcar (lambda (g) (niwa-working-context--key (car g)))
-                                         groups))
-                   (not (member first (buffer-local-value 'niwa-working-context--stale owner))))
-          (with-current-buffer owner (push first niwa-working-context--stale))
-          (niwa-diagnostic-message
-           (niwa-diagnostic-scope owner)
-           "Saved working context no longer matches its transcript; using full history"))
-        nil)))
-
-(defun niwa-working-context--slots (groups record)
-  "Validate RECORD against GROUPS and extend it with newly completed batches."
-  (let* ((keys (plist-get record :keys)) (slots (plist-get record :slots))
-         (count (length keys)) seen)
-    (unless (and (= count (length slots)) (niwa-working-context--matches-p groups record))
-      (error "Working context source changed"))
-    (dolist (slot slots)
-      (dolist (item slot)
-        (unless (or (stringp item)
-                    (and (natnump item) (< item count) (not (memq item seen))
-                         (push item seen)))
-          (error "Invalid working context selection"))))
-    (append slots (cl-loop for i from count below (length groups) collect (list i)))))
+(defun niwa-working-context-revalidate (tx limit &optional groups)
+  "Verify TX at LIMIT against current dialogue and optional GROUPS."
+  (let ((now (niwa-working-context-resolve groups limit)))
+    (unless (and (equal (plist-get tx :record) (plist-get now :record))
+                 (equal (plist-get tx :slots) (plist-get now :slots))
+                 (equal (plist-get tx :sources) (plist-get now :sources)))
+      (error "Stale working context edit"))
+    (niwa-selection-freeze (plist-get now :groups) (plist-get tx :new) (plist-get now :sources))))
 
 (defun niwa-working-context--visible (text group)
   "Return editable Org for GROUP in TEXT, without metadata or properties."
@@ -236,18 +202,21 @@ for recovering passages.  Both copies expire when this Eval finishes."
     (or (plist-get tx key)
         (with-current-buffer (plist-get info :buffer)
           (unless (plist-get tx :groups)
+            ;; The editor may have been enabled since the last tool batch.
+            (niwa-transcript-normalize-properties)
             (let* ((native (plist-get tx :native))
                    (limit (if native (or (plist-get info :niwa-native-edit-limit) (plist-get info :position))
                             (plist-get info :niwa-history-start)))
                    (text (buffer-substring (niwa-working-context--begin) limit))
-                   (groups (if native (niwa-claude-code-history-groups nil limit)
-                             (niwa-working-context--groups text)))
-                   (record (if native (niwa-claude-code-history-selection groups)
-                             (niwa-working-context-record groups))))
+                   (resolved (niwa-working-context-resolve nil limit))
+                   (groups (plist-get resolved :groups)))
+              (plist-put tx :record (plist-get resolved :record))
+              (plist-put tx :sources (plist-get resolved :sources))
+              (plist-put tx :limit (copy-marker limit nil))
               (unless groups (error "No completed tool exchanges yet"))
               (plist-put tx :groups groups)
               (plist-put tx :visible (vconcat (mapcar (lambda (g) (niwa-working-context--visible text g)) groups)))
-              (plist-put tx :slots (niwa-working-context--slots groups record))))
+              (plist-put tx :slots (plist-get resolved :slots))))
           (let ((buffer (generate-new-buffer " *niwa working context*")))
             (plist-put tx key buffer)
             (with-current-buffer buffer
@@ -452,20 +421,14 @@ Counts and sizes compare the selection before this edit, not the full history."
   (when-let* ((tx (plist-get info :niwa-edit)))
     (plist-put info :niwa-edit nil)
     (condition-case err
-        (let* ((groups (plist-get tx :groups))
-               (keys (mapcar (lambda (g) (niwa-working-context--key (car g))) groups))
-               (start (plist-get info :niwa-history-start))
-               (text (buffer-substring (niwa-working-context--begin) start))
+        (let* ((start (plist-get info :niwa-history-start))
                (replacement (niwa-working-context--splice tx info)))
           (unless (and (niwa-working-context-enabled-p (and niwa--agent-invocation info))
-                       (eq start (plist-get tx :start)) (niwa-working-context--owner info)
-                       (equal groups (niwa-working-context--groups text))
-                       (equal (plist-get tx :slots)
-                              (niwa-working-context--slots groups (niwa-working-context-record groups))))
+                       (eq start (plist-get tx :start)) (niwa-working-context--owner info))
             (error "Stale working context edit"))
           (setq niwa-working-context--pending
                 (list (or niwa--agent-invocation niwa--current-request) (copy-marker end nil)
-                      (list :type 'working-context :keys keys :slots (plist-get tx :new))
+                      (niwa-working-context-revalidate tx start)
                       (plist-get tx :audit)))
           (plist-put (plist-get info :data) (car replacement) (cdr replacement))
           (plist-put info :niwa-refresh-context 'spliced))
@@ -524,24 +487,6 @@ An agent callback can settle with TERMINAL status before gptel enters DONE."
                          (setf (niwa-file-interaction-read-offset entry) 'compacted)))
                      (niwa-session-touched-files niwa--session))))
         (when selection (message "niwa: model edited its working context"))))))
-
-(defun niwa-working-context-project (record groups text)
-  "Project RECORD over GROUPS in TEXT, never copying properties from Eval."
-  (let ((at 0) parts)
-    ;; Topic selection or a source edit can exclude even the first batch.
-    (cl-loop for group in groups
-             for slot in (and (niwa-working-context--matches-p groups record)
-                              (niwa-working-context--slots groups record)) do
-             (push (substring text at (cadr group)) parts)
-             (dolist (item slot)
-               (push (if (integerp item)
-                         (let ((source (nth item groups)))
-                           (substring text (cadr source) (caddr source)))
-                       (propertize (concat "\n" (substring-no-properties item) "\n")
-                                   'gptel 'response 'niwa-history-fragment 'working-note)) parts))
-             (setq at (caddr group)))
-    (push (substring text at) parts)
-    (apply #'concat (nreverse parts))))
 
 (provide 'niwa-working-context)
 ;;; niwa-working-context.el ends here

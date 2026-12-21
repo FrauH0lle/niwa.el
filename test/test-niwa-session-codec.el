@@ -517,9 +517,25 @@
           (should (null (plist-get plist :forked-from-turn)))
           (should (null (plist-get plist :fork-type)))
           (should (null (plist-get plist :forked-from-fork-point-id)))
+          (should (plist-member plist :ancestor-checkout-roots))
+          (should-not (plist-get plist :ancestor-checkout-roots))
           (should (null (plist-get plist :worktree-directory))))
       (when (file-directory-p root)
         (delete-directory root t))))
+  :doc "round-trips ancestor paths without assigning worktree metadata"
+  (let ((root (make-temp-file "niwa-ancestor-" t))
+        (roots '("/repo/" "/repo/.worktrees/first/")))
+    (unwind-protect
+        (let ((session (test-niwa-session-persistence--make-session root)))
+          (setf (niwa-session-ancestor-checkout-roots session) roots)
+          (let* ((data (niwa-session-codec-serialize session))
+                 (restored (plist-get (niwa-session-codec-deserialize data (niwa-session-workspace session)) :session)))
+            (should (equal roots (plist-get data :ancestor-checkout-roots)))
+            (should (equal roots (niwa-session-ancestor-checkout-roots restored)))
+            (should-not (niwa-session-worktree-source-root restored))
+            (should-not (niwa-session-worktree-directory restored))))
+      (delete-directory root t)
+      (niwa-workspace-clear-registry)))
   :doc "serializes durable fork type and stable fork-point lineage"
   (let ((root (make-temp-file "niwa-test-proj-" t)))
     (unwind-protect
@@ -553,6 +569,22 @@
 (niwa-deftest niwa-session-codec-validate-current-sidecar ()
   ,test
   (test)
+  :doc "requires distinct target-native absolute ancestor directories"
+  (let ((data (test-niwa-session-persistence--complete-sidecar nil)))
+    (cl-remf data :ancestor-checkout-roots)
+    (should-error (niwa-session-codec-validate-current-sidecar data))
+    (dolist (bad '("/repo/" (42) ("relative/") ("/repo") ("/repo/../")
+                   ("/ssh:example:/repo/") ("/repo/" "/repo/")))
+      (setf (plist-get data :ancestor-checkout-roots) bad)
+      (should-error (niwa-session-codec-validate-current-sidecar data))))
+  :doc "requires the current source index schema"
+  (let ((data (test-niwa-session-persistence--complete-sidecar nil)))
+    (should (equal "v0.14.0" (plist-get data :version)))
+    (should (eq 'manifest (plist-get data :source-index)))
+    (setf (plist-get data :source-index) 'unknown)
+    (should-error (niwa-session-codec-validate-current-sidecar data))
+    (cl-remf data :source-index)
+    (should-error (niwa-session-codec-validate-current-sidecar data)))
   :doc "accepts a complete current sidecar"
   (let ((plist (test-niwa-session-persistence--complete-sidecar nil)))
     (should (eq plist

@@ -228,6 +228,7 @@ workspace."
   fork-type         ; conversation, worktree, or nil
   forked-from-fork-point-id ; string or nil: stable parent response identity
   history-copy-boundary ; (child-id segment prefix-proof) captured at fork or Save As
+  ancestor-checkout-roots ; prior target-native directories for copied path receipts, oldest first
   worktree-source-root ; original Git worktree root for path retargeting
   worktree-directory ; originally allocated linked-worktree directory
   worktree-branch   ; generated branch name for a Worktree Fork

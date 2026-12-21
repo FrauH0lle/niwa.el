@@ -13,6 +13,26 @@
 (require 'niwa-claude-code-session)
 (require 'niwa-tool-exec)
 
+(niwa-deftest niwa-claude-code-history-stage-input/child (:quiet t)
+  (niwa-engine-test--with-claude-session
+    (insert "Inherited text\n\n")
+    (let ((start (point-marker)) (commits 0))
+      (insert "* Agent Task: assignment\n:PROPERTIES:\n:NIWA_AGENT_PATH: /root/work\n:END:\n\nAuthored\n"
+              (niwa--format-hook-audit-record '(:type prompt-rewrite :submitted "Authored")))
+      (setf (niwa-engine-info request)
+            (list :buffer buffer :position (point-max-marker)
+                  :niwa-agent-prompt "Inherited text\n\nAuthored"
+                  :niwa-agent-prompt-body "Authored"
+                  :niwa-claude-input-commit (lambda () (cl-incf commits))))
+      (niwa-claude-code-history-stage-input request start "Inherited text\n\nExpanded")
+      (should-not (niwa-transcript-audit-buffer-spans 'transformed-dispatch))
+      (funcall (plist-get (niwa-engine-info request) :niwa-claude-input-commit))
+      (should (= 1 commits))
+      (let ((text (niwa-selection-project (point-min) (point-max))))
+        (should (string-prefix-p "Inherited text\n\n* Agent Task: assignment" text))
+        (should (string-search ":END:\n\nExpanded" text))
+        (should (niwa-transcript-audit-spans text 'prompt-rewrite))))))
+
 (niwa-deftest niwa-agent-control-spawn/claude-execution-wake (:quiet t)
   (niwa-engine-test--with-claude-session
     (let* ((go (file-name-concat root "release"))

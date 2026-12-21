@@ -1310,6 +1310,32 @@ them are set, so the committing save keeps them."
 (niwa-deftest niwa-session-rewind-materialize-publication ()
   ,test
   (test)
+  :doc "local restoration rejects wrong or missing transcript extents despite a valid digest"
+  (let* ((dir (make-temp-file "niwa-restore-range-" t))
+         (published (file-name-concat dir "published"))
+         (staging (file-name-concat dir "staging"))
+         (bytes (encode-coding-string ":PROPERTIES:\n:END:\n\u03bb\n" 'utf-8-unix))
+         (session (niwa-session--create :save-path dir :authority-mode 'portable)))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region bytes nil published nil 'silent))
+          (dolist (logical '("segment-0001.chat.org" "agents/a.chat.org"
+                             "agents/a.compact-0002.chat.org"))
+            (let* ((entry (list logical :published published
+                                :sha256 (secure-hash 'sha256 bytes)
+                                :range (niwa-session-artifacts-source-range logical 2)))
+                   (publication (list :artifacts (list entry))))
+              (niwa-session-rewind-materialize-publication session publication staging)
+              (should (equal bytes (niwa-session-artifacts-read-file-raw
+                                    (file-name-concat staging logical))))
+              (setf (plist-get (plist-get (cdr entry) :range) :end) 9999)
+              (should-error (niwa-session-rewind-materialize-publication
+                             session publication staging))
+              (cl-remf (cdr entry) :range)
+              (should-error (niwa-session-rewind-materialize-publication
+                             session publication staging)))))
+      (delete-directory dir t)))
   :doc "writes committed artifacts into a staging root that does not exist yet"
   (let* ((tempdir (make-temp-file "niwa-materialize-" t))
          (published (file-name-concat tempdir "published-0001"))
@@ -2128,13 +2154,45 @@ them are set, so the committing save keeps them."
              #'car
              (niwa-session-rewind-reduce-agent-transcripts entries 5))))))
 
+(niwa-deftest niwa-session-rewind--instruction-path ()
+  (let ((session (niwa-session--create :working-directory "/ssh:alias:/repo/work/current/"
+                                       :ancestor-checkout-roots '("/repo/" "/repo/work/first/"))))
+    (dolist (file '("/repo/lib/AGENTS.md" "/repo/work/first/lib/AGENTS.md"
+                    "/ssh:alias:/repo/work/current/lib/AGENTS.md"))
+      (should (equal "/ssh:alias:/repo/work/current/lib/AGENTS.md"
+                     (niwa-session-rewind--instruction-path session file))))
+    (should-not (niwa-session-rewind--instruction-path session "/repo-other/lib/AGENTS.md"))))
+
 (niwa-deftest niwa-session-rewind-retain-path-scopes ()
   ,test
   (test)
+  :doc "a second Worktree Fork and its Rewind keep the original receipt under the newest checkout"
+  (with-temp-buffer
+    (org-mode)
+    (insert (niwa--format-hook-audit-record
+             '(:type injected-reminders :phase start
+               :items ((:type (workspace-instructions . "/repo/lib/AGENTS.md") :recipient "/root")))))
+    (let ((evidence (buffer-string)) (parent (niwa-session--create :working-directory "/repo/")))
+      (dolist (directory '("/repo/.worktrees/w1/" "/repo/.worktrees/w2/"))
+        (let ((child (niwa-session-fork-clone-session parent 'fork :current-segment 1 :forked-from-turn 2)))
+          (setf (niwa-session-worktree-source-root child) (niwa-session-working-directory parent)
+                (niwa-session-worktree-directory child) directory
+                (niwa-session-fork-type child) 'worktree)
+          (niwa-session-fork--retarget-worktree-state child)
+          (niwa-session-rewind-retain-path-scopes parent child 1)
+          (should (equal `((("/root" ,(file-name-concat directory "lib/AGENTS.md"))))
+                         (niwa-session-workspace-instruction-hashes child)))
+          (setq parent child)))
+      (let ((rewound (niwa-session-rewind--rewind-candidate parent '(:segment 1 :cum-turn 2) 'after)))
+        (niwa-session-rewind-retain-path-scopes parent rewound 1)
+        (should (equal '((("/root" "/repo/.worktrees/w2/lib/AGENTS.md")))
+                       (niwa-session-workspace-instruction-hashes rewound))))
+      (should (equal-including-properties evidence (buffer-string)))))
   :doc "a rewound conversation fork reads only its Worktree parent's checkout"
   (with-temp-buffer
     (org-mode)
     (let* ((worktree (niwa-session--create :working-directory "/copy/" :worktree-source-root "/repo/"
+                                          :ancestor-checkout-roots '("/repo/")
                                           :worktree-directory "/copy/" :fork-type 'worktree
                                           :worktree-branch "wt" :worktree-base-commit "abc"))
            (child (niwa-session-fork-clone-session worktree 'fork :session-id "child"
@@ -2144,6 +2202,8 @@ them are set, so the committing save keeps them."
       (setf (niwa-session-fork-type child) 'conversation)
       (should (string-prefix-p "Conversation Fork" (niwa-session-fork-provenance-body child)))
       (should-not (niwa-session-worktree-directory child))
+      (should-not (niwa-session-worktree-source-root child))
+      (should (equal '("/repo/") (niwa-session-ancestor-checkout-roots child)))
       (should-not (niwa-session-worktree-branch child))
       (should-not (niwa-session-worktree-base-commit child))
       (insert (niwa--format-hook-audit-record
@@ -2169,6 +2229,8 @@ them are set, so the committing save keeps them."
     (org-mode)
     (let ((source (niwa-session--create))
           (child (niwa-session--create :chapters '((:segment 2))
+                                       :working-directory "/repo/.worktrees/copy/"
+                                       :ancestor-checkout-roots '("/repo/")
                                        :worktree-source-root "/repo/" :worktree-directory "/repo/.worktrees/copy/")))
       (niwa--insert-user-turn "Room question")
       (insert (niwa--format-hook-audit-record

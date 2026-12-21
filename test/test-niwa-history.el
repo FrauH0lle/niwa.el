@@ -29,6 +29,7 @@
 (require 'niwa-engine)
 (require 'niwa-models)
 (require 'niwa-transcript-restore)
+(require 'niwa-view-composer)
 
 (niwa-deftest niwa-working-context--splice/state ()
   ,test
@@ -569,6 +570,36 @@
   ()
   ,test
   (test)
+  :doc "dispatch replaces authored input but retains trailing skill and rewrite metadata"
+  (dolist (metadata (list (niwa-tool-render-data-format '(:kind inline-skill :name "fixture"))
+                          (niwa--format-hook-audit-record
+                           (niwa--hook-prompt-rewrite-audit-record 'UserPromptSubmit "original" "$fixture"))))
+    (with-temp-buffer
+      (niwa--transcript-org-mode)
+      (setq-local gptel-mode t gptel-backend (gptel--make-openai-responses)
+                  niwa--session (niwa-session--create) niwa--pending-model-input "Expansion λ")
+      (if (get-text-property 0 'niwa-render-data metadata)
+          (niwa--insert-user-turn (concat "$fixture" metadata))
+        (niwa--insert-user-turn "$fixture")
+        (insert metadata))
+      (let* ((info (list :buffer (current-buffer) :backend gptel-backend
+                         :position (point-marker) :data nil))
+             (fsm (gptel-make-fsm :info info))
+             (prompt (niwa-history--prepare-buffer-advice #'gptel--create-prompt-buffer)))
+        (unwind-protect
+            (with-current-buffer prompt
+              (niwa-view--transform-model-input fsm)
+              (niwa-history-stage-input fsm)
+              (plist-put info :data (list :input (vconcat (niwa-history--parse-buffer-advice
+                                                           #'gptel--parse-buffer gptel-backend)))))
+          (kill-buffer prompt))
+        (niwa-history-note-dispatch info)
+        (should (string-search "Expansion λ" (prin1-to-string (plist-get info :data))))
+        (should (string-search metadata (buffer-string)))
+        (should (= 1 (length (niwa-transcript-audit-buffer-spans 'transformed-dispatch))))
+        (should (equal (append (plist-get (plist-get info :data) :input) nil)
+                       (niwa-history-test--parse gptel-backend))))))
+
   :doc "tracks only the active session boundary and detaches previous markers"
   (with-temp-buffer
     (let ((info (list :buffer (current-buffer) :position (point-marker)
@@ -582,10 +613,105 @@
         (niwa-history-note-dispatch info)
         (should-not (marker-buffer first))))))
 
+(niwa-deftest niwa-history--insert-projection ()
+  ,test
+  (test)
+  :doc "adjacent literal notes remain separate assistant messages"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local gptel-mode t niwa-history--origin t)
+    (let ((backend (gptel--make-openai-responses))
+          (note "#+begin_tool text\nnote2\n#+end_tool"))
+      (niwa-history--insert-projection (concat (niwa-selection-note note) (niwa-selection-note note)))
+      (should-not (string-search note (buffer-string)))
+      (should (equal (append (niwa-working-context-note-messages backend note)
+                             (niwa-working-context-note-messages backend note))
+                     (niwa-history--parse-buffer-advice #'gptel--parse-buffer backend))))))
+
 (niwa-deftest niwa-history--prepare-buffer-advice
   ()
   ,test
   (test)
+  :doc "Org cannot treat assistant notes as topics or tool boundaries"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local gptel-mode t niwa--session (niwa-session--create))
+    (insert "Essential user task.\n"
+            (propertize "#+begin_tool read\n(:name \"read\")\n\nOld.\n#+end_tool\n"
+                        'gptel '(tool . "old")))
+    (niwa-transcript-normalize-properties)
+    (let ((backend (gptel--make-openai-responses))
+          (note "* Foo\n:PROPERTIES:\n:GPTEL_TOPIC: branch\n:END:\n#+begin_tool text\nnote2\n#+end_tool"))
+      (insert (niwa--format-hook-audit-record
+               (niwa-selection-receipt (niwa-selection-groups 1 (point-max))
+                                       (list (list note)) (point-max))))
+      (should (equal (append '((:role "user" :content "Essential user task."))
+                             (niwa-working-context-note-messages backend note))
+                     (niwa-history-test--parse backend)))))
+
+  :doc "transformed-only history must not broaden restricted requests"
+  (dolist (scope '(region narrowing topic branching messages projected-topic))
+    (with-temp-buffer
+      (niwa--transcript-org-mode)
+      (setq-local gptel-mode t niwa--session (niwa-session--create))
+      (insert "Earlier input")
+      (niwa-selection-dispatch 1 (point-max) (if (eq scope 'projected-topic)
+                                                 "* New\n:PROPERTIES:\n:GPTEL_TOPIC: branch\n:END:\nExpanded λ"
+                                               "Expanded λ"))
+      (insert (propertize "Previous response.\n" 'gptel 'response))
+      (let ((start (point)))
+        (when (eq scope 'topic) (insert "* Local\n:PROPERTIES:\n:GPTEL_TOPIC: branch\n:END:\n"))
+        (insert "New question")
+        (pcase scope
+          ('region (setq-local transient-mark-mode t) (set-mark start) (should (use-region-p)))
+          ('narrowing (narrow-to-region start (point-max)))
+          ('branching (setq-local gptel-org-branching-context t))
+          ('messages (setq-local gptel--num-messages-to-send 1)))
+        (should-error (niwa-history-test--parse (gptel--make-openai)) :type 'user-error))))
+
+  :doc "a parser limit cannot silently truncate a selection"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local gptel-mode t niwa--session (niwa-session--create)
+                gptel-backend (gptel--make-openai-responses))
+    (insert "Task.\n")
+    (insert (niwa--format-hook-audit-record (niwa-selection-receipt nil nil (point-max))))
+    (dotimes (i 5) (insert (format "Q%d\n" i) (propertize (format "A%d\n" i) 'gptel 'response)))
+    (insert "Latest question")
+    (let ((prompt (niwa-history--prepare-buffer-advice #'gptel--create-prompt-buffer)))
+      (unwind-protect
+          (with-current-buffer prompt
+            (goto-char (point-max))
+            (should-error (niwa-history--parse-buffer-advice #'gptel--parse-buffer gptel-backend 2)
+                          :type 'user-error))
+        (kill-buffer prompt))))
+
+  :doc "an inherited dispatch changes the child boundary only in the prompt copy"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local gptel-mode t niwa--session (niwa-session--create)
+                niwa--agent-invocation (niwa-agent-invocation--create :path "/root/reader"))
+    (insert "Earlier input")
+    (niwa-selection-dispatch 1 (point-max) "Expanded λ")
+    (niwa-agent-runtime--insert-prompt niwa--agent-invocation (current-buffer) "Read" "Task" nil nil
+                                       '((:type injected-reminders :phase turn-start
+                                          :items ((:type plan-mode :body "CHILD-PLAN")))))
+    (let ((wire (prin1-to-string (niwa-history-test--parse (gptel--make-openai)))))
+      (should (string-search "Expanded λ" wire))
+      (should (string-search "CHILD-PLAN" wire))))
+
+  :doc "without a child task mark, no reminder belongs to the child"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local gptel-mode t niwa--session (niwa-session--create)
+                niwa--agent-invocation (niwa-agent-invocation--create :path "/root/reader"))
+    (insert "Parent question.\n"
+            (niwa--format-hook-audit-record
+             '(:type injected-reminders :phase turn-start
+               :items ((:type plan-mode :body "PARENT-PLAN")))))
+    (should (equal '((:role "user" :content "Parent question."))
+                   (niwa-history-test--parse (gptel--make-openai)))))
+
   :doc "does not replay untrusted record-shaped text"
   (with-temp-buffer
     (org-mode)

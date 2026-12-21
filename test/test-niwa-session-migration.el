@@ -7,7 +7,10 @@
 
 (require 'gptel-request)
 (require 'niwa-plugin-registry)
+(require 'niwa-agent-conversation)
+(require 'niwa-claude-code-history)
 (require 'niwa-coordination)
+(require 'niwa-engine)
 (require 'niwa-memory-notes)
 (require 'niwa-goal)
 (require 'niwa-hooks)
@@ -17,6 +20,8 @@
 (require 'niwa-roster-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-roster-test-support"))
+(require 'niwa-session-artifacts)
+(require 'niwa-session-durability)
 (require 'niwa-session-rewind)
 (require 'niwa-view-history)
 (require 'niwa-view-markdown)
@@ -84,6 +89,241 @@
            ,@body)
        (delete-directory root t)
        (niwa-workspace-clear-registry))))
+
+(defun niwa-migration-test--old-edit (kind id slots &optional stale)
+  "Insert a legacy KIND exchange ID and selection SLOTS, optionally STALE."
+  (let* ((native (eq kind 'native-selection))
+         (open (unless native (niwa--format-hook-audit-record
+                               (list :type 'provider-tool-batch-start :id id))))
+         (text (propertize (format "#+begin_tool bash\n(:name \"bash\" :args nil)\n\nresult-%s\n#+end_tool\n" id)
+                           'gptel (cons 'tool id)))
+         (hash (with-temp-buffer
+                 (niwa--transcript-org-mode)
+                 (insert text)
+                 (niwa-transcript-normalize-properties)
+                 (if native
+                     (let ((group (car (niwa-selection-groups (point-min) (point-max)))))
+                       (should group)
+                       (plist-get (car group) :source-hash))
+                   (niwa-history--prepared-hash (buffer-string))))))
+    (unless native (insert open))
+    (insert text)
+    (unless native
+      (insert (niwa--format-hook-audit-record
+               (list :type 'provider-tool-batch :id id :opening-length (length open)
+                     :source-length (length text) :source-hash hash :messages [(:role "assistant")]))))
+    (insert (niwa--format-hook-audit-record
+             (list :type kind :keys (list (cons id (if stale "changed" hash))) :slots slots))
+            (niwa--format-hook-audit-record '(:type working-context-edit :before 123 :after 45)))))
+
+(niwa-deftest niwa-migrate-session--v0.13.0-sidecar (:quiet t)
+  (dolist (source '(nil "/repo" "/ssh:example:/repo/"))
+    (let ((data (niwa-migrate-session--v0.13.0-sidecar (list :worktree-source-root source))))
+      (should (plist-member data :ancestor-checkout-roots))
+      (should (equal (and source '("/repo/")) (plist-get data :ancestor-checkout-roots)))
+      (should (equal source (plist-get data :worktree-source-root))))))
+
+(defun niwa-migration-test--backfill (case)
+  "Migrate a publication containing mixed edits for CASE."
+  (let ((native (memq case '(native-root native-child unknown interior))))
+    (niwa-migration-test--with-source "v0.13.0"
+      (let* ((file (file-name-concat source head))
+             (manifest (niwa-migrate-session--read file))
+             (meta (car (plist-get manifest :artifacts)))
+             (chat (cadr (plist-get manifest :artifacts)))
+             (child (memq case '(child native-child)))
+             (name (if child "agents/a.chat.org" (car chat)))
+             (path (file-name-concat source (plist-get (cdr chat) :published)))
+             (sidecar (file-name-concat source (plist-get (cdr meta) :published))))
+        (setcar chat name)
+        (cl-remf old :source-index)
+        (cl-remf old :ancestor-checkout-roots)
+        (when child
+          ;; This publication has no root transcript.
+          (setf (plist-get old :prompt-index) nil
+                (plist-get old :worktree-source-root) "/parent/"))
+        (setf (plist-get old :workspace-instruction-hashes) '((("/root" . "/tmp/") . "old")))
+        (with-temp-buffer
+          (niwa--transcript-org-mode)
+          (insert "User question \u03bb\n")
+          (niwa-migration-test--old-edit 'working-context "first" '(("Literal note")) (eq case 'stale))
+          (let ((task (point-marker)))
+            (when child
+              (when native (insert "Tail after the copy\n") (set-marker task (point)))
+              (insert "* Agent Task: work\n:PROPERTIES:\n:NIWA_AGENT_PATH: /root/work\n:END:\n"))
+            (niwa-migration-test--old-edit 'native-selection "second" '(nil))
+            (insert (niwa--format-hook-audit-record '(:type injected-reminders :native "old" :items nil)))
+            (insert "Next prompt\n")
+            (unless child
+              (insert (propertize "Response" 'gptel 'response)
+                      (niwa--format-hook-audit-record
+                       '(:type fork-point :segment 1 :file-turn 2 :cum-turn 2 :fork-point-id "point"))))
+            (when child
+              (let ((prefix (buffer-substring-no-properties
+                             (point-min) (- task (if native (length "Tail after the copy\n") 0)))))
+                (niwa-session-artifacts--property-put-direct
+                 "NIWA_INHERITED" (format "%d %s" (length prefix) (secure-hash 'sha256 prefix)))))
+            (niwa-session-artifacts-stabilize-gptel-bounds)
+            (if child
+                (setf (plist-get old :agent-transcripts)
+                      (list (list "a" :path name :agent-path "/root/work" :task-offset
+                                  (- task (niwa-session-artifacts-content-start (current-buffer))))))
+              ;; Earlier saves can leave absolute offsets inside an old
+              ;; receipt. The verified turn and fork point still identify it.
+              (let ((stale (+ 4 (plist-get (car (niwa-transcript-audit-buffer-spans 'working-context)) :start))))
+                (setf (plist-get old :prompt-index)
+                      (list (list 1 (list :turn 2 :file-turn 2 :cum-turn 2 :preview "Next prompt"
+                                          :fork-point-id "point" :pos stale :transcript-cutoff stale))))))
+            (when native
+              (goto-char (point-min))
+              (search-forward "Next prompt")
+              (let* ((body (niwa-session-artifacts-content-start (current-buffer)))
+                     (segment (if child 0 1))
+                     (end (if (eq case 'interior)
+                              (+ 5 (plist-get (car (niwa-transcript-audit-buffer-spans 'working-context)) :start))
+                            (point)))
+                     (history (list :engine 'claude-code :state 'uncertain :host "host" :directory "/tmp/" :id "id"
+                                    :input-boundary (cons segment (- end body))
+                                    :boundaries (list (list :turn 1 :host "host" :directory "/tmp/" :id "id"
+                                                            :message-id "msg" :input-boundary
+                                                            (cons segment (- (point) (length "Next prompt") body)))))))
+                (when (eq case 'unknown) (setf (plist-get history :future-offset) 23))
+                (setf (plist-get old :external-conversations)
+                      (list (cons (if child "/root/work" "root") history)))))
+            (write-region (point-min) (point-max) path nil 'silent)))
+        (unless child
+          (with-temp-buffer
+            (insert-file-contents path)
+            (let ((body (buffer-substring (niwa-session-artifacts-content-start (current-buffer)) (point-max))))
+              (setf (plist-get old :history-copy-boundary)
+                    (list (plist-get old :session-id) 1 (format "%d %s" (length body) (secure-hash 'sha256 body)))))))
+        (niwa-migrate-session--write sidecar old)
+        (setf (plist-get (cdr meta) :sha256) (niwa-migrate-session--hash sidecar)
+              (plist-get (cdr chat) :sha256) (niwa-migrate-session--hash path))
+        (when child
+          (let ((archive (copy-tree chat)))
+            (setcar archive "agents/a.compact-0001.chat.org")
+            (setf (plist-get (cdr archive) :published)
+                  (concat (file-name-directory (plist-get (cdr archive) :published)) "000003.data"))
+            (copy-file path (file-name-concat source (plist-get (cdr archive) :published)))
+            (push archive (plist-get manifest :artifacts))))
+        (niwa-migrate-session--write file manifest)
+        (if (memq case '(stale unknown interior))
+            (progn (should-error (niwa-migrate-session-copy source destination))
+                   (should-not (file-exists-p destination)))
+          (niwa-migrate-session-copy source destination)
+          (let* ((pub (niwa-session-publication-read destination head))
+                 (data (niwa-migrate-session--read (plist-get pub :sidecar))))
+            (should (eq 'current (plist-get (cdar (niwa-migrate-sessions destination)) :status)))
+            (when child
+              (with-temp-buffer
+                (niwa-history-search-restore-artifact pub "agents/a.compact-0001.chat.org")
+                (should-not (string-search "result-first" (buffer-string)))
+                (should (= 1 (length (niwa-transcript-audit-buffer-spans 'working-context))))))
+            (should (eq 'manifest (plist-get data :source-index)))
+            (should (equal (and child '("/parent/")) (plist-get data :ancestor-checkout-roots)))
+            (should-not (cdar (plist-get data :workspace-instruction-hashes)))
+            (with-temp-buffer
+              (niwa-history-search-restore-artifact pub name)
+              (setq-local niwa--session session)
+              (when child
+                (setq-local niwa--agent-invocation
+                            (niwa-agent-invocation--create :path "/root/work" :parent-session session))
+                (niwa-agent-conversation--restore-task niwa--agent-invocation (cdar (plist-get data :agent-transcripts))))
+              (when (eq case 'child)
+                (let ((excerpt (niwa-claude-code-history-excerpt session t (point-max))))
+                  (should-not (string-search "result-first" (buffer-string)))
+                  (should (string-search "Literal note" excerpt))
+                  (should (string-search "Next prompt" excerpt))
+                  (should-not (string-search "result-first" excerpt))
+                  (should-not (string-search "result-second" excerpt))))
+              (when native
+                (let* ((histories (plist-get data :external-conversations))
+                       (history (cdar histories))
+                       (answer (car (plist-get history :boundaries)))
+                       (origin (niwa-session-artifacts-content-start (current-buffer)))
+                       (segment (if child 0 1)))
+                  (goto-char origin)
+                  (search-forward "Next prompt")
+                  (should (equal (cons segment (- (point) origin)) (plist-get history :input-boundary)))
+                  (should (equal (cons segment (- (point) (length "Next prompt") origin)) (plist-get answer :input-boundary)))
+                  (when child
+                    (setf (niwa-session-external-conversations session) histories)
+                    (niwa-engine-record-history-edit (1- (point)) (point))
+                    (should (eq 'diverged (plist-get history :state))))))
+              (let ((receipt (car (niwa-transcript-audit-records (buffer-string) 'injected-reminders))))
+                (should (equal "old" (plist-get receipt :historical-native)))
+                (should-not (plist-get receipt :native)))
+              (unless child
+                (should (= (point-max) (niwa-history-search--prefix-end (caddr (plist-get data :history-copy-boundary)))))
+                (should (equal name (niwa-history-search-range-name
+                                     pub (plist-get data :session-id)
+                                     (list :session-id (plist-get data :session-id)
+                                           :sha256 (plist-get (cdr chat) :sha256)
+                                           :published (plist-get (cdr chat) :published)))))
+                (let* ((entry (cdr (assoc name (plist-get pub :artifacts))))
+                       (new (plist-get entry :sha256))
+                       (live (current-buffer)) (reads 0))
+                  (setf (niwa-session-publication session) pub
+                        (plist-get entry :sha256) (plist-get (cdr chat) :sha256))
+                  (cl-letf (((symbol-function 'niwa-session-artifacts-transcript-segments)
+                             (lambda (&rest _) '((:number 1 :status readable))))
+                            ((symbol-function 'niwa-session-durability-lease-owned-p) #'ignore)
+                            ((symbol-function 'niwa-session-artifacts-read-transcript-segment)
+                             (lambda (&rest _) (cl-incf reads) (generate-new-buffer " *archive*"))))
+                    (let ((before (niwa-collaboration--prior-execution-ids session live)))
+                      (should (eq before (niwa-collaboration--prior-execution-ids session live)))
+                      (setf (plist-get entry :sha256) new)
+                      (should-not (eq before (niwa-collaboration--prior-execution-ids session live)))
+                      (should (= 2 reads))))))
+              (let ((rows (niwa-transcript-audit-records (buffer-string) 'working-context)))
+                (should (= (if child 1 2) (length rows)))
+                (should-not (niwa-transcript-audit-buffer-spans 'native-selection))
+                (unless child
+                  (should (member '(:note "Literal note") (plist-get (car rows) :selection)))
+                  (should (equal (plist-get (car rows) :selection) (plist-get (cadr rows) :selection)))
+                  (let ((projected (niwa-selection-project (point-min) (point-max))))
+                    (should (string-search "Literal note" projected))
+                    (should (string-search "Next prompt" projected))
+                    (should-not (string-search "result-first" projected))
+                    (should-not (string-search "result-second" projected))))
+                (dolist (row rows)
+                  (should-not (plist-member row :keys))
+                  (should (= (plist-get row :frontier) (length (plist-get row :sources)))))
+                (should (equal (niwa-transcript-audit-records (buffer-string) 'working-context-edit)
+                               (make-list 2 '(:type working-context-edit :before 123 :after 45)))))
+              (if child
+                  (progn (goto-char (+ (niwa-session-artifacts-content-start (current-buffer))
+                                       (plist-get (cdar (plist-get data :agent-transcripts)) :task-offset)))
+                         (should (looking-at-p "\\* Agent Task"))
+                         (should (= (- (point) (if native (length "Tail after the copy\n") 0))
+                                    (niwa-history-search-inherited-end)))
+                         (let* ((row (plist-get (car (last (niwa-transcript-audit-buffer-spans 'working-context))) :record))
+                                (group (car (niwa-selection-groups (point) (point-max))))
+                                (batch (car (last (plist-get row :sources)))))
+                           (should (eq 'batch (plist-get batch :role)))
+                           (should (= (plist-get batch :begin)
+                                      (+ (cadr group) (plist-get (cdar (plist-get data :agent-transcripts)) :task-offset))))))
+                (goto-char (plist-get (cadar (plist-get data :prompt-index)) :pos))
+                (should (looking-at-p "Next prompt"))
+                (should (= (plist-get (cadar (plist-get data :prompt-index)) :transcript-cutoff)
+                           (plist-get (car (niwa-transcript-audit-buffer-spans 'fork-point)) :end)))))))))))
+
+(niwa-deftest niwa-migrate-session--v0.13.0-backfill (:quiet t)
+  ,test
+  (test)
+  :doc "convert mixed receipts, preserve audit rows and reject stale input"
+  (dolist (case '(root stale)) (niwa-migration-test--backfill case))
+  :doc "project the parent's selected evidence independently from the child's"
+  (niwa-migration-test--backfill 'child)
+  :doc "rebase root submitted inputs and historical answer boundaries"
+  (niwa-migration-test--backfill 'native-root)
+  :doc "rebase child submitted inputs once despite archived copies"
+  (niwa-migration-test--backfill 'native-child)
+  :doc "reject unknown coordinates before installing a migration"
+  (niwa-migration-test--backfill 'unknown)
+  :doc "refuse offsets inside rewritten receipts"
+  (niwa-migration-test--backfill 'interior))
 
 (niwa-deftest niwa-migrate-session-copy (:quiet t)
   ,test
@@ -377,12 +617,12 @@
 (niwa-deftest niwa-migrate-session-cli (:quiet t)
   ,test
   (test)
-  :doc "real batch invocation accepts current sessions and rejects unsupported versions"
-  (niwa-migration-test--with-source niwa-session-codec-format-version
+  :doc "batch reports progress, accepts current sessions and rejects unsupported versions"
+  (niwa-migration-test--with-source "v0.13.0"
     (let ((script (file-name-concat (file-name-directory (locate-library "niwa"))
                                    "scripts" "migrate-sessions.el")))
-      (dolist (expected '(0 1))
-        (when (= expected 1)
+      (dolist (expected '(migrated current failed))
+        (when (eq expected 'failed)
           (delete-directory (file-name-concat source ".lease") t)
           (delete-directory (file-name-concat source ".publications") t)
           (niwa-migrate-session--write (file-name-concat source "session.meta.eld")
@@ -393,10 +633,13 @@
                          "--batch" "-Q" "--eval"
                          (prin1-to-string `(setq load-path ',load-path debug-on-error nil))
                          "-l" script "-f" "niwa-migrate-session-main" "--" source)))
-            (if (zerop expected)
+            (should (string-search "Checking session old" (buffer-string)))
+            (if (not (eq expected 'failed))
                 (progn
                   (should (zerop status))
-                  (should (string-search "old: CURRENT" (buffer-string))))
+                  (when (eq expected 'migrated)
+                    (should (string-search "Indexing segment-0001.chat.org" (buffer-string))))
+                  (should (string-search (format "old: %s" (upcase (symbol-name expected))) (buffer-string))))
               (should-not (zerop status))
               (should (string-search "old: FAILED" (buffer-string)))
               (should (string-search "unsupported version v0.5.16" (buffer-string))))))))))
@@ -985,7 +1228,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
       (should (eq 'migrated (plist-get (cdar (niwa-migrate-sessions source)) :status)))
       (let ((saved (niwa-session-persistence-load-sidecar
                     (plist-get (niwa-session-publication-read source head) :sidecar))))
-        (should (equal "v0.13.0" (plist-get saved :version)))
+        (should (equal "v0.14.0" (plist-get saved :version)))
         (should (eq 'niwa-standard (plist-get saved :preset-name)))
         (should (equal expected (plist-get saved :agent-registry)))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status))))))
@@ -1007,7 +1250,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
             (plist-get old :forked-from-session-id) fork
             (plist-get old :first-user-message) "niwa-implement niwa-bash niwa-note")
       (let ((expected (copy-tree old)))
-        (setf (plist-get expected :version) "v0.13.0"
+        (dolist (entry (plist-get expected :workspace-instruction-hashes)) (setcdr entry nil))
+        (setf (plist-get expected :version) "v0.14.0"
               (plist-get expected :preset-name) new
               (plist-get expected :note-conversation) flag)
         (should (equal expected (niwa-migrate-session--sidecar old))))))
@@ -1371,7 +1615,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                        (:group read) (:tool ("niwa" "glob")) (:discoverable (:tool ("niwa" "grep"))))
                 (alist-get 'gptel-tools (plist-get config :request-locals))
                 '(("niwa" "read") ("extra" "Read") ("niwa" "glob"))))
-        (should (equal "v0.13.0" (plist-get saved :version)))
+        (should (equal "v0.14.0" (plist-get saved :version)))
         (should (equal expected (plist-get saved :agent-registry)))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status)))
         (should (equal snapshot (niwa-migrate-session--snapshot source)))))))
@@ -1638,7 +1882,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                (config (plist-get (car registry) :configuration))
                (specs (plist-get (plist-get config :agent) :tools))
                (native (assq 'gptel-tools (plist-get config :request-locals))))
-          (should (equal "v0.13.0" (plist-get saved :version)))
+          (should (equal "v0.14.0" (plist-get saved :version)))
           (should (= 1 (length registry)))
           (if (equal manifest prior)
               (progn
@@ -1746,7 +1990,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                                    (file-name-concat backup published))))
             (let ((saved (niwa-migrate-session--read
                           (plist-get (niwa-session-publication-read source head) :sidecar))))
-              (should (equal "v0.13.0" (plist-get saved :version)))
+              (should (equal "v0.14.0" (plist-get saved :version)))
               (should (plist-member saved :latest-late-delivery))
               (should (equal receipt (plist-get saved :latest-late-delivery)))
               (should-not (plist-get saved :messages)))))))))

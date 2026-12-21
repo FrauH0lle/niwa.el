@@ -356,6 +356,16 @@ Use EXISTING-BUFFER when hydrating a persisted logical artifact."
       (niwa-agent-conversation--install-kill-guards))
     buffer))
 
+(defun niwa-agent-conversation-task-anchor (invocation)
+  "Return INVOCATION's host-only boundary without a task description or body."
+  (let* ((path (niwa-agent-invocation-require-path invocation))
+         (text (propertize (format "* Agent Task: \n:PROPERTIES:\n:%s: %s\n:END:"
+                                   niwa-agent-task-path-property path)
+                           'gptel 'ignore)))
+    (put-text-property 0 1 'niwa-agent-task path text)
+    ;; The following summary must start a separate ignored property run.
+    (concat text "\n")))
+
 (defun niwa-agent-conversation--restore-task (invocation entry)
   "Restore INVOCATION's heading mark from its host-owned transcript ENTRY."
   (when-let* ((offset (plist-get entry :task-offset))

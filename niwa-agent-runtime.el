@@ -15,6 +15,8 @@
 
 (require 'niwa-agent-directory)
 
+(autoload 'niwa-selection-inherit "niwa-selection")
+
 (require 'niwa-recovery)
 
 ;; `setf' on a slot of a struct defined elsewhere needs that
@@ -612,7 +614,7 @@ next turn started in the same buffer; that turn's state is left alone."
   (when-let* ((context (niwa-agent-invocation-runtime-context invocation)))
     (when-let* ((start (plist-get context :niwa-agent-prompt-start)))
       (set-marker start nil))
-    (dolist (key '(:niwa-agent-prompt :niwa-agent-prompt-start))
+    (dolist (key '(:niwa-agent-prompt :niwa-agent-prompt-body :niwa-agent-prompt-start))
       (when (plist-get context key) (plist-put context key nil))))
   (when-let* ((buffer (niwa-agent-invocation-buffer invocation))
               ((buffer-live-p buffer))
@@ -1116,7 +1118,7 @@ Return a marker at the start of the turn's Agent Task heading."
       (when (and (not retained-p)
                  (stringp context-snapshot)
                  (not (string-empty-p context-snapshot)))
-        (insert context-snapshot)
+        (insert (niwa-selection-inherit context-snapshot))
         (remove-text-properties start (point) '(niwa-agent-task nil))
         (unless (bolp) (insert "\n")))
       (unless (bobp) (insert "\n"))
@@ -1179,7 +1181,7 @@ Return a marker at the start of the turn's Agent Task heading."
         ;; Saving the prompt can yield to an interrupt.
         (when (niwa-agent-runtime--current-p invocation)
           (setf (niwa-engine-info invocation)
-                (list :niwa-agent-prompt prompt :niwa-agent-prompt-start start))
+                (list :niwa-agent-prompt prompt :niwa-agent-prompt-body prompt :niwa-agent-prompt-start start))
           (with-current-buffer (niwa-agent-invocation-parent-data-buffer invocation)
             (niwa-agent-runtime--start-request invocation)))))))
 
@@ -1344,7 +1346,9 @@ conversation's optional execution directory, never a resource grant."
                                 (niwa-agent-configuration-request-locals
                                  (niwa-agent-exec-refresh-provider invocation))))
                 (setf (niwa-engine-info invocation)
-                      (plist-put (niwa-engine-info invocation) :niwa-agent-prompt
+                      (plist-put (plist-put (niwa-engine-info invocation)
+                                            :niwa-agent-prompt-body (plist-get turn :prompt))
+                                 :niwa-agent-prompt
                                  (if (and context-snapshot
                                           (not (string-empty-p context-snapshot)))
                                      (concat context-snapshot "\n\n"

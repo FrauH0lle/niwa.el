@@ -9,6 +9,7 @@
 (require 'gptel-request)
 (require 'niwa)
 (require 'niwa-agent-control)
+(require 'niwa-chat)
 (require 'niwa-agent-exec)
 (require 'niwa-agent-runtime)
 (require 'niwa-compact)
@@ -16,6 +17,8 @@
 (require 'niwa-compact-evidence)
 (require 'niwa-compact-run)
 (require 'niwa-compact-target)
+(require 'niwa-context-summary)
+(require 'niwa-reminders)
 (require 'niwa-execution-transcript)
 (require 'niwa-models)
 (require 'niwa-hooks)
@@ -287,6 +290,55 @@
 (niwa-deftest niwa-compact-run--prepare ()
   ,test
   (test)
+  :doc "an empty selection does not supply an omitted previous summary or skill registry"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local niwa--session (niwa-session--create :turn-count 3))
+    (setf (niwa-session-invoked-skills niwa--session)
+          (list (niwa-skill-invocation-record--create
+                 :name "old" :turn 1 :agent-path "/root" :prepared-body "Omitted skill")))
+    (insert (niwa-session-artifacts-summary-block "Omitted summary")
+            "Omitted task.\n" (propertize "Omitted answer.\n" 'gptel 'response))
+    (let ((record (niwa-selection-receipt nil nil (point-max))))
+      (insert (niwa--format-hook-audit-record (plist-put record :selection nil))
+              (propertize "Fresh evidence.\n" 'gptel 'response)))
+    (let ((state (niwa-compact-run--state-create
+                  :aggressive t :purpose 'continuation :target (niwa-compact-target-main-target))))
+      (niwa-compact-run--prepare state (point-max) '(:summary-policy policy) nil nil nil nil)
+      (should-not (plist-get (niwa-compact-run--state-target state) :previous-summary))
+      (should (string-search "Fresh evidence" (niwa-compact-run--state-old-content state)))
+      (should-not (string-search "Omitted" (niwa-compact-run--state-old-content state))))
+    (erase-buffer)
+    (insert (niwa-session-artifacts-summary-block "Summary of fresh evidence")
+            "New task.\n" (propertize "New reply.\n" 'gptel 'response))
+    (should-not (string-search "Omitted" (niwa-compact-evidence-summary-context-evidence "absent"))))
+
+  :doc "a receipt committed in later work cannot restore a discarded tool or cross rotation"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local niwa--session (niwa-session--create :name "main"))
+    (insert "Earlier task.\n"
+            (propertize "#+begin_tool read\n(:name \"read\" :args nil)\n\nDiscarded result\n#+end_tool\n"
+                        'gptel '(tool . "old"))
+            (propertize "Earlier response.\n" 'gptel 'response))
+    (niwa-transcript-normalize-properties)
+    (let* ((groups (niwa-selection-groups (point-min) (point-max)))
+           (record (niwa-selection-receipt groups '(nil) (point-max)))
+           (niwa-compact-evidence-tail-turns 5)
+           (niwa-compact-evidence-tail-budget 1.0)
+           (state (niwa-compact-run--state-create :purpose 'continuation :target '(:body-start 1))))
+      (should (= 1 (length groups)))
+      (insert "\nNew task.\n" (propertize "New answer.\n" 'gptel 'response)
+              (niwa--format-hook-audit-record record))
+      (niwa-compact-run--prepare state (point-max) '(:summary-policy policy)
+                                 nil nil nil nil)
+      (should (string-search "Earlier task" (niwa-compact-run--state-old-content state)))
+      (should-not (string-search "Discarded result" (niwa-compact-run--state-old-content state)))
+      (let ((tail (niwa-compact-run--state-tail-text state)))
+        (should (string-search "New task" tail))
+        (should-not (string-search "Discarded result" tail))
+        (should-not (niwa-transcript-audit-records tail 'working-context)))))
+
   :doc "filters the live continuation and the durable unanswered tail alike"
   (dolist (pending '(nil t))
     (with-temp-buffer
@@ -360,6 +412,23 @@
 (niwa-deftest niwa-compact-run-start (:quiet t)
   ,test
   (test)
+  :doc "rotation retires a provisional selection whose sources are now archived"
+  (test-niwa-compact--with-persisted-buffer (chat-buf session)
+    (setq-local niwa--current-request (niwa-request--create :session session))
+    (insert "Selected task.\n" (propertize "Selected answer.\n" 'gptel 'response))
+    (let ((record (niwa-selection-receipt nil nil (point-max))) outcome)
+      (setq-local niwa-working-context--pending
+                  (list niwa--current-request (point-marker) record nil))
+      (should (eq record (niwa-working-context-record)))
+      (cl-letf (((symbol-function 'niwa-hooks-run-event)
+                 (lambda (_event _payload callback &rest _) (funcall callback nil)))
+                ((symbol-function 'niwa--run-session-start-hooks) #'ignore))
+        (niwa-compact-run-start :aggressive t :prepared-summary "New summary"
+                                :callback (lambda (err) (setq outcome (or err 'success)))))
+      (should (eq outcome 'success))
+      (should (string-search "New summary" (buffer-string)))
+      (should-not (niwa-working-context-record))))
+
   :doc "a rejected attempt leaves no unmatched telemetry span"
   ;; A start with no finish is an interval with no end, and the Goal
   ;; reproduction procedure reads those pairs to attribute time to

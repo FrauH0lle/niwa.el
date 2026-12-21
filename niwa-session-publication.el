@@ -30,7 +30,14 @@
 ;; `niwa-agent-runtime'
 (autoload 'niwa-agent-runtime-retry-settlements "niwa-agent-runtime")
 
+;; `niwa-selection-address'
+(autoload 'niwa-selection-epochs "niwa-selection-address")
+
 ;; `niwa-session-artifacts'
+(autoload 'niwa-session-artifacts-read-file-raw "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-source-length "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-source-range "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-valid-range-p "niwa-session-artifacts")
 (declare-function niwa-session-artifacts-recover-working-directory "niwa-session-artifacts" (session))
 (declare-function niwa-session-artifacts--sidecar-artifact "niwa-session-artifacts" (session buffer &optional checkpoint))
 (autoload 'niwa-session-artifacts-recover-working-directory "niwa-session-artifacts")
@@ -1323,15 +1330,24 @@ a payload."
                      (proper-list-p properties)
                      (niwa-session-publication--valid-published-path-p
                       (plist-get properties :published))
-                     (stringp (plist-get properties :sha256))
-                     (string-match-p "\\`[0-9a-f]\\{64\\}\\'"
-                                     (plist-get properties :sha256))
+                     (niwa-session-publication--valid-digest-p (plist-get properties :sha256))
+                     (or (not (plist-member properties :migrated-from-sha256))
+                         (and (plist-get properties :range)
+                              (niwa-session-publication--valid-digest-p
+                               (plist-get properties :migrated-from-sha256))))
                      (not (gethash logical seen)))
           (setq valid nil))
         (when logical
           (puthash logical t seen))))
     (unless (and valid (gethash sidecar seen))
       (error "Invalid session publication manifest: %s" path))
+    ;; Discovery and offline migration inspect metadata before opening a
+    ;; transcript.  The byte reader also requires the range and proves END.
+    (let ((epochs (niwa-selection-epochs (mapcar #'car artifacts))))
+      (dolist (entry artifacts)
+        (when (and (plist-member (cdr entry) :range)
+                   (not (niwa-session-artifacts-valid-range-p (car entry) (cdr entry) nil epochs)))
+          (error "Invalid transcript range: %s" (car entry)))))
     manifest))
 
 (defun niwa-session-publication--read-publication-raw
@@ -2075,7 +2091,8 @@ batch whose written artifacts name local `:source' files."
              (cl-incf marker-count))
            (cond
             ((plist-get normalized :delete))
-            ;; A file-backed artifact is copied as bytes, never read into Lisp.
+            ;; File-backed artifacts are copied as bytes.  Only transcripts
+            ;; also need a decoded character count for the range index.
             (source-file (copy-file source-file source t))
             (t
              ;; Raw bytes hash now, so the generation need not reread them.
@@ -2084,6 +2101,11 @@ batch whose written artifacts name local `:source' files."
                      (plist-put normalized :source-sha256 (secure-hash 'sha256 content))))
              (niwa-session-publication--write-staged-content
               source content (plist-get normalized :coding))))
+           (when (and (not (plist-get normalized :delete))
+                      (niwa-session-artifacts-source-range (plist-get normalized :logical) 0))
+             (setf (plist-get normalized :body-length)
+                   (niwa-session-artifacts-source-length
+                    (or content (niwa-session-artifacts-read-file-raw source)))))
            (setq normalized
                  (cl-loop for (key value) on normalized by #'cddr
                           unless (memq key '(:content :source-file))
@@ -2227,13 +2249,26 @@ another name."
          overlaid
          manifest manifest-path)
     (dolist (artifact changed-artifacts)
-      (puthash (plist-get artifact :logical) t changed))
+      (puthash (plist-get artifact :logical) artifact changed))
     (setq overlaid
           (append
            (cl-remove-if (lambda (entry) (gethash (car entry) changed)) entries)
            (mapcar (lambda (payload) (plist-get payload :entry)) payloads))
           manifest (list :sidecar "session.meta.eld" :artifacts overlaid)
           manifest-path (file-name-concat directory "manifest.eld"))
+    ;; A new archive advances the live child's epoch even for identical bytes.
+    (let ((epochs (niwa-selection-epochs (mapcar #'car overlaid))))
+      (dolist (entry overlaid)
+        (when-let* ((name (car entry))
+                    (range (niwa-session-artifacts-source-range name 0 (gethash name epochs))))
+          (let ((artifact (gethash name changed)))
+            (setf (plist-get range :end)
+                  (if artifact
+                      (or (plist-get artifact :body-length)
+                          (niwa-session-artifacts-source-length
+                           (niwa-session-artifacts-read-file-raw (plist-get artifact :source))))
+                    (plist-get (plist-get (cdr entry) :range) :end))
+                  (plist-get (cdr entry) :range) range)))))
     (niwa-session-publication--validate-manifest manifest manifest-path)
     (list directory overlaid
           (append

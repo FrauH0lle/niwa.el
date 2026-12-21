@@ -453,6 +453,19 @@
                  (niwa-session-artifacts-segment-path "/x" 1000))))
 
 
+(niwa-deftest niwa-session-artifacts-valid-range-p ()
+  (let* ((name "agents/a.chat.org")
+         (epochs (niwa-selection-epochs (list "agents/a.compact-0002.chat.org")))
+         (entry (list :range (niwa-session-artifacts-source-range name 2 3))))
+    (should (niwa-session-artifacts-valid-range-p name entry nil epochs))
+    (should (niwa-session-artifacts-valid-range-p name entry "ok"))
+    (should-not (niwa-session-artifacts-valid-range-p name entry ""))
+    (should-not (niwa-session-artifacts-valid-range-p name nil "ok"))
+    (should-not (niwa-session-artifacts-valid-range-p "session.meta.eld" entry nil epochs))
+    (setf (plist-get (plist-get entry :range) :segment) 1)
+    (should-not (niwa-session-artifacts-valid-range-p name entry nil epochs))))
+
+
 (niwa-deftest niwa-session-artifacts--read-published-artifact ()
   ,test
   (test)
@@ -465,6 +478,7 @@
                 (list
                  (list "segment-0001.chat.org"
                        :published path
+                       :range (list :conversation "root" :segment 1 :begin 0 :end (length content))
                        :sha256 (secure-hash 'sha256 content))))))
     (unwind-protect
         (progn

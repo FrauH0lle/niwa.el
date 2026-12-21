@@ -247,9 +247,53 @@
              body-start)))))))
 
 (niwa-deftest niwa-compact-evidence-select
-  (:doc "projects the same aggressive source selection for external consumers")
+  ()
   ,test
   (test)
+  :doc "compaction and child snapshots use selected skills, notes and later work only"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local niwa--session (niwa-session--create :name "main" :turn-count 2))
+    (setf (niwa-session-invoked-skills niwa--session)
+          (list (niwa-skill-invocation-record--create
+                 :name "retired" :agent-path "/root" :turn 1 :prepared-body "OMITTED-GUIDANCE")))
+    (insert "User request.\n")
+    (dolist (name '("OMITTED" "KEPT"))
+      (insert (propertize (format "#+begin_tool skill\n(:name \"skill\" :args (:name \"%s\"))\n\n%s-GUIDANCE\n#+end_tool\n"
+                                  name name)
+                          'gptel (cons 'tool name))
+              (propertize "Progress.\n" 'gptel 'response)))
+    (niwa-transcript-normalize-properties)
+    (let* ((groups (niwa-selection-groups (point-min) (point-max)))
+           (note "<system-reminder>\nLITERAL NOTE\n</system-reminder>")
+           (target (list :body-start 1 :prompt-session niwa--session :skill-agent-path "/root")))
+      (should (= 2 (length groups)))
+      (insert (niwa--format-hook-audit-record
+               (niwa-selection-receipt groups (list (list note) '(1)) (point-max)))
+              (propertize "Post-edit work.\n" 'gptel 'response))
+      (let* ((original (buffer-string))
+             (snapshot (niwa-compact-evidence-context-snapshot 'all))
+             (summary (niwa-compact-evidence-summary-context-evidence "absent"))
+             (compact (plist-get (niwa-compact-evidence-select target (point-max) t) :content)))
+        (dolist (text (list snapshot summary compact (niwa-compact-evidence-context-snapshot 1)))
+          (should (string-search "KEPT-GUIDANCE" text))
+          (should (string-search "Post-edit work" text))
+          (should (string-search note text))
+          (should-not (string-search "OMITTED-GUIDANCE" text)))
+        (dolist (text (list summary compact))
+          (should (string-search (concat "provenance: assistant ---\n" note) text)))
+        (should-not (niwa-transcript-audit-records snapshot 'working-context))
+        (should (equal-including-properties original (buffer-string))))
+      (should-error (niwa-compact-evidence-select '(:body-start 1 :invocation other) (point-max) t)
+                    :type 'user-error)
+      (goto-char (point-min))
+      (search-forward "KEPT-GUIDANCE")
+      (replace-match "EDITED-GUIDANCE")
+      (should-error (niwa-compact-evidence-select target (point-max) t) :type 'user-error)
+      (should-error (niwa-compact-evidence-context-snapshot 'all) :type 'user-error)
+      (should-error (niwa-compact-evidence-summary-context-evidence "absent") :type 'user-error)))
+
+  :doc "projects the same aggressive source selection for external consumers"
   (with-temp-buffer
     (insert "Inherited context.\n")
     (let ((prefix-end (point)))
@@ -268,7 +312,22 @@
                                   (plist-get selection :content)))
           (should-not (string-match-p "Stable anchor"
                                       (plist-get selection :content)))
-          (should (= 0 (plist-get selection :preserved-tail-turns))))))))
+          (should (= 0 (plist-get selection :preserved-tail-turns)))))))
+
+  :doc "uses the dispatched user variant without an edit receipt"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (insert "Authored question.\n")
+    (niwa-selection-dispatch (point-min) (point-max) "Delivered question.\n")
+    (goto-char (point-max))
+    (insert (propertize "Response.\n" 'gptel 'response))
+    (dolist (text (list (niwa-compact-evidence-context-snapshot 'all)
+                        (niwa-compact-evidence-summary-context-evidence "absent")
+                        (plist-get (niwa-compact-evidence-select '(:body-start 1) (point-max) t)
+                                   :content)))
+      (should (string-search "Delivered question" text))
+      (should-not (string-search "Authored question" text)))
+    (should (string-search "Authored question" (buffer-string)))))
 
 (niwa-deftest niwa-compact-evidence-turn-starts-before ()
   ,test

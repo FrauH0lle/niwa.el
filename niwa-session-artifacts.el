@@ -99,6 +99,9 @@
 (autoload 'niwa-instruction-store-sync "niwa-persistence")
 (autoload 'niwa-instruction-store-touch "niwa-persistence")
 
+;; `niwa-selection-address'
+(autoload 'niwa-selection-identity "niwa-selection-address")
+
 ;; `niwa-session-codec'
 (declare-function niwa-session-codec-portable-authority-p "niwa-session-codec" (session))
 (declare-function niwa-session-codec-read "niwa-session-codec" (path))
@@ -383,22 +386,55 @@ Segments are zero-padded to four digits (`segment-0001.chat.org')."
 (defvar-local niwa-session--inspection-buffer-p nil
   "Non-nil in a read-only archived-segment inspection buffer.")
 
-(defun niwa-session-artifacts--read-published-artifact
-    (publication logical)
-  "Return verified LOGICAL bytes from validated PUBLICATION."
-  (let ((entry (and publication
-                    (cdr (assoc logical
-                                (plist-get publication :artifacts))))))
+(defun niwa-session-artifacts-source-range (logical end &optional child-segment)
+  "Return LOGICAL's source range through END, or nil for non-transcripts.
+END counts decoded body characters.  CHILD-SEGMENT numbers a live child."
+  (when-let* ((identity (and logical (niwa-selection-identity logical nil)))
+              (epoch (if (equal logical (car identity)) (or child-segment 1) (cdr identity))))
+    (unless (and (natnump end) (integerp epoch) (> epoch 0))
+      (error "Invalid transcript range: %s" logical))
+    (list :conversation (car identity) :segment epoch :begin 0 :end end)))
+
+(defun niwa-session-artifacts-source-length (content)
+  "Count decoded characters in CONTENT after the leading properties drawer."
+  (let ((text (if (multibyte-string-p content) content (decode-coding-string content 'utf-8-unix))))
+    (save-match-data
+      (- (length text)
+         (if (and (string-match "\\`[ \t]*:PROPERTIES:[ \t]*$" text)
+                  (string-match "^[ \t]*:END:[ \t]*$" text (match-end 0)))
+             (min (length text) (1+ (match-end 0))) 0)))))
+
+(defun niwa-session-artifacts-valid-range-p (logical properties content &optional epochs)
+  "Check LOGICAL's published PROPERTIES against its literal CONTENT.
+During manifest discovery CONTENT is nil: validate the declared extent
+and child identity against EPOCHS.  Actual reads use that validated
+identity but require the extent to match the decoded transcript."
+  (let ((range (plist-get properties :range)))
+    (if (niwa-session-artifacts-source-range logical 0)
+        (and range
+             (equal range (niwa-session-artifacts-source-range
+                           logical (if content (niwa-session-artifacts-source-length content)
+                                     (plist-get range :end))
+                           (if epochs (gethash logical epochs) (plist-get range :segment)))))
+      (not (plist-member properties :range)))))
+
+(defun niwa-session-artifacts--verified-bytes (publication logical)
+  "Verify LOGICAL's bytes in PUBLICATION, even for bare inspection."
+  (let ((entry (cdr (assoc logical (plist-get publication :artifacts)))))
     (unless entry
       (error "Session artifact is not published: %s" logical))
-    (let* ((content
-            (niwa-session-artifacts-read-file-raw
-             (plist-get entry :published)))
-           (expected (plist-get entry :sha256)))
-      (when (and expected
-                 (not (equal expected (secure-hash 'sha256 content))))
+    (let ((content (niwa-session-artifacts-read-file-raw (plist-get entry :published))))
+      (unless (equal (plist-get entry :sha256) (secure-hash 'sha256 content))
         (error "Published session artifact failed verification: %s" logical))
       content)))
+
+(defun niwa-session-artifacts--read-published-artifact (publication logical)
+  "Return verified LOGICAL bytes from validated PUBLICATION."
+  (let ((content (niwa-session-artifacts--verified-bytes publication logical)))
+    (unless (niwa-session-artifacts-valid-range-p
+             logical (cdr (assoc logical (plist-get publication :artifacts))) content)
+      (error "Published transcript range failed verification: %s" logical))
+    content))
 
 (defun niwa-session-artifacts-read-artifact
     (session logical &optional committed-only)
@@ -474,8 +510,7 @@ Return a safe read-only inspection buffer or signal a
          buffer)
     (condition-case err
         (let* ((bytes
-                (niwa-session-artifacts--read-published-artifact
-                 publication logical))
+                (niwa-session-artifacts--verified-bytes publication logical))
                (text (decode-coding-string bytes 'utf-8-unix)))
           ;; The decoder turns every malformed sequence into a raw byte or an
           ;; out-of-range character, so one scan rejects them all.

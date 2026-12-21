@@ -324,6 +324,7 @@ REMOTE-PREFIX, such as \"/ssh:alias:\", replaces the mock method and HOST."
   "Return a current complete sidecar with PLIST values overriding defaults."
   (let ((sidecar
          (list :version niwa-session-codec-format-version
+               :source-index 'manifest
                :session-id "test-session"
                :session-name "x"
                :naming-state 'explicit
@@ -348,6 +349,7 @@ REMOTE-PREFIX, such as \"/ssh:alias:\", replaces the mock method and HOST."
                :forked-from-turn nil
                :fork-type nil
                :forked-from-fork-point-id nil
+               :ancestor-checkout-roots nil
                :worktree-source-root nil
                :worktree-directory nil
                :worktree-branch nil

@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'niwa-selection)
 (require 'niwa-shared-conversation)
 (require 'niwa-transcript)
 (require 'niwa-transcript-audit)
@@ -396,9 +397,10 @@ current buffer, so turns already rotated into compacted segments cannot be
 reconstructed into a child conversation."
   (pcase context
     ('none "")
-    ('all (niwa-transcript-without-state (buffer-substring (point-min) (point-max))))
+    ('all (niwa-transcript-without-state (niwa-selection-project (point-min) (point-max))))
     ((pred (lambda (value) (and (integerp value) (> value 0))))
-     (let* ((agent-p niwa--agent-invocation)
+     (let* ((resolved (niwa-working-context-resolve))
+            (agent-p niwa--agent-invocation)
             (summary (if agent-p
                          (niwa-compact-evidence-agent-summary-bounds)
                        (niwa-session-artifacts-segment-summary-bounds)))
@@ -410,31 +412,59 @@ reconstructed into a child conversation."
                             body-start
                           (nth (- count context) starts))))
        (niwa-transcript-without-state
-        (concat (and summary (buffer-substring (point-min) body-start))
-                (buffer-substring tail-start (point-max))))))
+        (concat (and summary (niwa-selection-project (point-min) body-start resolved))
+                (niwa-selection-project tail-start (point-max) resolved)))))
     (_ (error "Invalid normalized agent context: %S" context))))
+
+(defun niwa-compact-evidence--project (regions resolved session path turns directory &optional exclude)
+  "Project selected REGIONS for RESOLVED, excluding tool EXCLUDE if supplied.
+SESSION, PATH and preserved TURNS scope skill provenance.  DIRECTORY holds
+retained media.  Resolve selection before filtering the delegating call."
+  (let ((options
+         (list :omit-state t :tool-output-max niwa-compact-evidence-body-tool-output-max
+               :tool-results-dir directory
+               ;; The live registry has no source or epoch identity.  After
+               ;; selection or rotation use only the retained dispatches,
+               ;; skill results and summary, never a discarded invocation.
+               :skill-provenance
+               (when (and (not (plist-get resolved :record)) session (niwa-session-invoked-skills session)
+                          (not (if niwa--agent-invocation
+                                   (niwa-compact-evidence-agent-summary-bounds)
+                                 (niwa-session-artifacts-segment-summary-bounds))))
+                 (niwa-compact-evidence--skill-provenance session turns path)))))
+    (if (not (plist-get resolved :project))
+        (if exclude
+            (apply #'niwa-transcript-project-segments
+                   (niwa-compact-evidence--without-call
+                    (niwa-transcript-segments (point-min) (point-max)) exclude)
+                   options)
+          (apply #'niwa-transcript-project-evidence regions options))
+      (let ((text (mapconcat (lambda (region)
+                               (niwa-selection-project (car region) (cdr region) resolved))
+                             regions "\n")))
+        (with-temp-buffer
+          (niwa--transcript-org-mode)
+          (insert text)
+          (apply #'niwa-transcript-project-segments
+                 (niwa-compact-evidence--without-call
+                  (niwa-selection-segments (point-min) (point-max)) exclude)
+                 options))))))
+
+(defun niwa-compact-evidence--without-call (segments id)
+  "Return SEGMENTS without the delegating tool call ID."
+  (if (not id) segments
+    (cl-remove-if (lambda (segment)
+                    (and (eq (car segment) 'tool)
+                         (equal id (niwa-transcript--tool-id-in-range
+                                    (cadr segment) (caddr segment)))))
+                  segments)))
 
 (defun niwa-compact-evidence-summary-context-evidence (tool-use-id)
   "Return frozen parent evidence excluding TOOL-USE-ID's tool segment."
-  (let* ((session niwa--session)
-         (agent-path
-          (if-let* ((invocation niwa--agent-invocation))
-              (niwa-agent-invocation-require-path invocation)
-            "/root"))
-         ranges)
-    (dolist (segment (niwa-transcript-segments (point-min) (point-max)))
-      (unless (and (eq (car segment) 'tool)
-                   (or (equal (cadddr segment) tool-use-id)
-                       (equal (get-text-property (cadr segment) 'gptel)
-                              (cons 'tool tool-use-id))))
-        (push (cons (cadr segment) (caddr segment)) ranges)))
-    (niwa-transcript-project-evidence
-     (nreverse ranges)
-     :omit-state t
-     :tool-output-max niwa-compact-evidence-body-tool-output-max
-     :tool-results-dir (niwa-session-tool-results-directory session)
-     :skill-provenance
-     (niwa-compact-evidence--skill-provenance session 0 agent-path))))
+  (niwa-compact-evidence--project
+   (list (cons (point-min) (point-max))) (niwa-working-context-resolve) niwa--session
+   (if niwa--agent-invocation (niwa-agent-invocation-require-path niwa--agent-invocation) "/root")
+   0 (niwa-session-tool-results-directory niwa--session) tool-use-id))
 
 (defun niwa-compact-evidence--regions-without-isolated-turns (regions)
   "Return REGIONS with shared-item turns removed."
@@ -551,9 +581,18 @@ compaction was in flight remain in place."
           (add-text-properties (plist-get range :start) (plist-get range :end)
                                '(gptel ignore)))))))
 
+(defun niwa-compact-evidence-cleared-through ()
+  "Return the end of an explicitly discarded nonempty conversation prefix."
+  (when-let* ((resolved (niwa-working-context-resolve))
+              (record (plist-get resolved :record))
+              ((null (plist-get record :selection)))
+              ((> (plist-get record :frontier) 0)))
+    (plist-get resolved :end)))
+
 (defun niwa-compact-evidence-previous-summary ()
   "Return the leading compaction summary body, or nil."
-  (when-let* ((bounds (niwa-session-artifacts-segment-summary-bounds)))
+  (when-let* ((bounds (niwa-session-artifacts-segment-summary-bounds))
+              ((not (niwa-compact-evidence-cleared-through))))
     (niwa-session-artifacts-strip-summary-handoff-prefix
      (string-trim
       (niwa--strip-hook-audit-blocks
@@ -652,68 +691,36 @@ pending continuation."
 (defun niwa-compact-evidence-select (target limit aggressive)
   "Return TARGET's projected evidence selection ending at LIMIT.
 AGGRESSIVE selects whether to preserve the ordinary recent-turn tail."
-  (let* ((body-start (plist-get target :body-start))
-         (agent (plist-get target :invocation))
-         (selection (and (eq agent niwa--agent-invocation) (niwa-working-context-record)))
-         ;; A moved batch may depend on an original in a different turn.
-         ;; Keep the selection together on the summary side of rotation.
-         (covered (and selection (niwa-working-context-batch-span
-                                  (car (last (plist-get selection :keys))))))
+  (let* ((resolved (niwa-working-context-resolve))
+         (record (plist-get resolved :record))
+         (body-start (plist-get target :body-start))
+         ;; A child's first response can follow its batch opening audit.
+         ;; Project the complete group even when the task anchor ends inside it.
+         (task (and record (plist-get target :invocation)
+                    (niwa-compact-evidence-agent-task-heading)))
+         (first (and task (car (plist-get resolved :groups))))
+         (body-start (if (and first (< (cadr first) (- body-start task) (caddr first)))
+                         (+ task (cadr first)) body-start))
+         (covered (and record (plist-get resolved :end)))
          (ordinary (niwa-compact-evidence-tail-start limit aggressive body-start))
-         (candidate
-          (if (and covered (< ordinary (plist-get covered :end)))
-              (or (cl-find-if (lambda (pos) (> pos (plist-get covered :end)))
-                              (niwa-compact-evidence-turn-starts-before limit body-start)) limit)
-            ordinary))
-         (regions-before
-          (lambda (end)
-            (niwa-compact-evidence--regions-without-isolated-turns
-             (append (plist-get target :history-prefix-regions)
-                     (list (cons body-start (max body-start end)))))))
-         (regions (funcall regions-before candidate))
-         ;; The agent anchor can include the opening audit of its first
-         ;; response.  Validate from the task, never from inherited evidence.
-         (task (and agent covered (niwa-compact-evidence-agent-task-heading agent)))
-         (extract (lambda (r) (buffer-substring (car r) (cdr r))))
-         (text (and covered (if task (buffer-substring task candidate)
-                              (mapconcat extract regions ""))))
-         (groups (and text (niwa-working-context--groups text)))
-         ;; A stale receipt must not shorten the verbatim tail either.
-         (valid (and groups (niwa-working-context--matches-p groups selection)))
-         (tail-start (if valid candidate ordinary))
-         (history-regions (if (= tail-start candidate) regions (funcall regions-before ordinary)))
-         (preserved-tail-turns
-          (niwa-compact-evidence-preserved-tail-turn-count
-           tail-start limit aggressive))
-         (options (list :omit-state t
-                        :tool-output-max niwa-compact-evidence-body-tool-output-max
-                        :tool-results-dir (plist-get target :tool-results-dir)
-                        :skill-provenance
-                        (niwa-compact-evidence--skill-provenance
-                         (plist-get target :prompt-session) preserved-tail-turns
-                         (plist-get target :skill-agent-path))))
-         (content
-          (if (not valid)
-              (apply #'niwa-transcript-project-evidence history-regions options)
-            (let ((prefix (and task (mapconcat extract (plist-get target :history-prefix-regions) "")))
-                  (body (niwa-working-context-project selection groups text)))
-              (with-temp-buffer
-                (niwa--transcript-org-mode)
-                (if task
-                    (insert prefix (substring body (min (- body-start task) (cadar groups))))
-                  (insert body))
-                ;; Notes are assistant data, never input to Org control detection.
-                (apply #'niwa-transcript-project-segments
-                       (cl-loop for at = (point-min) then end while (< at (point-max))
-                                for end = (next-single-property-change at 'niwa-history-fragment nil (point-max))
-                                append (if (eq (get-text-property at 'niwa-history-fragment) 'working-note)
-                                           (list (list 'response at end))
-                                         (niwa-transcript-segments at end)))
-                       options))))))
-    (list :content content
-          :history-regions history-regions
-          :preserved-tail-turns preserved-tail-turns
-          :tail-start tail-start)))
+         ;; Keep moved groups together; an unprojected tail must not resurrect
+         ;; a discarded result or split an exchange across the rotation.
+         (tail-start (if (and covered (< ordinary covered))
+                         (or (cl-find-if (lambda (pos) (>= pos covered))
+                                         (niwa-compact-evidence-turn-starts-before limit body-start))
+                             limit)
+                       ordinary))
+         (regions (niwa-compact-evidence--regions-without-isolated-turns
+                   (append (plist-get target :history-prefix-regions)
+                           (list (cons body-start (max body-start tail-start))))))
+         (turns (niwa-compact-evidence-preserved-tail-turn-count tail-start limit aggressive)))
+    (when (and record (or (not (eq (plist-get target :invocation) niwa--agent-invocation))
+                          (> covered limit)))
+      (niwa-selection-fail))
+    (list :content (niwa-compact-evidence--project
+                    regions resolved (plist-get target :prompt-session)
+                    (plist-get target :skill-agent-path) turns (plist-get target :tool-results-dir))
+          :history-regions regions :preserved-tail-turns turns :tail-start tail-start)))
 
 (defun niwa-compact-evidence-preserved-tail-turn-count (tail-start limit aggressive)
   "Return the number of complete user-authored requests in retained tail.

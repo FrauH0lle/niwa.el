@@ -12,12 +12,16 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-session-test-support"))
 (require 'niwa-agent-control)
+(require 'niwa-chat)
 (require 'niwa-claude-code-history)
 (require 'niwa-coordination)
 (require 'niwa-execution)
+(require 'niwa-models)
+(require 'niwa-selection-address)
 (require 'niwa-session-control-fs)
 (require 'niwa-session-persistence)
 (require 'niwa-session-rewind)
+(require 'niwa-working-context)
 
 
 (defun test-niwa-fork--publish (session buffer &rest entries)
@@ -1237,6 +1241,113 @@
       (test-niwa-session-persistence--cleanup-fork-fixture fixture))))
 
 
+(niwa-deftest niwa-selection-epochs ()
+  (let ((epochs (niwa-selection-epochs
+                 '("agents/a.compact-0004.chat.org" "agents/b.compact-0001.chat.org"
+                   "agents/a.compact-0002.chat.org" "agents/a.compact-99.chat.org"
+                   "agents/a.chat.org" "segment-0002.chat.org"))))
+    (should (= 2 (hash-table-count epochs)))
+    (should (= 5 (gethash "agents/a.chat.org" epochs)))
+    (should (= 2 (gethash "agents/b.chat.org" epochs)))))
+
+(niwa-deftest niwa-selection-identity ()
+  (let* ((names '("agents/a.compact-0004.chat.org"))
+         (epochs (niwa-selection-epochs names)))
+    (dolist (index (list names epochs))
+      (should (equal '("root" . 3) (niwa-selection-identity "segment-0003.chat.org" index)))
+      (should (equal '("agents/a.chat.org" . 4) (niwa-selection-identity (car names) index)))
+      (should (equal '("agents/a.chat.org" . 5) (niwa-selection-identity "agents/a.chat.org" index)))
+      (should (equal '("agents/b.chat.org" . 1) (niwa-selection-identity "agents/b.chat.org" index)))
+      (dolist (name '("session.meta.eld" "segment-3.chat.org" "agents/../a.chat.org"))
+        (should-not (niwa-selection-identity name index))))))
+
+(niwa-deftest niwa-selection-address ()
+  (with-temp-buffer
+    (insert ":PROPERTIES:\n:END:\n")
+    (let ((start (point))
+          (session (niwa-session--create
+                    :current-segment 7
+                    :publication '(:artifacts (("agents/a.compact-0002.chat.org")
+                                               ("agents/b.compact-0020.chat.org")))))
+          (agent (niwa-agent-invocation--create :transcript-relative-path "agents/a.chat.org")))
+      (insert "\u03bbxyz")
+      (should (equal '(:conversation "root" :segment 7 :begin 0 :end 4)
+                     (niwa-selection-address session nil (point-min) (point-max))))
+      (should-not (niwa-selection-address session (niwa-agent-invocation--create) start start))
+      (narrow-to-region (1+ start) (point-max))
+      (should (equal '(:conversation "agents/a.chat.org" :segment 3 :begin 1 :end 4)
+                     (niwa-selection-address session agent (point-min) (point-max))))
+      (setf (niwa-session-publication-uncommitted-batches session)
+            '((:artifacts ((:logical "agents/a.compact-0003.chat.org")))))
+      (should (= 4 (plist-get (niwa-selection-address session agent start start) :segment)))
+      (setf (niwa-session-publication-queue session)
+            '((:artifacts ((:logical "agents/a.compact-0004.chat.org")))))
+      (should (= 5 (plist-get (niwa-selection-address session "agents/a.chat.org" start start) :segment)))
+      (setf (niwa-session-publication-queue session)
+            '((:artifacts ((:logical "agents/a.compact-0003.chat.org" :delete t)))))
+      (should (= 3 (plist-get (niwa-selection-address session agent start start) :segment)))
+      (should-error (niwa-selection-address session nil (point-max) start)))))
+
+(niwa-deftest niwa-session-fork-create/selection-at-cutoff (:quiet t)
+  ,test
+  (test)
+  :doc "Fork after one and Rewind before two recover the same earlier selection"
+  (cl-destructuring-bind (workspace . tempdir)
+      (test-niwa-session-persistence--make-tempdir-workspace)
+    (let ((session (niwa-session-create "cutoff" workspace))
+          (source (generate-new-buffer " *selection-source*")) child)
+      (unwind-protect
+          (with-current-buffer source
+            (org-mode)
+            (setq-local niwa--session session niwa--workspace workspace)
+            (add-hook 'before-save-hook #'niwa-session-artifacts-stabilize-gptel-bounds nil t)
+            (insert "First prompt\n"
+                    (propertize (concat "#+begin_tool bash\n(:name \"bash\" :args (:command \"make\"))\n\n"
+                                        "OMITTED-RESULT\n#+end_tool\n")
+                                'gptel '(tool . "native")))
+            (niwa-transcript-normalize-properties)
+            (cl-labels
+                ((settle (turn note)
+                   (goto-char (point-max))
+                   (let ((groups (niwa-selection-groups (point-min) (point-max))))
+                     (should (= 1 (length groups)))
+                     (insert (niwa--format-hook-audit-record
+                              (niwa-selection-receipt groups (list (list note)) (point-max)))
+                             (propertize (format "Answer %d.\n" turn) 'gptel 'response)))
+                   (setf (niwa-session-turn-count session) turn)
+                   (niwa-session-artifacts-save session source t))
+                 (check (expected rejected)
+                   (should (string-search "OMITTED-RESULT" (buffer-string)))
+                   (let ((text (niwa-selection-project (point-min) (point-max))))
+                     (should (string-search expected text))
+                     (should-not (string-search rejected text))
+                     (should-not (string-search "OMITTED-RESULT" text))
+                     (should (string-search "Answer 1." text)))))
+              (settle 1 "EARLY-NOTE")
+              (goto-char (point-max))
+              (insert "\nSecond prompt\n")
+              (settle 2 "LATE-NOTE")
+              (let ((targets (niwa-session-rewind--prompt-candidates session))
+                    (head (plist-get (niwa-session-publication session) :head)))
+                (should (= 2 (length targets)))
+                (cl-letf (((symbol-function 'niwa--run-session-start-hooks) #'ignore)
+                          ((symbol-function 'niwa-model-apply-session-policy) #'ignore))
+                  (setq child (niwa-session-fork-create source (cdadr targets) 'conversation))
+                  (with-current-buffer child (check "EARLY-NOTE" "LATE-NOTE"))
+                  (check "LATE-NOTE" "EARLY-NOTE")
+                  (should (niwa-session-rewind-rewind
+                           source (cdar targets) 'before 'conversation (lambda (_) t)))
+                  (check "EARLY-NOTE" "LATE-NOTE")
+                  (should (niwa-session-rewind-restore-head session source head))
+                  (check "LATE-NOTE" "EARLY-NOTE")))))
+        (when (buffer-live-p child)
+          (let ((view (buffer-local-value 'niwa--view-buffer child)))
+            (when (buffer-live-p view) (kill-buffer view))
+            (when (buffer-live-p child) (kill-buffer child))))
+        (test-niwa-session-persistence--release-and-kill source session)
+        (delete-directory tempdir t)
+        (niwa-workspace-clear-registry)))))
+
 (niwa-deftest niwa-session-fork-create/missing-takeover-answer (:quiet t)
   (let* ((fixture (test-niwa-session-persistence--make-fork-ready))
          (session (plist-get fixture :session))
@@ -1427,6 +1538,18 @@
 (niwa-deftest niwa-session-fork--retarget-worktree-state ()
   ,test
   (test)
+  :doc "tracks each prior working directory once, without the client-specific remote prefix"
+  (let* ((cwd "/ssh:alias:/repo/sub/")
+         (parent (niwa-session--create :working-directory cwd :ancestor-checkout-roots '("/repo/")))
+         (child (niwa-session-fork-clone-session parent 'fork)))
+    (setf (niwa-session-worktree-source-root child) "/ssh:alias:/repo/"
+          (niwa-session-worktree-directory child) "/ssh:alias:/copy/")
+    (niwa-session-fork--retarget-worktree-state child)
+    (should (equal '("/repo/" "/repo/sub/") (niwa-session-ancestor-checkout-roots child)))
+    (should (equal '("/repo/") (niwa-session-ancestor-checkout-roots parent)))
+    (setf (niwa-session-working-directory child) cwd)
+    (niwa-session-fork--retarget-worktree-state child)
+    (should (equal '("/repo/" "/repo/sub/") (niwa-session-ancestor-checkout-roots child))))
   :doc "retargets the working directory and copied snapshot paths"
   (let* ((source-root
           (file-name-as-directory

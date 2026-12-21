@@ -445,8 +445,11 @@ TRIGGER names the initiator of an automatic root turn."
        (let* ((blocks (or prepared-input (niwa-claude-code-context-input request prompt)))
               (user-input (vconcat (when excerpt (vector `((type . "text") (text . ,excerpt))))
                                    blocks))
-              (input (niwa-claude-code-context-prompt
-                      request user-input history)))
+              (input (progn
+                       (unless (or isolated prepared-input)
+                         (niwa-claude-code-history-stage-input
+                          request prompt-start (alist-get 'text (aref blocks 0))))
+                       (niwa-claude-code-context-prompt request user-input history))))
          ;; A restart resends the prompt's own blocks without the excerpt.
          (unless prepared-input (setq user-blocks blocks))
          (setf (niwa-engine-info request)

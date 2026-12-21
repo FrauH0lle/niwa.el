@@ -107,6 +107,9 @@ its runtime canceller owns the transport without creating a gptel FSM."
            (setq input (niwa-claude-code-context-input
                         invocation (niwa-tool-render-data-strip-non-media
                                     (plist-get (niwa-engine-info invocation) :niwa-agent-prompt))))
+           (niwa-claude-code-history-stage-input
+            invocation (plist-get (niwa-engine-info invocation) :niwa-agent-prompt-start)
+            (alist-get 'text (aref input 0)))
            (niwa-claude-code-context-prompt
             invocation
             (vconcat

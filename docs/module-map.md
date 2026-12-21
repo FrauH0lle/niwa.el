@@ -93,7 +93,9 @@ Data model
   niwa-queue.el            session lookup and interaction entry metadata
   niwa-reminders.el        shared reminder collection, staged delivery and firing policy
   niwa-history.el          retained reminders and provider response reconstruction
-  niwa-working-context.el  opt-in live Eval selection of completed root tool exchanges
+  niwa-working-context.el  live Eval edits of completed root and child tool exchanges
+  niwa-selection.el        shared receipts, dispatch variants and verified projections
+  niwa-selection-address.el  logical transcript epochs and body-relative source ranges
   niwa-history-search.el   cooperative saved-transcript discovery, filtering and search
   niwa-attachment.el       submitted file identity, delivery proof and verified reads
   niwa-edit-diagnostics.el post-edit Flymake/Flycheck report state machine
