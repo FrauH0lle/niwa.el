@@ -305,9 +305,10 @@ Persist and notify guests once, and only when a queue changed."
               (niwa-coordination-reserved-p (niwa-session-workspace session)
                                             (niwa-session-session-id session))))))
 
-(defun niwa-pending-inputs-admit-steering (session entry)
-  "Return non-nil if SESSION's claimed ENTRY may enter the model prompt.
-Drop it on revocation, including after interrupt, rebind or expansion."
+(defun niwa-pending-inputs-steering-deliverable-p (session entry)
+  "Return non-nil if SESSION's steering ENTRY may reach the model.
+Drop revoked input both when deciding to continue and when assembling the
+prompt: expansion or a native tool stop can process a later revocation."
   (if (niwa-pending-inputs--room-admitted-p entry session (niwa-session-root-buffer session))
       t
     (niwa-session-set-pending-inputs
@@ -1029,7 +1030,11 @@ An unaccepted dispatch retains the combined entry for retry or retraction."
       (niwa-session-set-pending-input-paused session nil)
       (niwa-recovery-save session)
       (niwa-view--interaction-rebuild)
-      (niwa-view--drain-follow-up niwa--data-buffer))))
+      (if (and (niwa-session-pending-follow-ups session)
+               (not (niwa-view--next-follow-up session niwa--data-buffer)))
+          (niwa-diagnostic-message (niwa-diagnostic-scope session)
+                                   "Nothing sent: queued input no longer has a valid room grant")
+        (niwa-view--drain-follow-up niwa--data-buffer)))))
 
 (defun niwa-view-send-follow-up ()
   "Queue the composer as a follow-up, or send normally while idle."
@@ -1829,11 +1834,12 @@ failing wake cannot loop."
           (push (list :id (plist-get entry :id)
                       :category category
                       :position (cl-incf position)
-                      :state (or (plist-get entry :state)
-                                 (and (eq category 'follow-up)
+                      :state (or (and (eq category 'follow-up)
+                                      (memq (plist-get entry :state) '(nil pending))
                                       (not (niwa-pending-inputs--room-admitted-p
                                             entry session (niwa-session-root-buffer session)))
                                       'unverified-room)
+                                 (plist-get entry :state)
                                  'pending)
                       :entry entry)
                 rows))))

@@ -592,9 +592,10 @@ into that turn at the next steering boundary. Any writer can steer. **Send**
 still queues a follow-up; use it for attachments, commands or selected skills.
 A stale or refused steering message stays in the composer. The host checks
 that the request still matches the turn shown when **Steer** was pressed.
-It checks the room grant during final prompt assembly, even after a Claude
-tool batch has paused for delivery, and drops revoked steering with a
-host diagnostic. Delivered steering carries the same guest badge as a prompt.
+Revoked steering cannot cause another model call or block a native context
+edit. The host checks the room grant again during final prompt assembly, even
+after a Claude tool batch has paused for delivery, and drops revoked steering
+with a host diagnostic. Delivered steering carries the same guest badge as a prompt.
 
 Room and discussion message boxes use **Enter** for a newline and **Ctrl+Enter**
 or **⌘+Enter** to send. This applies to the room composer and new discussions
@@ -818,7 +819,9 @@ A deliberate turn interrupt preserves ordinary unsent steering and holds queued
 input until Resume or another explicit host action, without labeling it failed.
 Before dispatch the host checks the original room grant again. A stopped or
 replaced share cannot start queued guest input; a browser disconnect alone does
-not withdraw the grant. Recovery never automatically resends a submitted prompt.
+not withdraw the grant. Resume reports when no queued input has a valid grant;
+the Pending Inputs cockpit shows **Held: room grant** for these entries.
+Recovery never automatically resends a submitted prompt.
 Queue acceptance, removal and pause state are persisted with the session.
 
 A failing observer or projection preserves the room and its last good snapshot.

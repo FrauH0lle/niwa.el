@@ -94,7 +94,7 @@
 
 ;; `niwa-pending-inputs'
 (autoload 'niwa-pending-inputs-mail-eligible-p "niwa-pending-inputs")
-(autoload 'niwa-pending-inputs-admit-steering "niwa-pending-inputs")
+(autoload 'niwa-pending-inputs-steering-deliverable-p "niwa-pending-inputs")
 
 ;; `niwa-prompt-overrides'
 (declare-function niwa-prompt-overrides-snapshot "niwa-prompt-overrides" (workspace))
@@ -1156,10 +1156,13 @@ sync with what the model actually saw.  Return non-nil on successful insertion."
 ;;; Steering
 
 (defun niwa-tools-steering-entries (session request-id)
-  "Return SESSION's pending steering for REQUEST-ID in FIFO order."
+  "Return unclaimed deliverable steering in SESSION for REQUEST-ID, FIFO."
   (and session request-id (niwa-session-pending-steering session)
        (cl-remove-if-not
-        (lambda (entry) (equal request-id (plist-get entry :request-id)))
+        (lambda (entry)
+          (and (equal request-id (plist-get entry :request-id))
+               (not (plist-get entry :delivering))
+               (niwa-pending-inputs-steering-deliverable-p session entry)))
         (niwa-session-pending-steering session))))
 
 (defun niwa-tools-steering-claim (session entries)
@@ -1182,7 +1185,7 @@ Ownership ends at receipt/commit or dead-turn settlement, not at native send."
 (defun niwa-tools-steering-admit (session entry)
   "Check SESSION's claim and grant for ENTRY just before prompt assembly."
   (niwa-tools--assert-steering-claim session entry)
-  (niwa-pending-inputs-admit-steering session entry))
+  (niwa-pending-inputs-steering-deliverable-p session entry))
 
 (defun niwa-tools-steering-held-p (session buffer)
   "Return non-nil while SESSION's steering delivery is held.

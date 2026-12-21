@@ -1013,6 +1013,59 @@
               (should (niwa-session-pending-steering session))
               ,test))))))
   (test)
+  :doc "revoked steering cannot force WAIT after a response or requested boundary stop"
+  (unless native
+    (require 'niwa-presets)
+    (let ((fsm (gptel-make-fsm :state 'TYPE :info (gptel-fsm-info owner)
+                               :table (niwa-preset--build-transitions
+                                       (copy-tree (default-value 'gptel-send--transitions))))))
+      (should (eq 'WAIT (gptel--fsm-next fsm)))
+      (setf (gptel-fsm-state fsm) 'TRET)
+      (plist-put (gptel-fsm-info fsm) :tool-result '(result))
+      (plist-put (gptel-fsm-info fsm) :niwa-end-turn 'test)
+      (should (eq 'WAIT (gptel--fsm-next fsm)))
+      (should (niwa-collaboration-invitation-revoke invitation))
+      (should (eq 'DONE (gptel--fsm-next fsm)))
+      (setf (gptel-fsm-state fsm) 'TYPE)
+      (should (eq 'DONE (gptel--fsm-next fsm)))
+      (should-not (niwa-session-pending-steering session))))
+  :doc "revoked steering cannot turn an undelivered native meter reading into a prompt"
+  (when native
+    (setq-local niwa-compaction t)
+    (niwa-claude-code-usage-observe
+     request '((method . "_claude/sdkMessage")
+               (params (sessionId . "native")
+                       (message (type . "assistant")
+                                (message (id . "m1") (model . "sonnet")
+                                         (usage (input_tokens . 42) (output_tokens . 5)
+                                                (cache_creation_input_tokens . 0) (cache_read_input_tokens . 0)))))))
+    (should (niwa-claude-code-usage-meter-reading request))
+    (should (niwa-collaboration-invitation-revoke invitation))
+    (should-not (niwa-claude-code-context-next-prompt request))
+    (should-not (niwa-session-pending-steering session)))
+  :doc "revoked steering releases a staged native context edit at the boundary"
+  (when native
+    (require 'niwa-claude-code)
+    (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :niwa-native-edit t))
+    (should-not (niwa-claude-code--native-restart-eligible-p request))
+    (should (niwa-collaboration-invitation-revoke invitation))
+    (should (niwa-claude-code--native-restart-eligible-p request)))
+  :doc "Resume explains an interrupted guest input held after its grant was revoked"
+  (progn
+    (require 'niwa-utilities)
+    (niwa--turn-fail-pending-input owner 'aborted)
+    (setq-local niwa--current-request nil)
+    (should (niwa-collaboration-invitation-revoke invitation))
+    (with-current-buffer view-buf
+      (setq-local niwa-view--pending-input-edit nil niwa--session session)
+      (let ((context (niwa-cockpit-context-for-buffer view-buf)) messages)
+        (cl-letf (((symbol-function 'niwa-diagnostic-message)
+                   (lambda (_scope fmt &rest args) (push (apply #'format fmt args) messages))))
+          (niwa-view-resume-pending))
+        (should-not (niwa-view--next-follow-up session data-buf))
+        (let ((item (car (niwa-pending-inputs--collect context))))
+          (should (equal "Held: room grant" (aref (cadr (niwa-pending-inputs--entry item context)) 2))))
+        (should (seq-some (lambda (text) (string-search "room grant" text)) messages)))))
   :doc "revocation after acceptance drops the message at either engine boundary"
   (progn
     (should (niwa-collaboration-invitation-revoke invitation))
