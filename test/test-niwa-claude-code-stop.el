@@ -269,7 +269,8 @@ Each step is a notification or a function of the stop decision returning one."
     (should-error (niwa-claude-code-prepare-restart request))))
 
 (niwa-deftest niwa-claude-code-prepare-restart (:quiet t)
-  ,test
+  (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal)))
+    ,test)
   (test)
 
   :doc "unconfirmed requests are refused"
@@ -279,7 +280,7 @@ Each step is a notification or a function of the stop decision returning one."
 
   :doc "usage folds once into the base, per-prompt state clears and the meter retires"
   (niwa-engine-test--with-session
-    (setq-local niwa-compaction t)
+    (setq-local niwa-compaction t niwa-user-dir root)
     (niwa-claude-code-stop-test--stage
      request :niwa-claude-observations '(old) :niwa-claude-input-commit #'ignore)
     (niwa-claude-code-stop-test--observe
@@ -314,7 +315,7 @@ Each step is a notification or a function of the stop decision returning one."
       (should (plist-get info :niwa-native-edit)))
     ;; The stale context is retired; totals and the turn count are kept.
     (should-not (niwa-claude-code-usage-meter-reading request))
-    ;; The same ID counts again only in the new conversation, without the old policy.
+    ;; The same ID counts again only in the new conversation, with the same model window.
     (niwa-claude-code-stop-test--observe
      request (niwa-claude-code-stop-test--sample "m2" 100 5 "old")
      (niwa-claude-code-stop-test--sample "m2" 40 2 "new")
@@ -323,7 +324,7 @@ Each step is a notification or a function of the stop decision returning one."
     (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
       (should (= 3 (plist-get sum :turn)))
       (should (= 40 (plist-get sum :context)))
-      (should-not (plist-get sum :window))
+      (should (= 367000 (plist-get sum :window)))
       (should-not (plist-get sum :capacity))
       (should (= 240 (plist-get sum :input)))
       (should (= 12 (plist-get sum :output)))

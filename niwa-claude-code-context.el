@@ -226,11 +226,10 @@ find what it received."
   "Return typed reminder entries for selected OBSERVATIONS."
   (mapcar (lambda (item) (list :type (car item) :body (cdr item))) observations))
 
-(defun niwa-claude-code-context--meter (owner)
+(defun niwa-claude-code-context--meter (owner turn-start)
   "Return OWNER's measured meter as (:entries ENTRIES :commits COMMITS), or nil.
-Eligibility and missing data are the usage owner's: nothing is invented, and
-the commit consumes the reading only after Claude acknowledged its batch."
-  (when-let* ((reading (niwa-claude-code-usage-meter-reading owner))
+TURN-START selects the incoming model.  Only the receipt commits delivery."
+  (when-let* ((reading (niwa-claude-code-usage-meter-reading owner turn-start))
               (line (niwa-reminders-context-meter-format (cdr reading))))
     (list :entries (list (list :type 'context-meter :body line))
           :commits (list (lambda ()
@@ -389,7 +388,7 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                         deferred))
              (steering (unless (or pending claimed)
                          (niwa-claude-code-context--steering owner)))
-             (meter (unless pending (niwa-claude-code-context--meter owner)))
+             (meter (unless pending (niwa-claude-code-context--meter owner (eq prompt-p 'start))))
              (entries (append (niwa-claude-code-context--observation-entries changed)
                               (plist-get events :entries)
                               (plist-get extra :entries)

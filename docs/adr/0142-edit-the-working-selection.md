@@ -23,9 +23,9 @@ root or retained-agent live Eval can continue the same Niwa turn in a **new** co
 Native automatic compaction stays enabled. The [meter](../reminders.md#context-meter-opt-in)
 uses top-level SDK input counters, not the adapter's `used` (which includes
 output). Model capacity can exceed the automatic compaction threshold.
-Show only a [resolved threshold](../compaction.md#working-selection-on-claude-code)
-from the same query, model and sample. Omit the denominator rather than
-substituting capacity. A fresh conversation retires the reading, not the usage totals.
+Keep the latest [resolved threshold](../compaction.md#working-selection-on-claude-code)
+for each SDK model across queries and sessions. Before validation, use the
+catalog window less the compaction reserve, never the adapter's capacity. A fresh conversation retires the reading, not the usage totals.
 
 | Boundary | Decision |
 | --- | --- |
@@ -126,3 +126,7 @@ Claude initially received only the meter because it owns its history. The
 adapter exposes a distinct SDK termination reason for intentional hook stops.
 That makes a guarded fresh conversation possible without editing native files
 or enabling slash commands. It does not establish a quality or cost advantage.
+
+Requiring a fresh policy for every sample made the denominator disappear on
+resumption and between reads. Keep the last validated window until a matching
+sample supplies a replacement, even when the model stays the same.

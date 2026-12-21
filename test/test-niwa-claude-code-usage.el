@@ -7,8 +7,10 @@
 
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-context)
+(require 'niwa-claude-code-usage)
 (require 'niwa-meter-pricing)
 (require 'niwa-reminders)
+(require 'niwa-utilities)
 (require 'niwa-engine-test-support
          (file-name-concat
           (file-name-directory (or load-file-name buffer-file-name)) "niwa-engine-test-support"))
@@ -261,7 +263,7 @@
      request
      (niwa-claude-code-usage-test--window 200000 123456789)
      (niwa-claude-code-usage-test--sample "m1" 10 2 30 5)
-     (niwa-claude-code-usage-test--sample "m2" 20 0 50 7))
+     (niwa-claude-code-usage-test--sample "m2" 20 0 50 7 "unlisted"))
     (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
       (should (= 2 (plist-get sum :turn)))
       (should (= 70 (plist-get sum :context)))
@@ -277,12 +279,12 @@
      request (niwa-claude-code-usage-test--window 0 0))
     (should-not (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :capacity)))
 
-  :doc "a first sample without any usage_update has no window and still measures"
+  :doc "an unlisted model without any usage_update still measures"
   (niwa-engine-test--with-session
     (setq-local niwa-compaction t)
     (setf (niwa-engine-info request) (list :buffer buffer))
     (niwa-claude-code-usage-test--observe
-     request (niwa-claude-code-usage-test--sample "m1" 10 0 30 5))
+     request (niwa-claude-code-usage-test--sample "m1" 10 0 30 5 "unlisted"))
     (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
       (should (= 40 (plist-get sum :context)))
       (should-not (plist-get sum :window))))
@@ -442,61 +444,223 @@
 
 (niwa-deftest niwa-claude-code-usage-meter-launch (:quiet t)
   (niwa-engine-test--with-session
-    (setq-local niwa-compaction t)
+    (setq-local niwa-compaction t niwa-user-dir root
+                process-environment (copy-sequence process-environment))
+    (dolist (key '("CLAUDE_CODE_DISABLE_1M_CONTEXT" "ANTHROPIC_DEFAULT_SONNET_MODEL" "ANTHROPIC_DEFAULT_OPUS_MODEL"))
+      (setenv key nil))
     (setf (niwa-engine-info request) (list :buffer buffer))
-    (cl-labels ((sample (id model &optional input)
+    (cl-labels ((sample (id model &optional input owner)
                   (let* ((event (niwa-claude-code-usage-test--sample id (or input 10) 2 30 5))
                          (params (alist-get 'params event)))
                     (setf (alist-get 'sessionId (alist-get 'params event)) "native"
                           (alist-get 'model (alist-get 'message (alist-get 'message params))) model)
-                    (niwa-claude-code-usage-observe request event)))
-                (policy (session id model)
+                    (niwa-claude-code-usage-observe (or owner request) event)))
+                (policy (session id model &optional raw ahead owner)
                   (niwa-claude-code-usage-observe
-                   request `((method . "_niwa/compactPolicy")
+                   (or owner request) `((method . "_niwa/compactPolicy")
                              (params . ((sessionId . ,session) (id . ,id) (model . ,model)
-                                        (enabled . t) (sampled . t) (ahead . nil)
-                                        (buffers . [33000]) (raw . 400000) (threshold . 367000))))))
-                (window () (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :window)))
-      (sample "one" "sonnet")
-      ,test))
+                                        (enabled . t) (sampled . t) (ahead . ,ahead)
+                                        (buffers . [33000]) (raw . ,(or raw 400000))
+                                        (threshold . ,(- (or raw 400000) 33000)))))))
+                (switch (model)
+                  (niwa-claude-code-usage-observe
+                   request `((method . "session/update")
+                             (params . ((sessionId . "native")
+                                        (update . ((sessionUpdate . "config_option_update")
+                                                   (configOptions . [((category . "model")
+                                                                      (currentValue . ,model))]))))))))
+                (path () (niwa-claude-code-usage--window-file "sonnet"))
+                (cold-window ()
+                  (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal)))
+                    (niwa-claude-code-usage--window "sonnet")))
+                (window (&optional owner)
+                  (plist-get (cdr (niwa-claude-code-usage-meter-reading (or owner request))) :window)))
+      (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal)))
+        (sample "one" "sonnet")
+        ,test)))
   (test)
+
+  :doc "the latest validation wins across buffers and subsequent cold starts"
+  (progn
+    (policy "native" "one" "sonnet")
+    (with-temp-buffer
+      (setq-local niwa-compaction t niwa-user-dir root)
+      (let ((other (niwa-request--create :id "other" :started-at (current-time))))
+        (setf (niwa-engine-info other) (list :buffer (current-buffer)))
+        (sample "other" "sonnet" nil other)
+        (should (= 367000 (window other)))
+        (policy "native" "other" "sonnet" 600000 nil other)
+        (should (= 567000 (window)))
+        (sample "two" "sonnet")
+        (should (= 567000 (window)))
+        (policy "native" "two" "sonnet")
+        (should (= 367000 (window other)))))
+    (setq niwa-claude-code-usage--meter nil)
+    (sample "cold" "sonnet")
+    (should (= 367000 (window))))
+
+  :doc "SDK policy for a selected [1m] model never overwrites the ordinary window"
+  (progn
+    (setenv "ANTHROPIC_DEFAULT_SONNET_MODEL" "claude-sonnet-4-6")
+    (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :model "sonnet"))
+    (sample "normal" "claude-sonnet-4-6")
+    (policy "native" "normal" "claude-sonnet-4-6")
+    (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :model "sonnet[1m]"))
+    (sample "extended" "claude-sonnet-4-6")
+    (should (= 967000 (window)))
+    (policy "native" "extended" "claude-sonnet-4-6" 600000)
+    (should (= 567000 (window)))
+    (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :model "sonnet"))
+    (should (= 367000 (plist-get (cdr (niwa-claude-code-usage-meter-reading request t)) :window))))
+
+  :doc "another Emacs's validation seeds cold starts but cannot replace a live reading"
+  (progn
+    (policy "native" "one" "sonnet")
+    (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal)))
+      (should (= 367000 (window)))
+      (niwa-claude-code-usage--window "sonnet" 567000))
+    (should (= 367000 (window)))
+    (should (= 567000 (cold-window)))
+    (policy "native" "one" "sonnet" 500000)
+    (should (= 467000 (window)))
+    (should (= 467000 (cold-window))))
+
+  :doc "the file seeds the table once, even when the first read fails"
+  (let ((read-file (symbol-function 'niwa-claude-code-usage--read-window)))
+    (policy "native" "one" "sonnet")
+    (dolist (fail '(nil t))
+      (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal))
+            (reads 0))
+        (cl-letf (((symbol-function 'niwa-claude-code-usage--read-window)
+                   (lambda (file)
+                     (cl-incf reads)
+                     (when fail (signal 'file-error '("Transient failure")))
+                     (funcall read-file file))))
+          (dotimes (_ 2) (should (= (if fail 967000 367000) (window))))
+          (policy "native" "one" "sonnet" 600000)
+          (should (= 567000 (window)))
+          (should (= 1 reads))))))
+
+  :doc "equal thresholds still record the latest validation time in a single file"
+  (progn
+    (policy "native" "one" "sonnet")
+    (let ((first (niwa--read-data-file (path))))
+      (policy "native" "one" "sonnet")
+      (should (> (car (niwa--read-data-file (path))) (car first))))
+    (should (= 367000 (cold-window))))
+
+  :doc "older validations cannot displace a newer live reading"
+  (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal)))
+    (niwa--write-private-data-file (path) '(9999999999999999999 . 567000))
+    (should (= 567000 (window)))
+    (policy "native" "one" "sonnet")
+    (should (= 567000 (window))))
+
+  :doc "malformed cold records fall back to the catalog without disturbing a live window"
+  (progn
+    (policy "native" "one" "sonnet")
+    (dolist (text '("123000" "123000 garbage" "(1 . 123000) garbage"
+                    "(1 . 1000000)" "(1 . 0)" "(0 . 567000)"))
+      (write-region text nil (path) nil 'silent)
+      (should-not (niwa-claude-code-usage--read-window (path)))
+      (should (= 967000 (cold-window)))
+      (should (= 367000 (window)))))
+
+  :doc "restoring access to an older file keeps the failed write's live value"
+  (let ((directory (file-name-concat root "meter-windows"))
+        (hidden (file-name-concat root "hidden")))
+    (policy "native" "one" "sonnet")
+    (rename-file directory hidden)
+    (write-region "blocked" nil directory nil 'silent)
+    (policy "native" "one" "sonnet" 600000)
+    (should (= 567000 (window)))
+    (delete-file directory)
+    (rename-file hidden directory)
+    (should (= 367000 (cold-window)))
+    (should (= 567000 (window)))
+    (policy "native" "one" "sonnet" 600000)
+    (should (= 567000 (cold-window))))
+
+  :doc "a failed write keeps the reading visible and the next validation retries it"
+  (let ((blocker (file-name-concat root "meter-windows")))
+    (write-region "blocked" nil blocker nil 'silent)
+    (policy "native" "one" "sonnet")
+    (should (= 367000 (window)))
+    (should-not (file-exists-p (path)))
+    (delete-file blocker)
+    (setq niwa-claude-code-usage--meter nil)
+    (sample "again" "sonnet")
+    (should (= 367000 (window)))
+    (policy "native" "again" "sonnet")
+    (should (= 367000 (cold-window))))
+
+  :doc "a model-less sample cannot inherit a window; later identification arms policy"
+  (progn
+    (policy "native" "one" "sonnet")
+    (sample "two" nil)
+    (should-not (window))
+    (sample "two" "claude-sonnet-4-6")
+    (should (= 167000 (window)))
+    (policy "native" "two" "claude-sonnet-4-6" 600000)
+    (should (= 567000 (window))))
+
+  :doc "cold starts prefer a persisted threshold over the catalog minus reserve"
+  (progn
+    (sample "catalog" "claude-sonnet-4-6")
+    (should (= 167000 (window)))
+    (policy "native" "catalog" "claude-sonnet-4-6")
+    (setq niwa-claude-code-usage--meter nil)
+    (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal)))
+      (sample "cold" "claude-sonnet-4-6")
+      (should (= 367000 (window))))
+    (sample "custom" "unlisted")
+    (should-not (window)))
+
+  :doc "a changed validated policy replaces the cached value; a provisional one never does"
+  (progn
+    (policy "native" "one" "sonnet")
+    (sample "two" "sonnet")
+    (policy "native" "two" "sonnet" 1000000 t)
+    (should (= 367000 (window)))
+    (sample "three" "sonnet")
+    (policy "native" "three" "sonnet" 600000)
+    (should (= 567000 (window)))
+    (setq niwa-claude-code-usage--meter nil)
+    (sample "cold" "sonnet")
+    (should (= 567000 (window))))
 
   :doc "only the current session, message ID and exact model qualify"
   (progn
     (policy "other" "one" "sonnet")
     (policy "native" "old" "sonnet")
     (policy "native" "one" "opus")
-    (should-not (window))
+    (should (= 967000 (window)))
     (policy "native" "one" "sonnet")
     (niwa-claude-code-usage-observe request (niwa-claude-code-usage-test--window 1000000 0))
     (should (= 367000 (window)))
     (sample "two" "opus")
     (policy "native" "one" "sonnet")
-    (should-not (window))
+    (should (= 967000 (window)))
     (policy "native" "two" "opus")
     (should (= 367000 (window))))
 
-  :doc "resumption retires the policy before the next prompt, not the measured input"
+  :doc "resumption retains the resolved window and measured input"
   (progn
     (policy "native" "one" "sonnet")
     (should (= 367000 (window)))
     (should (niwa-claude-code-usage-meter-launch request))
-    (policy "native" "one" "sonnet")
-    (should-not (window))
+    (policy "native" "one" "sonnet" 600000)
+    (should (= 367000 (window)))
     (should (= 42 (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :context))))
 
   :doc "the adapter can announce a model switch before another SDK sample"
   (progn
     (policy "native" "one" "sonnet")
     (should (= 367000 (window)))
-    (niwa-claude-code-usage-observe
-     request '((method . "session/update")
-               (params . ((sessionId . "native")
-                          (update . ((sessionUpdate . "config_option_update")
-                                     (configOptions . [((category . "model") (currentValue . "opus"))])))))))
+    (switch "opus")
     (sample "one" "sonnet" 12)
-    (policy "native" "one" "sonnet")
-    (should-not (window))
+    (policy "native" "one" "sonnet" 600000)
+    (should (= 367000 (window)))
     (let ((reading (niwa-claude-code-usage-meter-reading request)))
       (should (= 1 (car reading)))
       (should (= 44 (plist-get (cdr reading) :context))))
@@ -504,7 +668,27 @@
     (policy "native" "two" "opus")
     (should (= 367000 (window))))
 
-  :doc "a native boundary retires both readings until the next sample and its policy"
+  :doc "an in-query [1m] switch keys subsequent bare SDK IDs without relabeling the old sample"
+  (let ((id "claude-sonnet-4-6") (extended "claude-sonnet-4-6[1m]"))
+    (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :niwa-acknowledged-model id))
+    (sample "normal" id)
+    (policy "native" "normal" id 200000)
+    (switch extended)
+    (policy "native" "normal" id 600000)
+    (should (= 167000 (window)))
+    (sample "extended" id)
+    (policy "native" "extended" id 800000)
+    (sample "again" id)
+    (should (= 767000 (window)))
+    (niwa-claude-code-usage-meter-launch request)
+    (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :niwa-acknowledged-model extended))
+    (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal)))
+      (should (= 767000 (plist-get (cdr (niwa-claude-code-usage-meter-reading request t)) :window)))
+      (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :niwa-acknowledged-model id))
+      (sample "ordinary-again" id)
+      (should (= 167000 (window)))))
+
+  :doc "native compaction retires input but not the model window"
   (progn
     (policy "native" "one" "sonnet")
     (should (= 367000 (window)))
@@ -514,8 +698,8 @@
                           (message . ((type . "system") (subtype . "compact_boundary")))))))
     (should-not (niwa-claude-code-usage-meter-reading request))
     (sample "two" "sonnet")
-    (policy "native" "one" "sonnet")
-    (should-not (window))
+    (policy "native" "one" "sonnet" 600000)
+    (should (= 367000 (window)))
     (policy "native" "two" "sonnet")
     (should (= 367000 (window)))))
 

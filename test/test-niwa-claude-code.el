@@ -260,6 +260,8 @@
   (let ((node (executable-find "node")))
     (skip-unless node)
     (niwa-claude-code-test--with-cli
+      (setenv "CLAUDE_CODE_DISABLE_1M_CONTEXT" nil)
+      (setenv "ANTHROPIC_DEFAULT_SONNET_MODEL" nil)
       (let* ((package (file-name-concat directory "@agentclientprotocol" "claude-agent-acp"))
              (dist (file-name-concat package "dist"))
              (adapter (file-name-concat dist "index.js"))
@@ -276,14 +278,16 @@
             (insert (json-serialize `((type . "module") (name . "@agentclientprotocol/claude-agent-acp")
                                       (version . ,(if (eq mode 'unsupported) "0.119.0" "0.118.1"))))))
           (with-temp-buffer
-            (setq-local niwa-compaction (if (eq mode 'legacy) 'legacy t)
+            (setq-local niwa-user-dir (file-name-concat directory (symbol-name mode))
+                        niwa-compaction (if (eq mode 'legacy) 'legacy t)
                         niwa--current-request (niwa-request--create :id "req" :started-at (current-time))
                         niwa--agent-invocation
                         (and (eq mode 'child)
                              (niwa-agent-invocation--create
                               :frozen-configuration
                               (niwa-agent-configuration--create :context-editing-p t))))
-            (let ((owner (or niwa--agent-invocation niwa--current-request)))
+            (let ((owner (or niwa--agent-invocation niwa--current-request))
+                  (niwa-claude-code-usage--windows (make-hash-table :test #'equal)))
               (setf (niwa-engine-info owner)
                     (list :buffer (current-buffer) :niwa-native-isolated (eq mode 'isolated)
                           :niwa-request niwa--current-request :niwa-native-eval t))
@@ -302,7 +306,7 @@
                     (mapc (lambda (frame) (niwa-claude-code-usage-observe owner frame)) frames)
                     (let ((reading (cdr (niwa-claude-code-usage-meter-reading owner))))
                       (should (= 42 (plist-get reading :context)))
-                      (should (equal (unless (eq mode 'unsupported) 367000)
+                      (should (equal (if (eq mode 'unsupported) 967000 367000)
                                      (plist-get reading :window)))))))))))))
 
   :doc "API authentication cannot silently substitute for a subscription"

@@ -178,11 +178,11 @@ The source digest prevents replay after edits or partial context selection."
 
 (defconst niwa-history--meter-pattern
   (rx string-start "[harness] turn " (+ digit) " | context " (+ (any "0-9,"))
-      (optional " / " (+ (any "0-9,"))) " tokens | total in " (+ (any "0-9,"))
+      (optional " / " (or "unknown" (+ (any "0-9,")))) " tokens | total in " (+ (any "0-9,"))
       " (cached " (+ (any "0-9,")) ") out " (+ (any "0-9,"))
       (optional " | $" (+ digit) "." (= 2 digit))
       " | " (+ digit) "." digit " min elapsed" string-end)
-  "Only a numeric meter line can become a Responses developer message.")
+  "Only a validated meter line can become a Responses developer message.")
 
 (defun niwa-history-meter-entry (entries)
   "Return the one valid meter in ENTRIES serialized outside the reminder block."

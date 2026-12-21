@@ -66,7 +66,9 @@
 ;; `niwa-compact-estimation'
 (defvar niwa-compact-estimation--usage-totals)
 (declare-function niwa-compact-estimation-meter-window
-                  "niwa-compact-estimation" (&optional backend model))
+                  "niwa-compact-estimation" (&optional policy))
+(declare-function niwa-compact-estimation-target-policy
+                  "niwa-compact-estimation" (&optional info))
 (declare-function niwa-compact-estimation-estimate-tokens
                   "niwa-compact-estimation" ())
 (declare-function niwa-compact-estimation-usable-tokens
@@ -617,6 +619,9 @@ missing marker signals rather than committing unrecorded guidance."
             (set-marker marker (point))))
         (error "Missing reminder transcript insertion marker")))))
 
+(defvar niwa-reminders--meter-info nil
+  "Request info bound during dispatch so the meter shares the admission policy.")
+
 (defun niwa-reminders--stage-meter (buffer info)
   "Stage at most one reading per model turn for BUFFER's dispatch INFO."
   (with-current-buffer buffer
@@ -629,7 +634,8 @@ missing marker signals rather than committing unrecorded guidance."
                 (meter (if niwa--agent-invocation (niwa-reminders-make-context-meter)
                          (cl-find 'context-meter (niwa-session-reminders session)
                                   :key #'niwa-reminder-type))))
-      (let ((niwa-reminders--current-chat-buffer buffer))
+      (let ((niwa-reminders--current-chat-buffer buffer)
+            (niwa-reminders--meter-info info))
         (plist-put (niwa-reminders--collect-from (list meter) turn session) :turn turn)))))
 
 (defun niwa-reminders--handle-inject (fsm &optional validate)
@@ -1076,7 +1082,7 @@ Normalized input includes cache writes but excludes cached reads."
           (cost (plist-get sum :usd)))
       (concat (format "[harness] turn %d | context %s"
                       (plist-get sum :turn) (niwa-reminders--group context))
-              (when window (concat " / " (niwa-reminders--group window)))
+              " / " (if window (niwa-reminders--group window) "unknown")
               " tokens"
               (when (and (natnump input) (natnump cached) (natnump output))
                 (format " | total in %s (cached %s) out %s%s"
@@ -1091,10 +1097,10 @@ Normalized input includes cache writes but excludes cached reads."
   (when-let* ((buf (niwa-reminders--current-buffer)))
     (with-current-buffer buf
       (when-let* ((sum (bound-and-true-p niwa-compact-estimation--usage-totals))
-                  ((not (niwa-engine-external-p gptel-backend))))
-        ;; Measure against the current model, also right after a model switch.
+                  (policy (niwa-compact-estimation-target-policy niwa-reminders--meter-info))
+                  ((not (niwa-engine-external-p (plist-get policy :backend)))))
         (niwa-reminders-context-meter-format
-         (append (list :window (niwa-compact-estimation-meter-window)
+         (append (list :window (niwa-compact-estimation-meter-window policy)
                        :context (or (plist-get sum :context) 0)) sum))))))
 
 (defun niwa-reminders--group (n)

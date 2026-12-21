@@ -302,10 +302,12 @@ Set `niwa-compaction` to `t` before opening a chat to send meter reminders to
 models. The browser's read-only [Usage view](collaboration.md) also works
 without reminders. Other chats load fresh cached rates without fetching them
 until an owner opens Usage.
-Its denominator is the usable input limit the request size check enforces
-(window minus response reserve), shown when the model declares a window or
-`niwa-model-context-limit` is set. On gptel it follows the current model, so
-the first reading after a model switch is measured against the new limit.
+Each engine shows its own compaction boundary. On gptel the denominator
+is the usable input limit that Niwa's request size check enforces
+(window minus response reserve). The reminder uses the incoming request's
+captured backend, model and response reserve, including Plan or skill overrides
+on a Claude-default chat. For an undeclared window the gate uses
+`niwa-model-context-limit` or, if unset, 128,000 tokens before the reserve.
 The first request has no reading. Subsequent gptel requests, including tool
 continuations, end with [Freehand's status line](https://github.com/microsoft/FreeHand/blob/f0e2395f46d07c3b55b51c285fd200db9df9979c/src/freehand/runtime/agent.py#L1703-L1712):
 
@@ -321,10 +323,9 @@ conversation replays its retained footers but starts new counters.
 
 `turn` counts model responses in that conversation, not user prompts. `context`
 reports its previous input including cache hits, not output or a forecast. A shorter
-prompt therefore shows up one request later. On gptel, missing input reads as zero;
-the window appears only when declared or configured. Compaction summaries
-add to totals without advancing the turn or changing the reading. The
-admission estimate is independent. Elapsed time starts at the first request.
+prompt therefore shows up one request later. On gptel, missing input reads as zero.
+Compaction summaries add to totals without advancing the turn or changing the
+reading. The admission estimate is independent. Elapsed time starts at the first request.
 
 Claude Code delivers the latest measured reading as a reminder at prompt
 submission or a tool-batch hook. Only a receipt marks it delivered. It counts
@@ -335,9 +336,13 @@ native session has its own IDs. Reported final prompt totals still apply.
 The denominator is Claude's resolved automatic compaction threshold, not
 model capacity (`usage_update.size`). The adapter's `used` includes output
 and can be a placeholder after compaction. Neither value sets the meter.
-Replacing or resuming a query, receiving a configuration update (including
-a model change) or starting a new sample retires the denominator until a
-matching [policy read](compaction.md#working-selection-on-claude-code).
+Keep the latest validated [policy read](compaction.md#working-selection-on-claude-code)
+for the exact SDK model and `[1m]` selector across samples, queries and sessions.
+Another Emacs learns a changed limit from its own next validated reading or
+from the saved file on its next cold start, not from live file updates.
+A switch uses Claude's acknowledged model, resolving pinned aliases before lookup.
+Until the first such reading, use the model catalog minus the 33,000-token reserve, or
+`/ unknown` for an unlisted model.
 Native compaction or a fresh conversation also retires the input reading
 until another sample, without resetting totals.
 Missing input counters suppress the reading; incomplete totals and unavailable

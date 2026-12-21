@@ -90,18 +90,20 @@ assistant frame per message ID in a query it forwards the frame and reads
 `getContextUsage({detail: 'summary'})` on that query, except for the query's
 first message ID. That read can precede the query's first inference and
 return a provisional policy, such as a 1M window, with no field marking it,
-so a fresh or resumed query leaves the denominator unknown until its second
-message. The adapter does not wait for the read. Niwa discards results after
-250 ms. Niwa never requests full detail for the meter.
+so a fresh or resumed query keeps the existing model window instead. The
+adapter does not wait for the read. Niwa discards results after 250 ms and
+never requests full detail for the meter.
 
 `_niwa/compactPolicy` reports the sample identity and policy fields, not
 prompt content. Require the same session, query and model, observed API
 usage, enabled automatic compaction and exactly one buffer. The SDK's input,
 output, cache read and cache creation counts must all be nonnegative integers.
-The threshold plus the buffer must equal the raw token limit. A missing or
-incompatible adapter interface, timeout or invalid sample leaves the denominator
-unknown. After a model switch, duplicate frames can update token counts but
-only a new sample can restore the denominator.
+The threshold plus the buffer must equal the raw token limit. Buffers share
+the latest validated threshold per SDK model and selector in this Emacs.
+Each validation atomically replaces one cold-start file under
+`niwa-user-dir/meter-windows/`. A failed write, timeout or invalid sample
+leaves the live [meter window](reminders.md#context-meter-opt-in) intact.
+Duplicate frames can refine counts but cannot rearm a retired policy read.
 
 ## Compaction flow
 

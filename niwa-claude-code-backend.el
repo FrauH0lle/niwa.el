@@ -97,21 +97,33 @@ Keep this location stable to resume the installed CLI's retained histories."
 (cl-defmethod niwa-engine-text-unavailable ((_backend niwa-claude-code-backend))
   (niwa-claude-code-unavailable-reason))
 
+(defun niwa-claude-code--option (session category)
+  "Return SESSION's reported configuration option for CATEGORY."
+  (cl-find category (alist-get 'configOptions session)
+           :key (lambda (row) (alist-get 'category row)) :test #'equal))
+
+(defun niwa-claude-code--with-selector (id selection)
+  "Return ID with the extended-context selector from SELECTION, if present."
+  (if (and selection (string-suffix-p "[1m]" selection) (not (string-suffix-p "[1m]" id)))
+      (concat id "[1m]")
+    id))
+
+(defun niwa-claude-code--model-override (name)
+  "Return the model ID pinned for alias NAME, if any."
+  (when-let* ((alias (assoc (string-remove-suffix "[1m]" name) niwa-claude-code--aliases))
+              (id (getenv (format "ANTHROPIC_DEFAULT_%s_MODEL" (upcase (car alias)))))
+              ((not (string-empty-p id))))
+    (niwa-claude-code--with-selector id name)))
+
 (defun niwa-claude-code--context-window (name)
   "Return NAME's native context budget in thousands of tokens, or nil.
 Honor explicit extended-context opt-out and alias environment overrides."
-  (let* ((alias (assoc (string-remove-suffix "[1m]" name)
-                       niwa-claude-code--aliases))
-         (override (and alias
-                        (getenv (format "ANTHROPIC_DEFAULT_%s_MODEL"
-                                        (upcase (car alias))))))
-         (override (and override (not (string-empty-p override)) override))
+  (let* ((override (niwa-claude-code--model-override name))
          (resolved (or override name))
          (window
           (cond
-           ((or (string-suffix-p "[1m]" name)
-                (string-suffix-p "[1m]" resolved)) 1000)
-           ((and alias (not override)) 1000)
+           ((string-suffix-p "[1m]" resolved) 1000)
+           ((and (not override) (assoc name niwa-claude-code--aliases)) 1000)
            (t (cdr (assoc resolved niwa-claude-code--context-windows))))))
     (if (and window (equal (getenv "CLAUDE_CODE_DISABLE_1M_CONTEXT") "1"))
         (min window 200)

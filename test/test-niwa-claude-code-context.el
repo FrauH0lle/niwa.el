@@ -925,8 +925,8 @@
 
 ;;; Model-directed meter
 
-(defun niwa-claude-code-context-test--sample (id input read output &optional kind)
-  "Return SDK sample ID with INPUT, cache READ and OUTPUT token counts.
+(defun niwa-claude-code-context-test--sample (id input read output &optional kind model)
+  "Return SDK sample ID with INPUT, cache READ and OUTPUT counts for MODEL.
 If KIND is non-nil, return that system notification instead."
   (if kind
       `((method . "_claude/sdkMessage")
@@ -934,7 +934,7 @@ If KIND is non-nil, return that system notification instead."
     `((method . "_claude/sdkMessage")
       (params . ((sessionId . "native")
                  (message . ((type . "assistant")
-                            (message . ((id . ,id) (model . "sonnet")
+                            (message . ((id . ,id) (model . ,(or model "sonnet"))
                                         (usage . ((input_tokens . ,input)
                                                   (cache_creation_input_tokens . 0)
                                                   (cache_read_input_tokens . ,read)
@@ -952,14 +952,18 @@ MODE is the buffer's `niwa-compaction'."
   (declare (indent 1))
   `(niwa-engine-test--with-session
      (insert "Question?\n\n")
-     (setq-local niwa-compaction ,mode)
+     (setq-local niwa-compaction ,mode niwa-user-dir root
+                 process-environment (copy-sequence process-environment))
+     (setenv "CLAUDE_CODE_DISABLE_1M_CONTEXT" nil)
+     (setenv "ANTHROPIC_DEFAULT_SONNET_MODEL" nil)
      (setf (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)))
      (niwa-claude-code-context-system request "sys")
      (let ((body (niwa-claude-code-context-prepare request)))
        (when body
          (niwa-claude-code-context-observe
           request (niwa-claude-code-context-test--hook-receipt body))))
-     ,@body))
+     (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal)))
+       ,@body)))
 
 (niwa-deftest niwa-claude-code-context-meter (:quiet t)
   ,test
@@ -1005,7 +1009,7 @@ MODE is the buffer's `niwa-compaction'."
       (should (= 1 (niwa-engine-test--count-evidence "\\[harness\\] turn 1"))))
     (let ((body (niwa-claude-code-context-test--meter-turn
                  request (niwa-claude-code-context-test--sample "m2" 12 40 7))))
-      (should (string-search "[harness] turn 2 | context 52 tokens" body))
+      (should (string-search "[harness] turn 2 | context 52 / 367,000 tokens" body))
       (should (string-search "total in 92 (cached 70) out 12" body))
       (niwa-claude-code-context-observe
        request (niwa-claude-code-context-test--hook-receipt body))))
@@ -1019,13 +1023,93 @@ MODE is the buffer's `niwa-compaction'."
                    request (niwa-claude-code-context-test--sample "m2" 12 40 7)))
       (niwa-claude-code-context-observe request (niwa-claude-code-context-test--hook-receipt first))
       (let ((second (niwa-claude-code-context-prepare request)))
-        (should (string-search "[harness] turn 2 | context 52 tokens" second))
+        (should (string-search "[harness] turn 2 | context 52 / 967,000 tokens" second))
         (niwa-claude-code-context-observe request (niwa-claude-code-context-test--hook-receipt first))
         (should (equal 2 (car (niwa-claude-code-usage-meter-reading request))))
         (should-not (niwa-claude-code-context-prepare request))
         (niwa-claude-code-context-observe request (niwa-claude-code-context-test--hook-receipt second))
         (should-not (niwa-claude-code-usage-meter-reading request))
         (should (= 1 (niwa-engine-test--count-evidence "\\[harness\\] turn 2"))))))
+
+  :doc "retained-agent recovery measures the next turn against the acknowledged model"
+  (niwa-claude-code-context-test--with-meter t
+    (let* ((frozen (niwa-agent-configuration--create
+                    :context-editing-p t :request-locals '((gptel-model . claude-sonnet-5))))
+           (child (niwa-agent-invocation--create :frozen-configuration frozen :buffer buffer)))
+      (setq-local niwa--agent-invocation child)
+      (setf (niwa-engine-info child)
+            (list :model 'claude-sonnet-5 :buffer buffer :niwa-native-eval t :niwa-request request))
+      (niwa-claude-code-usage-observe
+       child (niwa-claude-code-context-test--sample "m1" 10 30 5 nil "claude-sonnet-5"))
+      (niwa-agent-exec-acknowledge-provider child 'claude-sonnet-4-6 nil)
+      (should (= 167000 (plist-get (cdr (niwa-claude-code-usage-meter-reading child t)) :window)))
+      (niwa-claude-code-usage-observe
+       child (niwa-claude-code-context-test--sample "m2" 10 30 5 nil "claude-sonnet-4-6"))
+      (niwa-agent-exec-acknowledge-provider child 'claude-sonnet-5 nil)
+      (should (= 967000 (plist-get (cdr (niwa-claude-code-usage-meter-reading child t)) :window)))))
+
+  :doc "a pinned alias switching to [1m] keeps the selector for the catalog and cache"
+  (niwa-claude-code-context-test--with-meter t
+    (setenv "ANTHROPIC_DEFAULT_SONNET_MODEL" "claude-sonnet-4-6")
+    (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :model 'sonnet))
+    (niwa-claude-code-usage-observe
+     request (niwa-claude-code-context-test--sample "m1" 10 30 5 nil "claude-sonnet-4-6"))
+    (should (= 167000 (plist-get (niwa-claude-code-usage-meter-snapshot) :window)))
+    (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :model "sonnet[1m]"))
+    (should (string-search "context 40 / 967,000 tokens"
+                           (json-serialize (niwa-claude-code-context-prompt request [])))))
+
+  :doc "an incoming pinned alias uses its exact SDK model's validated window"
+  (niwa-claude-code-context-test--with-meter t
+    (niwa-claude-code-usage-observe
+     request (niwa-claude-code-context-test--sample "m1" 10 30 5 nil "claude-sonnet-5"))
+    (niwa-claude-code-usage--window "claude-sonnet-4-6" 367000)
+    (setenv "ANTHROPIC_DEFAULT_SONNET_MODEL" "claude-sonnet-4-6")
+    (setf (niwa-engine-info request)
+          (plist-put (niwa-engine-info request) :model (niwa-claude-code--model "sonnet")))
+    (should (string-search "context 40 / 367,000 tokens"
+                           (json-serialize (niwa-claude-code-context-prompt request [])))))
+
+  :doc "the recovered model wins over the requested model on the incoming prompt"
+  (niwa-claude-code-context-test--with-meter t
+    (niwa-claude-code-usage-observe
+     request (niwa-claude-code-context-test--sample "m1" 10 30 5 nil "claude-sonnet-5"))
+    (setf (niwa-engine-info request)
+          (append (niwa-engine-info request)
+                  '(:model claude-sonnet-5 :niwa-acknowledged-model "claude-sonnet-4-6")))
+    (should (string-search "context 40 / 167,000 tokens"
+                           (json-serialize (niwa-claude-code-context-prompt request [])))))
+
+  :doc "a recovered sample remembers the acknowledged selection, not the failed request"
+  (niwa-claude-code-context-test--with-meter t
+    (setf (niwa-engine-info request)
+          (append (niwa-engine-info request)
+                  '(:model claude-sonnet-5 :niwa-acknowledged-model "claude-sonnet-4-6")))
+    (niwa-claude-code-usage-observe
+     request (niwa-claude-code-context-test--sample "m1" 10 30 5 nil "claude-sonnet-4-6"))
+    (setf (niwa-engine-info request)
+          (plist-put (niwa-engine-info request) :niwa-acknowledged-model "claude-sonnet-5"))
+    (should (string-search "context 40 / 967,000 tokens"
+                           (json-serialize (niwa-claude-code-context-prompt request [])))))
+
+  :doc "the same configured alias keeps its exact SDK model window on the next prompt"
+  (niwa-claude-code-context-test--with-meter t
+    (setf (niwa-engine-info request)
+          (plist-put (niwa-engine-info request) :model (niwa-claude-code--model "sonnet")))
+    (niwa-claude-code-usage-observe
+     request (niwa-claude-code-context-test--sample "m1" 10 30 5 nil "claude-sonnet-4-6"))
+    (should (string-search "context 40 / 167,000 tokens"
+                           (json-serialize (niwa-claude-code-context-prompt request [])))))
+
+  :doc "the incoming turn measures the previous input against the new model"
+  (niwa-claude-code-context-test--with-meter t
+    (niwa-claude-code-usage-observe
+     request (niwa-claude-code-context-test--sample "m1" 10 30 5 nil "claude-sonnet-5"))
+    (should (= 967000 (plist-get (niwa-claude-code-usage-meter-snapshot) :window)))
+    (setf (niwa-engine-info request)
+          (plist-put (niwa-engine-info request) :model (niwa-claude-code--model "claude-sonnet-4-6")))
+    (should (string-search "context 40 / 167,000 tokens"
+                           (json-serialize (niwa-claude-code-context-prompt request [])))))
 
   :doc "native defaults leave the ordinary prompt bytes unchanged after a measured sample"
   (dolist (mode '(legacy nil))
@@ -1223,9 +1307,13 @@ MODE is the buffer's `niwa-compaction'."
   (dolist (mode '(t legacy))
     (niwa-engine-test--with-claude-session
       :file-workspace t
-      (let ((file (file-name-concat root "evidence.txt")))
+      (let ((file (file-name-concat root "evidence.txt"))
+            (niwa-claude-code-usage--windows (make-hash-table :test #'equal))
+            (process-environment (copy-sequence process-environment)))
+        (setenv "CLAUDE_CODE_DISABLE_1M_CONTEXT" nil)
+        (setenv "ANTHROPIC_DEFAULT_SONNET_MODEL" nil)
         (write-region "Evidence" nil file nil 'silent)
-        (setq-local niwa-compaction mode
+        (setq-local niwa-compaction mode niwa-user-dir root
                     gptel-system-prompt "Meter fixture"
                     gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
@@ -1252,9 +1340,9 @@ MODE is the buffer's `niwa-compaction'."
           (ert-info ((format "mode=%S" mode))
             (should (eq 'success (plist-get (niwa-engine-info request) :niwa-acp-outcome)))
             (should (= (if (eq mode t) 1 0)
-                       (niwa-engine-test--count-evidence "\\[harness\\] turn 1 | context 40 tokens")))
+                       (niwa-engine-test--count-evidence "\\[harness\\] turn 1 | context 40 / 967,000 tokens")))
             (should (= (if (eq mode t) 1 0)
-                       (niwa-engine-test--count-evidence "\\[harness\\] turn 2 | context 42 tokens")))))))))
+                       (niwa-engine-test--count-evidence "\\[harness\\] turn 2 | context 42 / 967,000 tokens")))))))))
 
 (provide 'test-niwa-claude-code-context)
 ;;; test-niwa-claude-code-context.el ends here

@@ -95,11 +95,6 @@ READY runs once the native conversation started and the prompt is submitted."
                   :control #'niwa-claude-code--workload-control))
      prompt tools callback before-tool boundary)))
 
-(defun niwa-claude-code--option (session category)
-  "Return SESSION's reported configuration option for CATEGORY."
-  (cl-find category (alist-get 'configOptions session)
-           :key (lambda (row) (alist-get 'category row)) :test #'equal))
-
 (defun niwa-claude-code--check-model (backend session)
   "Cache BACKEND's SESSION catalog and return its effort option.
 The caller has already validated the selected model against SESSION."

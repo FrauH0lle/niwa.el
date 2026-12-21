@@ -6,14 +6,19 @@
 ;; cost twice.  The adapter's final prompt total remains terminal authority.
 ;;
 ;; The session meter reuses the latest sample's input counters.  ACP reports
-;; capacity, not when Claude will compact.  Only the same sample's resolved
-;; SDK policy supplies the denominator.  Price each sample at its own
+;; capacity, not when Claude will compact.  Keep the latest SDK policy by
+;; model across queries and samples.  Price each sample at its own
 ;; reported model's rates, never at the configured alias.
 
 ;;; Code:
 
+(require 'niwa-claude-code-backend)
 (require 'niwa-engine)
 (require 'niwa-meter-pricing)
+
+;; `niwa-agents'
+(declare-function niwa-agent-configuration-request-locals "niwa-agents" (cl-x) t)
+(declare-function niwa-agent-invocation-frozen-configuration "niwa-agents" (cl-x) t)
 
 ;; `niwa-working-context'
 (autoload 'niwa-working-context-buffer-p "niwa-working-context")
@@ -92,6 +97,57 @@ Isolated native workloads never participate."
            for new = (plist-get row key)
            append (list key (and old new (+ old new)))))
 
+(defvar niwa-claude-code-usage--windows (make-hash-table :test #'equal)
+  "Newest (VALIDATION-TIME-NS . WINDOW) per SDK model and selector in this Emacs.
+A nil value records a cold lookup without a usable reading.")
+
+(defun niwa-claude-code-usage--window-file (model)
+  "Return the cold-start file for MODEL's validated compaction threshold."
+  (file-name-concat niwa-user-dir "meter-windows" (concat (secure-hash 'sha256 model) ".eld")))
+
+(defun niwa-claude-code-usage--read-window (file)
+  "Read one (VALIDATION-TIME-NS . WINDOW) from FILE, rejecting trailing data."
+  (when-let* ((attrs (file-attributes file))
+              (modes (file-attribute-modes attrs))
+              ((string-prefix-p "-" modes)))
+    (with-temp-buffer
+      ;; One byte beyond the longest valid record rejects a valid prefix.
+      (insert-file-contents-literally file nil 0 31)
+      (save-match-data
+        (when (looking-at (rx string-start "(" (group (any "1-9") (** 0 18 digit))
+                              " . " (group (any "1-9") (** 0 5 digit)) ")" string-end))
+          (cons (string-to-number (match-string 1)) (string-to-number (match-string 2))))))))
+
+(defun niwa-claude-code-usage--window (model &optional validated)
+  "Return MODEL's shared window, recording VALIDATED when supplied.
+The file seeds this Emacs once.  Failed writes never roll back a validation."
+  (when model
+    (let* ((latest (gethash model niwa-claude-code-usage--windows 'cold))
+           (file (and (or validated (eq latest 'cold)) (niwa-claude-code-usage--window-file model))))
+      (when (eq latest 'cold)
+        (setq latest (condition-case nil (niwa-claude-code-usage--read-window file) (file-error nil)))
+        (puthash model latest niwa-claude-code-usage--windows))
+      (when validated
+        (let ((time (car (time-convert nil 1000000000))))
+          (when (> time (or (car latest) 0))
+            (setq latest (cons time validated))
+            (puthash model latest niwa-claude-code-usage--windows))
+          (condition-case nil (niwa--write-private-data-file file latest) (file-error nil))))
+      (or (cdr latest)
+          (when-let* ((size (niwa-claude-code--context-window model)))
+            (- (* size 1000) 33000))))))
+
+(defun niwa-claude-code-usage--selected-model (owner &optional query-model)
+  "Resolve QUERY-MODEL or OWNER's acknowledged or requested model."
+  (let* ((info (niwa-engine-info owner))
+         (acknowledged
+          (if (niwa-request-p owner) (plist-get info :niwa-acknowledged-model)
+            (when-let* ((frozen (niwa-agent-invocation-frozen-configuration owner)))
+              (alist-get 'gptel-model (niwa-agent-configuration-request-locals frozen))))))
+    (when-let* ((model (or query-model acknowledged (plist-get info :model)))
+                (name (gptel--model-name model)))
+      (or (niwa-claude-code--model-override name) name))))
+
 (defun niwa-claude-code-usage--meter-request (owner &optional sample row new session model)
   "Replace OWNER's request totals and update the latest SAMPLE from ROW.
 NEW means the first observation of SAMPLE in the SDK usage table.
@@ -99,17 +155,15 @@ SESSION and MODEL identify the native sample eligible for a policy read."
   (niwa-claude-code-usage--with-meter owner
     (when new
       (cl-incf (plist-get meter :turn))
-      (setf (plist-get meter :last-id) sample
-            (plist-get meter :policy-key) nil
-            (plist-get meter :threshold) nil))
-    (when (and sample (equal sample (plist-get meter :last-id)))
-      (when (and (stringp session) (not (string-empty-p session))
-                 (stringp model) (not (string-empty-p model)))
-        (let ((key (list session sample model)))
-          (unless (equal key (plist-get meter :policy-key))
-            ;; Replays can refine counters, never re-arm a retired policy.
-            (setf (plist-get meter :policy-key) (and new key)
-                  (plist-get meter :threshold) nil))))
+      (setf (plist-get meter :last-id) (cons session sample)
+            (plist-get meter :model) nil
+            (plist-get meter :selected) (niwa-claude-code-usage--selected-model owner (plist-get meter :query-model))
+            (plist-get meter :policy-key) (and (stringp session) (not (string-empty-p session))
+                                               (cons session sample))))
+    (when (and sample (equal (cons session sample) (plist-get meter :last-id)))
+      ;; A streamed sample can acquire its model later, but never rearm a retired read.
+      (when (and (not (plist-get meter :model)) (stringp model) (not (string-blank-p model)))
+        (setf (plist-get meter :model) model))
       (setf (plist-get meter :context)
             (cl-loop for key in '(input_tokens cache_creation_input_tokens cache_read_input_tokens)
                      for n = (alist-get key row)
@@ -132,12 +186,17 @@ SESSION and MODEL identify the native sample eligible for a policy read."
                                (not (plist-get info :niwa-usage-cached-gap))
                                (plist-get tokens :cached)))))))
 
-(defun niwa-claude-code-usage-meter-launch (owner)
-  "Retire query-local policy and capacity if OWNER uses the meter.
+(defun niwa-claude-code-usage-meter-launch (owner &optional config)
+  "Retire pending policy reads and capacity if OWNER uses the meter.
+An in-query CONFIG update selects the model for subsequent samples only.
 Return non-nil to request sampling on the new or resumed query."
   (niwa-claude-code-usage--with-meter owner
+    (if config
+        (when-let* ((model (alist-get 'currentValue (niwa-claude-code--option config "model")))
+                    ((stringp model)) ((not (string-blank-p model))))
+          (setf (plist-get meter :query-model) model))
+      (setf (plist-get meter :query-model) nil))
     (setf (plist-get meter :policy-key) nil
-          (plist-get meter :threshold) nil
           (plist-get meter :capacity) nil)
     (niwa-working-context-buffer-p (current-buffer))))
 
@@ -164,23 +223,28 @@ measured sample re-arms the reading."
     (setf (plist-get meter :context) nil
           (plist-get meter :last-id) nil
           (plist-get meter :capacity) nil
-          (plist-get meter :policy-key) nil
-          (plist-get meter :threshold) nil)))
+          (plist-get meter :policy-key) nil)))
 
-(defun niwa-claude-code-usage-meter-snapshot ()
-  "Return this buffer's latest measured totals without consuming delivery."
+(defun niwa-claude-code-usage-meter-snapshot (&optional incoming)
+  "Return measured totals without consuming delivery, for INCOMING if switched.
+An unchanged configured alias still uses the exact SDK model of the sample."
   (let* ((meter niwa-claude-code-usage--meter)
-         (context (plist-get meter :context)))
+         (context (plist-get meter :context))
+         (selected (plist-get meter :selected))
+         (model (if (and incoming (not (equal incoming selected))) incoming
+                  (when-let* ((id (plist-get meter :model)))
+                    (niwa-claude-code--with-selector id selected)))))
     (when (natnump context)
       (append (list :turn (plist-get meter :turn) :context context
-                    :window (plist-get meter :threshold)
+                    :window (niwa-claude-code-usage--window model)
                     :capacity (plist-get meter :capacity)
                     :started (plist-get meter :started))
               (niwa-claude-code-usage--fold
                (plist-get meter :closed) (cdr (plist-get meter :current)))))))
 
-(defun niwa-claude-code-usage-meter-reading (owner)
+(defun niwa-claude-code-usage-meter-reading (owner &optional turn-start)
   "Return OWNER's undelivered meter as (TURN . SUM), or nil.
+At TURN-START measure against the incoming model after a switch.
 SUM is the plist `niwa-reminders-context-meter-format' takes.  Nil without a
 new measured sample since the last delivery.  Totals are omitted, never
 guessed, once any request's counters were incomplete or a price was unknown."
@@ -189,7 +253,8 @@ guessed, once any request's counters were incomplete or a price was unknown."
       (when (and (niwa-working-context-buffer-p (current-buffer))
                  (> turn (or (plist-get meter :delivered) 0))
                  (natnump (plist-get meter :context)))
-        (cons turn (niwa-claude-code-usage-meter-snapshot))))))
+        (cons turn (niwa-claude-code-usage-meter-snapshot
+                    (and turn-start (niwa-claude-code-usage--selected-model owner))))))))
 
 (defun niwa-claude-code-usage-meter-delivered (owner turn)
   "Record that OWNER's meter reading for TURN reached Claude."
@@ -228,13 +293,16 @@ Cache creation contributes to normalized input; cached reads stay separate."
                 (setf (plist-get meter :capacity) (and (natnump size) (> size 0) size)))))
            ;; The adapter publishes a whole config, not the changed field.
            ;; Its model alias need not equal the model on the SDK sample.
-           ("config_option_update" (niwa-claude-code-usage-meter-launch owner)))))
+           ("config_option_update" (niwa-claude-code-usage-meter-launch owner update)))))
       ("_niwa/compactPolicy"
        (niwa-claude-code-usage--with-meter owner
-         (when (equal (plist-get meter :policy-key)
-                      (list (alist-get 'sessionId params) (alist-get 'id params)
-                            (alist-get 'model params)))
-           (setf (plist-get meter :threshold) (niwa-claude-code-usage--threshold params)))))))
+         (when-let* ((model (plist-get meter :model))
+                     ((equal model (alist-get 'model params)))
+                     ((equal (plist-get meter :policy-key)
+                             (cons (alist-get 'sessionId params) (alist-get 'id params))))
+                     (threshold (niwa-claude-code-usage--threshold params)))
+           (niwa-claude-code-usage--window
+            (niwa-claude-code--with-selector model (plist-get meter :selected)) threshold))))))
   (when (equal "_claude/sdkMessage" (alist-get 'method notification))
     (let* ((params (alist-get 'params notification))
            (session (alist-get 'sessionId params))
