@@ -131,7 +131,8 @@ test('a phone lobby row opens its session; Rename, Delete and Refresh wait in me
     assert.ok((await rect(rows.nth(5))).bottom <= PHONE.height, 'six sessions fit');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     // A closed group still receives live patches, and expanding it exposes the row.
-    await page.push[lobbyRoom.id]({...listing, sessions: [...sessions,
+    const longList = Array.from({length: 30}, (_, i) => ({...sessions[i % sessions.length], id: `row${i}`}));
+    await page.push[lobbyRoom.id]({...listing, sessions: [...longList,
       {id: 'job', name: 'Scheduled check', sessionOrigin: 'auto'}]});
     const automatic = page.locator('#lobby-automatic');
     await automatic.waitFor();
@@ -144,13 +145,16 @@ test('a phone lobby row opens its session; Rename, Delete and Refresh wait in me
     await job.getByRole('button', {name: 'More actions for Scheduled check'}).tap();
     const action = page.getByRole('button', {name: 'Rename Scheduled check'});
     await action.focus();
-    await page.push[lobbyRoom.id]({...listing, sessions: [...sessions,
-      {id: 'job', name: 'Scheduled check', sessionOrigin: 'user'}]});
+    await page.push[lobbyRoom.id]({...listing, sessions: [
+      {id: 'job', name: 'Scheduled check', sessionOrigin: 'user'}, ...longList]});
     await automatic.waitFor({state: 'hidden'});
     assert.equal(await action.isVisible(), true);
     assert.equal(await action.evaluate(node => node === document.activeElement), true);
+    const menu = await rect(page.locator('.lobby-row-menu:popover-open'));
+    assert.ok(menu.top >= 0 && menu.bottom <= PHONE.height, `menu bounds: ${menu.top}..${menu.bottom}`);
+    await action.tap({trial: true});
     await page.push[lobbyRoom.id](listing);
-    await automatic.waitFor({state: 'hidden'});
+    await page.locator('#lobby-list > li[data-id=job]').waitFor({state: 'detached'});
     // Rename and Delete appear only from the row's menu, which a pushed listing leaves open.
     const rename = rows.nth(1).getByRole('button', {name: 'Rename Phone audit'});
     assert.equal(await rename.isVisible(), false);

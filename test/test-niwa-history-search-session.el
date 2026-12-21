@@ -1205,6 +1205,50 @@
       (niwa-workspace-clear-registry)
       (delete-directory root t))))
 
+(niwa-deftest niwa-history-session-live-revalidation ()
+  ,test
+  (test)
+  :doc "Root searches and reads recheck the live segment, not unrelated sidecar saves"
+  (dolist (operation '(read grep))
+    (let* ((root (make-temp-file "niwa-history-live-proof-" t))
+           (workspace (test-niwa-session-persistence--make-workspace root))
+           (source (test-niwa-history-search--source workspace "source" "Saved decision.\n"))
+           (session (car source)) (buffer (cdr source))
+           (link (format "sessions://%s/history/root" (niwa-session-session-id session)))
+           (mapper (if (eq operation 'grep) 'niwa-tool-fs-search--shared-output
+                     'niwa-tool-fs-read--virtual-text))
+           (original (symbol-function mapper)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (niwa-session-artifacts-rotate-segment session buffer "Summary")
+            (goto-char (point-max))
+            (insert "Unsaved decision.\n")
+            (dolist (edit '(nil t))
+              (let ((head (plist-get (niwa-session-publication session) :head)) hit)
+                (cl-letf (((symbol-function mapper)
+                           (lambda (&rest args)
+                             (prog1 (setq hit (apply original args))
+                               (when edit
+                                 (with-current-buffer buffer
+                                   (goto-char (point-min))
+                                   (search-forward "Unsaved")
+                                   (replace-match "Revised" t t)))
+                               (test-niwa-session-persistence--edit-sidecar session #'identity)))))
+                  (let ((result (if (eq operation 'grep)
+                                    (test-niwa-history-session--call
+                                     (not edit) "grep" :path link :pattern "Unsaved" :output_mode "content")
+                                  (test-niwa-history-session--call (not edit) "read" :file_path link))))
+                    (should (string-search "Unsaved decision." hit))
+                    (should-not (equal head (plist-get (niwa-session-publication session) :head)))
+                    (if edit
+                        (progn (should (string-search "Conversation changed" result))
+                               (should-not (string-search "Unsaved" result)))
+                      (should (string-search "Unsaved decision." result))))))))
+        (niwa-execution-teardown-all)
+        (test-niwa-session-persistence--release-and-kill buffer session)
+        (niwa-workspace-clear-registry)
+        (delete-directory root t)))))
+
 (niwa-deftest niwa-history-session-revalidate
   (:doc "A saved grep result cannot outlive its publication or the caller's audience")
   (let* ((root (make-temp-file "niwa-history-revalidate-" t))

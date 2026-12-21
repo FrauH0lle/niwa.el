@@ -610,6 +610,12 @@ An agent or queue save republishes the sidecar even between read steps."
                   :prompt-index :forked-from-session-id :history-copy-boundary
                   :output-bindings))))
 
+(defun niwa-history-search--live-proof (caller)
+  "Identify CALLER's live segment, including text and property edits."
+  (let ((buffer (niwa-session-root-buffer caller)))
+    (when (buffer-live-p buffer)
+      (list buffer (niwa-session-current-segment caller) (buffer-modified-tick buffer)))))
+
 (iter-defun niwa-history-search--conversation (caller components root operation &optional links)
   "Yield CALLER's conversation for COMPONENTS at ROOT for OPERATION and LINKS."
   (pcase-let* ((`(,publication ,data) (niwa-history-search--observed-root caller (car components)))
@@ -619,6 +625,7 @@ An agent or queue save republishes the sidecar even between read steps."
                (turns (equal (caddr components) "turns"))
                (own (equal (niwa-session-session-id caller) (car components)))
                (last (plist-get data :current-segment))
+               (live-proof nil)
                (parts nil))
     (cond
      ((and turns (nth 3 components))
@@ -638,10 +645,11 @@ An agent or queue save republishes the sidecar even between read steps."
                                (not (or attachments turns)) attachments)
                             (niwa-history-search-project-segment number data caller))))
                (part (if (and own (not turns) (not attachments) (= number last))
-                         (let ((live (niwa-session-root-buffer caller)))
-                           (unless (and (buffer-live-p live) (eql last (niwa-session-current-segment caller)))
+                         (progn
+                           (setq live-proof (niwa-history-search--live-proof caller))
+                           (unless (eql last (cadr live-proof))
                              (error "Live root conversation changed or unavailable"))
-                           (with-current-buffer live
+                           (with-current-buffer (car live-proof)
                              (if (eq operation 'grep)
                                  (niwa-history-search--live-parts publication logical project)
                                (funcall project))))
@@ -670,6 +678,7 @@ An agent or queue save republishes the sidecar even between read steps."
                                (iter-yield-from
                                 (niwa-history-search--root-document root (apply #'append (nreverse parts)))))
                               (t (string-join (nreverse parts) "\n\n")))
+                      :live-proof live-proof
                       :proof (niwa-history-search--conversation-proof publication data)))))
 
 ;;;###autoload
@@ -692,7 +701,7 @@ handler result; owner teardown drops delivery and releases owned resources."
          (invocation niwa--agent-invocation)
          (view (null args))
          (args (plist-put (copy-sequence args) :operation operation))
-         directory iterator timer helper finished stepping delivery skipped resume-step proof)
+         directory iterator timer helper finished stepping delivery skipped resume-step proof live-proof)
     (cl-labels
      ((cleanup ()
         ;; A producer may settle or be cancelled while its launch is still
@@ -720,6 +729,8 @@ handler result; owner teardown drops delivery and releases owned resources."
                                                            (niwa-history-search--observed-root
                                                             caller (car components))))
                                      (equal allowed-ids (niwa-coordination-external-task-ids caller)))
+                                   (or (not live-proof)
+                                       (equal live-proof (niwa-history-search--live-proof caller)))
                                    (equal caller-id (niwa-session-session-id caller))
                                    (eq workspace (niwa-session-workspace (niwa-session-audit-target caller))))
                             (error nil))))
@@ -739,7 +750,8 @@ handler result; owner teardown drops delivery and releases owned resources."
           (cleanup)))
       (teardown () (cancel t))
       (conversation (value)
-        (setq proof (plist-get value :proof) skipped (plist-get value :skipped))
+        (setq proof (plist-get value :proof) live-proof (plist-get value :live-proof)
+              skipped (plist-get value :skipped))
         (let ((text (plist-get value :ready)))
           (cond
            ((and (eq operation 'read) (listp text) (plist-get text :bytes))

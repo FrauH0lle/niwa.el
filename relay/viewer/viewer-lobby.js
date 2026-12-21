@@ -631,7 +631,12 @@
       const replacing = id => target === autoList ? sessionItems.get(id)?.item
         : Array.from(target.children).find(item => item.dataset.id === id);
       // An open row menu opens again on its new row, before focus returns to it.
-      if (reopen) replacing(reopen)?.querySelector('.lobby-row-menu')?.showPopover();
+      if (reopen) {
+        const item = replacing(reopen);
+        // Position the popover only after its trigger is back in view.
+        item?.scrollIntoView({block: 'nearest', behavior: 'instant'});
+        item?.querySelector('.lobby-row-menu')?.showPopover();
+      }
       if (retain) replacing(row.dataset.id)?.querySelectorAll('button')[index]?.focus({preventScroll: true});
     }
 

@@ -592,7 +592,9 @@ Every operation observes current session authority. Portable discovery follows
 only a committed, validated publication and verifies artifact bytes before
 projection reuse. Before delivering a session history or attachment result,
 Niwa rechecks the audience, published artifacts, exchange index, fork boundary
-and private output bindings. A sidecar-only update to the queue or agent state
+and private output bindings. Owner reads and searches that project a live root
+segment also recheck its buffer, segment number and modification tick before
+delivery. A sidecar-only update to the queue or agent state
 does not invalidate the result. PID sidecars are also read in a fresh pinned batch and passed
 through the native schema classification; previous summary fingerprints do not
 stand in for those reads. Disposable projections share a 64 MiB payload budget
