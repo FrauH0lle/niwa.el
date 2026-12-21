@@ -1825,7 +1825,8 @@ them are set, so the committing save keeps them."
                                        :created-at 1795176000 :due 1795180800
                                        :expires-at nil :status 'pending))
                            (restorable
-                            (progn (setf (niwa-session-schedules session) (list fired))
+                            (progn (setf (niwa-session-origin session) 'auto
+                                         (niwa-session-schedules session) (list fired))
                                    (publish "Original transcript\n" 1)))
                            (rewound
                             (progn (setf (niwa-session-schedules session) (list live))
@@ -1845,7 +1846,13 @@ them are set, so the committing save keeps them."
                             #'ignore))
                         (should
                          (niwa-session-rewind-restore-head
-                          session buffer restorable)))
+                          session buffer restorable
+                          (lambda (_impact) (setf (niwa-session-origin session) 'user)))))
+                      (should (eq 'user (niwa-session-origin session)))
+                      (should (eq 'user (plist-get
+                                         (niwa-session-codec-read
+                                          (plist-get (niwa-session-publication-read session-dir) :sidecar))
+                                         :origin)))
                       ;; The restore is itself a new committed head, and
                       ;; the superseded transcript and turn count are live
                       ;; again.

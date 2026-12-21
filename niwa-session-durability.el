@@ -1780,7 +1780,7 @@ an explicit takeover."
   "Delete SESSION-DIR only under LEASE's exact, newest, unexpired authority.
 Reobserve all blockers, then prove their absence under the election lock.
 ALLOW-UNREADABLE accepts loss only when the mailbox cannot be read.
-EXPIRY requires absence of workspace schedule binding pins."
+EXPIRY requires its observed `:head' and absence of schedule binding pins."
   (when (niwa-session-control-fs-async-busy-p session-dir)
     (error "Session deletion refused: a local control program is still pending"))
   (let* ((assessment (niwa-session-durability-cleanup-assessment session-dir))
@@ -1795,6 +1795,9 @@ EXPIRY requires absence of workspace schedule binding pins."
                  (equal bytes (niwa-session-durability-record-bytes head))
                  (null (remq 'live-owner (remq 'schedule-pins (plist-get assessment :reasons)))))
       (error "Session deletion blocked: %S" (plist-get assessment :reasons)))
+    ;; Origin and update time were checked on the scanned immutable head.
+    (when (and expiry (not (equal (plist-get expiry :head) (plist-get head :publication-head))))
+      (error "Session deletion blocked: publication changed since expiry scan"))
     ;; The lease verified by the deletion program also names this immutable head.
     (when-let* ((published-head (plist-get head :publication-head)))
       (pcase (condition-case nil
@@ -1891,7 +1894,7 @@ reserved transfers always retain storage.  Claim through the same generation
 election as takeover, then use the explicit discard's locked deletion boundary.
 Run CHECK, if supplied, with the claim held before deletion.  Only a caller
 that confirmed loss may pass ALLOW-UNREADABLE.
-EXPIRY requires absence of workspace schedule binding pins.
+EXPIRY requires its observed `:head' and absence of schedule binding pins.
 Return non-nil only when deleted; automatic cleanup never prompts."
   (let* ((assessment (niwa-session-durability-cleanup-assessment session-dir))
          (head (plist-get assessment :head))

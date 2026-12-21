@@ -213,6 +213,7 @@ remain distinguishable.
 The sidecar records `:origin` as `user` or `auto`. Timers and workspace
 schedules that create a session, Router workers and Delegate tasks start as
 `auto`. Workspace chat starts as `user`, even when it handles Router mail.
+Save As and user-created forks start as `user` even from an automatic source.
 A user message in Emacs or the browser, including queued input or steering,
 permanently promotes an automatic session to `user`. Opening a session,
 receiving mail or waking on a timer does not change its origin. This affects
@@ -3702,7 +3703,9 @@ batch Emacs never sweeps at exit or from session activity: scripts and test
 subprocesses register workspaces incidentally, typically their working
 directory.
 Cleanup uses `:updated-at` when available, otherwise the sidecar or session
-directory modification time. The `niwa-session-keep-recent-count`
+directory modification time. If the published head changes between the scan
+and the deletion claim, cleanup defers the session to the next sweep so an
+older age limit cannot delete a promoted session. The `niwa-session-keep-recent-count`
 (default 3) most-recently-updated sessions are exempt regardless of age:
 the chooser sweeps before any lock is taken, so without this floor a
 long absence would delete the very session the user came back to resume.

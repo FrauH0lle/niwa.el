@@ -816,7 +816,8 @@ so FROM (a deserialized session) carries none; keep TO's catalog."
 
 (defun niwa-session-rewind--copy-rewind-session-state (from to)
   "Copy Rewind state from FROM into TO without replacing durability runtime."
-  (let ((pending (niwa-session-pending-publication to))
+  (let ((origin (niwa-session-merged-origin to (niwa-session-origin from)))
+        (pending (niwa-session-pending-publication to))
         (publication (niwa-session-publication to))
         (checkpoint (niwa-session-checkpoint-state to))
         (queue (niwa-session-publication-queue to))
@@ -827,7 +828,8 @@ so FROM (a deserialized session) carries none; keep TO's catalog."
         (ownership-epoch (niwa-session-ownership-epoch to))
         (timer (niwa-session-lease-renewal-timer to)))
     (niwa-session-rewind-copy-session-state from to)
-    (setf (niwa-session-pending-publication to) pending
+    (setf (niwa-session-origin to) origin
+          (niwa-session-pending-publication to) pending
           (niwa-session-publication to) publication
           (niwa-session-checkpoint-state to) checkpoint
           (niwa-session-publication-queue to) queue
@@ -1005,6 +1007,10 @@ replacing SESSION's live lease runtime."
              (list :path (expand-file-name logical save-path)
                    :source-file path)
              artifacts))))
+      ;; Input can arrive while confirming a rewind or preparing native history.
+      (when state
+        (setf (niwa-session-origin state)
+              (niwa-session-merged-origin session (niwa-session-origin state))))
       (append
        (nreverse artifacts)
        (list
@@ -1483,7 +1489,6 @@ receives the asynchronous result and error, if any."
           (setf (niwa-session-save-path candidate) save-path
                 (niwa-session-working-directory candidate)
                 (niwa-session-working-directory session)
-                (niwa-session-origin candidate) (niwa-session-origin session)
                 (niwa-session-schedules candidate)
                 (niwa-session-schedules session)
                 (niwa-session-latest-late-delivery candidate)

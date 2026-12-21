@@ -1232,7 +1232,7 @@ through their owners before deletion; failure may retain approved omissions."
 
 (cl-defun niwa-session-persistence--delete-saved
     (workspace save-path max-age-seconds
-               &optional (note-session-ids 'unread) allow-unreadable protect-binding)
+               &optional (note-session-ids 'unread) allow-unreadable expiry)
   "Delete saved session SAVE-PATH unless something may still hold it.
 Journal pins always keep it.  Deletion uses
 `niwa-session-durability-delete-abandoned' with MAX-AGE-SECONDS.
@@ -1240,7 +1240,7 @@ Original note conversations
 require proof that WORKSPACE no longer references them.  NOTE-SESSION-IDS
 is the sweep's reference snapshot, or `unread' to obtain it here.
 Only confirmed deletion allows ALLOW-UNREADABLE to discard unknown mail.
-PROTECT-BINDING honors the session's workspace schedule pins during expiry.
+EXPIRY supplies the observed publication head and protects schedule pins.
 Return non-nil only when the directory was deleted."
   (and (not (niwa-journal-pins-present-p save-path))
        (let ((sidecar (condition-case nil
@@ -1265,7 +1265,7 @@ Return non-nil only when the directory was deleted."
         save-path max-age-seconds
         (lambda ()
           (niwa-session-persistence--assert-no-outstanding-request workspace save-path))
-        allow-unreadable protect-binding)))
+        allow-unreadable expiry)))
 
 (defun niwa-session-persistence-delete (workspace save-path)
   "Delete WORKSPACE's saved session at SAVE-PATH now.
@@ -1361,7 +1361,8 @@ workspace was swept too recently."
                     (let ((candidate (list save-path
                                            (and parsed-time (float-time parsed-time))
                                            (plist-get sidecar :session-id)
-                                           (and days (* days 86400)))))
+                                           (and days (* days 86400))
+                                           (plist-get publication :head))))
                       (cond
                        ((niwa-session-persistence--check-note-references-p sidecar)
                         (when (eq note-session-ids 'unread)
@@ -1394,7 +1395,7 @@ workspace was swept too recently."
             (setq candidates
                   (nthcdr niwa-session-keep-recent-count candidates)))
           ;; Note conversations never consume the ordinary retention floor.
-          (pcase-dolist (`(,save-path ,updated-secs ,session-id ,threshold-secs)
+          (pcase-dolist (`(,save-path ,updated-secs ,session-id ,threshold-secs ,head)
                          (append note-candidates candidates))
             (when (and threshold-secs updated-secs
                        (> (- now updated-secs) threshold-secs)
@@ -1407,7 +1408,7 @@ workspace was swept too recently."
                        ;; the sweep.
                        (condition-case nil
                            (niwa-session-persistence--delete-saved
-                            workspace save-path threshold-secs note-session-ids nil t)
+                            workspace save-path threshold-secs note-session-ids nil (list :head head))
                          (error nil)))
               (cl-incf deleted)
               (when scan

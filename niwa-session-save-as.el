@@ -348,6 +348,7 @@ so TRANSACTION captures the new one."
                   (plist-get transaction :new-id)
                   (niwa-session-schedules session) (niwa-session-schedules child)
                   ;; The saved copy is the user's own chat.
+                  (niwa-session-origin session) (niwa-session-origin child)
                   (niwa-session-dedicated-artifact session) nil
                   (niwa-session-forked-from-session-id session)
                   (plist-get transaction :old-id)

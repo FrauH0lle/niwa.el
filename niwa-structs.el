@@ -532,6 +532,10 @@ DRAFT is a validated private checkout binding; NOTE-CONVERSATION marks a Note."
     ('follow-up (niwa-session-pending-follow-ups session))
     (_ (error "Unknown pending input category: %S" category))))
 
+(defun niwa-session-merged-origin (session origin)
+  "Merge SESSION with another observation of its ORIGIN.  Promotion is permanent."
+  (if (and (eq (niwa-session-origin session) 'auto) (eq origin 'auto)) 'auto 'user))
+
 (defun niwa-session-pending-input-p (session)
   "Return non-nil when SESSION has pending steering or follow-ups."
   (or (niwa-session-pending-steering session)

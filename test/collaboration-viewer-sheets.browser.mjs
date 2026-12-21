@@ -141,6 +141,14 @@ test('a phone lobby row opens its session; Rename, Delete and Refresh wait in me
     await automatic.locator('summary').tap();
     await job.getByText('Arrived late').waitFor();
     assert.ok((await rect(job)).height <= 88);
+    await job.getByRole('button', {name: 'More actions for Scheduled check'}).tap();
+    const action = page.getByRole('button', {name: 'Rename Scheduled check'});
+    await action.focus();
+    await page.push[lobbyRoom.id]({...listing, sessions: [...sessions,
+      {id: 'job', name: 'Scheduled check', sessionOrigin: 'user'}]});
+    await automatic.waitFor({state: 'hidden'});
+    assert.equal(await action.isVisible(), true);
+    assert.equal(await action.evaluate(node => node === document.activeElement), true);
     await page.push[lobbyRoom.id](listing);
     await automatic.waitFor({state: 'hidden'});
     // Rename and Delete appear only from the row's menu, which a pushed listing leaves open.

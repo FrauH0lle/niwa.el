@@ -2985,8 +2985,9 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
             (setq-local niwa--session session)
             (insert "original\n")
             (niwa-session-artifacts-save session buffer)
-            ;; Saving an artifact's conversation as a copy makes a chat.
-            (setf (niwa-session-dedicated-artifact session) "board")
+            ;; A named copy is the user's own chat.
+            (setf (niwa-session-dedicated-artifact session) "board"
+                  (niwa-session-origin session) 'auto)
             (goto-char (point-max))
             (insert "pending\n")
             (cl-letf
@@ -2998,6 +2999,10 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
                     (apply save-function arguments))))
               (niwa-save-session t))
             (should (= 1 canonical-saves))
+            (should (eq 'user (niwa-session-origin session)))
+            (should (eq 'user (plist-get (niwa-session-codec-read
+                                          (plist-get (niwa-session-publication session) :sidecar))
+                                         :origin)))
             (should-not (niwa-session-dedicated-artifact session))
             (should-not (buffer-modified-p)))
         (test-niwa-session-persistence--release-and-kill buffer session)
@@ -5161,6 +5166,31 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
             (should (= 1 (test-niwa-session-persistence--cleanup-later workspace))))
           (should (file-directory-p (niwa-session-save-path user)))
           (should-not (file-directory-p (niwa-session-save-path auto))))
+      (delete-directory tempdir t)
+      (niwa-workspace-clear-registry)))
+  :doc "a session promoted after discovery cannot expire on its old automatic cap"
+  (cl-destructuring-bind (workspace . tempdir)
+      (test-niwa-session-persistence--make-tempdir-workspace)
+    (unwind-protect
+        (let ((niwa-session-max-age-days 30)
+              (niwa-session-auto-max-age-days 7)
+              (niwa-session-keep-recent-count 0)
+              (session (niwa-session-create "job" workspace))
+              scan)
+          (with-temp-buffer
+            (org-mode)
+            (setf (niwa-session-origin session) 'auto)
+            (insert "Saved source\n")
+            (niwa-session-artifacts-save session (current-buffer))
+            (test-niwa-session-persistence--expire-session session 14)
+            (setq scan (niwa-session-persistence--scan workspace "\\`[^.]"))
+            (should (plist-get scan :rows))
+            (test-niwa-session-persistence--edit-sidecar
+             session (lambda (data) (plist-put data :origin 'user)))
+            (test-niwa-session-persistence--release-and-kill (current-buffer) session))
+          (should (= 0 (test-niwa-session-persistence--call-later
+                        (lambda () (niwa-session-persistence-cleanup-expired workspace t scan)))))
+          (should (file-directory-p (niwa-session-save-path session))))
       (delete-directory tempdir t)
       (niwa-workspace-clear-registry)))
   :doc "no-op when both caps are nil"

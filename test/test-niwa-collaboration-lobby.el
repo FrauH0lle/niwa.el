@@ -363,6 +363,7 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
   (:doc "lists unsaved live sessions first and marks open saved ones")
   (let ((live-buffer (generate-new-buffer " *lobby-live*"))
         (shared-buffer (generate-new-buffer " *lobby-shared*"))
+        (saved-origin 'auto)
         (s3 (list :session-id "s3" :origin 'auto)))
     (unwind-protect
         (let ((niwa-collaboration--rooms
@@ -385,7 +386,7 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
                       'niwa-session-persistence-list-sessions)
                      (lambda (_workspace &optional _cached)
                        `((:save-path "/s2/"
-                          :summary (:session-id "s2" :session-name "old" :origin auto
+                          :summary (:session-id "s2" :session-name "old" :origin ,saved-origin
                                     :updated-at "2026-09-15T00-49-14"
                                     :latest-user-message "hello"))
                          (:save-path "/s3/" :summary ,s3)))))
@@ -406,6 +407,11 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
                                :preview nil :live :json-false
                                :shared :json-false)
                              (nth 2 rows))))
+            ;; A read-only join can lag behind a published promotion.
+            (setf (niwa-session-origin (buffer-local-value 'niwa--session shared-buffer)) 'auto)
+            (setq saved-origin 'user)
+            (should (equal "user" (plist-get (nth 1 (niwa-collaboration-lobby--rows 'workspace))
+                                             :sessionOrigin)))
             ;; An artifact's conversation is reached from its artifact.
             (setf (niwa-session-dedicated-artifact
                    (buffer-local-value 'niwa--session live-buffer))

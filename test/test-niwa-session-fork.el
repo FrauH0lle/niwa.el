@@ -159,6 +159,7 @@
            :plan-metadata '(:status accepted :nested source)
            :goal goal
            :attached-artifacts (list "board")
+           :origin 'auto
            :dedicated-artifact "board"
            :note-conversation t
            :latest-late-delivery '(:delivered-at 2000 :late-seconds 90)
@@ -182,6 +183,9 @@
            :created-at "copy-created"
            :updated-at "copy-updated"
            :forked-from-session-id "source")))
+    (should (eq 'user (niwa-session-origin fork)))
+    (should (eq 'user (niwa-session-origin save-as)))
+    (should (eq 'auto (niwa-session-origin source)))
     (should-not (niwa-session-note-conversation fork))
     (should (niwa-session-note-conversation save-as))
     (should-not (niwa-session-latest-late-delivery fork))

@@ -627,7 +627,9 @@
         if (data.id) item.dataset.id = data.id;
         return item;
       }));
-      const replacing = id => Array.from(target.children).find(item => item.dataset.id === id);
+      // A promoted session has already moved from Automatic into the main list.
+      const replacing = id => target === autoList ? sessionItems.get(id)?.item
+        : Array.from(target.children).find(item => item.dataset.id === id);
       // An open row menu opens again on its new row, before focus returns to it.
       if (reopen) replacing(reopen)?.querySelector('.lobby-row-menu')?.showPopover();
       if (retain) replacing(row.dataset.id)?.querySelectorAll('button')[index]?.focus({preventScroll: true});
@@ -658,7 +660,6 @@
       const rows = Array.isArray(frame.sessions) ? frame.sessions : [];
       autoRows = rows.filter(row => row.sessionOrigin === 'auto');
       shown = rows.filter(row => row.sessionOrigin !== 'auto');
-      automatic.hidden = !autoRows.length;
       if (state.owner && shown.some(row => row.kind === 'workspace' || row.kind === 'task')) {
         const workspaces = shown.filter(row => row.kind === 'workspace');
         const tasks = shown.filter(row => row.kind === 'task');
@@ -685,6 +686,7 @@
       sessionItems.clear();
       showRows(list, shown, renderRow);
       showRows(autoList, autoRows, renderRow);
+      automatic.hidden = !autoRows.length;
     }
 
     function patchSession(frame) {

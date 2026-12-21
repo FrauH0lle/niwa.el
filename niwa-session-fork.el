@@ -381,7 +381,7 @@ NATIVE-HISTORIES supplies independent histories for a prepared fork."
            :touched-files (make-hash-table :test #'equal)
            :plan-mode (and (not origin) (niwa-session-plan-mode session))
            :preset-name (niwa-session-preset-name session)
-           :origin (if fork-p 'user (niwa-session-origin session))
+           :origin 'user
            :note-conversation (unless fork-p (niwa-session-note-conversation session))
            :model-provider (niwa-session-model-provider session)
            :external-conversations native-histories

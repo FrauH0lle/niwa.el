@@ -420,13 +420,14 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                               (plist-get (plist-get entry :summary)
                                          :session-id))
                             saved))
-         (row (lambda (id name updated preview &optional origin)
+         (row (lambda (id name updated preview origin)
                 (let ((buffer (cddr (assoc id live))))
                   (list :id id :name (or name "Untitled")
                         :sessionOrigin (symbol-name
                                         (if buffer
-                                            (niwa-session-origin (buffer-local-value 'niwa--session buffer))
-                                          (or origin 'user)))
+                                            (niwa-session-merged-origin
+                                             (buffer-local-value 'niwa--session buffer) origin)
+                                          origin))
                         :updated updated :preview preview
                         :live (if buffer t :json-false)
                         :shared (if (niwa-collaboration--share-for-buffer
@@ -440,7 +441,8 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                                     (receipt (niwa-schedule-latest-late-delivery
                                               (buffer-local-value 'niwa--session buffer))))
                           (puthash id receipt late-deliveries))
-                        (funcall row id name nil nil)))
+                        (funcall row id name nil nil
+                                 (niwa-session-origin (buffer-local-value 'niwa--session buffer)))))
      (cl-loop for entry in saved
               for summary = (plist-get entry :summary)
               for id = (plist-get summary :session-id)
@@ -454,7 +456,7 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                                (niwa-collaboration-lobby--updated summary)
                                (niwa-collaboration-lobby--preview
                                 summary)
-                               (plist-get summary :origin))))))
+                               (or (plist-get summary :origin) 'user))))))
 
 (defun niwa-collaboration-lobby--split-coordination (workspace rows)
   "Return (VISIBLE . RESERVED) from ROWS for WORKSPACE with one store read.
