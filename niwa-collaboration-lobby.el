@@ -207,10 +207,11 @@
 (autoload 'niwa-sleep-update "niwa-sleep")
 
 ;; `niwa-workspace-inbox'
-(declare-function niwa-workspace-inbox-thread-binding "niwa-workspace-inbox"
-                  (workspace connection thread-id))
+(declare-function niwa-workspace-inbox-bound-follow-up-p "niwa-workspace-inbox" (thread &optional event))
 (declare-function niwa-workspace-inbox-session-threads "niwa-workspace-inbox"
                   (workspace session-id &optional connection))
+(declare-function niwa-workspace-inbox-thread-record "niwa-workspace-inbox"
+                  (workspace connection thread-id &optional require-store))
 
 ;; `niwa-workspace-schedule'
 (declare-function niwa-workspace-schedule-list "niwa-workspace-schedule" (workspace))
@@ -489,20 +490,21 @@ An unreadable store reserves every row without asserting its kind."
 ROUTE is the (CONNECTION THREAD) its first request names, or nil: a task
 the Inbox started directly has no request.  The label names the
 connection and, from the binding of a thread this task still owns, the
-start rule and how it began: `started directly' or `via Router'.  A
-thread since reassigned, or a missing field, adds nothing."
+start rule, how it began and any claimed bound follow-up.  A thread
+since reassigned, or a missing field, adds nothing."
   (let* ((threads (and (fboundp 'niwa-workspace-inbox-session-threads)
                        (ignore-errors (niwa-workspace-inbox-session-threads workspace task-id))))
          (thread (if route (car (member (cons (car route) (cadr route)) threads)) (car threads)))
-         (binding (and thread
-                       (ignore-errors (niwa-workspace-inbox-thread-binding
-                                       workspace (car thread) (cdr thread)))))
-         (binding (and (equal task-id (plist-get binding :session)) binding))
+         (record (and thread
+                      (ignore-errors (niwa-workspace-inbox-thread-record workspace (car thread) (cdr thread)))))
+         (owner (plist-get record :owner))
+         (binding (and (equal task-id (plist-get owner :session)) owner))
+         (follow-up (and binding (niwa-workspace-inbox-bound-follow-up-p record)))
          (rule (plist-get binding :rule))
          (how (pcase (plist-get binding :kind)
                 ('start "started directly") ('router "via Router"))))
     (when-let* ((connection (or (car thread) (car route))))
-      (string-join (delq nil (list (format "Inbox · %s" connection)
+      (string-join (delq nil (list "Inbox" (and follow-up "bound follow-up") connection
                                    (and (stringp rule) (format "rule %s" rule))
                                    how))
                    " · "))))

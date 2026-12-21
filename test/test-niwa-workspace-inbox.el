@@ -919,6 +919,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                  (niwa-workspace-inbox-reconcile workspace connection thread)
                  ;; The unread lead is ordinary writer work: a REQUEST to the bound recipient.
                  (should (eq 'REQUEST (plist-get (mail subscriber "a") :type)))
+                 (should-not (string-search "Bound follow-up" (plist-get (mail subscriber "a") :payload)))
                  (should (equal id (plist-get (receipt "a") :recipient))))
                (should (equal id (niwa-workspace-inbox-route workspace connection thread)))
                (should (equal (and other-mail (list other-id)) (niwa-workspace-inbox--observers (record))))
@@ -937,6 +938,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                                       (niwa-inbox-test--consume subscriber engine)))
                (when (eq scenario 'router-observed-promoted-unpublished)
                  (niwa-test--await 5 "Writer claim was not acknowledged" (member "a" acks))
+                 (should-not (niwa-workspace-inbox-bound-follow-up-p (record)))
                  (should (equal other-mail (plist-get (mail other "a") :id)))
                  (let ((text (niwa-inbox-test--consume other engine)))
                    (should-not (string-search "CORRECTED-WRITER" text))
@@ -1391,6 +1393,13 @@ unconditional, not merely a property of an already-bound thread.")
 
 ;;; Follow-up routing (A3): a known thread never re-evaluates rules
 
+(niwa-deftest niwa-workspace-inbox-bound-follow-up-p ()
+  (let ((event '(:role follow-up :phase claimed :recipient "task" :epoch 2)))
+    (dolist (change '(nil (:role start) (:phase deliver) (:recipient "other") (:epoch 1)))
+      (should (eq (not change)
+                  (niwa-workspace-inbox-bound-follow-up-p
+                   (list :owner '(:session "task") :epoch 2 :events (list (append change event)))))))))
+
 (niwa-deftest niwa-workspace-inbox-submit/routes-follow-up-without-new-session ()
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-submit
@@ -1407,6 +1416,11 @@ unconditional, not merely a property of an already-bound thread.")
        '(:event-id "ev-a2" :thread-id "th-a1" :facts (:author "carol" :body "Still failing?"))
        #'ignore)
       (niwa-inbox-test--await-mail workspace connection "ev-a2")
+      (let* ((session (niwa-workspace-inbox--resolve-session workspace task-id))
+             (epoch (niwa-workspace-inbox-binding-epoch workspace connection "th-a1")))
+        (should (string-prefix-p "Thread: " (plist-get (niwa-inbox-test--mail session connection "ev-a1" epoch) :payload)))
+        (should (string-prefix-p "Bound follow-up\nThread: "
+                                 (plist-get (niwa-inbox-test--mail session connection "ev-a2" epoch) :payload))))
       (should (equal task-id (plist-get (niwa-workspace-inbox-find-receipt
                                          workspace connection "ev-a2")
                                         :recipient))))))

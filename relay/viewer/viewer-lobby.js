@@ -564,7 +564,9 @@
             field({key, label, type, minimum, default: row.inbox?.[key]}, values.inbox || {}, section('inbox', key));
           }
           // Absent means the host default; untouched, the select writes no override.
-          field({key: 'on_new_thread', label: 'New threads', default: row.inbox?.on_new_thread || 'start_task'},
+          field({key: 'on_new_thread', label: 'New threads',
+                 help: 'With Ask router, Workspace chat also routes incoming work.',
+                 default: row.inbox?.on_new_thread || 'start_task'},
                 values.inbox || {}, section('inbox', 'on_new_thread'), [['start_task', 'Start task'], ['ask_router', 'Ask router']]);
           field({key: 'reply_permission', label: 'Reply permission', default: row.outbox?.reply_permission || 'draft_only'},
                 values.outbox || {}, section('outbox', 'reply_permission'), permissions);

@@ -372,6 +372,20 @@ Include the owner, epoch, subscriptions and observer IDs."
               (owner (plist-get thread :owner)))
     (append owner (list :epoch (plist-get thread :epoch) :observers (niwa-workspace-inbox--observers thread)))))
 
+(defun niwa-workspace-inbox-bound-follow-up-p (thread &optional event)
+  "Return whether THREAD's owner received a follow-up on the current binding.
+With EVENT, check that delivery before claim; otherwise check claimed receipts.
+An observer copy promoted to writer work predates the binding."
+  (when-let* ((owner (plist-get (plist-get thread :owner) :session))
+              (epoch (plist-get thread :epoch)))
+    (cl-some (lambda (item)
+               (and (eq 'follow-up (plist-get item :role))
+                    (not (plist-get item :observer-revision))
+                    (or event (eq 'claimed (plist-get item :phase)))
+                    (equal owner (plist-get item :recipient))
+                    (equal epoch (plist-get item :epoch))))
+             (if event (list event) (plist-get thread :events)))))
+
 (defun niwa-workspace-inbox--observed-p (thread)
   "Return non-nil if unbound THREAD is settled as observed by the Router."
   (and (not (plist-get thread :owner)) (eq 'observed (plist-get (plist-get thread :router) :state))))
@@ -1462,7 +1476,9 @@ THREAD supplies its key; OBSERVER means read-only context."
                          (when observer
                            (list :subscription (niwa-workspace-inbox--event-subscription
                                                 event (niwa-session-session-id session)))))
-           :payload (concat (when (stringp key)
+           :payload (concat (when (and (not observer) (niwa-workspace-inbox-bound-follow-up-p thread event))
+                              "Bound follow-up\n")
+                            (when (stringp key)
                               (concat "Thread: " (niwa-resource-inbox-address connection "threads" key) "\n"))
                             (when observer
                               (concat "Read-only Inbox context (not an assignment).\n"

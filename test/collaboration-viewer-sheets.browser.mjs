@@ -169,6 +169,25 @@ test('a phone lobby row opens its session; Rename, Delete and Refresh wait in me
   } finally { await browser.close(); }
 });
 
+test('a bound follow-up fits before a long Inbox origin on phones', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser, PHONE);
+    await page.goto(lobbyRoom.link);
+    await page.locator('#lobby-list > li').first().waitFor();
+    const origin = 'Inbox · bound follow-up · github-123456789 · rule Allowed mention · started directly';
+    await page.push[lobbyRoom.id]({...listing, sessions: [{...sessions[0], kind: 'task', origin}]});
+    const label = page.locator('.lobby-meta', {hasText: 'bound follow-up'});
+    assert.ok(await label.evaluate(node => {
+      const range = document.createRange();
+      const start = node.textContent.indexOf('bound follow-up');
+      range.setStart(node.firstChild, start);
+      range.setEnd(node.firstChild, start + 'bound follow-up'.length);
+      return range.getBoundingClientRect().right < node.closest('.lobby-facts').getBoundingClientRect().right - 12;
+    }));
+  } finally { await browser.close(); }
+});
+
 test('Connections follows the watcher after startup without reopening the tab', async () => {
   const browser = await chromium.launch();
   const original = answers[lobbyRoom.id];
@@ -497,6 +516,7 @@ test('Inbox settings render semantic and default new threads to Start task witho
     const sheet = page.getByRole('dialog', {name: 'docs'});
     const criterion = sheet.getByRole('textbox', {name: 'Semantic criterion'});
     const routing = sheet.getByRole('combobox', {name: 'New threads'});
+    assert.ok(await sheet.getByText('With Ask router, Workspace chat also routes incoming work.').isVisible());
     const tested = async () => {
       const action = sent(page, 'connection-action');
       await sheet.getByRole('button', {name: 'Test connection'}).click();

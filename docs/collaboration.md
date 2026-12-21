@@ -960,12 +960,13 @@ ordinary rooms with the ordinary share lifetime
 
 An owner's **Workspace · project** row opens the same chat as **Workspace
 chat** in the Emacs menu (`W`). The first open creates it. This chat also
-handles Router mail. A task with an open question shows **Needs you** until
+routes incoming work when **New threads** is set to **Ask router**. A task with an open question shows **Needs you** until
 the task clears it or reports a final result. An owner's task row names its
 origin: an Inbox task reads `Inbox · connection · rule NAME · started directly`
 or `Inbox · connection · via Router`, read from the thread binding the task still
 owns, with only the facts the Inbox recorded.
-Follow-ups appear as further messages in the same task. Staged pull requests appear
+A **Bound follow-up** message goes to the same task. Its row also shows
+**bound follow-up** once the task has claimed one on that binding. Staged pull requests appear
 in Sessions for review. On a configured host, **Connections** lists one row
 per connected GitHub repository, each with its own checkout, watching state,
 **Pause**/**Resume** and **Disconnect**. **Add repository** verifies another

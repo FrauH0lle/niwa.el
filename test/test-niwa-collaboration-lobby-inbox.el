@@ -33,14 +33,20 @@
 (niwa-deftest niwa-collaboration-lobby--origin/direct-inbox-start
   (:doc "names the rule and direct start of a task the Inbox started without a request")
   (niwa-inbox-test--with-workspace
-    (niwa-recording-test--offer
-     (niwa-recording-test--start workspace connection)
-     '(:event-id "ev-01" :thread-id "th-01" :facts (:author "alice" :body "Fix this")))
-    (let ((task-id (niwa-workspace-inbox-route workspace connection "th-01")))
+    (let* ((instance (niwa-recording-test--start workspace connection))
+           (_ (niwa-recording-test--offer
+               instance '(:event-id "ev-01" :thread-id "th-01" :facts (:author "alice" :body "Fix this"))))
+           (task-id (niwa-workspace-inbox-route workspace connection "th-01")))
       (should task-id)
       (should-not (cl-find task-id (niwa-coordination-requests workspace)
                            :key (lambda (r) (plist-get r :recipient-id)) :test #'equal))
       (should (equal "Inbox · recording-01 · rule alice-rule · started directly"
+                     (niwa-lobby-inbox-test--origin workspace task-id)))
+      (niwa-test--await 5 "First task turn did not reach the provider" payloads)
+      (niwa-coordination-test--finish-turn (cadr (niwa-workspace-inbox-session-status workspace task-id)))
+      (niwa-recording-test--offer
+       instance '(:event-id "ev-02" :thread-id "th-01" :facts (:author "alice" :body "More details")))
+      (should (equal "Inbox · bound follow-up · recording-01 · rule alice-rule · started directly"
                      (niwa-lobby-inbox-test--origin workspace task-id))))))
 
 (niwa-deftest niwa-collaboration-lobby--origin/router-assignment
