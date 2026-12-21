@@ -507,7 +507,7 @@ keys are always discarded.  Return the sanitized event plist."
        nil))))
 
 (defvar niwa-telemetry--workspace-batch nil
-  "Dynamically collected workspace rows for one heartbeat, or nil.
+  "Dynamically collected workspace rows for one heartbeat or retry, or nil.
 Keys are physical workspace root names; values hold workspace and row texts.")
 
 (defun niwa-telemetry--append-workspace (workspace content)
@@ -1058,14 +1058,20 @@ names and a stable hash for matching repeated attempts."
     (let* ((lock (car contention))
            (name (file-name-nondirectory (directory-file-name lock)))
            (hash (substring (secure-hash 'sha256 (encode-coding-string lock 'utf-8-unix)) 0 16))
-           (label (niwa-telemetry--lag-function-name thunk nil)))
+           (label (niwa-telemetry--lag-function-name thunk nil))
+           (niwa-telemetry--workspace-batch
+            (and niwa-telemetry--lag-pass-windows (make-hash-table :test #'equal))))
       (dolist (entry (append niwa-telemetry--lag-windows niwa-telemetry--lag-pass-windows))
         (niwa-telemetry--lag-record
          entry 'control-lock-retry :request-id (plist-get (cdr entry) :request-id)
          :kind tag :timer-callback label :delay-ms (* 1000 seconds)
          :lock-name (and (member name '(".niwa" "sessions" "journal" "memory" "leases"
                                        "schedules" "artifacts" "shared" "state")) name)
-         :lock-hash hash :holder-pid (cdr contention))))))
+         :lock-hash hash :holder-pid (cdr contention)))
+      (when niwa-telemetry--workspace-batch
+        (let ((batch niwa-telemetry--workspace-batch)
+              (niwa-telemetry--workspace-batch nil))
+          (niwa-telemetry--lag-publish-workspace-batch batch))))))
 
 ;;;###autoload
 (defun niwa-telemetry-memory-pass-start (workspace pass-id)
