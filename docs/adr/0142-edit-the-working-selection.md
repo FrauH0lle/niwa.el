@@ -108,6 +108,14 @@ delivery commit boundaries; a refused request or unacknowledged hook cannot
 advance the base. On loss, send a full current section rather than guessing.
 No Claude restart solely to remove obsolete state.
 
+Each native compaction advances that conversation's delivery generation
+once, whichever of its ACP update, SDK boundary or `SessionStart(compact)`
+hook arrives first, and records a hidden `native-state-reset` (never a
+reminder row). Batches and receipts carry the generation they were rendered
+in. An unsent continuation from an older generation is re-rendered against
+the current base before sending; a late receipt from one confirms only its
+events and never replaces a newer base.
+
 Each sparse receipt stores the rendered note, ordered line edits and digests
 of the base and result, not a second snapshot. Reconstruct in delivery order,
 checking both the note and the resulting text. Use full delivery again after

@@ -45,7 +45,7 @@ These identify repeated lifecycle events, not summaries reissued under new IDs."
   (setf (niwa-engine-info owner)
         (plist-put (niwa-engine-info owner) :niwa-native-no-edit t))
   (niwa-claude-code-usage-meter-compacted owner)
-  (niwa-claude-code-context-compacted owner t)
+  (niwa-claude-code-context-compacted owner)
   (dolist (field '(:tracking-marker :reasoning-marker :tool-marker :reasoning-block))
     (setf (niwa-engine-info owner)
           (plist-put (niwa-engine-info owner) field nil))))
@@ -57,7 +57,12 @@ These identify repeated lifecycle events, not summaries reissued under new IDs."
          (session (if root-p (niwa-request-session owner)
                     (niwa-agent-invocation-parent-session owner)))
          (start (plist-get state :start))
-         (tail (niwa-transcript-without-state (buffer-substring start (point-max))))
+         (tail (let* ((text (buffer-substring start (point-max)))
+                      ;; State restored after this compaction's reset stays.
+                      (reset (car (last (niwa-transcript-audit-spans text 'native-state-reset))))
+                      (cut (if reset (niwa-transcript--audit-block-start text (plist-get reset :start))
+                             (length text))))
+                 (concat (niwa-transcript-without-state (substring text 0 cut)) (substring text cut))))
          (plan (niwa-execution-transcript-prepare-archive
                 (current-buffer)
                 (niwa-compact-evidence-archived-tool-use-ids (point-min) start))))

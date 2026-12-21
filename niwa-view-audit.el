@@ -116,7 +116,7 @@ of only the context meter stay hidden.  The record itself stays in the
 transcript; only the view omits its row."
   (not (or (memq (plist-get record :type)
                  '(fork-point provider-tool-batch-start provider-tool-batch
-                   execution-archive execution-completion
+                   execution-archive execution-completion native-state-reset
                    mailbox-receipt steering working-context transformed-dispatch))
            (and (eq (plist-get record :type) 'injected-reminders)
                 (plist-get record :items)

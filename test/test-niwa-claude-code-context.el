@@ -23,6 +23,7 @@
                            "niwa-engine-test-support"))
 (require 'niwa-claude-code-session)
 (require 'niwa-view-render)
+(require 'niwa-view-audit)
 
 (niwa-deftest niwa--send-request/claude-child-roster (:quiet t)
   (dolist (receipt '(t nil compact))
@@ -311,15 +312,16 @@
 
 ;;; Direct delivery seams
 
-(defun niwa-claude-code-context-test--hook-receipt (body &optional id)
-  "Return a successful SDK PostToolBatch receipt for hook BODY and session ID."
+(defun niwa-claude-code-context-test--hook-receipt (body &optional id event)
+  "Return a successful SDK receipt for hook BODY in session ID.
+EVENT names the hook, PostToolBatch by default."
   `((method . "_claude/sdkMessage")
     (params (sessionId . ,id)
             (message (type . "system") (subtype . "hook_response")
-                     (hook_event . "PostToolBatch") (outcome . "success") (exit_code . 0)
+                     (hook_event . ,(or event "PostToolBatch")) (outcome . "success") (exit_code . 0)
                      (stdout . ,(json-serialize
                                  (list :hookSpecificOutput
-                                       (list :hookEventName "PostToolBatch"
+                                       (list :hookEventName (or event "PostToolBatch")
                                              :additionalContext body))))))))
 
 (defun niwa-claude-code-context-test--steer (session request text)
@@ -352,6 +354,137 @@
   (mapconcat (lambda (n)
                (if (= n 15) line (format "STABLE-2763-%02d: Keep paragraph %d unchanged." n n)))
              (number-sequence 1 30) "\n"))
+
+(defconst niwa-claude-code-context-test--boundary
+  '((method . "_claude/sdkMessage")
+    (params (sessionId . "native") (message (type . "system") (subtype . "compact_boundary"))))
+  "The SDK's compact_boundary frame for native session \"native\".")
+
+(defun niwa-claude-code-context-test--acp (request id status)
+  "Report REQUEST's ACP compaction ID with STATUS."
+  (niwa-acp-compaction-observe
+   request "native" `((sessionUpdate . "compaction_update") (compactionId . ,id) (status . ,status)
+                      ,@(when (equal status "completed")
+                          '((summary . [((type . "text") (text . "Retained"))]))))))
+
+(defun niwa-claude-code-context-test--count (needle content)
+  "Count NEEDLE in the text parts of ACP CONTENT or a string."
+  (let ((text (if (stringp content) content
+                (mapconcat (lambda (part) (or (alist-get 'text part) "")) content "\n")))
+        (at 0) (count 0))
+    (while (setq at (string-search needle text at))
+      (cl-incf count)
+      (cl-incf at))
+    count))
+
+(defmacro niwa-claude-code-context-test--acknowledged (line &rest body)
+  "Run BODY after a native conversation acknowledged guidance with LINE."
+  (declare (indent 1))
+  `(niwa-engine-test--with-session
+     (let ((config (file-name-concat root "AGENTS.md")))
+       (insert "Question?\n\n")
+       (setq-local niwa-context-components '(workspace-config))
+       (write-region (niwa-claude-code-context-test--guidance ,line) nil config nil 'silent)
+       (setf (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)
+                                              :niwa-claude-history '(:id "native" :state ready)))
+       (let ((content (niwa-claude-code-context-prompt request [((type . "text") (text . "hi"))])))
+         (niwa-claude-code-context-observe
+          request (niwa-claude-code-context-test--user-receipt content "native")))
+       ,@body)))
+
+(defun niwa-claude-code-context-test--settled (request line)
+  "Assert REQUEST's native baseline holds LINE and needs no redelivery."
+  (should (string-search line (alist-get 'context-workspace-config
+                                         (niwa-context-delivery-native "native"))))
+  (should (equal (niwa-context-delivery-native "native")
+                 (plist-get (niwa-engine-info request) :niwa-claude-observations)))
+  (should-not (niwa-claude-code-context-check request))
+  (should-not (niwa-claude-code-context-prepare request)))
+
+(niwa-deftest niwa-claude-code-context-generation (:quiet t)
+  ,test
+  (test)
+  :doc "an unsent continuation rendered before compaction is sent against the new baseline"
+  (dolist (signal '(sdk acp hook))
+    (niwa-claude-code-context-test--acknowledged "BEFORE-6113"
+      (let ((events 0))
+        (write-region (niwa-claude-code-context-test--guidance "AFTER-6113") nil config nil 'silent)
+        (niwa-reminders-queue-turn-event buffer 'pending-events
+                                         (concat "EVENT-6113 " (make-string 11000 ?e))
+                                         (lambda () (cl-incf events)))
+        (ert-info ((format "signal=%S" signal))
+          (should (string-search "Changes only" (niwa-claude-code-context-prepare request)))
+          (should (eq 'continuation (plist-get (plist-get (niwa-engine-info request)
+                                                          :niwa-claude-context-pending)
+                                               :route)))
+          (pcase signal
+            ('sdk (niwa-claude-code-context-observe request niwa-claude-code-context-test--boundary))
+            ('acp (niwa-claude-code-context-test--acp request "g1" "completed"))
+            ('hook
+             (let ((body (niwa-claude-code-context-restore request)))
+               (should (string-search "AFTER-6113" body))
+               (niwa-claude-code-context-observe
+                request (niwa-claude-code-context-test--hook-receipt body "native" "SessionStart")))))
+          (let ((content (niwa-claude-code-context-next-prompt request)))
+            (should (zerop (niwa-claude-code-context-test--count "Changes only" content)))
+            ;; Restoration already delivered the whole state.
+            (should (= (if (eq signal 'hook) 0 1)
+                       (niwa-claude-code-context-test--count "AFTER-6113" content)
+                       (niwa-claude-code-context-test--count "STABLE-2763-01" content)))
+            (should (= 1 (niwa-claude-code-context-test--count "EVENT-6113" content)))
+            (should-error (niwa-claude-code-context-check request))
+            (niwa-claude-code-context-observe
+             request (niwa-claude-code-context-test--user-receipt content "native")))
+          (should (= 1 events))
+          (niwa-claude-code-context-test--settled request "AFTER-6113")
+          (should-not (seq-some (lambda (record) (null (plist-get record :items)))
+                                (niwa-view--hook-audit-records-from-text (buffer-string))))
+          (let ((resets (niwa-view--hook-audit-records-from-text (buffer-string) 'native-state-reset)))
+            ;; ACP rotation already removed the retired receipts.
+            (should (equal (if (eq signal 'acp) nil '(1))
+                           (mapcar (lambda (record) (plist-get record :generation)) resets)))
+            (should-not (string-search
+                         "reminder" (niwa-view--format-hook-audit-block
+                                     '(:type native-state-reset :native "native" :generation 1) t))))))))
+
+  :doc "a restoration delivered during ACP compaction survives that compaction's terminal frames"
+  (dolist (route '(continuation hook))
+    (let ((line (if (eq route 'hook) "RESTORED-4410"
+                  (concat "RESTORED-4410 " (make-string 11000 ?r)))))
+      (niwa-claude-code-context-test--acknowledged line
+        (ert-info ((format "route=%S" route))
+          (niwa-claude-code-context-test--acp request "g2" "in_progress")
+          (let ((body (niwa-claude-code-context-restore request)))
+            (should (eq route (plist-get (plist-get (niwa-engine-info request)
+                                                    :niwa-claude-restoration-pending)
+                                         :route)))
+            (when (eq route 'hook)
+              (niwa-claude-code-context-observe
+               request (niwa-claude-code-context-test--hook-receipt body "native" "SessionStart"))))
+          (niwa-claude-code-context-test--acp request "g2" "completed")
+          (niwa-claude-code-context-observe request niwa-claude-code-context-test--boundary)
+          (when (eq route 'continuation)
+            (let ((content (niwa-claude-code-context-next-prompt request)))
+              (should (= 1 (niwa-claude-code-context-test--count "RESTORED-4410" content)))
+              (niwa-claude-code-context-observe
+               request (niwa-claude-code-context-test--user-receipt content "native"))))
+          (niwa-claude-code-context-test--settled request "RESTORED-4410")))))
+
+  :doc "a late receipt from an older generation never replaces the restored baseline"
+  (niwa-claude-code-context-test--acknowledged "BEFORE-5520"
+    (let ((events 0))
+      (write-region (niwa-claude-code-context-test--guidance "AFTER-5520") nil config nil 'silent)
+      (niwa-reminders-queue-turn-event buffer 'pending-events "EVENT-5520" (lambda () (cl-incf events)))
+      (let ((late (niwa-claude-code-context-prepare request)))
+        (should (string-search "Changes only" late))
+        (niwa-claude-code-context-observe
+         request (niwa-claude-code-context-test--hook-receipt
+                  (niwa-claude-code-context-restore request) "native" "SessionStart"))
+        (niwa-claude-code-context-observe
+         request (niwa-claude-code-context-test--hook-receipt late "native")))
+      (should (= 1 events))
+      (should-not (rassq 'unknown (niwa-context-delivery-native "native")))
+      (niwa-claude-code-context-test--settled request "AFTER-5520"))))
 
 (niwa-deftest niwa-claude-code-context-hook-fits-p ()
   ,test
@@ -1110,7 +1243,7 @@
                (step (if (symbolp (car step)) (cdr step) step))
                (owner-history (if new '(:state ready) history)))
           (setf (niwa-engine-info request)
-                (list :buffer buffer :niwa-claude-history history))
+                (list :buffer buffer :position (point-max-marker) :niwa-claude-history history))
           (niwa-claude-code-context-system request "sys" (list :mode 'user :text (car step)))
           (when restore
             (setf (niwa-engine-info request)
