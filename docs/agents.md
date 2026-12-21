@@ -354,7 +354,10 @@ root turn (Inbox, Router, schedule and agent-report wakes) is refused with
 reason `lag`. A waking `MAIL` or `RESULT` from a child agent bypasses
 this delay when the user is watching the root chat in Emacs. Returning to
 the chat also reoffers a report already waiting behind the gate. That turn
-reads only waking child reports; other mail and scheduled wakes keep waiting.
+reads only waking child reports and explicit user steering. Other mail and
+scheduled wakes neither satisfy `wait-for-mail` in that turn nor enter its
+prompt. Once the five-minute wait expires, ordinary admission takes priority
+over the report-only exception.
 Nothing is dropped: each waiter starts once when the gate
 reopens, or after at most five minutes. Root user turns, follow-ups and
 running turns are never delayed, and the per-tree capacity still applies; a

@@ -94,6 +94,7 @@ ON-SAVE can deliver a report inside the real settlement transaction."
                                       :position (copy-marker (point-max) t)
                                       :niwa-request-id (niwa-request-id new)
                                       :data (list :messages [])))))
+                   (setf (niwa-request-fsm new) machine)
                    (push machine sent)
                    (niwa-tools--handle-message-inject machine)))))
            (unwind-protect
@@ -257,6 +258,26 @@ ON-SAVE can deliver a report inside the real settlement transaction."
           (should (eq waiter (assq data-buf niwa-admission--waiters)))
           (should (equal (list wake) (niwa-agent-control-context-mailbox session)))
           (should (plist-get wake :wake))
+          (let (reasons)
+            (with-current-buffer data-buf
+              (let ((niwa-tools--current-engine (car sent)))
+                (should (niwa-agent-control-wait session (lambda (reason) (push reason reasons)) 10000))))
+            (should-not reasons)
+            (niwa-agent-control--enqueue
+             session "/root" (list :type 'MAIL :sender "session:other" :recipient "/root" :payload "Later"))
+            (should-not reasons)
+            (niwa-pending-agent-test--report session 'MAIL "Child update")
+            (should (equal reasons '(mailbox)))
+            (niwa-tools--handle-message-inject (car sent))
+            ;; A repeated wait still suspends, and user steering stays eligible.
+            (with-current-buffer data-buf
+              (should (niwa-agent-control-wait session (lambda (reason) (push reason reasons)) 10000)))
+            (should (niwa-agent-control-steer-user session "New instructions"))
+            (should (equal reasons '(user mailbox)))
+            (niwa-tools--handle-message-inject (car sent))
+            (should (equal '(WAKE_UP MAIL)
+                           (mapcar (lambda (record) (plist-get record :type))
+                                   (niwa-agent-control-context-mailbox session)))))
           (niwa--complete-turn (car sent))
           (drain)
           (should (= 1 (length sent)))
@@ -266,6 +287,37 @@ ON-SAVE can deliver a report inside the real settlement transaction."
           (should (= 2 (length sent)))
           (should (equal (list wake) (plist-get (plist-get (gptel-fsm-info (car sent)) :context) :wake-runs)))
           (should-not (niwa-agent-control-context-mailbox session)))))))
+
+(niwa-deftest niwa-pending-inputs--wake-for-event/expired-lag-grant ()
+  (niwa-pending-agent-test--with-root
+    (niwa--complete-turn fsm)
+    (drain)
+    (let* ((niwa-admission-lag-gate t)
+           (niwa-admission--closed-since (- (float-time) 360))
+           (niwa-admission--noticed niwa-admission--closed-since)
+           (niwa-admission--stalls (list (cons (float-time) 12)))
+           (niwa-admission--calm-since nil)
+           (niwa-admission--waiters nil) (niwa-admission--grants nil))
+      (save-window-excursion
+        (set-window-buffer (selected-window) view-buf)
+        (niwa-agent-control-enqueue-wake-up session "Scheduled work" nil nil)
+        (niwa-pending-inputs-offer-root-event session data-buf)
+        (drain)
+        (should-not sent)
+        (setf (nth 1 (assq data-buf niwa-admission--waiters))
+              (- (float-time) niwa-admission--max-wait 1))
+        (niwa-admission--tick)
+        (should (memq data-buf niwa-admission--grants))
+        ;; A result arrives before the expired waiter's idle callback runs.
+        (niwa-pending-agent-test--report session 'RESULT "Child done")
+        (drain)
+        (should (niwa-admission-closed-p))
+        (should (= 1 (length sent)))
+        (let ((info (gptel-fsm-info (car sent))))
+          (should (eq 'scheduled-wake (plist-get (plist-get info :context) :turn-trigger)))
+          (should (= 2 (length (plist-get (plist-get info :data) :messages)))))
+        (should-not (memq data-buf niwa-admission--grants))
+        (should-not (niwa-agent-control-context-mailbox session))))))
 
 (niwa-deftest niwa-pending-agent-coalesce ()
   ,test

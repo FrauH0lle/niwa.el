@@ -1591,6 +1591,16 @@ Return the eligible mailbox, held IDs and whether Inbox needs a retry."
                                  (niwa-agent-control-context-mailbox session))))
     (list :retry inbox-retry :held-wake-ids held :eligible-mailbox eligible)))
 
+(defun niwa-pending-inputs-mail-eligible-p (message turn)
+  "Return non-nil if TURN may receive MESSAGE, for waiting and delivery.
+Check only turn exclusions here; claiming mail may have side effects."
+  (or (not (listp turn))
+      (and (or (not (plist-get turn :agent-reports-only))
+               (niwa-agent-control-waking-report-p message)
+               ;; Explicit steering is not a background wake.
+               (eq (plist-get message :type) 'USER))
+           (not (member (plist-get message :id) (plist-get turn :held-wake-ids))))))
+
 (defun niwa-pending-inputs--event-wake-preflight (session reports-only &optional held)
   "Limit SESSION's wake to agent reports if REPORTS-ONLY, else prune with HELD IDs."
   (if (not reports-only)
@@ -1654,14 +1664,14 @@ runs in the current session."
               (session (buffer-local-value 'niwa--session data-buffer))
               (admission
                (cond
-                ((and (niwa-admission-closed-p)
-                      (not (niwa-view--unattended-p view-buffer))
-                      (cl-some #'niwa-agent-control-waking-report-p
-                               (niwa-agent-control-context-mailbox session)))
-                 'reports)
+                ;; A grant past the wait cap admits the whole mailbox first.
                 ((niwa-admission-request
                   data-buffer (lambda () (niwa-pending-inputs-offer-idle-work data-buffer)))
                  'all)
+                ((and (not (niwa-view--unattended-p view-buffer))
+                      (cl-some #'niwa-agent-control-waking-report-p
+                               (niwa-agent-control-context-mailbox session)))
+                 'reports)
                 (t (niwa-pending-inputs--note-wake-refusal session data-buffer 'lag) nil))))
     (niwa-session-durability-with-transaction
      (niwa-session-artifacts-assert-new-mutation-authority session)

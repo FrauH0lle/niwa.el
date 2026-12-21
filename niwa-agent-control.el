@@ -155,6 +155,7 @@
 
 ;; `niwa-engine'
 (declare-function niwa-engine-info "niwa-engine" (owner))
+(autoload 'niwa-engine-owner "niwa-engine")
 
 ;; `niwa-mcp'
 (defvar niwa-mcp-client-idle-timeout)
@@ -172,6 +173,7 @@
 ;; `niwa-pending-inputs'
 (declare-function niwa-pending-inputs-offer-root-event
                   "niwa-pending-inputs" (session &optional data-buffer))
+(autoload 'niwa-pending-inputs-mail-eligible-p "niwa-pending-inputs")
 (autoload 'niwa-pending-inputs-offer-root-event "niwa-pending-inputs")
 
 ;; `niwa-session-artifacts'
@@ -290,6 +292,7 @@ Code nested inside a settlement, timers included, sees the binding.")
   "One suspended ordinary asynchronous wait-for-mail tool call."
   callback
   release
+  turn
   started-at
   timer)
 
@@ -839,9 +842,11 @@ REASON is the wake outcome, or `cancelled' when omitted."
                        (niwa-agent-waiter-started-at waiter))))))
     t))
 
-(defun niwa-agent-control--wake (session path reason)
-  "Wake PATH's waiter in SESSION with REASON exactly once."
-  (when-let* ((waiter (niwa-agent-control--waiter session path)))
+(defun niwa-agent-control--wake (session path reason &optional message)
+  "Wake PATH's waiter in SESSION with REASON once, if MESSAGE is eligible."
+  (when-let* ((waiter (niwa-agent-control--waiter session path))
+              ((or (not message)
+                   (niwa-pending-inputs-mail-eligible-p message (niwa-agent-waiter-turn waiter)))))
     (let ((callback (niwa-agent-waiter-callback waiter)))
       ;; A callback can throw after reconnect or synchronously start another
       ;; wait.  Retire this registration before entering arbitrary tool code;
@@ -874,9 +879,14 @@ Return the caller path when suspended, and nil after an immediate release."
                   niwa-agent-control--wait-default-ms
                   niwa-agent-control--wait-min-ms
                   niwa-agent-control--wait-max-ms)))
-    (let ((path (niwa-agent-control-current-path session)))
+    (let* ((path (niwa-agent-control-current-path session))
+           (owner (or (bound-and-true-p niwa-tools--current-engine)
+                      (and (niwa-request-p niwa--current-request)
+                           (niwa-engine-owner niwa--current-request))))
+           (turn (and owner (plist-get (niwa-engine-info owner) :context))))
       (cond
-       ((niwa-agent-control--mailbox session path)
+       ((cl-some (lambda (record) (niwa-pending-inputs-mail-eligible-p record turn))
+                 (niwa-agent-control--mailbox session path))
         (niwa-telemetry-record
          session 'agent-wait-immediate
          :agent-path path :outcome 'mailbox)
@@ -886,7 +896,7 @@ Return the caller path when suspended, and nil after an immediate release."
         (error "Agent is already waiting: %s" path))
        (t
         (let ((waiter (niwa-agent-waiter--create
-                       :callback callback :started-at (float-time))))
+                       :callback callback :turn turn :started-at (float-time))))
           (niwa-agent-control--set-waiter session path waiter)
           (niwa-telemetry-record
            session 'agent-wait-started
@@ -1047,7 +1057,7 @@ Recovery repairs neither mark records nor release waits."
               (let ((waking (if root
                                 (and (funcall eligible) (plist-put record :wake t))
                               (plist-get record :wake))))
-                (niwa-agent-control--wake session recipient (or wake-reason 'mailbox))
+                (niwa-agent-control--wake session recipient (or wake-reason 'mailbox) record)
                 (when (and waking
                            (memq record (niwa-agent-control--mailbox-queue session recipient)))
                   (if root

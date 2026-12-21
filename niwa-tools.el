@@ -92,6 +92,9 @@
 ;; `niwa-models'
 (autoload 'niwa-model-effective-context-window "niwa-models")
 
+;; `niwa-pending-inputs'
+(autoload 'niwa-pending-inputs-mail-eligible-p "niwa-pending-inputs")
+
 ;; `niwa-prompt-overrides'
 (declare-function niwa-prompt-overrides-snapshot "niwa-prompt-overrides" (workspace))
 (autoload 'niwa-prompt-overrides-snapshot "niwa-prompt-overrides")
@@ -1047,13 +1050,8 @@ Router mail stays unread until its decision is durable."
 
 (defun niwa-tools-mailbox-claim (context message &optional owner)
   "Return non-nil when MESSAGE cannot dispatch for CONTEXT on turn OWNER."
-  (or (when-let* ((owner) (turn (plist-get (niwa-engine-info owner) :context))
-                  ((listp turn)))
-        ;; Apply the lag exemption at every injection, including late arrivals.
-        (or (and (plist-get turn :agent-reports-only)
-                 (not (niwa-agent-control-waking-report-p message)))
-            ;; A repaired wake belongs to a later turn with its own settlement.
-            (member (plist-get message :id) (plist-get turn :held-wake-ids))))
+  (or (and owner (not (niwa-pending-inputs-mail-eligible-p
+                       message (plist-get (niwa-engine-info owner) :context))))
       (niwa-agent-control-discard-cancelled-wake context message)
       (and (niwa-agent-control-inbox-source message)
            (niwa-workspace-inbox-claim-dispatch context message))

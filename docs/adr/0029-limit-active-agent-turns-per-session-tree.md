@@ -25,9 +25,11 @@ more than 3 s per minute. Waiters are never dropped: each starts once on
 reopening or after five minutes at most. Root user turns and waking agent
 reports (`MAIL` or `RESULT` from a child) to an attended Emacs chat bypass
 this gate. Returning to the chat reoffers a waiting report. A bypass admits
-only waking child reports, even when other mail arrives mid-turn. A queued
-schedule or other wake keeps its original lag deadline. Other wake holds
-still apply.
+only waking child reports and explicit user steering. The same turn exclusions
+apply to `wait-for-mail` and prompt delivery, including mid-turn arrivals.
+A queued schedule or other wake keeps its original lag deadline. At expiry
+its grant admits the whole mailbox before considering a report-only turn.
+Other wake holds still apply.
 `niwa-admission-lag-gate` disables it.
 
 ## Rationale and consequences
