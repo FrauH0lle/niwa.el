@@ -287,6 +287,22 @@
 (niwa-deftest niwa-compact-run--prepare ()
   ,test
   (test)
+  :doc "filters the live continuation and the durable unanswered tail alike"
+  (dolist (pending '(nil t))
+    (with-temp-buffer
+      (insert "Old request\n" (propertize "Old response\n" 'gptel 'response))
+      (let ((limit (point))
+            (state (niwa-compact-run--state-create
+                    :aggressive t :purpose 'continuation :target '(:body-start 1))))
+        (insert "\nNew request\n"
+                (niwa--format-hook-audit-record
+                 '(:type injected-reminders :items ((:type context-memory :body "Stale")))))
+        (niwa-compact-run--prepare state limit '(:summary-policy policy)
+                                   nil (and pending limit) "prepared" #'identity)
+        (should (equal "\nNew request\n"
+                       (if pending (niwa-compact-run--state-pending-text state)
+                         (niwa-compact-run--state-tail-text state)))))))
+
   :doc "populates the run state from compactable and pending text"
   (with-temp-buffer
     (insert "history\n")

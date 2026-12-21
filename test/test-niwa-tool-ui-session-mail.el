@@ -511,8 +511,9 @@
             (if ,acp (niwa-session-mail-test--acp-prompts trace)
               (and payloads (string-search prompt (car payloads)))))
           (when ,acp
-            (should (string-prefix-p (concat prompt "\n")
-                                     (string-trim-left (car (niwa-session-mail-test--acp-prompts trace))))))
+            (let ((wire (car (niwa-session-mail-test--acp-prompts trace))))
+              (should (< (string-search "## Environment" wire)
+                         (string-search (concat "\n" prompt "\n") wire)))))
           (unless ,acp
             (let* ((fsm (niwa-request-fsm (buffer-local-value 'niwa--current-request recipient)))
                    (info (gptel-fsm-info fsm)))

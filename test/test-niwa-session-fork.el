@@ -529,6 +529,7 @@
   :doc "bare staging repairs active and closed segments without changing Source"
   (let* ((fixture (test-niwa-session-persistence--make-fork-ready))
          (session (plist-get fixture :session))
+         (guidance (file-name-concat (niwa-session-working-directory session) "old/AGENTS.md"))
          (staging-path (file-name-as-directory
                         (make-temp-file
                          (expand-file-name ".stage-bounds-"
@@ -546,6 +547,10 @@
            (cons "segment-0001.chat.org"
                  (with-temp-buffer
                    (org-mode)
+                   (insert (niwa--format-hook-audit-record
+                            `(:type injected-reminders :phase start
+                              :items ((:type (workspace-instructions . ,guidance)
+                                       :recipient "/root" :body "old guidance")))))
                    (insert (test-niwa-session-persistence--execution-tool-block
                             "closed-bash"
                             '(:kind bash :state running :execution-id "closed-exec"
@@ -575,6 +580,10 @@
           (niwa-session-fork--stage-fork
            child (plist-get fixture :buffer) staging (plist-get fixture :parent-path)
            staging-path 2 2)
+          (should (equal `((("/root" ,guidance)))
+                         (plist-get (niwa-session-codec-read
+                                     (niwa-session-artifacts-sidecar-path staging-path))
+                                    :workspace-instruction-hashes)))
           (dolist (where '(child source))
             (with-temp-buffer
               (if (eq where 'child)

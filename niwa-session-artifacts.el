@@ -3152,6 +3152,7 @@ CLEAR also closes the current chat and rearms automatic naming."
             (old-naming-input (niwa-session-naming-input session))
             (old-prompt-index (copy-tree (niwa-session-prompt-index session)))
             (old-chapters (copy-tree (niwa-session-chapters session)))
+            old-instructions
             capture committed checkpoint old-freeze-tick
             old-publish-text
             new-segment
@@ -3217,6 +3218,12 @@ CLEAR also closes the current chat and rearms automatic naming."
                   ;; Defer keyboard quit through publication and its bookkeeping:
                   ;; the durable commit must not outrun its in-memory marker.
                   (let ((inhibit-quit t))
+                    ;; SessionStart runs after publication.  The new chapter's
+                    ;; sidecar must already exclude the closed room's paths.
+                    (when clear
+                      (setq old-instructions (niwa-session-workspace-instruction-hashes session))
+                      (setf (niwa-session-workspace-instruction-hashes session)
+                            (cl-remove "/root" old-instructions :key #'caar :test #'equal)))
                     (niwa-session-artifacts--publish-remote-segment-transition
                      session buffer old-segment old-publish-text
                      new-segment new-text checkpoint clear)
@@ -3249,6 +3256,8 @@ CLEAR also closes the current chat and rearms automatic naming."
                          (niwa-session-naming-input session) old-naming-input
                           (niwa-session-prompt-index session) old-prompt-index
                           (niwa-session-chapters session) old-chapters)
+                   (when old-instructions
+                     (setf (niwa-session-workspace-instruction-hashes session) old-instructions))
                    (when (and new-text
                               (string-prefix-p new-text (buffer-string))
                               (> (buffer-size) (length new-text)))

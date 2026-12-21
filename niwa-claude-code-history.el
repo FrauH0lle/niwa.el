@@ -213,13 +213,13 @@ LIMIT excludes siblings in the current, still incomplete batch."
          (groups (and segments (niwa-claude-code-history-groups segments)))
          (record (and groups (niwa-claude-code-history-selection groups))))
     (if (not record)
-        (niwa-transcript-project-evidence ranges :tool-results-dir directory)
+        (niwa-transcript-project-evidence ranges :omit-state t :tool-results-dir directory)
       (let ((begin (niwa-working-context--begin))
             (slots (cl-mapcar #'cons (mapcar #'cadr groups) (niwa-working-context--slots groups record))) items)
         (cl-labels ((emit (segment)
                       (let ((text (niwa-transcript-project-segments
                                    (list segment) :tool-output-max most-positive-fixnum
-                                   :omit-reminders '(context-meter working-context)
+                                   :omit-state t :omit-reminders '(working-context)
                                    :hide-render-data t :tool-results-dir directory)))
                         (unless (string-empty-p text) (push text items)))))
           (pcase-dolist (`(,at . ,limit) ranges)

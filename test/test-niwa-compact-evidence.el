@@ -396,6 +396,20 @@
   ,test
   (test)
 
+  :doc "inherited turns keep events without inheriting parent observations"
+  (with-temp-buffer
+    (insert "Parent question.\n"
+            (niwa--format-hook-audit-record
+             '(:type injected-reminders :phase turn-start
+               :items ((:type context-active-goal :body "Private goal")
+                       (:type context-meter :body "Original meter"))))
+            (propertize "Answer.\n" 'gptel 'response))
+    (dolist (mode '(all 1))
+      (should (equal (niwa-transcript-audit-records
+                      (niwa-compact-evidence-context-snapshot mode))
+                     '((:type injected-reminders :phase turn-start
+                        :items ((:type context-meter :body "Original meter"))))))))
+
   :doc "forks all effective live context with text properties"
   (with-temp-buffer
     (insert "#+begin_summary\nOld turns summarized.\n#+end_summary\n")
@@ -454,7 +468,11 @@
   :doc "freezes realized parent evidence without the triggering agent-start call"
   (with-temp-buffer
     (org-mode)
-    (insert "Parent requirement.\n")
+    (insert "Parent requirement.\n"
+            (niwa--format-hook-audit-record
+             '(:type injected-reminders
+               :items ((:type context-active-goal :body "Private goal")
+                       (:type plan-mode :body "Plan event")))))
     (let ((start (point)))
       (insert "(:name \"read\" :args (:file_path \"a.el\"))\n\n"
               "Sibling evidence.\n")
@@ -468,6 +486,8 @@
       (erase-buffer)
       (insert "Later parent text.")
       (should (string-match-p "Parent requirement" evidence))
+      (should (string-search "Plan event" evidence))
+      (should-not (string-search "Private goal" evidence))
       (should (string-match-p "Sibling evidence" evidence))
       (should-not (string-match-p "Triggering tool" evidence))
       (should-not (string-match-p "task_name" evidence))))

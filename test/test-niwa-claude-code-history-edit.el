@@ -119,7 +119,8 @@
       (funcall call "c" "CURRENT-EFFECT")
       (goto-char (point-max))
       (insert (cdr (niwa-claude-code-context--batch
-                    '((:type context-meter :body "OBSOLETE-METER")
+                    '((:type context-memory :body "OBSOLETE-MEMORY")
+                      (:type context-meter :body "HISTORICAL-METER")
                       (:type working-context :body "OBSOLETE-EDITOR")
                       (:type goal-budget :body "BUDGET-EVENT")) 'start "old")))
       (plist-put info :niwa-native-restart t)
@@ -147,6 +148,7 @@
           (should (string-search "ORIGINAL-QUESTION" wire))
           (should-not (string-search "DROP-ME" wire))
           (should-not (string-search "OBSOLETE-" wire))
+          (should (string-search "HISTORICAL-METER" wire))
           (should (string-search "BUDGET-EVENT" wire))
           (should (string-search "UNSEEN-SIBLING" wire))
           (should (string-search "provenance: assistant-note ---\n*** literal note" wire))

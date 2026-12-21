@@ -12,6 +12,9 @@
 (require 'niwa-engine)
 (require 'niwa-recovery)
 
+;; `niwa-context-delivery'
+(autoload 'niwa-context-delivery-forget "niwa-context-delivery")
+
 ;; `gptel-request'
 (declare-function gptel--merge-plists "ext:gptel-request" (&rest plists))
 (declare-function gptel--model-request-params "ext:gptel-request" (model))
@@ -291,6 +294,8 @@ model failures; other recovery holds remain."
           (setq effort nil)
           (message "niwa: reasoning effort reset to default for %s"
                    (gptel--model-name model)))
+        (unless (and (eq gptel-backend backend) (equal gptel-model model))
+          (niwa-context-delivery-forget "/root"))
         (setq-local gptel-backend backend)
         (setq-local gptel-model model)
         (setq-local gptel-reasoning-effort effort)

@@ -344,6 +344,14 @@
             (should (string-search "unavailable" (test-niwa-attachment--call t "read" :file_path link)))
             (should-not test-niwa-attachment--media)))))))
 
+(defun test-niwa-attachment--image-prompt (messages)
+  "Find the submitted prompt after any leading state in MESSAGES."
+  (seq-find (lambda (item)
+              (let ((body (plist-get item :content)))
+                (and (vectorp body) (> (length body) 0)
+                     (equal "image" (plist-get (aref body 0) :type)))))
+            messages))
+
 (niwa-deftest niwa-attachment-mixed
   (:doc "Unbound media keep their placement and cannot prove an omitted identical submission" :quiet t)
   (niwa-coordination-test--with-workspace
@@ -360,7 +368,7 @@
         (cl-letf (((symbol-function 'gptel--handle-wait)
                    (lambda (fsm)
                      (let* ((messages (plist-get (plist-get (gptel-fsm-info fsm) :data) :messages))
-                            (prompt (aref messages 0))
+                            (prompt (test-niwa-attachment--image-prompt messages))
                             (parts (plist-get prompt :content)))
                        (push (mapcar (lambda (part) (plist-get part :type)) parts) stages)
                        (plist-put prompt :content (substring parts 1))
@@ -442,7 +450,7 @@
                    (lambda (fsm)
                      (let* ((data (plist-get (gptel-fsm-info fsm) :data))
                             (messages (plist-get data :messages))
-                            (prompt (aref messages 0))
+                            (prompt (test-niwa-attachment--image-prompt messages))
                             (parts (plist-get prompt :content)))
                        (should (equal "image" (plist-get (aref parts 0) :type)))
                        (plist-put prompt :content (substring parts 1))

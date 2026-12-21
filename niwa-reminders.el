@@ -16,12 +16,14 @@
 ;;; Code:
 
 (require 'niwa-utilities)
+(require 'niwa-attachment)
 
 
 (require 'cl-lib)
 (require 'niwa-engine)
 (require 'niwa-structs)
 (require 'niwa-working-context)
+(require 'niwa-context-delivery)
 
 (eval-when-compile
   (require 'gptel-request nil t))
@@ -519,12 +521,15 @@ Return nil without an active collection buffer or for external model history."
 
 (defun niwa-reminders-queue-turn-event (buffer key body &optional commit)
   "Queue BODY under KEY for BUFFER's current model turn.
+For mutable state BODY can be a plist with `:body' and a `:refresh' function
+returning the current body and commit plist, or nil if no update is needed.
 Replacing an existing KEY coalesces repeated observations.  Run COMMIT after
 the engine acknowledges delivery.  Return non-nil when BUFFER has a live
 request or agent invocation that owns the event."
-  (when (and (buffer-live-p buffer)
-             (stringp body)
-             (not (string-empty-p body)))
+  (when-let* (((buffer-live-p buffer))
+              (item (if (stringp body) (list :body body :commit commit) body))
+              (text (plist-get item :body))
+              ((not (string-empty-p text))))
     (with-current-buffer buffer
       (when-let* ((owner (niwa-reminders-turn-owner buffer)))
         (unless (eq owner (plist-get niwa-reminders--turn-events :owner))
@@ -532,7 +537,7 @@ request or agent invocation that owns the event."
                 (list :owner owner :items nil)))
         (let ((items (plist-get niwa-reminders--turn-events :items)))
           (setq items (append (assoc-delete-all key items)
-                              (list (list key :body body :commit commit))))
+                              (list (cons key item))))
           (setq niwa-reminders--turn-events
                 (plist-put niwa-reminders--turn-events :items items)))
         t))))
@@ -564,19 +569,20 @@ captured objects, preserving later events even when they replace the same key."
             (progn
               (setq niwa-reminders--turn-events nil)
               nil)
-          (let ((items (plist-get niwa-reminders--turn-events :items)))
+          (let ((items (plist-get niwa-reminders--turn-events :items))
+                entries commits)
+            (dolist (entry items)
+              (when-let* ((value (if-let* ((refresh (plist-get (cdr entry) :refresh)))
+                                     (funcall refresh) (cdr entry))))
+                (let ((fields (copy-sequence value)))
+                  (cl-remf fields :commit)
+                  (push (cons :type (cons (car entry) fields)) entries))
+                (when-let* ((commit (plist-get value :commit))) (push commit commits))))
             (list
-             :entries
-             (mapcar (lambda (entry)
-                       (list :type (car entry)
-                             :body (plist-get (cdr entry) :body)))
-                     items)
+             :entries (nreverse entries)
              :commits
              (append
-              (delq nil
-                    (mapcar (lambda (entry)
-                              (plist-get (cdr entry) :commit))
-                            items))
+              (nreverse commits)
               ;; Dequeue last, after committing the captured observations.
               (list
                (lambda ()
@@ -594,8 +600,9 @@ captured objects, preserving later events even when they replace the same key."
   "Return the complete delivered reminder record for ENTRIES in PHASE."
   (list :type 'injected-reminders :phase phase :items (copy-tree entries)))
 
-(defun niwa-reminders--write-injection-record (info buffer entries phase)
+(defun niwa-reminders--write-injection-record (info buffer entries phase &optional record)
   "Record injected ENTRIES for PHASE as hidden text in BUFFER.
+Use the already assembled RECORD when provided.
 
 `gptel--inject-prompt' mutates the realized request payload without
 touching the data buffer, so the injected blocks would otherwise leave
@@ -615,7 +622,7 @@ missing marker signals rather than committing unrecorded guidance."
             (let ((after-change-functions
                    (remq 'gptel--inherit-stickiness after-change-functions)))
               (insert (niwa--format-hook-audit-record
-                       (niwa-reminders--injection-record entries phase))))
+                       (or record (niwa-reminders--injection-record entries phase)))))
             (set-marker marker (point))))
         (error "Missing reminder transcript insertion marker")))))
 
@@ -638,6 +645,25 @@ missing marker signals rather than committing unrecorded guidance."
             (niwa-reminders--meter-info info))
         (plist-put (niwa-reminders--collect-from (list meter) turn session) :turn turn)))))
 
+(defun niwa-reminders--inject-record (backend data record base)
+  "Inject RECORD into DATA for BACKEND, replacing admitted state from BASE.
+Keep instructions before the prefix and one-shot events at the end."
+  (let* ((key (niwa-history--message-key data))
+         (items (plist-get record :items))
+         (state (niwa-context-delivery-state-messages backend record))
+         (events (niwa-history-reminder-messages
+                  backend (cl-remove-if #'niwa-context-delivery-state-p items)))
+         (prefix (plist-get record :state-prefix)))
+    (when prefix
+      (plist-put data key (niwa-context-delivery-without-state (plist-get data key) base)))
+    (when state
+      (gptel--inject-prompt
+       backend data state
+       (when prefix
+         (niwa-context-delivery-slot (plist-get data key)))))
+    (when events (gptel--inject-prompt backend data events))
+    state))
+
 (defun niwa-reminders--handle-inject (fsm &optional validate)
   "Inject staged and same-turn reminders into FSM's request payload.
 
@@ -648,40 +674,70 @@ before any transcript receipt or consumption is committed."
          (data (plist-get info :data))
          (initial (plist-get info :niwa-reminder-entries))
          (staged-commits (plist-get info :niwa-reminder-commits))
-         ;; Delivery and its durable record both follow the current prompt
-         ;; or complete tool results.  Never split calls from their results.
+         ;; Receipts stay at the delivery boundary even for a wire prefix.
          (turn-start (not (plist-get info :niwa-reminders-wait-seen))))
     (when (and data (buffer-live-p buffer))
       (let* ((events (niwa-reminders--stage-turn-events buffer))
              (meter (and (niwa-working-context-buffer-p buffer)
                          (niwa-reminders--stage-meter buffer info)))
-             (entries (append initial (plist-get events :entries) (plist-get meter :entries))))
-        (when (and validate (not entries)) (funcall validate data))
-        (when entries
+             (prefix (plist-get info :niwa-state-prefix))
+             (entries (niwa-context-delivery-coalesce
+                       (append (cl-remove-if #'niwa-context-delivery-state-p initial)
+                               (plist-get events :entries)
+                               (cl-remove-if-not #'niwa-context-delivery-state-p initial)
+                               (plist-get meter :entries)))))
+        (when (and validate (not entries) (not prefix)) (funcall validate data))
+        (when (or entries prefix)
           (let* ((backend (plist-get info :backend))
-                 (messages (niwa-history-reminder-messages backend entries)))
+                 (phase (if turn-start 'turn-start 'mid-turn))
+                 (owner (with-current-buffer buffer (niwa-context-delivery-owner info)))
+                 (base (with-current-buffer buffer
+                         (let ((admitted (niwa-context-delivery-realized info)))
+                           (if (eq (plist-get info :niwa-refresh-context) 'spliced)
+                               (seq-take admitted 1) admitted))))
+                 (record (niwa-reminders--injection-record entries phase))
+                 (state nil))
+            (when (seq-some #'niwa-context-delivery-state-p entries)
+              (plist-put record :recipient owner))
+            (when prefix (plist-put record :state-prefix prefix))
             (let ((previous (copy-sequence data)))
               (condition-case err
                   (progn
-                    (gptel--inject-prompt backend data messages)
+                    (setq state (niwa-reminders--inject-record backend data record base))
                     (when validate (funcall validate data))
-                    (niwa-reminders--write-injection-record
-                     info buffer entries (if turn-start 'turn-start 'mid-turn)))
+                    (when entries
+                      (niwa-reminders--write-injection-record info buffer entries phase record))
+                    (when prefix
+                      (niwa-attachment-rebase (plist-get info :niwa-attachments) previous data)
+                      (when-let* ((old (plist-get info :niwa-agent-history-prefix)))
+                        ;; Refresh only the state part of the frozen ancestor prefix.
+                        (let ((end (+ (length (niwa-context-delivery-without-state old base))
+                                      (length state))))
+                          (plist-put info :niwa-agent-history-prefix
+                                     (seq-subseq (plist-get data (niwa-history--message-key data)) 0 end))))
+
+                      (plist-put info :niwa-refresh-context nil)
+                      (plist-put info :niwa-state-prefix nil))
+                    (when (or prefix state)
+                      (let ((messages (plist-get previous (niwa-history--message-key previous))))
+                        (with-current-buffer buffer
+                          (niwa-context-delivery-admit
+                           owner (if prefix (niwa-context-delivery-slot messages) (length messages))
+                           state record info)))))
                 (error
                  (setcar data (car previous))
                  (setcdr data (cdr previous))
-                 (signal (car err) (cdr err)))))
-            (dolist (commit (append (plist-get events :commits) (plist-get meter :commits)))
-              (condition-case-unless-debug commit-error (funcall commit)
-                (error (niwa-diagnostic-message (niwa-diagnostic-scope buffer)
-                                                  "Reminder commit failed: %S" commit-error))))))
+                 (signal (car err) (cdr err)))))))
+        (with-current-buffer buffer (niwa-context-delivery-seal info))
         ;; Staged commits belong to a payload existing at all: hook
         ;; context reached it as prompt text rather than as a block, so
         ;; gating these on `entries' would leave it pending forever.
-        (dolist (commit staged-commits)
+        (dolist (commit (append (plist-get events :commits) (plist-get meter :commits)
+                                (plist-get info :niwa-state-commits) staged-commits))
           (condition-case-unless-debug commit-error (funcall commit)
             (error (niwa-diagnostic-message (niwa-diagnostic-scope buffer)
                                               "Reminder commit failed: %S" commit-error))))
+        (plist-put info :niwa-state-commits nil)
         (when meter (setq info (plist-put info :niwa-meter-turn (plist-get meter :turn))))
         (setf (gptel-fsm-info fsm)
               (plist-put

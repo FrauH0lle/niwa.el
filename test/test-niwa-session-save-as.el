@@ -18,12 +18,16 @@
          (session (plist-get fixture :session))
          (buffer (plist-get fixture :buffer))
          (path "/root/eligible")
+         (keys (list (list "/root" (file-name-concat (plist-get fixture :tempdir) "sub/AGENTS.md"))
+                     (list path (file-name-concat (plist-get fixture :tempdir) "agent/AGENTS.md"))))
          (live (plist-get fixture :source-agent-record))
          (invocation (plist-get fixture :source-invocation)))
     (unwind-protect
         (progn
           (should (eq session (niwa-agent-invocation-parent-session invocation)))
           (should (eq invocation (niwa-agent-record-invocation live)))
+          (setf (niwa-session-workspace-instruction-hashes session)
+                (mapcar (lambda (key) (cons key (make-string 64 ?a))) keys))
           (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "copy")))
             (niwa-session-persistence--save-as session buffer))
           (should (equal "copy" (niwa-session-name session)))
@@ -35,6 +39,8 @@
                  (cold (plist-get (niwa-session-codec-deserialize
                                    sidecar (niwa-session-workspace session)) :session))
                  (record (cdr (assoc path (niwa-session-agent-registry cold)))))
+            (dolist (copy (list cold session))
+              (should (equal (mapcar #'list keys) (niwa-session-workspace-instruction-hashes copy))))
             (should (equal (niwa-agent-record-id live) (niwa-agent-record-id record)))
             (should (equal (niwa-agent-record-mailbox live) (niwa-agent-record-mailbox record)))
             (should-not (niwa-agent-record-invocation record))))

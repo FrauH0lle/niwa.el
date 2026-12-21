@@ -4,7 +4,7 @@ Status: experimental, opt-in. Extends [ADR 0115](0115-retain-delivered-conversat
 
 ## Draft revision for review: edit the conversation, refresh the reminders
 
-**Only compact catalog discovery is implemented.** This draft replaces the
+**Compact catalog discovery and current-state rebuilds are implemented.** This draft replaces the
 tool-only selection and excerpt
 rebuild in the [current decision](#current-decision). It keeps the opt-in,
 admission, cancellation, publication and native stop contracts below.
@@ -82,6 +82,13 @@ tail and new conversation seed. A child keeps its frozen component selection,
 not its parent's roster or Goal. Rebuilding does not repeat delivery effects.
 An ordinary continuation that retains its base is not a rebuild; neither is
 a [storage-only cut](0119-keep-views-reconstructable-and-rendering-bounded.md#draft-revision-for-review-page-the-original-conversation).
+
+Ordinary continuations still send each changed section in full. A live gptel
+turn replays the admitted prefix bytes plus later updates. Cold gptel restore
+starts a new prefix; native resume on the same ID keeps its receipts. Niwa
+cannot remove state inside a provider-owned opaque summary.
+
+### Incremental delivery (draft)
 
 Between rebuilds, compare each section with its last acknowledged effective
 value, not just the previous wire fragment:

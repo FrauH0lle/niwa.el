@@ -364,6 +364,16 @@
 (niwa-deftest niwa-claude-code-context-prepare (:quiet t)
   ,test
   (test)
+  :doc "hook guidance uses the same broad-to-narrow order as a fresh snapshot"
+  (niwa-engine-test--with-session
+    (setq-local niwa-context-components '(environment))
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    (niwa-reminders-queue-turn-event buffer '(workspace-instructions . "/lib/sub/AGENTS.md") "DEEP-3732")
+    (niwa-reminders-queue-turn-event buffer '(workspace-instructions . "/lib/AGENTS.md") "BROAD-3732")
+    (let ((body (niwa-claude-code-context-prepare request)))
+      (should (< (string-search "## Environment" body) (string-search "BROAD-3732" body)
+                 (string-search "DEEP-3732" body)))))
+
   :doc "a native receipt consumes captured reports but preserves later waking mail"
   (niwa-engine-test--with-session
     (insert "Question?\n\n")
@@ -795,6 +805,7 @@
       (should (received (concat reminder "Skill body") "BATCH"))
       (should (received reminder "Skill body" "BATCH"))
       ;; Parts must be consecutive, complete and in order.
+      (should-not (received "BATCH" reminder "Skill body"))
       (should-not (received reminder "BATCH" "Skill body"))
       (should-not (received reminder "Skill bod" "BATCH"))
       (should-not (received "Skill body" reminder "BATCH")))))
@@ -802,6 +813,76 @@
 (niwa-deftest niwa-claude-code-context-prompt (:quiet t)
   ,test
   (test)
+  :doc "quoting a trailing reminder cannot acknowledge its missing SDK echo"
+  (niwa-engine-test--with-session
+    (setq-local niwa-context-components '(environment))
+    (setf (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)))
+    (let* ((body "PLAN-2627")
+           (quoted (concat (niwa-reminders-format-block body) "\n"))
+           (commits 0))
+      (should (niwa-reminders-queue-turn-event buffer 'plan-mode body (lambda () (cl-incf commits))))
+      (let ((content (niwa-claude-code-context-prompt request (vector `((type . "text") (text . ,quoted))))))
+        (should (= 3 (length content)))
+        (should (equal (aref content 1) (aref content 2)))
+        (niwa-claude-code-context-observe request (niwa-claude-code-context-test--user-receipt (substring content 0 2)))
+        (should (zerop commits))
+        (should-error (niwa-claude-code-context-check request))
+        (should-not (niwa-transcript-audit-buffer-spans 'injected-reminders))
+        (dotimes (_ 2)
+          (niwa-claude-code-context-observe request (niwa-claude-code-context-test--user-receipt content)))
+        (should (= 1 commits))
+        (should (= 1 (length (niwa-transcript-audit-buffer-spans 'injected-reminders)))))))
+
+  :doc "isolated guidance and its acknowledgement belong to the item or question, never the room"
+  (niwa-engine-test--with-session
+    (let* ((file (file-name-concat root "AGENTS.md"))
+           (room (list (cons (list "/root" file) "room-hash"))))
+      (setq-local niwa-context-components nil)
+      (write-region "ITEM-PATH-9225" nil file nil 'silent)
+      (setf (niwa-session-workspace-instruction-hashes session) room)
+      (pcase-dolist (`(,isolated ,recipient)
+                     '(((:shared (:itemId "board" :questionId "q1")) "shared:board")
+                       ((:questionId "q2") "question:q2")))
+        (let ((key (list recipient file)))
+          (setf (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)
+                                                :niwa-native-isolated isolated)
+                (niwa-request-workspace-instruction-hashes request) (list (cons key nil)))
+          (let ((content (niwa-claude-code-context-prompt request [((type . "text") (text . "Question"))])))
+            (should (string-search "ITEM-PATH-9225" (alist-get 'text (aref content 0))))
+            (should-not (cdr (assoc key (niwa-request-workspace-instruction-hashes request))))
+            (niwa-claude-code-context-observe request (niwa-claude-code-context-test--user-receipt content))
+            (should (equal (secure-hash 'sha256 "ITEM-PATH-9225")
+                           (cdr (assoc key (niwa-request-workspace-instruction-hashes request)))))
+            (should (equal "room-hash" (cdar (niwa-session-workspace-instruction-hashes session)))))))))
+
+  :doc "a fresh path snapshot supersedes queued guidance; only the full echo commits mail and paths"
+  (niwa-engine-test--with-session
+    (let* ((dir (file-name-concat root "sub"))
+           (file (file-name-concat dir "AGENTS.md"))
+           (key (list "/root" file))
+           (mail (list :type 'MAIL :sender "/root/reader" :recipient "/root"
+                       :payload "REPORT-2627" :timestamp (current-time))))
+      (make-directory dir)
+      (write-region "CURRENT-2627" nil file nil 'silent)
+      (setf (niwa-session-workspace-instruction-hashes session) (list (cons key nil))
+            (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)))
+      (niwa-claude-code-context-system request "sys")
+      (niwa-agent-control--enqueue session "/root" mail)
+      (should (niwa-reminders-queue-turn-event buffer (cons 'workspace-instructions file) "QUEUED-2627"))
+      (let* ((content (niwa-claude-code-context-prompt request [((type . "text") (text . "Task"))]))
+             (wire (mapconcat (lambda (part) (alist-get 'text part)) content "\n")))
+        (should-not (string-search "QUEUED-2627" wire))
+        (should (< (string-search "CURRENT-2627" wire) (string-search "Task" wire)
+                   (string-search "REPORT-2627" wire)))
+        (dolist (partial (list (substring content 1) (substring content 0 -1)))
+          (niwa-claude-code-context-observe request (niwa-claude-code-context-test--user-receipt partial))
+          (should (niwa-agent-control-context-mailbox session))
+          (should-not (cdr (assoc key (niwa-session-workspace-instruction-hashes session)))))
+        (niwa-claude-code-context-observe request (niwa-claude-code-context-test--user-receipt content))
+        (should-not (niwa-agent-control-context-mailbox session))
+        (should (equal (secure-hash 'sha256 "CURRENT-2627")
+                       (cdr (assoc key (niwa-session-workspace-instruction-hashes session))))))))
+
   :doc "Only acknowledged native history suppresses unchanged Agent choices"
   (niwa-engine-test--with-claude-session
     (setq-local niwa-context-components '(tools)

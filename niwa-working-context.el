@@ -46,6 +46,11 @@
 ;; `niwa-compact-evidence'
 (autoload 'niwa-compact-evidence-agent-task-heading "niwa-compact-evidence")
 
+;; `niwa-context-delivery'
+(autoload 'niwa-context-delivery-realized "niwa-context-delivery")
+(autoload 'niwa-context-delivery-owner "niwa-context-delivery")
+(autoload 'niwa-context-delivery-without-state "niwa-context-delivery")
+
 ;; `niwa-engine'
 (declare-function niwa-engine-info "niwa-engine" (owner))
 (autoload 'niwa-engine-external-p "niwa-engine")
@@ -421,6 +426,11 @@ Counts and sizes compare the selection before this edit, not the full history."
                                     (equal (plist-get record :cache) gptel-cache))))
                            groups))
       (error "Unsupported working context payload"))
+    ;; Remove updates at their proven slots before tool edits can move them.
+    ;; The leading prefix stays in place for final admission and attachment rebasing.
+    (let* ((base (niwa-context-delivery-realized info))
+           (prior (niwa-context-delivery-without-state (seq-take messages limit) (cdr base))))
+      (setq messages (vconcat prior (seq-drop messages limit)) limit (length prior)))
     (when prefix (push prefix parts))
     (cl-loop for old in (plist-get tx :slots) for new in (plist-get tx :new)
              for before = (niwa-working-context--messages old groups backend)
@@ -457,7 +467,8 @@ Counts and sizes compare the selection before this edit, not the full history."
                 (list (or niwa--agent-invocation niwa--current-request) (copy-marker end nil)
                       (list :type 'working-context :keys keys :slots (plist-get tx :new))
                       (plist-get tx :audit)))
-          (plist-put (plist-get info :data) (car replacement) (cdr replacement)))
+          (plist-put (plist-get info :data) (car replacement) (cdr replacement))
+          (plist-put info :niwa-refresh-context 'spliced))
       (error
        (when (niwa-working-context--owner info)
          (niwa-reminders-queue-turn-event

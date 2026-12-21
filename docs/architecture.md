@@ -813,8 +813,10 @@ ones.
 A retained conversation separates behavioral instructions from observations that
 change during work. Root and retained-agent system prompts keep the selected
 role, authority, style and policies. Selected observations such as workspace
-configuration, memory indexes and root Goal context arrive after current input
-through the existing reminder transaction.
+configuration, memory indexes and root Goal context arrive through the reminder
+transaction. A fresh request or rebuild places one current snapshot between
+system instructions and dialogue. Subsequent changes follow the current input.
+One-shot events stay at their delivery positions, even in a mixed receipt.
 
 At Roland's request for cache stability and engine parity, Claude keeps the same
 static system instructions as gptel and delivers all selected observations as
@@ -861,12 +863,16 @@ must still have trusted provenance before it is decoded or replayed.
 An incremental buffer-local index avoids repeatedly decoding old tool-response
 records. Edits before its cursor invalidate the index; character-generation
 checks also catch replacements that inhibit edit hooks. A fresh process rebuilds
-it. Exact message lookup uses a hash index rather than a nested history scan.
-This cache is derived, not separately persisted acknowledgement state.
+it. The live gptel buffer remembers which prefix was admitted; only its
+trusted record and later changes replay as state. Cold gptel restore,
+engine transfer, compaction and accepted edits refresh the snapshot.
+Resuming an existing native ID preserves that conversation's receipts.
 
-Before suppressing an update, delivery matches a complete trusted reminder
-message against actual user messages in the realized provider payload. The last
-matching observation in payload order wins. A substring in tool results, a
+Each live conversation records the admitted slots and serialized state parts.
+A copied payload still matches by position and value. The prefix follows leading
+system and developer messages, after gptel attaches media to the dialogue.
+The last matching observation in
+payload order wins. A substring in tool results, a
 system message, or quoted prose cannot acknowledge delivery. Missing or
 unsupported representations cause conservative redelivery. Thus filtering,
 compaction and rewind cannot silently remove required context while leaving it

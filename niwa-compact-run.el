@@ -97,6 +97,9 @@
 ;; `niwa-session-persistence'
 (defvar niwa-session--read-only-mode)
 
+;; `niwa-transcript'
+(autoload 'niwa-transcript-without-state "niwa-transcript")
+
 ;; `niwa-view-stream'
 (declare-function niwa-view-stream-end-progress
                   "niwa-view-stream" (view))
@@ -490,7 +493,7 @@ rather than escaping, because the caller may be an asynchronous hook."
      (plist-get selection :content)
      (niwa-compact-run--state-pending-text state)
      (and pending-start
-          (buffer-substring pending-start (point-max)))
+          (niwa-transcript-without-state (buffer-substring pending-start (point-max))))
      (niwa-compact-run--state-policy state)
      (or (plist-get admission :summary-policy)
          (niwa-compact-estimation-workload-policy))
@@ -500,10 +503,11 @@ rather than escaping, because the caller may be an asynchronous hook."
      preserved-tail-turns
      (niwa-compact-run--state-summary-ready state) summary-ready
      (niwa-compact-run--state-tail-text state)
-     (if aggressive unanswered
-       (concat (niwa-compact-evidence-region-with-tool-output-cap
-                tail-start limit niwa-compact-evidence-tail-tool-output-max)
-               unanswered)))
+     (niwa-transcript-without-state
+      (if aggressive unanswered
+        (concat (niwa-compact-evidence-region-with-tool-output-cap
+                 tail-start limit niwa-compact-evidence-tail-tool-output-max)
+                unanswered))))
     ;; Freeze completed evidence before the attempt replaces the transcript.
     ;; A failed attempt leaves only an unsealed checkpoint for later recovery.
     (when (and (niwa-compact-run--state-session state)

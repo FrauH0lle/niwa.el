@@ -47,7 +47,12 @@
 
 ;; `niwa-structs'
 (defun niwa-claude-code--forget-instructions (session owner)
-  "Forget SESSION's path-instruction acknowledgements for conversation OWNER."
+  "Forget SESSION's context base and path acknowledgements for OWNER."
+  (when-let* ((buffer (if (equal owner "/root") (niwa-session-root-buffer session)
+                        (when-let* ((record (cdr (assoc owner (niwa-session-agent-registry session)))))
+                          (niwa-agent-record-conversation-buffer record))))
+              ((buffer-live-p buffer)))
+    (with-current-buffer buffer (niwa-context-delivery-forget owner)))
   (setf (niwa-session-workspace-instruction-hashes session)
         (mapcar (lambda (entry)
                   (cons (car entry) (unless (equal owner (caar entry)) (cdr entry))))

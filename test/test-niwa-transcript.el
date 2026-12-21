@@ -2319,9 +2319,34 @@ TOOL-PROP."
                      (buffer-substring-no-properties
                       (cadr (car segments)) (caddr (car segments))))))))
 
+(niwa-deftest niwa-transcript-without-state ()
+  (let* ((state (niwa--format-hook-audit-record
+                 '(:type injected-reminders :items ((:type context-memory :body "Private")))))
+         (quoted (substring-no-properties state))
+         (answer (propertize "Answer.\n" 'gptel 'response))
+         (text (concat quoted state answer)))
+    (should (equal-including-properties (concat quoted answer)
+                                        (niwa-transcript-without-state text)))))
+
 (niwa-deftest niwa-transcript-project-evidence ()
   ,test
   (test)
+  :doc "only model projections drop trusted state, keeping events and visible quotations"
+  (with-temp-buffer
+    (org-mode)
+    (insert "<system-reminder>\n## Environment\nQuotation\n</system-reminder>\n"
+            (niwa--format-hook-audit-record
+             '(:type injected-reminders :items ((:type context-environment :body "Obsolete")
+                                               (:type context-meter :body "Meter"))))
+            "<hook-context>\nHook addition\n</hook-context>\n")
+    (let* ((ranges (list (cons (point-min) (point-max))))
+           (model (niwa-transcript-project-evidence ranges :omit-state t)))
+      (should (string-search "Quotation" model))
+      (should (string-search "Meter" model))
+      (should (string-search "Hook addition" model))
+      (should-not (string-search "Obsolete" model))
+      (should (string-search "Obsolete" (niwa-transcript-project-evidence ranges)))))
+
   :doc "includes retained guidance but excludes provider reconstruction metadata"
   (with-temp-buffer
     (org-mode)

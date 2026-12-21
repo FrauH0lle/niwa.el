@@ -176,7 +176,6 @@
   ;; This is the final dispatch seam for both ordinary and rebuilt
   ;; continuation payloads.  Committing reminders any earlier lets
   ;; successful auto-compaction discard their injected message.
-  (niwa-context-delivery-stage fsm)
   (let* ((info (gptel-fsm-info fsm))
          (buffer (plist-get info :buffer))
          (validate
@@ -188,7 +187,9 @@
                 (when (> estimate usable)
                   (signal 'niwa-context-too-large (list estimate usable))))))))
     (condition-case err
-        (niwa-reminders--handle-inject fsm validate)
+        (progn
+          (niwa-context-delivery-stage fsm)
+          (niwa-reminders--handle-inject fsm validate))
       (:success
        ;; A later overflow in this tool loop gets its own summary attempt.
        (plist-put info :niwa-overflow-summary nil)
@@ -213,7 +214,14 @@
                                    (_ "")))))
              (unless (plist-get info :niwa-agent-invocation)
                (niwa-goal-pause-runtime-failure buffer reason))
-             (niwa--compact-terminate-request fsm " Context full" reason 'size))))))))
+             (niwa--compact-terminate-request fsm " Context full" reason 'size)))))
+      ;; Diff preparation may have returned already.  This callback is the
+      ;; last owner able to settle WAIT if a learned or queued path fails.
+      (error
+       (with-current-buffer buffer
+         (let ((reason (format "Request not sent: context refresh failed: %s"
+                               (error-message-string err))))
+           (niwa--compact-terminate-request fsm " Context failed" reason 'context)))))))
 
 (defcustom niwa-compact-auto t
   "Whether to automatically summarize persisted agents and legacy chats."
@@ -341,7 +349,9 @@ With prefix argument AGGRESSIVE, compact without preserving a recent
          :instructions instructions)))))
 
 (defun niwa--compact-terminate-request (fsm status err &optional kind)
-  "End FSM after ERR.  KIND is `size', `abort' or nil for compaction failure.
+  "End FSM after ERR.
+KIND is `size', `context', `abort' or nil for
+compaction failure.
 
 STATUS is the gptel status shown before the terminal transition.  gptel
 settles a turn from its terminal states, so a compaction that refuses to
@@ -359,12 +369,14 @@ a request that will never reach them."
       (plist-put info :data nil))
     (gptel--update-status status 'error)
     (unless (eq kind 'abort)
-      (let ((size (eq kind 'size)))
-        (plist-put info :tokens nil)
-        (plist-put info :status (if size err (format "Compaction failed: %s" err)))
-        (plist-put info :error
-                   (list :type (if size "context_length_exceeded" "compaction_error")
-                         :message (format "%s" err)))))
+      (plist-put info :tokens nil)
+      (plist-put info :status (if kind err (format "Compaction failed: %s" err)))
+      (plist-put info :error
+                 (list :type (pcase kind
+                               ('size "context_length_exceeded")
+                               ('context "context_refresh_error")
+                               (_ "compaction_error"))
+                       :message (format "%s" err))))
     (setf (gptel-fsm-info fsm) info)
     (gptel--fsm-transition fsm (if (eq kind 'abort) 'ABRT 'ERRS))))
 

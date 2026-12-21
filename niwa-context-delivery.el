@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Deliver complete current facts after current input, through the reminder
+;; Prefix fresh state on rebuild; append changes through the reminder
 ;; transaction.  Repository guidance and Goal procedures are retained separately.
 ;; The last trusted delivery is the acknowledgement: restore, rewind, and
 ;; compaction need no independent persisted state.
@@ -21,14 +21,15 @@
 (declare-function niwa-agent-invocation-agent "niwa-agents" (cl-x) t)
 
 ;; `niwa-history'
-(autoload 'niwa-history-meter-entry "niwa-history")
+(autoload 'niwa-history--provider "niwa-history")
+(autoload 'niwa-history-reminder-messages "niwa-history")
+(autoload 'niwa-history--message-key "niwa-history")
+(defvar gptel-cache)
 
-;; `niwa-reminders'
-(declare-function niwa-reminders-stage-entry "niwa-reminders"
-                  (fsm type body &optional commit))
+(declare-function niwa-agent-invocation-path "niwa-agents" (cl-x) t)
 
 ;; `niwa-tool-fs-read'
-(declare-function niwa-tool-fs-read-workspace-context "niwa-tool-fs-read" (scope owner))
+(declare-function niwa-tool-fs-read-workspace-context "niwa-tool-fs-read" (scope owner &optional changed))
 (autoload 'niwa-tool-fs-read-workspace-context "niwa-tool-fs-read")
 
 ;; `niwa-tools'
@@ -40,7 +41,7 @@
 (defvar niwa--hook-audit-open)
 
 (defvar-local niwa-context-delivery--cache nil
-  "Derived transcript deliveries: (SCANNED-END . MESSAGE-RECORD-ALIST).
+  "Derived transcript deliveries: (SCANNED-END . RECORDS).
 Records are newest first.")
 
 (defvar-local niwa-context-delivery--edit-tick nil
@@ -60,8 +61,8 @@ Records are newest first.")
     (setq niwa-context-delivery--cache nil)))
 
 (defun niwa-context-delivery--records ()
-  "Return this buffer's trusted injection records as (TEXT . RECORD), newest first.
-TEXT is the record's realized user message.  Scan appended history
+  "Return this buffer's trusted injection records, newest first.
+Scan appended history
 incrementally.  Editing scanned history invalidates the cache; cold restore
 and compaction reconstruct solely from retained records."
   (add-hook 'before-change-functions #'niwa-context-delivery--invalidate nil t)
@@ -85,35 +86,159 @@ and compaction reconstruct solely from retained records."
                       (record (niwa--read-hook-audit-record
                                (buffer-substring-no-properties payload (match-beginning 0))))
                       ((eq (plist-get record :type) 'injected-reminders)))
-            (let* ((items (plist-get record :items))
-                   (ordinary (remq (niwa-history-meter-entry items) items))
-                   (text (mapconcat
-                          (lambda (item)
-                            (format "<system-reminder>\n%s\n</system-reminder>"
-                                    (plist-get item :body)))
-                          ordinary "\n")))
-              (push (cons text record) (cdr niwa-context-delivery--cache)))))))
+            (push record (cdr niwa-context-delivery--cache))))))
     (set-marker (car niwa-context-delivery--cache) (point-max)))
   (cdr niwa-context-delivery--cache))
 
-(defun niwa-context-delivery--previous (types &optional data)
+(defvar-local niwa-context-delivery--bases nil
+  "Admitted state by conversation, each a list of (SLOT MESSAGES RECORD PROOF).
+The first entry is the prefix.  Never infer host ownership from prose.")
+
+(defun niwa-context-delivery-owner (info)
+  "Return the conversation key for INFO in the source buffer."
+  (let* ((isolated (plist-get info :niwa-native-isolated))
+         (shared (and (listp isolated) (or (plist-get isolated :shared) isolated)))
+         (item (or (plist-get info :niwa-shared-item) (plist-get shared :itemId)))
+         (child (or (plist-get info :niwa-agent-invocation)
+                    (bound-and-true-p niwa--agent-invocation))))
+    (cond (item (concat "shared:" item))
+          (isolated (concat "question:" (or (plist-get shared :questionId) "")))
+          (child (niwa-agent-invocation-path child))
+          (t "/root"))))
+
+(defun niwa-context-delivery-forget (owner)
+  "Forget the admitted gptel prefix for OWNER after engine transfer."
+  (setq niwa-context-delivery--bases (assoc-delete-all owner niwa-context-delivery--bases)))
+
+(defun niwa-context-delivery-slot (messages)
+  "Return the first dialogue slot in MESSAGES, after leading instructions."
+  (cl-loop for message across messages
+           while (member (plist-get message :role) '("system" "developer")) count t))
+
+(defun niwa-context-delivery-base (owner)
+  "Return OWNER's admitted state in this buffer."
+  (alist-get owner niwa-context-delivery--bases nil nil #'equal))
+
+(defun niwa-context-delivery-proof (backend model data &optional limit)
+  "Identify BACKEND, MODEL and DATA through LIMIT, including instructions."
+  (let* ((key (niwa-history--message-key data)) (messages (plist-get data key))
+         (end (or limit (length messages))))
+    (when (<= end (length messages))
+      ;; An unsupported transport value disables reuse, not admission.
+      (condition-case nil
+          (list end (niwa-history--provider backend) model gptel-cache key
+                (secure-hash 'sha256
+                             (json-serialize (plist-put (copy-sequence data) key (seq-take messages end))
+                                             :null-object :null :false-object :json-false)))
+        (error nil)))))
+
+(defun niwa-context-delivery-realized (info)
+  "Return INFO's admitted chain while its receipts remain in this source."
+  ;; A model switch retires future reuse, not ownership of in-flight bytes.
+  (let* ((base (plist-get info :niwa-realized-state))
+         (receipts (and base (niwa-context-delivery--records))))
+    (and base (equal (niwa-context-delivery-owner info) (plist-get (nth 2 (car base)) :recipient))
+         (cl-loop for entry in (reverse base)
+                  always (when-let* ((tail (member (nth 2 entry) receipts)))
+                           (setq receipts (cdr tail)) t))
+         base)))
+
+(defun niwa-context-delivery-admit (owner slot messages record &optional info)
+  "Record OWNER's admitted MESSAGES at SLOT with RECORD and dispatch INFO."
+  (let ((entries (unless (plist-get record :state-prefix)
+                   (cl-remove-if (lambda (entry) (>= (car entry) slot))
+                                 (niwa-context-delivery-base owner)))))
+    (setf (alist-get owner niwa-context-delivery--bases nil 'remove #'equal)
+          (when messages
+            (append entries (list (list slot (copy-tree (vconcat messages) t) record)))))
+    (when info
+      (plist-put info :niwa-realized-state (niwa-context-delivery-base owner)))))
+
+(defun niwa-context-delivery-seal (info)
+  "Remember the complete admitted wire boundary for INFO, even without updates."
+  (when-let* ((base (niwa-context-delivery-realized info)))
+    ;; A retry may still hold the previous FSM's proof.
+    (let* ((owner (niwa-context-delivery-owner info))
+           (proof (niwa-context-delivery-proof (plist-get info :backend) (plist-get info :model)
+                                               (plist-get info :data)))
+           (last (append (seq-take (car (last base)) 3) (list proof)))
+           (sealed (append (butlast base) (list last))))
+      (plist-put info :niwa-realized-state sealed)
+      (when (equal base (niwa-context-delivery-base owner))
+        (setf (alist-get owner niwa-context-delivery--bases nil nil #'equal) sealed)))))
+
+(defun niwa-context-delivery--matches (entry messages)
+  "Return non-nil if ENTRY is still at its admitted position in MESSAGES."
+  (pcase-let ((`(,slot ,parts . ,_) entry))
+    (and (<= (+ slot (length parts)) (length messages))
+         (equal parts (seq-subseq messages slot (+ slot (length parts)))))))
+
+(defun niwa-context-delivery-state-p (item)
+  "Return non-nil for a current-state ITEM from a trusted reminder record."
+  (let ((type (plist-get item :type)))
+    (or (memq type '(context-workspace-config context-goal-policy context-environment
+                     context-active-goal context-tools context-agent-choices
+                     context-skills context-memory context-journal context-resources
+                     context-long-running-work))
+        (eq (car-safe type) 'workspace-instructions))))
+
+(defun niwa-context-delivery-path-less-p (a b)
+  "Order instruction paths A and B broad to narrow, local overrides last."
+  (let ((dir-a (file-name-directory a)) (dir-b (file-name-directory b)))
+    (if (equal dir-a dir-b)
+        (let ((local-a (equal (file-name-nondirectory a) "AGENTS.local.md"))
+              (local-b (equal (file-name-nondirectory b) "AGENTS.local.md")))
+          (if (eq local-a local-b) (string< a b) (not local-a)))
+      (string< dir-a dir-b))))
+
+(defun niwa-context-delivery-coalesce (entries)
+  "Return ENTRIES with each state key once, then events in original order.
+Selected sections precede path guidance, always from broad to narrow."
+  (let (sections paths events)
+    (dolist (entry (cl-remove-duplicates
+                    entries :test (lambda (a b)
+                                    (and (niwa-context-delivery-state-p a)
+                                         (equal (plist-get a :type) (plist-get b :type))))))
+      (cond ((not (niwa-context-delivery-state-p entry)) (push entry events))
+            ((consp (plist-get entry :type)) (push entry paths))
+            (t (push entry sections))))
+    (append (nreverse sections)
+            (sort paths :key (lambda (entry) (cdr (plist-get entry :type)))
+                  :lessp #'niwa-context-delivery-path-less-p)
+            (nreverse events))))
+
+(defun niwa-context-delivery-without-state (messages base)
+  "Remove only proven host state at BASE's admitted slots from MESSAGES."
+  (dolist (entry (reverse base) messages)
+    (when (niwa-context-delivery--matches entry messages)
+      (let ((slot (car entry)))
+        (setq messages (vconcat (seq-take messages slot)
+                                (seq-drop messages (+ slot (length (cadr entry))))))))))
+
+(defun niwa-context-delivery-state-messages (backend record)
+  "Serialize RECORD's state separately on BACKEND."
+  (let ((gptel-cache nil))
+    (niwa-history-reminder-messages
+     backend (cl-remove-if-not #'niwa-context-delivery-state-p (plist-get record :items)))))
+
+(defun niwa-context-delivery--previous (types &optional data owner)
   "Return latest trusted delivered bodies for TYPES in this buffer.
-When DATA is supplied, acknowledge only complete user messages in that payload."
+With DATA, require OWNER's live prefix and use only its retained state slots."
   (let* ((records (niwa-context-delivery--records))
-         (key (cl-find-if (lambda (key) (plist-member data key))
-                          '(:messages :input :contents)))
-         (messages (if data
-                       (mapcar #'niwa-context-delivery--message-text
-                               (append (plist-get data key) nil))
-                     (mapcar #'car (reverse records))))
-         (index (make-hash-table :test #'equal))
+         (base (niwa-context-delivery-base (or owner "/root")))
+         (messages (and data (plist-get data (niwa-history--message-key data))))
+         (selected (if data
+                       (when (cl-every (lambda (entry)
+                                         (and (niwa-context-delivery--matches entry messages)
+                                              (member (nth 2 entry) records))) base)
+                         (mapcar (lambda (entry) (nth 2 entry)) base))
+                     (reverse records)))
          result)
-    (dolist (record (reverse records))
-      (puthash (car record) (plist-get (cdr record) :items) index))
-    (dolist (text messages)
-      (dolist (item (gethash text index))
-        (when (memq (plist-get item :type) types)
-          (setf (alist-get (plist-get item :type) result) (plist-get item :body)))))
+    (dolist (record selected)
+      (dolist (item (plist-get record :items))
+        (when (and (or (not data) (niwa-context-delivery-state-p item))
+                   (or (not types) (member (plist-get item :type) types)))
+          (setf (alist-get (plist-get item :type) result nil nil #'equal) (plist-get item :body)))))
     result))
 
 (defun niwa-context-delivery-native (id)
@@ -123,11 +248,10 @@ Records of other conversations, such as isolated turns, never count.
 A nil ID starts without acknowledged observations."
   (when id
     (let (latest)
-      (dolist (entry (reverse (niwa-context-delivery--records)))
-        (let ((record (cdr entry)))
-          (when (equal id (plist-get record :native))
-            (dolist (item (plist-get record :items))
-              (setf (alist-get (plist-get item :type) latest) (plist-get item :body))))))
+      (dolist (record (reverse (niwa-context-delivery--records)))
+        (when (equal id (plist-get record :native))
+          (dolist (item (plist-get record :items))
+            (setf (alist-get (plist-get item :type) latest nil nil #'equal) (plist-get item :body)))))
       latest)))
 
 (defun niwa-context-delivery--message-text (message)
@@ -213,31 +337,27 @@ Use the recipient's selected components; never give a worker the root Goal."
                          (niwa-conversation-working-directory niwa--session)
                          niwa--session buffer))
                (observations (niwa-context-delivery--observations names context))
-               (types (mapcar #'car observations))
-               (previous (niwa-context-delivery--previous
-                          types (plist-get (gptel-fsm-info fsm) :data))))
-          ;; A retry of an undelivered WAIT replaces its staged observations.
-          (let ((info (gptel-fsm-info fsm)))
-            (when (plist-member info :niwa-reminder-entries)
-              (plist-put info :niwa-reminder-entries
-                         (cl-remove-if
-                          (lambda (entry) (memq (plist-get entry :type) types))
-                          (plist-get info :niwa-reminder-entries)))))
-          (dolist (observation observations)
-            (unless (niwa-context-delivery-unchanged-p observation previous)
-              (niwa-reminders-stage-entry
-               fsm (car observation) (cdr observation))))
-          ;; Engine transfer invalidates delivery, but keeps known paths so
-          ;; startup failure/reopen cannot silently discard nested guidance.
-          (when (and (not invocation)
-                     (cl-some (lambda (entry)
-                                (and (equal "/root" (caar entry)) (null (cdr entry))))
-                              (niwa-session-workspace-instruction-hashes niwa--session)))
-            (let ((instructions (niwa-tool-fs-read-workspace-context niwa--session "/root")))
-              (cl-mapc (lambda (entry commit)
-                         (niwa-reminders-stage-entry
-                          fsm (plist-get entry :type) (plist-get entry :body) commit))
-                       (plist-get instructions :entries) (plist-get instructions :commits)))))))))
+               (info (gptel-fsm-info fsm))
+               (owner (niwa-context-delivery-owner info))
+               (scope (if (plist-get info :niwa-shared-item)
+                          (or (plist-get info :niwa-request) (bound-and-true-p niwa--current-request))
+                        niwa--session))
+               (previous (when (and (niwa-context-delivery-base owner)
+                                    (not (plist-get info :niwa-refresh-context))
+                                    (equal (niwa-context-delivery-realized info)
+                                           (niwa-context-delivery-base owner)))
+                           (niwa-context-delivery--previous nil (plist-get info :data) owner)))
+               (paths (and owner scope (niwa-tool-fs-read-workspace-context scope owner previous))))
+          ;; A retry replaces both the staged facts and their deferred path commits.
+          (plist-put info :niwa-state-prefix (unless previous (current-time)))
+          (plist-put info :niwa-state-commits (plist-get paths :commits))
+          (plist-put info :niwa-reminder-entries
+                     (append (cl-remove-if #'niwa-context-delivery-state-p
+                                           (plist-get info :niwa-reminder-entries))
+                             (cl-loop for observation in observations
+                                      unless (niwa-context-delivery-unchanged-p observation previous)
+                                      collect (list :type (car observation) :body (cdr observation)))
+                             (plist-get paths :entries))))))))
 
 (provide 'niwa-context-delivery)
 ;;; niwa-context-delivery.el ends here

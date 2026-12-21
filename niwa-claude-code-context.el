@@ -120,9 +120,9 @@ submitted image; only its presence does."
 
 (defun niwa-claude-code-context--input-received-p (content message)
   "Return non-nil when native user MESSAGE echoes all required CONTENT.
-Every text part must be echoed exactly, possibly split across consecutive
-echoed text parts, and the echo must carry one image per submitted image;
-tool-result messages cannot acknowledge a submitted user attachment."
+Each text part needs its own exact echo in order, possibly split across
+consecutive parts.  Require one image per submitted image; tool-result
+messages cannot acknowledge a submitted user attachment."
   (let* ((parts (niwa-claude-code-context--user-parts message))
          (texts (mapcar (lambda (part)
                           (and (equal "text" (alist-get 'type part)) (alist-get 'text part)))
@@ -137,10 +137,11 @@ tool-result messages cannot acknowledge a submitted user attachment."
                 (let ((sent (alist-get 'text part)))
                   ;; Claude Code splits leading <system-reminder> blocks into their own parts.
                   (cl-loop for tail on texts
-                           thereis (cl-loop for text in tail
+                           thereis (cl-loop for (text . remaining) on tail
                                             for echoed = text then (concat echoed text)
                                             while (and text (string-prefix-p echoed sent))
-                                            thereis (equal echoed sent))))))
+                                            when (equal echoed sent)
+                                            return (progn (setq texts remaining) t))))))
           content))))
 
 (defun niwa-claude-code-context--observations (owner)
@@ -182,42 +183,35 @@ observations that conversation already received."
   "Prepare the path instructions learned by OWNER's conversation.
 With CHANGED, omit files whose current contents match their acknowledged hash:
 retained native history already holds that delivery."
-  (let* ((child (niwa-agent-invocation-p owner))
-         (scope (cond (child (niwa-agent-invocation-parent-session owner))
-                      ((plist-get (niwa-engine-info owner) :niwa-native-isolated) owner)
-                      (t (niwa-request-session owner))))
-         (path (if child (niwa-agent-invocation-path owner) "/root"))
-         (all (niwa-tool-fs-read-workspace-context scope path)))
-    (if (not changed)
-        all
-      (let ((hashes (niwa-tool-fs-read--instruction-hashes scope)) entries commits)
-        (cl-mapc (lambda (entry commit)
-                   (let ((file (cdr (plist-get entry :type))))
-                     (unless (equal (alist-get (list path file) hashes nil nil #'equal)
-                                    (plist-get entry :hash))
-                       (push entry entries)
-                       (push commit commits))))
-                 (plist-get all :entries) (plist-get all :commits))
-        (list :entries (nreverse entries) :commits (nreverse commits))))))
+  (let* ((info (niwa-engine-info owner))
+         (scope (if (plist-get info :niwa-native-isolated) owner
+                  (niwa-claude-code-context--session owner))))
+    (with-current-buffer (plist-get info :buffer)
+      (niwa-tool-fs-read-workspace-context scope (niwa-context-delivery-owner info) changed))))
 
 (defun niwa-claude-code-context-hook-fits-p (text)
   "Return non-nil when TEXT fits Claude's inline hook output limit.
 Claude measures JavaScript string units, not codepoints: emoji count twice."
   (<= (/ (string-bytes (encode-coding-string text 'utf-16le)) 2) 10000))
 
-(defun niwa-claude-code-context--batch (entries phase &optional native)
+(defun niwa-claude-code-context--blocks (entries)
+  "Render typed ENTRIES as native reminder blocks."
+  (mapconcat (lambda (entry)
+               (concat (niwa-reminders-format-block (plist-get entry :body)) "\n"))
+             entries))
+
+(defun niwa-claude-code-context--batch (entries phase &optional native trailing)
   "Return (BODY . TRANSCRIPT) delivering typed ENTRIES in PHASE.
 BODY carries a unique receipt marker for the native wire only.  TRANSCRIPT is
 the shared hidden injection record of ENTRIES, empty without them.  NATIVE is
 the receiving native conversation's ID, recorded so its later launches can
-find what it received."
+find what it received.  Record TRAILING entries sent after dialogue in the
+same receipt as the state prefix."
   (cons (concat (format "<!-- niwa-delivery:%s -->\n"
                         (md5 (format "%s:%s:%s" (emacs-pid) (current-time) (random))))
-                (mapconcat (lambda (entry)
-                             (concat (niwa-reminders-format-block (plist-get entry :body)) "\n"))
-                           entries))
+                (niwa-claude-code-context--blocks entries))
         (if entries
-            (let ((record (niwa-reminders--injection-record entries phase)))
+            (let ((record (niwa-reminders--injection-record (append entries trailing) phase)))
               (niwa--format-hook-audit-record
                (if native (plist-put record :native native) record)))
           "")))
@@ -269,11 +263,12 @@ every current observation is delivered again."
                              collect (list :type (niwa-reminder-type reminder)
                                            :body (funcall (niwa-reminder-content reminder) session))))))
          (entries (append (niwa-claude-code-context--observation-entries observations)
+                          (plist-get instructions :entries)
                           (when (and selected-text (not (string-empty-p selected-text)))
                             (list (list :type 'selected-context :body selected-text)))
                           (when roster (list (list :type 'agent-roster :body (plist-get roster :body))))
                           (when limit (list (list :type 'max-turns-warning :body limit)))
-                          plans (plist-get instructions :entries))))
+                          plans)))
     ;; Earlier hook updates may have been retired by native compaction.
     (setf (niwa-engine-info owner)
           (setq info (plist-put info :niwa-claude-observations nil)))
@@ -283,7 +278,8 @@ every current observation is delivered again."
       (remhash key shown))
     (when entries
       (let ((batch (niwa-claude-code-context--batch
-                    entries 'mid-turn (niwa-claude-code-context--native-id info))))
+                    (niwa-context-delivery-coalesce entries) 'mid-turn
+                    (niwa-claude-code-context--native-id info))))
         (setf (niwa-engine-info owner)
               (plist-put info :niwa-claude-restoration-pending
                          (list :route (if (niwa-claude-code-context-hook-fits-p (car batch))
@@ -361,8 +357,9 @@ require a prompt continuation before more effects; no preview counts as full
 delivery.  With PROMPT-P, also collect configured reminders and pending hook
 context, and include complete mail without the hook limit.  Observations that
 changed since the native conversation last received them join tool-boundary
-batches and, when PROMPT-P is `start', the turn's first prompt; a
+batches and, when PROMPT-P is `start' or `fresh', the turn's first prompt; a
 continuation prompt leaves them to its pending delivery or the next boundary.
+`fresh' puts state before dialogue in a new native conversation.
 EXTRA is an optional plist of further typed `:entries' and their `:commits'."
   (let* ((info (niwa-engine-info owner))
          (pending (plist-get info :niwa-claude-context-pending)))
@@ -388,7 +385,7 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                         deferred))
              (steering (unless (or pending claimed)
                          (niwa-claude-code-context--steering owner)))
-             (meter (unless pending (niwa-claude-code-context--meter owner (eq prompt-p 'start))))
+             (meter (unless pending (niwa-claude-code-context--meter owner (memq prompt-p '(start fresh)))))
              (entries (append (niwa-claude-code-context--observation-entries changed)
                               (plist-get events :entries)
                               (plist-get extra :entries)
@@ -399,10 +396,14 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
         (when (and pending entries)
           (error "Claude's unacknowledged delivery prevents required context updates"))
         (unless pending
-          (let* ((batch (niwa-claude-code-context--batch
-                         entries (if prompt-p 'turn-start 'mid-turn)
-                         (niwa-claude-code-context--native-id info)))
-                 (body (car batch))
+          (let* ((entries (niwa-context-delivery-coalesce entries))
+                 (state (and (eq prompt-p 'fresh)
+                             (seq-filter #'niwa-context-delivery-state-p entries)))
+                 (trailing (and state (seq-remove #'niwa-context-delivery-state-p entries)))
+                 (batch (niwa-claude-code-context--batch
+                         (or state entries) (if prompt-p 'turn-start 'mid-turn)
+                         (niwa-claude-code-context--native-id info) trailing))
+                 (body (if state (niwa-claude-code-context--blocks trailing) (car batch)))
                  (transcript (concat (cdr batch) (plist-get steering :transcript)))
                  ;; Authored steering needs a user prompt, never hook context.
                  (overflow (and (not prompt-p)
@@ -439,6 +440,7 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
               (setf (niwa-engine-info owner)
                     (plist-put info :niwa-claude-context-pending
                                (list :context context :messages (nreverse selected) :body body
+                                     :prefix (and state (car batch))
                                      :claimed-steering claimed :steering-text (plist-get steering :text)
                                      :attachments (plist-get steering :attachments)
                                      :images (plist-get steering :images)
@@ -458,7 +460,8 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
   "Return ordered ACP content parts for PENDING delivery.
 Typed context and mail precede authored steering text and its images."
   (when pending
-    (append (list `((type . "text") (text . ,(plist-get pending :body))))
+    (append (unless (string-empty-p (plist-get pending :body))
+              (list `((type . "text") (text . ,(plist-get pending :body)))))
             (when-let* ((text (plist-get pending :steering-text)))
               (list `((type . "text") (text . ,text))))
             (plist-get pending :images))))
@@ -524,7 +527,8 @@ underlying events remain queued."
           content)))))
 
 (defun niwa-claude-code-context-prompt (owner content &optional history)
-  "Append OWNER's selected context and initial context deliveries to ACP CONTENT.
+  "Assemble OWNER's ACP CONTENT and initial deliveries.
+A fresh native conversation receives current state before any dialogue.
 Selected user-placement context and media already accepted by this native
 HISTORY are not repeated, nor are acknowledged unchanged path instructions.
 Uncertain HISTORY requires an acknowledged recovery notice before more tools.
@@ -542,9 +546,10 @@ The native user-message echo, not submission, confirms delivery."
                          (plist-get (niwa-engine-info owner) :model))))
          (hash (and parts (secure-hash 'sha256 (prin1-to-string parts))))
          (shown (niwa-session-mentions-shown session))
-         (extra (niwa-claude-code-context--workspace-context owner t)))
-    (when (and hash (not (and shown (plist-get history :id)
-                              (equal hash (cdr (gethash (cons 'claude-selected-context (plist-get history :id))
+         (resumed (plist-get history :id))
+         (extra (niwa-claude-code-context--workspace-context owner resumed)))
+    (when (and hash (not (and shown resumed
+                              (equal hash (cdr (gethash (cons 'claude-selected-context resumed)
                                                         shown))))))
       (setq content (vconcat content (cl-remove-if (lambda (part) (seq-contains-p content part)) parts)))
       (let ((commit (plist-get (niwa-engine-info owner) :niwa-claude-input-commit)))
@@ -568,13 +573,12 @@ The native user-message echo, not submission, confirms delivery."
                                                                    " Never replay a prior tool call merely because its result is missing."))))
                         ;; Nothing is consumed, but tools still wait for receipt.
                         :commits (cons #'ignore (plist-get extra :commits)))))
-    (when (niwa-claude-code-context-prepare owner 'start extra)
-      (setq content
-            (vconcat content
-                     (niwa-claude-code-context--prompt-parts
-                      (plist-get (niwa-engine-info owner) :niwa-claude-context-pending))))
-      (plist-put (plist-get (niwa-engine-info owner) :niwa-claude-context-pending)
-                 :content content))
+    (when (niwa-claude-code-context-prepare owner (if resumed 'start 'fresh) extra)
+      (let* ((pending (plist-get (niwa-engine-info owner) :niwa-claude-context-pending))
+             (prefix (plist-get pending :prefix)))
+        (setq content (vconcat (when prefix (vector `((type . "text") (text . ,prefix))))
+                               content (niwa-claude-code-context--prompt-parts pending)))
+        (plist-put pending :content content)))
     (when-let* ((commit (plist-get (niwa-engine-info owner) :niwa-claude-input-commit)))
       (setf (niwa-engine-info owner)
             (plist-put

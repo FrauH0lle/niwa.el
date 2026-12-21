@@ -537,7 +537,22 @@
                        (buffer-string))))
       (should
        (equal (niwa-session-workspace-instruction-hashes session)
-              '((("/root" "/workspace/root/AGENTS.md") . "root"))))))
+              '((("/root" "/workspace/root/AGENTS.md") . "root")
+                (("/root/explorer" "/workspace/nested/AGENTS.md")))))))
+
+  :doc "a native transcript cut retains path restoration receipts"
+  (test-niwa-compact--with-persisted-agent
+      (agent-buffer invocation session canonical-path parent-buffer)
+    (test-niwa-compact--insert-agent-task invocation "inspect" "Check the build.")
+    (insert (propertize "Done.\n" 'gptel 'response))
+    (should (niwa-agent-conversation-save invocation))
+    (let ((target (niwa-compact-target-agent-target invocation)))
+      (setf (niwa-session-workspace-instruction-hashes session)
+            '((("/root/explorer" "/workspace/nested/AGENTS.md") . "agent")))
+      (niwa-compact-target--agent-apply
+       (plist-put target :native-history-record (list :id "native")) "Summary" "" "" nil)
+      (should (equal (niwa-session-workspace-instruction-hashes session)
+                     '((("/root/explorer" "/workspace/nested/AGENTS.md") . "agent"))))))
 
   :doc "leaves live and canonical transcripts unchanged on archive failure"
   (progn

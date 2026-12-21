@@ -80,6 +80,14 @@
     (niwa-claude-code-history-settle owner nil nil '(:status error))
     (should (equal "Startup failed" (plist-get (niwa-engine-info owner) :error)))))
 
+(defun niwa-claude-code-recovery-test--check-excerpt ()
+  "Check that the latest fixture echo starts with current state then evidence."
+  (save-excursion
+    (goto-char (point-max))
+    (should (search-backward "</system-reminder>\n\nExcerpt continuation" nil t))
+    (should (search-backward "<system-reminder>\n## Environment" nil t))
+    (should (search-backward "answer:<!-- niwa-delivery:" nil t))))
+
 (niwa-deftest niwa--send-request/unused-native-history (:quiet t)
   (niwa-engine-test--with-claude-session
     (let ((file (file-name-concat root "context.pdf")) ids)
@@ -109,7 +117,7 @@
         (niwa--send-request "Try again")
         (niwa-test--await 8 "Next send did not settle" (not (niwa-turn-busy-p buffer)))
         (should (equal ids '(nil nil)))
-        (should (string-search "answer:Excerpt continuation" (buffer-string)))
+        (niwa-claude-code-recovery-test--check-excerpt)
         (should (string-search "provenance: assistant ---\nPrior API answer" (buffer-string)))))))
 
 (niwa-deftest niwa-claude-code-send/foreign-history
@@ -174,7 +182,7 @@
           (should-not (plist-get (niwa-engine-info request) :error)))
         ;; The second launch starts a new native conversation, not a resume.
         (should (equal ids '(nil nil)))
-        (should (string-search "answer:Excerpt continuation" (buffer-string)))
+        (niwa-claude-code-recovery-test--check-excerpt)
         (should (equal (system-name)
                        (plist-get (cdr (assoc "root" (niwa-session-external-conversations session)))
                                   :host)))))))
@@ -230,7 +238,7 @@
               (niwa-test--await 5 "Recovered native turn did not settle"
                 (not (niwa-turn-busy-p buffer)))
               (should (equal '(nil "original" nil) ids))
-              (should (string-search "answer:Excerpt continuation" (buffer-string)))
+              (niwa-claude-code-recovery-test--check-excerpt)
               (should (string-search "not an exact native resume" (buffer-string)))
               (should (= 1 (how-many "^#\\+begin_tool" (point-min) (point-max))))
               (should (equal "replacement" (plist-get (cdr (assoc "root" (niwa-session-external-conversations session))) :id)))

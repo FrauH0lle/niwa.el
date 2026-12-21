@@ -114,21 +114,26 @@
   (test)
   :doc "acknowledges actual selected order rather than full-source state or substrings"
   (with-temp-buffer
-    (dolist (body '("A" "B" "A"))
-      (insert (niwa--format-hook-audit-record
-               (list :type 'injected-reminders
-                     :items (list (list :type 'context-memory :body body))))))
-    (let* ((a "<system-reminder>\nA\n</system-reminder>")
-           (b "<system-reminder>\nB\n</system-reminder>")
-           (data (list :messages (vector (list :role "user" :content a)
-                                         (list :role "user" :content b)))))
-      (should (equal '((context-memory . "B"))
-                     (niwa-context-delivery--previous '(context-memory) data)))
-      (should-not (niwa-context-delivery--previous
-                   '(context-memory) '(:messages [(:role "user" :content "new task")])))
-      (should-not (niwa-context-delivery--previous
-                   '(context-memory)
-                   (list :messages (vector (list :role "user" :content (concat "Quoted: " a)))))))))
+    (let ((backend (gptel--make-openai)) messages)
+      (dolist (body '("A" "B" "A"))
+        (let ((record (list :type 'injected-reminders :state-prefix (unless messages "live")
+                            :items (list (list :type 'context-memory :body body)))))
+          (insert (niwa--format-hook-audit-record record))
+          (let ((state (niwa-context-delivery-state-messages backend record)))
+            (niwa-context-delivery-admit "/root" (if (= (length messages) 2) 3 (length messages))
+                                         state record)
+            (push (car state) messages))))
+      (let* ((a (car (last messages))) (b (cadr messages))
+             (data (list :messages (vector a b (copy-tree a t)))))
+        ;; A quote at slot 2 cannot stand in for the missing update at slot 3.
+        (should-not (niwa-context-delivery--previous '(context-memory) data))
+        (should (equal '((context-memory . "A"))
+                       (niwa-context-delivery--previous
+                        '(context-memory) (list :messages (vector a b (copy-tree a t) a)))))
+        (should-not (niwa-context-delivery--previous
+                     '(context-memory) '(:messages [(:role "user" :content "new task")])))
+        (should-not (niwa-context-delivery--previous
+                     '(context-memory) (list :messages (vector b))))))))
 
 (niwa-deftest niwa-context-delivery--observations (:quiet t)
   ,test
@@ -201,7 +206,7 @@
             (niwa-context-delivery-stage fsm)
             (should (= 5 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
             (niwa-reminders--handle-inject fsm)
-            (let ((body (plist-get (car (last (append (plist-get data :messages) nil)))
+            (let ((body (plist-get (aref (plist-get data :messages) 0)
                                    :content)))
               (should-not (string-search "Fixture guidance." body))
               (should (string-search "## Skills\n" body))
@@ -241,16 +246,19 @@
               (should (equal prefix (cl-subseq (plist-get data :messages) 0 (length prefix))))
               (should (equal system (niwa-system-build-prompt 'standard :retained t
                                                                :session session))))
-            ;; Filtering only the latest memory delivery rearms that section,
-            ;; even though its newer audit record remains in the source buffer.
+            ;; Filtering the latest delivery breaks the chain, even though its
+            ;; audit record remains.  Refresh all six sections once.
             (let ((messages (plist-get data :messages)))
               (setf (plist-get data :messages)
                     (cl-subseq messages 0 (1- (length messages)))))
             (niwa-context-delivery-stage fsm)
-            (should (equal '(context-memory)
+            (should (plist-get (gptel-fsm-info fsm) :niwa-state-prefix))
+            (should (equal '(context-environment context-tools context-skills
+                             context-memory context-journal context-resources)
                            (mapcar (lambda (entry) (plist-get entry :type))
                                    (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
             (niwa-reminders--handle-inject fsm)
+            (should (= 2 (length (plist-get data :messages))))
             ;; Removing an index reports its absence while preserving prior context.
             (delete-file (expand-file-name ".agents/memory/MEMORY.md" root))
             (niwa-context-delivery-stage fsm)

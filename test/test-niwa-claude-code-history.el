@@ -65,7 +65,12 @@
           (plist-put history :state state)
           (plist-put history :boundaries (copy-tree boundaries))
           (setf (niwa-session-external-conversations session) (list (cons scope history)))
+          (setq-local niwa-context-delivery--bases
+                      (copy-tree '(("/root" . root-base) ("shared:board" . item-base))))
           (niwa-claude-code-release-history session scope)
+          (should (eq (unless (equal scope "root") 'root-base)
+                      (cdr (assoc "/root" niwa-context-delivery--bases))))
+          (should (eq 'item-base (cdr (assoc "shared:board" niwa-context-delivery--bases))))
           (let ((marker (alist-get scope (niwa-session-external-conversations session) nil nil #'equal)))
             (should (eq 'unstarted (plist-get marker :state)))
             (should-not (plist-get marker :id))

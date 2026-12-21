@@ -36,10 +36,12 @@
            (entries '((:type context-memory :body "fixture memory")
                       (:type context-meter :body
                        "[harness] turn 1 | context 30 tokens | total in 35 (cached 0) out 4 | 0.1 min elapsed")))
-           (messages (vconcat (niwa-history-reminder-messages backend entries))))
+           (record (list :type 'injected-reminders :state-prefix "live" :items entries))
+           (messages (vconcat (niwa-context-delivery-state-messages backend record)
+                              (niwa-history-reminder-messages backend (cdr entries)))))
+      (niwa-context-delivery-admit "/root" 0 (list (aref messages 0)) record)
       (should (= (length messages) 2))
-      (insert (niwa--format-hook-audit-record
-               (list :type 'injected-reminders :items entries)))
+      (insert (niwa--format-hook-audit-record record))
       (should (equal '((context-memory . "fixture memory"))
                      (niwa-context-delivery--previous
                       '(context-memory) (list :messages messages)))))))
@@ -64,7 +66,15 @@
       (unwind-protect
           (cl-flet ((send (prompt)
                       (let ((input (nth 1 (niwa-roster-test--turn prompt nil))))
-                        (substring input (should (string-search prompt input))))))
+                        (substring input (should (string-search prompt input)))))
+                    (restored (index-name input result prompt)
+                      (let ((wire (if (eq engine 'acp) result input)))
+                        (should (= 1 (1- (length (split-string wire index-name)))))
+                        (if (eq engine 'acp)
+                            (should (string-search index-name wire (should (string-search "compactContext" wire))))
+                          (should (< (should (string-search index-name wire))
+                                     (should (string-search "Initial inspection complete." wire))
+                                     (should (string-search prompt wire))))))))
             (cl-letf (((symbol-function 'niwa-system--memory-index-key)
                        (lambda (path)
                          (should (equal path index))
@@ -78,12 +88,18 @@
                          (when (equal path topic) (push path reads))
                          (apply read-file path args))))
               (niwa-preset-apply 'niwa-standard)
-              (should-not (string-search heading (send "Start without an index.")))
+              (let ((first (nth 1 (niwa-roster-test--turn "Start without an index." nil))))
+                (should (string-search "Start without an index." first))
+                (should-not (string-search heading first)))
               (should-not reads)
               (with-temp-file index (insert "- [FIXTURE-INDEX](topic.md) - summary-only"))
               (setq probes 0)
               (niwa-preset-apply 'niwa-minimal)
-              (let ((minimal (send "Use the index in Minimal.")))
+              ;; A preset switch changes gptel's system directive and rebuilds the prefix.
+              (let ((minimal (nth 1 (niwa-roster-test--turn "Use the index in Minimal." nil))))
+                (when (eq engine 'gptel)
+                  (should (< (should (string-search heading minimal))
+                             (should (string-search "Use the index in Minimal." minimal)))))
                 (should (string-search heading minimal))
                 (should (string-search "[FIXTURE-INDEX](topic.md)" minimal))
                 (should (string-search "memory://local-agents/" minimal))
@@ -97,12 +113,7 @@
                             "Explicitly read the preference after compaction."
                             '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"memory://local-agents/topic.md\")"))
                             t)))
-                (should (string-search (if (eq engine 'acp) "compactContext" "Initial inspection complete.")
-                                       (if (eq engine 'acp) result input)))
-                (if (eq engine 'acp)
-                    (should (string-search "FIXTURE-INDEX" result (string-search "compactContext" result)))
-                  (should (string-search "FIXTURE-INDEX" input
-                                         (should (string-search "Explicitly read" input)))))
+                (restored "FIXTURE-INDEX" input result "Explicitly read the preference after compaction.")
                 (should (string-search "FIXTURE-TOPIC-BODY" reply)))
               (should (> probes 0))
               (should-not (member index reads))
@@ -141,14 +152,10 @@
               (pcase-let ((`(,_ ,input ,result ,_ ,_)
                            (niwa-roster-test--turn "Continue after context loss."
                                                   '(("read" :file_path "tools://")) t)))
-                (if (eq engine 'acp)
-                    (progn
-                      (should-not (string-search "FIXTURE-REVISED" input))
-                      (should (string-search "FIXTURE-REVISED" result
-                                             (should (string-search "compactContext" result)))))
-                  (should-not (string-search "FIXTURE-STANDARD" input))
-                  (should (string-search "FIXTURE-REVISED" input
-                                         (should (string-search "Continue after context loss." input))))))
+                (should-not (string-search "FIXTURE-STANDARD" input))
+                (should-not (string-search "FIXTURE-STANDARD" result))
+                (when (eq engine 'acp) (should-not (string-search "FIXTURE-REVISED" input)))
+                (restored "FIXTURE-REVISED" input result "Continue after context loss."))
               (with-temp-file index (insert "\n"))
               (let ((cleared (send "Continue after the index becomes blank.")))
                 (should (string-match-p
@@ -190,7 +197,8 @@
             (setq-local default-directory project)
             (cl-flet ((stage (&optional role)
                         (let ((niwa--agent-invocation
-                               (when role (niwa-agent-invocation--create :agent (niwa-agent-get role))))
+                               (when role (niwa-agent-invocation--create
+                                           :agent (niwa-agent-get role) :path "/root/worker")))
                               (fsm (gptel-make-fsm :info (list :buffer (current-buffer)))))
                           (niwa-context-delivery-stage fsm)
                           (plist-get

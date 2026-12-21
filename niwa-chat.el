@@ -27,6 +27,7 @@
   (require 'gptel)
   (require 'gptel-request))
 
+(require 'niwa-context-delivery)
 (require 'niwa-hooks)
 (require 'niwa-implementation-policy)
 (require 'niwa-journal-idle)
@@ -498,16 +499,19 @@ sessions keep their existing startup behavior and return nil."
 (defun niwa--run-session-start-hooks (source)
   "Run session-start hooks for the current buffer with SOURCE."
   (when (bound-and-true-p niwa--session)
+    (when (member source '("rewind" "clear" "resume"))
+      (niwa-context-delivery-forget "/root"))
     (setf (niwa-session-workspace-instruction-hashes niwa--session)
-          (cl-delete-if
-           (lambda (entry)
-             (let ((owner (caar entry)))
-               (and (or (equal source "resume") (equal owner "/root"))
-                    ;; Native history survives this local context epoch.
-                    ;; Keep its learned scopes for refresh before continuation.
-                    (not (assoc (if (equal owner "/root") "root" owner)
-                                (niwa-session-external-conversations niwa--session))))))
-           (niwa-session-workspace-instruction-hashes niwa--session))))
+          (cl-loop for entry in (niwa-session-workspace-instruction-hashes niwa--session)
+                   for owner = (caar entry)
+                   for root = (equal owner "/root")
+                   ;; Native history survives this local context epoch.
+                   if (or (not (or root (equal source "resume")))
+                          (assoc (if root "root" owner)
+                                 (niwa-session-external-conversations niwa--session)))
+                   collect entry
+                   ;; A rebuild needs the learned path, not its acknowledgement.
+                   else unless (equal source "clear") collect (list (car entry)))))
   (run-hooks 'niwa-session-start-hook)
   (when (bound-and-true-p niwa--session)
     (apply #'niwa-telemetry-record

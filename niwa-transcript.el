@@ -16,7 +16,8 @@
 (require 'niwa-transcript-source)
 (require 'niwa-utilities)
 
-
+;; `niwa-context-delivery'
+(autoload 'niwa-context-delivery-state-p "niwa-context-delivery")
 
 ;; `niwa-tool-media'
 (autoload 'niwa-tool-media-extract "niwa-tool-media")
@@ -2551,8 +2552,27 @@ trusted native media metadata without returning payload bytes."
   (format "--- evidence item; provenance: %s ---\n%s\n--- end evidence item ---"
           provenance (substring-no-properties (string-trim text))))
 
+(defun niwa-transcript-without-state (text)
+  "Return propertized TEXT without trusted current-state deliveries.
+Keep events in mixed records at the same place.  Never edit the original
+transcript or its cached decoded records."
+  (let ((cursor 0) parts)
+    (dolist (span (niwa-transcript-audit-spans text 'injected-reminders))
+      (let* ((record (plist-get span :record))
+             (items (plist-get record :items))
+             (events (cl-remove-if #'niwa-context-delivery-state-p items)))
+        (unless (equal events items)
+          (push (substring text cursor (niwa-transcript--audit-block-start
+                                        text (plist-get span :start))) parts)
+          (when events
+            (let ((retained (plist-put (copy-sequence record) :items events)))
+              (cl-remf retained :state-prefix)
+              (push (niwa--format-hook-audit-record retained) parts)))
+          (setq cursor (niwa-transcript--audit-block-end text (plist-get span :end))))))
+    (if parts (apply #'concat (nreverse (cons (substring text cursor) parts))) text)))
+
 (cl-defun niwa-transcript-project-evidence
-    (ranges &key (tool-output-max 8000) tool-results-dir skill-provenance)
+    (ranges &key (tool-output-max 8000) tool-results-dir skill-provenance omit-state)
   "Project selected transcript RANGES into frozen neutral evidence.
 
 RANGES is an ordered list of buffer position conses.  TOOL-OUTPUT-MAX bounds
@@ -2560,7 +2580,8 @@ ordinary tool results while preserving readable call metadata.  Skill results
 retain their complete instruction text as evidence.  TOOL-RESULTS-DIR
 allows native media references to resolve to textual kind, MIME, and path
 placeholders.  SKILL-PROVENANCE is the already selected list of prior skill
-invocation descriptions."
+invocation descriptions.  OMIT-STATE excludes trusted current-state items
+when generating a new model context."
   (unless (and (listp ranges)
                (seq-every-p
                 (lambda (range)
@@ -2577,11 +2598,12 @@ invocation descriptions."
                             collect (list type (max begin start) (min finish end))))
    :tool-output-max tool-output-max
    :tool-results-dir tool-results-dir
+   :omit-state omit-state
    :skill-provenance skill-provenance))
 
 (cl-defun niwa-transcript-project-segments
     (segments &key (tool-output-max 8000) tool-results-dir skill-provenance hide-render-data output-links
-              omit-reminders)
+              omit-reminders omit-state)
   "Format already classified SEGMENTS from the current buffer as evidence.
 
 SEGMENTS uses the canonical (TYPE START END) representation returned by
@@ -2592,7 +2614,8 @@ previously selected skill invocations. These options have the same meaning
 as in `niwa-transcript-project-evidence'.  HIDE-RENDER-DATA excludes
 owned tool render metadata from conversation history.  OUTPUT-LINKS may
 project retained destinations from a tool's start, ID and owned facts.
-OMIT-REMINDERS lists transient reminder types replaced by the caller."
+OMIT-REMINDERS lists transient reminder types replaced by the caller.
+OMIT-STATE excludes trusted current-state items, not visible quotations."
   (unless (natnump tool-output-max)
     (error "Tool output maximum must be non-negative"))
   (let (items)
@@ -2607,7 +2630,8 @@ OMIT-REMINDERS lists transient reminder types replaced by the caller."
                  (dolist (record (niwa-transcript-audit-records
                                   text 'injected-reminders))
                    (dolist (entry (plist-get record :items))
-                     (unless (memq (plist-get entry :type) omit-reminders)
+                     (unless (or (memq (plist-get entry :type) omit-reminders)
+                                 (and omit-state (niwa-context-delivery-state-p entry)))
                        (push (niwa-transcript--summary-evidence-item
                               "system-reminder" (plist-get entry :body))
                              items)))))

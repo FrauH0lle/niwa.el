@@ -86,6 +86,30 @@
           (should-not (string-search "Directive question" text))))
       (should-not (cl-some (lambda (range) (plist-get range :last-user)) ranges)))))
 
+(niwa-deftest niwa-shared-conversation-prefix ()
+  (with-temp-buffer
+    (org-mode)
+    (let ((session (niwa-session--create :name "room")))
+      (setq-local niwa--session session)
+      (niwa-session-set-root-buffer session (current-buffer))
+      (niwa-shared-conversation-test--turn "First question" "First answer" "doc" "q1")
+      (insert (niwa--format-hook-audit-record
+               '(:type injected-reminders :phase mid-turn :state-prefix "old"
+                 :items ((:type context-environment :body "Stale environment")
+                         (:type plan-mode :body "Plan event")))))
+      (niwa-shared-conversation-test--turn "Follow-up" nil "doc" "q2")
+      (let* ((current (niwa-shared-conversation-current))
+             (original (buffer-string))
+             (native (niwa-shared-conversation-prefix session current t))
+             (gptel (niwa-shared-conversation-prefix session current)))
+        (should (string-search "First answer" native))
+        (should (string-search "Plan event" native))
+        (should-not (string-search "Stale environment" native))
+        (should (equal (niwa-transcript-audit-records gptel 'injected-reminders)
+                       '((:type injected-reminders :phase mid-turn
+                          :items ((:type plan-mode :body "Plan event"))))))
+        (should (equal-including-properties original (buffer-string)))))))
+
 (niwa-deftest niwa-shared-conversation-request ()
   ,test
   (test)

@@ -292,6 +292,7 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
             (cons "replacement" '((responseText . "ANSWER-Q2") (responseMessageId . "msg-q2")
                                   (terminalReasons . t))))
     (setq-local gptel-system-prompt (niwa-system-build-prompt 'standard :retained t :refresh-buffer buffer))
+    (write-region "EDIT-GUIDANCE-1492" nil (file-name-concat root "AGENTS.md") nil 'silent)
     (send "QUESTION-Q0 first")
     (niwa-session-record-interaction session effects 'read 1 1 20)
     (setq hooks 0)
@@ -319,7 +320,8 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
       (should (= 2 (length old)))
       (should (= 1 (length fresh)))
       (setq fresh (car fresh))
-      (dolist (needle '("QUESTION-Q0" "ANSWER-Q0" "QUESTION-Q1" "End historical excerpt"
+      (should (< (string-search "EDIT-GUIDANCE-1492" fresh) (string-search "Excerpt continuation" fresh)))
+      (dolist (needle '("EDIT-GUIDANCE-1492" "QUESTION-Q0" "ANSWER-Q0" "QUESTION-Q1" "End historical excerpt"
                         "End of work on this request" "Niwa moved this request"))
         (ert-info ((format "once: %s" needle))
           (should (= 1 (niwa-claude-code-rollover-test--count needle fresh)))))

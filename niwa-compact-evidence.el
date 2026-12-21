@@ -389,13 +389,14 @@ new turn.  BODY-START defaults to the main-session body start."
 
 CONTEXT is `all', `none', or a positive integer.  The snapshot copies
 text properties because gptel uses them to distinguish user, response, and
-tool spans.  Positive limits retain the anchored summary, when present, and
+tool spans.  Exclude current-state deliveries from inherited history.
+Positive limits retain the anchored summary, when present, and
 the requested number of most recent live turns.  This function reads only the
 current buffer, so turns already rotated into compacted segments cannot be
 reconstructed into a child conversation."
   (pcase context
     ('none "")
-    ('all (buffer-substring (point-min) (point-max)))
+    ('all (niwa-transcript-without-state (buffer-substring (point-min) (point-max))))
     ((pred (lambda (value) (and (integerp value) (> value 0))))
      (let* ((agent-p niwa--agent-invocation)
             (summary (if agent-p
@@ -408,9 +409,9 @@ reconstructed into a child conversation."
             (tail-start (if (<= count context)
                             body-start
                           (nth (- count context) starts))))
-       (concat (and summary
-                    (buffer-substring (point-min) body-start))
-               (buffer-substring tail-start (point-max)))))
+       (niwa-transcript-without-state
+        (concat (and summary (buffer-substring (point-min) body-start))
+                (buffer-substring tail-start (point-max))))))
     (_ (error "Invalid normalized agent context: %S" context))))
 
 (defun niwa-compact-evidence-summary-context-evidence (tool-use-id)
@@ -429,6 +430,7 @@ reconstructed into a child conversation."
         (push (cons (cadr segment) (caddr segment)) ranges)))
     (niwa-transcript-project-evidence
      (nreverse ranges)
+     :omit-state t
      :tool-output-max niwa-compact-evidence-body-tool-output-max
      :tool-results-dir (niwa-session-tool-results-directory session)
      :skill-provenance
@@ -683,7 +685,8 @@ AGGRESSIVE selects whether to preserve the ordinary recent-turn tail."
          (preserved-tail-turns
           (niwa-compact-evidence-preserved-tail-turn-count
            tail-start limit aggressive))
-         (options (list :tool-output-max niwa-compact-evidence-body-tool-output-max
+         (options (list :omit-state t
+                        :tool-output-max niwa-compact-evidence-body-tool-output-max
                         :tool-results-dir (plist-get target :tool-results-dir)
                         :skill-provenance
                         (niwa-compact-evidence--skill-provenance

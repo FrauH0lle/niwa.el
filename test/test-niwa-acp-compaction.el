@@ -163,6 +163,30 @@
       (should loaded)
       (should (string-search "answer:Original" (buffer-string))))))
 
+(niwa-deftest niwa-acp-compaction-observe/child-tail (:quiet t)
+  (test-niwa-compact--with-persisted-agent
+      (agent-buffer invocation session canonical-path parent-buffer)
+    (with-current-buffer parent-buffer (niwa-session-artifacts-save session parent-buffer t))
+    (test-niwa-compact--insert-agent-task invocation "original" "Preserve the task.")
+    (insert (propertize "Old response.\n" 'gptel 'response))
+    (should (niwa-agent-conversation-save invocation))
+    (setf (niwa-engine-info invocation) (list :buffer agent-buffer :position (point-max-marker)))
+    (niwa-acp-compaction-observe
+     invocation "native" '((sessionUpdate . "compaction_update") (compactionId . "child")
+                           (status . "in_progress")))
+    (insert (niwa--format-hook-audit-record
+             '(:type injected-reminders :native "native" :phase mid-turn
+               :items ((:type context-environment :body "Old environment")
+                       (:type context-meter :body "Meter"))))
+            (propertize "Recent response.\n" 'gptel 'response))
+    (niwa-acp-compaction-observe
+     invocation "native" '((sessionUpdate . "compaction_update") (compactionId . "child")
+                           (status . "completed") (summary . [((type . "text") (text . "New summary"))])))
+    (should (string-search "Recent response" (buffer-string)))
+    (should (equal (niwa-transcript-audit-records (buffer-string) 'injected-reminders)
+                   '((:type injected-reminders :native "native" :phase mid-turn
+                      :items ((:type context-meter :body "Meter"))))))))
+
 (niwa-deftest niwa-acp-compaction-observe/child-save-hook (:quiet t)
   (test-niwa-compact--with-persisted-agent
       (agent-buffer invocation session canonical-path parent-buffer)

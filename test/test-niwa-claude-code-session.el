@@ -1174,7 +1174,7 @@
 (niwa-deftest niwa--send-request/claude-records-system-observations (:quiet t)
   ,test
   (test)
-  :doc "Claude delivers and records first-turn observations after user input, like gptel"
+  :doc "Claude delivers and records first-turn observations before user input, like gptel"
   (let (gptel-types claude-types gptel-data)
     ;; gptel delivers changed observations as a recorded turn-start injection.
     (niwa-engine-test--with-session
@@ -1197,8 +1197,8 @@
         (setq gptel-types (test-niwa-claude-code-session--observation-types (buffer-string)))
         (should (equal "Parity fixture" (plist-get gptel-data :system)))
         (let* ((messages (plist-get gptel-data :messages))
-               (first (niwa-context-delivery--message-text (aref messages 0)))
-               (reminders (niwa-context-delivery--message-text (aref messages 1))))
+               (reminders (niwa-context-delivery--message-text (aref messages 0)))
+               (first (niwa-context-delivery--message-text (aref messages 1))))
           (should (string-search "Parity task" first))
           (dolist (record (niwa-transcript-audit-records (buffer-string) 'injected-reminders))
             (should (eq 'turn-start (plist-get record :phase)))
@@ -1224,18 +1224,16 @@
           (should (eq 'success (plist-get (niwa-engine-info request) :niwa-acp-outcome)))
           (setq claude-types (test-niwa-claude-code-session--observation-types (buffer-string)))
           (should (equal (plist-get gptel-data :system) (car systems)))
-          ;; Recorded observations reach the model after authored user input,
+          ;; Recorded observations reach the model before authored user input,
           ;; never through the native system prompt.
           (dolist (record (niwa-transcript-audit-records (buffer-string) 'injected-reminders))
             (dolist (item (plist-get record :items))
               (when (memq (plist-get item :type) claude-types)
                 (should (eq 'turn-start (plist-get record :phase)))
                 (should-not (string-search (plist-get item :body) (car systems)))
-                (should (equal "Parity task" (alist-get 'text (aref (car prompts) 0))))
-                (should (seq-some (lambda (part)
-                                    (string-search (niwa-reminders-format-block (plist-get item :body))
-                                                   (or (alist-get 'text part) "")))
-                                  (substring (car prompts) 1))))))
+                (should (equal "Parity task" (alist-get 'text (aref (car prompts) 1))))
+                (should (string-search (niwa-reminders-format-block (plist-get item :body))
+                                       (alist-get 'text (aref (car prompts) 0)))))))
           ;; Control: an unchanged baseline is not recorded again; one changed
           ;; section is recorded alone.
           (write-region "PARITY WORKSPACE GUIDANCE" nil (file-name-concat root "AGENTS.md") nil 'silent)
@@ -1349,9 +1347,9 @@
         (should (equal (car systems) (cadr systems)))
         (should (cl-every (lambda (system) (equal "Stable prompt fixture" system)) systems))
         (let ((first (car (last prompts))))
-          (should (equal "First native turn" (alist-get 'text (aref first 0))))
-          (should (string-search "JOURNAL-A-1182" (alist-get 'text (aref first 1))))
-          (should (string-search "WORKSPACE-A-1182" (alist-get 'text (aref first 1)))))
+          (should (equal "First native turn" (alist-get 'text (aref first 1))))
+          (should (string-search "JOURNAL-A-1182" (alist-get 'text (aref first 0))))
+          (should (string-search "WORKSPACE-A-1182" (alist-get 'text (aref first 0)))))
         ;; The change reaches the model once, in the second prompt's content.
         (let ((second (prin1-to-string (cadr prompts))))
           (should (string-search "JOURNAL-B-4417" second))
@@ -1374,8 +1372,7 @@
            (niwa-system-retained-components '(memory))
            (state "MEMORY-ONE-2051")
            (file (file-name-concat root "evidence.txt"))
-           (real-prompt (symbol-function 'niwa-claude-code-context-prompt))
-           (turn 0) systems prompts)
+           (turn 0) systems prompts restored)
       (setf (alist-get 'memory niwa-system--prompt-components)
             (niwa-system-prompt-component--create
              :name 'memory :producer (lambda (_context) state)))
@@ -1388,15 +1385,20 @@
                     (cl-incf turn)
                     (push system systems)
                     ;; The second turn compacts before its tool batch.
-                    (list :meta `((hookCommand . ,hook) (responseText . "Done")
+                    (list :observe
+                          (lambda (owner event)
+                            (let ((message (map-nested-elt event '(params message))))
+                              (when (equal "user" (alist-get 'type message))
+                                (cl-pushnew (map-nested-elt message '(message content)) prompts :test #'equal))
+                              (when (equal "SessionStart" (alist-get 'hook_event message))
+                                (setq restored (alist-get 'stdout message))))
+                            (niwa-claude-code--observe owner event))
+                          :meta `((hookCommand . ,hook) (responseText . "Done")
                                   (compactBeforeBatch . ,(when (= turn 2) 0))
                                   (toolBatches . ,(if (= turn 2)
                                                       `[[((name . "read") (id . "after-compact")
                                                           (args . ((file_path . ,file))))]]
-                                                    [])))))))
-                ((symbol-function 'niwa-claude-code-context-prompt)
-                 (lambda (&rest args)
-                   (car (push (apply real-prompt args) prompts)))))
+                                                    []))))))))
         (cl-flet ((send (prompt)
                     (goto-char (point-max))
                     (niwa--insert-user-turn prompt)
@@ -1404,9 +1406,15 @@
                     (niwa-test--await 5 "Native turn did not settle"
                       (not (niwa-turn-busy-p buffer)))
                     (should (eq 'success (plist-get (niwa-engine-info request) :niwa-acp-outcome)))))
+          (niwa-session-add-reminder session (niwa-reminders-make-user-revised-patch "ONE-SHOT-3373"))
           (send "First turn")
+          (should (string-search state (alist-get 'text (aref (car prompts) 0))))
+          (should (string-search "ONE-SHOT-3373" (alist-get 'text (aref (car prompts) 2))))
           (setq state "MEMORY-TWO-7714")
           (send "Compacting turn")
+          (should (equal "Compacting turn" (alist-get 'text (aref (car prompts) 0))))
+          (should (string-search state restored))
+          (should-not (string-search "MEMORY-ONE-2051" restored))
           ;; Before compaction the resumed launch kept its system prompt.
           (should (equal (cadr systems) (car systems)))
           (send "After compaction")
@@ -1416,15 +1424,19 @@
           ;; the complete observation.  The following prompt repeats neither.
           (should (= 2 (niwa-engine-test--count-evidence "MEMORY-TWO-7714")))
           (let ((compacted (car systems)))
-            (setq state "MEMORY-THREE-3390")
+            (setq state "MEMORY-ONE-2051")
             (send "Resumed after update")
             ;; A further observation change still leaves the prefix intact.
             (should (equal compacted (car systems))))
           ;; A new native conversation starts from the current observations.
           (niwa-claude-code-release-history session)
           (send "New conversation")
-          (should (string-search "MEMORY-THREE-3390" (prin1-to-string (car prompts))))
-          (should (= 2 (niwa-engine-test--count-evidence "MEMORY-THREE-3390")))
+          (let ((wire (mapconcat (lambda (part) (alist-get 'text part)) (car prompts) "\n")))
+            (should (< (string-search state wire) (string-search "Excerpt continuation" wire)
+                       (string-search "ONE-SHOT-3373" wire) (string-search "New conversation" wire)))
+            (should-not (string-search state wire (1+ (string-search state wire))))
+            (should-not (string-search "MEMORY-TWO-7714" wire)))
+          (should (= 3 (niwa-engine-test--count-evidence "MEMORY-ONE-2051")))
           (should (cl-every (lambda (system) (equal "Refresh fixture" system)) systems))
           (should (= 5 turn)))))))
 

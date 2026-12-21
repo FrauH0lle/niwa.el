@@ -163,6 +163,7 @@ labelled plain text, for engines that read no gptel roles or hidden records."
          (dolist (text selected) (insert text "\n"))
          (concat (niwa-transcript-project-evidence
                   (list (cons (point-min) (point-max)))
+                  :omit-state t
                   :tool-results-dir (niwa-session-tool-results-directory session))
                  "\n\n")))
       (t
@@ -170,7 +171,7 @@ labelled plain text, for engines that read no gptel roles or hidden records."
          (unwind-protect
              (progn
                (setq-local niwa--session session)
-               (dolist (text selected) (insert text "\n"))
+               (dolist (text selected) (insert (niwa-transcript-without-state text) "\n"))
                (let ((prepared (gptel--create-prompt-buffer (point-max))))
                  (unwind-protect
                      (with-current-buffer prepared (buffer-string))

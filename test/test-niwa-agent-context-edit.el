@@ -128,6 +128,20 @@
   (:quiet t)
   ,test
   (test)
+  :doc "a refreshed child prefix remains valid for a second edit"
+  (with-temp-buffer
+    (let* ((fsm (niwa-agent-context-test--start "/root/a"))
+           (info (gptel-fsm-info fsm)))
+      (dolist (body '("EARLIER" "CURRENT"))
+        (plist-put info :niwa-state-prefix (current-time))
+        (niwa-reminders-stage-entry fsm 'context-environment body)
+        (niwa-reminders--handle-inject fsm)
+        (niwa-history-note-dispatch info))
+      (should-not (string-search "EARLIER" (prin1-to-string (plist-get info :data))))
+      (should (string-search "CURRENT" (prin1-to-string (plist-get info :data))))
+      (niwa-agent-context-test--edit fsm)
+      (should (string-search "own note" (prin1-to-string (plist-get info :data))))))
+
   :doc "nested forks isolate edits, replay accepted own history after follow-up and cold restore"
   (let (snapshot)
     (dolist (path '("/root/a" "/root/a/b"))

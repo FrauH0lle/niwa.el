@@ -769,6 +769,24 @@ An error result is signalled, as a read that failed before waiting does."
             (should (string-match-p "Memory resources only support text reads"
                                     (error-message-string err)))))
       (delete-directory workspace-root t)))
+  :doc "a path instruction failure after a helper still settles the read"
+  (test-niwa-tool-fs-read--with-file ".txt" "source"
+    (let (pending delivered)
+      (cl-letf (((symbol-function 'niwa-execution-start-helper)
+                 (lambda (callback &rest _) (setq pending callback) #'ignore))
+                ((symbol-function 'niwa-tool-fs-read--file)
+                 (lambda (_args k)
+                   (niwa-tool-fs-read--helper
+                    (lambda (_exit output) (funcall k output)) "helper" '("helper") nil)))
+                ((symbol-function 'niwa-tool-fs-read--queue-workspace-instructions)
+                 (lambda (_) (signal 'file-error '("Cannot read AGENTS.md")))))
+        (niwa-tool-fs-read (lambda (result) (push result delivered)) (list :file_path tmp))
+        (should-not delivered)
+        (funcall pending '(:exit-code 0 :output "source"))
+        (should (= 1 (length delivered)))
+        (should (eq 'error (plist-get (car delivered) :status)))
+        (should (string-search "AGENTS.md" (plist-get (car delivered) :result))))))
+
   :doc "successful read queues changed deeper workspace instructions once per conversation"
   (niwa-view-test--with-buffers
     (let* ((root (file-name-as-directory
@@ -855,7 +873,33 @@ An error result is signalled, as a read that failed before waiting does."
                          (eq (caar entry) 'workspace-instructions))
                        (plist-get niwa-reminders--turn-events :items)))
                  :body)))
-              (setq-local niwa-reminders--turn-events nil)
+              ;; A queued observation must not resurrect B after A → B → A.
+              (write-region "shared" nil (file-name-concat nested "AGENTS.md") nil 'silent)
+              (niwa-reminders--handle-inject fsm)
+              (should-not (string-search "shared changed" (prin1-to-string data)))
+              (should-not niwa-reminders--turn-events)
+              ;; Neither isolated recipient can reuse the room's receipt.
+              (dolist (native '(nil t))
+                (let* ((item (if native "isolated" "document"))
+                       (owner (concat "shared:" item))
+                       (niwa--current-request
+                        (if native
+                            (niwa-request--create :context (list :niwa-native-isolated (list :itemId item)))
+                          (niwa-request--create :fsm (gptel-make-fsm :info (list :niwa-shared-item item))))))
+                  (niwa-test--read (list :file_path file))
+                  (let ((pending (niwa-reminders--stage-turn-events data-buf)))
+                    (should (equal (mapcar (lambda (entry) (plist-get entry :recipient))
+                                           (plist-get pending :entries))
+                                   (list owner owner)))
+                    (mapc #'funcall (plist-get pending :commits)))
+                  (let ((rebuilt (niwa-tool-fs-read-workspace-context niwa--current-request owner)))
+                    (should (equal (mapcar (lambda (entry)
+                                             (file-name-nondirectory (cdr (plist-get entry :type))))
+                                           (plist-get rebuilt :entries))
+                                   '("AGENTS.md" "AGENTS.local.md"))))
+                  (niwa-test--read (list :file_path file))
+                  (should-not niwa-reminders--turn-events)))
+              (should (= 2 (length (niwa-session-workspace-instruction-hashes session))))
               (setq-local niwa--agent-invocation
                           (niwa-agent-invocation--create
                            :path "/root/worker"))
@@ -868,6 +912,57 @@ An error result is signalled, as a read that failed before waiting does."
               (should (string= draft (niwa-view-composer-draft-text)))
               (should (= 4 (niwa-view-test--composer-point-offset)))))
         (delete-directory root t)))))
+
+(niwa-deftest niwa-tool-fs-read--workspace-instruction-owner ()
+  ,test
+  (test)
+  :doc "a child without a canonical identity cannot acknowledge instructions"
+  (dolist (path '(nil "shared:document"))
+    (let ((niwa--agent-invocation (niwa-agent-invocation--create :path path)))
+      (should-error (niwa-tool-fs-read--workspace-instruction-owner)))))
+
+(niwa-deftest niwa-tool-fs-read-workspace-context ()
+  ,test
+  (test)
+  :doc "an unreadable path cannot withdraw guidance"
+  (let* ((dir (make-temp-file "niwa-instructions-" t))
+         (hashes (list (cons (list "/root" dir) (secure-hash 'sha256 "A"))))
+         (session (niwa-session--create :workspace-instruction-hashes hashes)))
+    (unwind-protect
+        (progn
+          (should-error (niwa-tool-fs-read-workspace-context session "/root") :type 'file-error)
+          (should (equal (cdar (niwa-session-workspace-instruction-hashes session))
+                         (secure-hash 'sha256 "A"))))
+      (delete-directory dir)))
+
+  :doc "rebuilds only the recipient's paths and filters changes only after receipt"
+  (test-niwa-tool-fs-read--with-file ".md" "A"
+    (let* ((owner "/root/worker")
+           (key (list owner tmp))
+           (session (niwa-session--create
+                     :workspace-instruction-hashes
+                     (list (cons (list "/root" tmp) (secure-hash 'sha256 "A"))
+                           (cons (list "/root/other" "/other/AGENTS.md") nil)
+                           (cons key nil)))))
+      (dolist (text '("A" "B" "A" "" nil ""))
+        (if text (write-region text nil tmp nil 'silent) (delete-file tmp))
+        (let* ((pending (niwa-tool-fs-read-workspace-context session owner t))
+               (entries (plist-get pending :entries))
+               (entry (car entries)))
+          (should (= 1 (length entries)))
+          (should (equal (plist-get entry :recipient) owner))
+          (should (equal (plist-get entry :type) (cons 'workspace-instructions tmp)))
+          (should (string-search (if text (concat "\n" text "\n</workspace-instructions>")
+                                   "no longer present")
+                                 (plist-get entry :body)))
+          (should (equal entries (plist-get (niwa-tool-fs-read-workspace-context session owner t)
+                                            :entries)))
+          (mapc #'funcall (plist-get pending :commits))
+          (should-not (plist-get (niwa-tool-fs-read-workspace-context session owner t) :entries))
+          (should (equal entries (plist-get (niwa-tool-fs-read-workspace-context session owner)
+                                            :entries)))))
+      (should (equal (cdar (niwa-session-workspace-instruction-hashes session))
+                     (secure-hash 'sha256 "A"))))))
 
 (niwa-deftest niwa-tool-fs-read--virtual-text ()
   ,test

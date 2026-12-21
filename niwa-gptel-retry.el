@@ -323,9 +323,10 @@ Admission rechecks ownership and recovery before consuming the retry."
            (fsm (when (plist-get failure :fsm) (gptel-copy-fsm (plist-get failure :fsm))))
            (state (copy-sequence (plist-get failure :state)))
            ;; Terminal flags, observers and callback closures belong to the old
-           ;; admission, not the new turn.  Keep only native request context.
+           ;; admission.  The realized payload keeps its owner and state proof.
            (info (cl-loop for (key value) on (and fsm (gptel-fsm-info fsm)) by #'cddr
-                          unless (string-prefix-p ":niwa-" (symbol-name key))
+                          unless (and (not (memq key '(:niwa-shared-item :niwa-realized-state)))
+                                      (string-prefix-p ":niwa-" (symbol-name key)))
                           append (list key value)))
            (niwa--pending-implementation-policy
             (niwa-request-implementation-policy old-request))
@@ -365,6 +366,9 @@ Admission rechecks ownership and recovery before consuming the retry."
                   (niwa-request-one-shot-mutations-p request) (niwa-request-one-shot-mutations-p old-request))
             (if (plist-get failure :external-history)
                 (niwa-gptel-retry--external buffer failure request failure-id)
+            (when (plist-get info :niwa-shared-item)
+              (setf (niwa-request-workspace-instruction-hashes request)
+                    (copy-tree (niwa-request-workspace-instruction-hashes old-request))))
             (setf (gptel-fsm-info fsm) info
                   (gptel-fsm-state fsm) 'MRESEND)
             (plist-put state :fsm fsm)

@@ -50,9 +50,10 @@ flowchart TD
 Staged reminders travel as typed entries `(:type SYM :body STRING)`;
 wrapping into `<system-reminder>` blocks happens once at injection, except
 for the standalone [context meter](#context-meter-opt-in).
-At every WAIT, the synthetic message appends after the actual user message or
-complete tool results, matching the durable record's transcript position. This
-never splits a tool call from its result. Observations produced while tools run are buffer-local and
+At WAIT, one-shot events and ordinary changes follow the actual user message or
+complete tool results. On a rebuild, current state instead precedes dialogue;
+the durable record always stays at the delivery boundary. Neither placement
+splits a tool call from its result. Observations produced while tools run are buffer-local and
 bound to the active root request or retained-agent invocation.
 Repeated observations with the same key coalesce and are injected at
 the next WAIT owned by that same turn. They are discarded when the
@@ -109,8 +110,8 @@ available or active." to supersede it
 (`niwa-context-delivery-unchanged-p`).
 
 At Roland's request for cache stability and engine parity, Claude delivers
-the same selected observations as gptel through conversation reminders, starting
-after the first user input, rather than rebuilding its native system prompt.
+the same selected observations as gptel through conversation reminders, before
+dialogue on a fresh native ID, rather than rebuilding its native system prompt.
 The Claude engine collects configured reminders once at prompt submission,
 using the same session or invocation context and firing policy as gptel. Pending
 root hook context joins that delivery. Like gptel's dispatch, root startup first
@@ -150,11 +151,16 @@ correlation marker (`<!-- niwa-delivery:... -->`) never enters the
 transcript, so the view, excerpts and engine transfer never see it.
 
 The encoded record stays out of provider text. `niwa-history.el` decodes it
-into provider messages during prompt preparation, including fresh-process
-restore. Compaction evidence includes its instruction bodies, and local token
-estimates count the decoded guidance instead of encoded metadata. The record
-continues to be excluded from collaboration projection and persists through
-session segments. Compaction can summarize or retire obsolete guidance.
+into provider messages during prompt preparation. In a live gptel conversation,
+`:state-prefix` identifies the admitted snapshot; subsequent updates replay at
+their delivery positions only when the trusted receipt chain, provider,
+model, cache mode and serialized prior messages (including instructions)
+still match. A changed history or cold rebuild renders one new snapshot
+instead. Quoted reminders are dialogue, never evidence of delivery.
+Summary evidence, preserved tails and native excerpts exclude typed state,
+not events in the same record or quoted lookalikes. Local token estimates
+count decoded guidance instead of encoded metadata. The record remains
+excluded from collaboration projection and persists through session segments.
 
 The view renders it as one grouped collapsed row -- `◇ N system
 reminders (labels…)` -- above the user turn for turn-start injections
@@ -443,7 +449,10 @@ selection changes explicit invocation rules.
   deduplicated by owner, path, and content. Delivery is acknowledged only at
   payload injection or exact native SDK receipt, so cancellation leaves the
   guidance eligible for retry. Each note conversation owns its session's hashes;
-  another chat cannot suppress its guidance. Local compaction, rewind, and
+  another chat cannot suppress its guidance. Isolated item questions learn paths
+  only for that request. Fork and rewind recover paths from retained deliveries;
+  Save As carries learned paths but not acknowledgements. An unreadable path
+  stops dispatch with a visible error, not a withdrawal. Local compaction, rewind, and
   cold resume reset the relevant local-history delivery acknowledgements.
   Native conversations keep their learned scopes across reopening; prompts
   re-send only changed instructions, and native compaction restores all of

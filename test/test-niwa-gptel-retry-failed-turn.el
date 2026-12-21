@@ -17,6 +17,7 @@
 (require 'niwa-view-redraw)
 (require 'niwa-view-render)
 (require 'niwa-gptel-retry)
+(require 'niwa-context-delivery)
 (require 'niwa-session-rewind)
 (require 'niwa-session-persistence)
 (require 'niwa-session-artifacts)
@@ -136,6 +137,50 @@
                                    (cdr (assoc 1 (niwa-session-prompt-index session))))))
       (should (equal '(1 2) (mapcar (lambda (point) (plist-get point :cum-turn))
                                    (niwa-session-artifacts-fork-point-spans data-buf)))))))
+
+(niwa-deftest niwa-gptel-retry-failed-turn/shared-item (:quiet t)
+  (niwa-failed-retry-test--with-root
+      (list niwa-retry-test--failure
+            (concat "event: response.output_item.done\n"
+                    "data: {\"item\":{\"type\":\"function_call\",\"call_id\":\"change\",\"name\":\"Change\",\"arguments\":\"{}\"}}\n\n"
+                    "event: response.completed\n"
+                    "data: {\"response\":{\"status\":\"completed\"}}\n\n")
+            niwa-retry-test--success)
+    (let ((room (file-name-concat directory "room" "AGENTS.md"))
+          (item (file-name-concat directory "item" "AGENTS.md"))
+          (info (gptel-fsm-info fsm)))
+      (dolist (file (list room item)) (make-directory (file-name-directory file)))
+      (write-region "ROOM-ONLY-8842" nil room nil 'silent)
+      (write-region "ITEM-BEFORE-8842" nil item nil 'silent)
+      (with-current-buffer data-buf (setq-local niwa-context-components nil))
+      (setf (niwa-session-workspace-instruction-hashes session) (list (list (list "/root" room)))
+            (niwa-request-workspace-instruction-hashes request) (list (list (list "shared:doc" item))))
+      (plist-put info :niwa-shared-item "doc")
+      (plist-put info :data (list :model "test-model" :input [] :stream t))
+      (plist-put info :tools
+                 (list (gptel-make-tool :name "Change" :description "Change guidance"
+                                        :function (lambda ()
+                                                    (write-region "ITEM-AFTER-8842" nil item nil 'silent)
+                                                    "changed"))))
+      (push (lambda (machine)
+              (niwa-context-delivery-stage machine)
+              (niwa-reminders--handle-inject machine))
+            (alist-get 'WAIT (gptel-fsm-handlers fsm)))
+      (gptel--fsm-transition fsm)
+      (niwa-failed-retry-test--drain)
+      (niwa-gptel-retry-failed-turn data-buf (niwa-gptel-retry-available-p data-buf))
+      (setq fsm (niwa-request-fsm (buffer-local-value 'niwa--current-request data-buf)))
+      (niwa-failed-retry-test--drain)
+      (should (= 3 (length requests)))
+      (should (equal (nth 2 requests) (nth 1 requests)))
+      (should (string-search "ITEM-BEFORE-8842" (nth 1 requests)))
+      (should (string-search "function_call_output" (car requests)))
+      (should-not (string-search "ROOM-ONLY-8842" (car requests)))
+      (should (string-search "ITEM-AFTER-8842" (car requests)))
+      (with-current-buffer data-buf
+        (should (equal "shared:doc" (niwa-context-delivery-owner (gptel-fsm-info fsm))))
+        (should-not (niwa-context-delivery-base "/root"))
+        (should (niwa-context-delivery-base "shared:doc"))))))
 
 (ert-deftest niwa-gptel-retry-failed-turn/completed-tools-run-once ()
   (let ((tool-runs 0)

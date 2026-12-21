@@ -28,6 +28,7 @@
 (require 'niwa-session-persistence)
 (require 'niwa-structs)
 (require 'niwa-system)
+(require 'niwa-tool-fs-read)
 (require 'niwa-tools)
 (require 'niwa-utilities)
 (require 'niwa-view)
@@ -160,6 +161,50 @@
           (should (equal "request-1"
                          (plist-get (cdr captured) :request-id))))
       (kill-buffer buffer))))
+
+(niwa-deftest niwa--compact-provider-wait/unreadable-instructions
+  (:doc "failed guidance refresh settles WAIT even after diff preparation returns")
+  (let* ((root (make-temp-file "niwa-compact-guidance-" t))
+         (dir (file-name-concat root "sub"))
+         (file (file-name-concat dir "AGENTS.md"))
+         (source (file-name-concat dir "example.el"))
+         (workspace (niwa-workspace--create :type 'project :id root :root root :name "test"))
+         (niwa-context-components '(environment)))
+    (unwind-protect
+        (progn
+          (make-directory dir)
+          (with-temp-file source (insert "example"))
+          (dolist (queued '(nil t))
+            (with-temp-buffer
+              (setq-local niwa--session (niwa-session-create "main" workspace root)
+                          niwa--current-request (niwa-request--create))
+              (if queued
+                  (progn
+                    (with-temp-file file (insert "queued"))
+                    (niwa-tool-fs-read--queue-workspace-instructions source)
+                    (should niwa-reminders--turn-events)
+                    (delete-file file))
+                (setf (niwa-session-workspace-instruction-hashes niwa--session)
+                      (list (cons (list "/root" file) "previous"))))
+              (make-directory file)
+              (let* ((fsm (gptel-make-fsm :state 'WAIT :handlers nil
+                                          :info (list :buffer (current-buffer)
+                                                      :data (list :messages []))))
+                     (before (copy-tree (niwa-session-workspace-instruction-hashes niwa--session)))
+                     resume sent)
+                (cl-letf (((symbol-function 'niwa-reminders-prepare-edited-files)
+                           (lambda (_fsm continuation) (setq resume continuation) #'ignore))
+                          ((symbol-function 'niwa--compact-provider-send) (lambda (_) (setq sent t)))
+                          ((symbol-function 'gptel--update-status) #'ignore))
+                  (niwa--compact-provider-wait fsm)
+                  (should (eq 'WAIT (gptel-fsm-state fsm)))
+                  (with-temp-buffer (funcall resume fsm)))
+                (should (eq 'ERRS (gptel-fsm-state fsm)))
+                (should-not sent)
+                (should (string-search file (plist-get (plist-get (gptel-fsm-info fsm) :error) :message)))
+                (should (equal before (niwa-session-workspace-instruction-hashes niwa--session))))
+              (delete-directory file))))
+      (delete-directory root t))))
 
 (niwa-deftest niwa--compact-provider-dispatch/overflow-summary
   (:doc "a size refusal summarizes once and reports what that summary did")
@@ -1420,13 +1465,25 @@
               :turn 1)))
       (setf (niwa-session-touched-files session)
             '(("/tmp/PARENT-FILE-ONLY" . 1)))
+      (insert (niwa--format-hook-audit-record
+               '(:type injected-reminders :phase turn-start
+                 :items ((:type context-environment :body "Anchor state")))))
       (dolist (turn '(("Old response one.\n" . "Old user two.\n")
                       ("Old response two.\n" . "Old user three.\n")
                       ("Old response three.\n" . "Recent user four.\n")))
         (let ((start (point)))
           (insert (car turn))
           (put-text-property start (point) 'gptel 'response))
-        (insert (cdr turn)))
+        (insert "\n" (cdr turn))
+        (when (equal (cdr turn) "Old user two.\n")
+          (insert (niwa--format-hook-audit-record
+                   '(:type injected-reminders :phase turn-start
+                     :items ((:type context-environment :body "Summary state")
+                             (:type context-meter :body "Summary meter")))))))
+      (insert (niwa--format-hook-audit-record
+               '(:type injected-reminders :phase turn-start
+                 :items ((:type context-environment :body "Tail state")
+                         (:type context-meter :body "Tail meter")))))
       (let ((start (point)))
         (insert "Recent response four.\n")
         (put-text-property start (point) 'gptel 'response))
@@ -1539,6 +1596,11 @@
           (should (equal (plist-get post-event :origin) "/root/explorer"))
           (should (string-match-p "agent hook context" captured-body))
           (should (string-match-p "Old user two" captured-body))
+          (should (string-search "Summary meter" captured-body))
+          (should-not (string-search "Summary state" captured-body))
+          (should (equal (niwa-transcript-audit-records canonical 'injected-reminders)
+                         '((:type injected-reminders :phase turn-start
+                            :items ((:type context-meter :body "Tail meter"))))))
           (should-not (string-match-p "Recent user four" captured-body))
           (dolist (parent-only
                    '("PARENT-GOAL-ONLY" "parent-only-skill"

@@ -163,6 +163,7 @@
   "niwa-session-rewind")
 (autoload 'niwa-session-rewind-resolve-fork-target
   "niwa-session-rewind")
+(autoload 'niwa-session-rewind-retain-path-scopes "niwa-session-rewind")
 (autoload 'niwa-session-rewind-rewind-publication-artifacts
   "niwa-session-rewind")
 (autoload 'niwa-session-rewind-state-at-turn "niwa-session-rewind")
@@ -420,7 +421,11 @@ NATIVE-HISTORIES supplies independent histories for a prepared fork."
            :dropped-file-grants nil
            :active-dropped-file-grants nil
            :mentions-shown (make-hash-table :test #'equal)
-           :workspace-instruction-hashes nil
+           ;; A fork learns its scopes from the trimmed transcripts at staging.
+           :workspace-instruction-hashes
+           (unless fork-p
+             (cl-loop for (key) in (niwa-session-workspace-instruction-hashes session)
+                      collect (list (copy-sequence key))))
            :skills (unless origin (copy-tree (niwa-session-skills session) t))
            :hook-rules (and fork-p (not origin)
                             (copy-tree
@@ -472,9 +477,9 @@ NATIVE-HISTORIES supplies independent histories for a prepared fork."
            (unless fork-p
              (niwa-session-forked-from-fork-point-id session))
            :history-copy-boundary nil
-           :worktree-source-root
-           (unless fork-p
-             (niwa-session-worktree-source-root session))
+           ;; Copied receipts can name the checkout before a Worktree Fork.
+           ;; Keep its path mapping, not ownership of the linked worktree.
+           :worktree-source-root (unless origin (niwa-session-worktree-source-root session))
            :worktree-directory
            (unless fork-p
              (niwa-session-worktree-directory session))
@@ -628,6 +633,7 @@ caches never become fork authority."
               staging-path))
     (with-current-buffer staging-buffer
       (setq-local niwa--session child)
+      (niwa-session-rewind-retain-path-scopes source child picked-segment)
       (setq-local niwa-workspace-additional-roots
                   (copy-tree additional-roots t))
       (setq buffer-file-name
@@ -645,7 +651,8 @@ caches never become fork authority."
                      for text = (when (file-regular-p path)
                                   (with-temp-buffer
                                     (insert-file-contents path)
-                                    (buffer-string)))
+                                    (prog1 (buffer-string)
+                                      (niwa-session-rewind-retain-path-scopes source child segment))))
                      when text
                      collect (list path text
                                    (niwa-session-persistence--execution-ids text))))

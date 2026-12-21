@@ -173,6 +173,7 @@
                   "niwa-transcript" (cache &optional origin))
 (autoload 'niwa-transcript-cache-create "niwa-transcript")
 (autoload 'niwa-transcript-cached-segments "niwa-transcript")
+(autoload 'niwa-transcript-without-state "niwa-transcript")
 
 ;; `niwa-utilities'
 (declare-function niwa--same-file-p "niwa-utilities" (a b))
@@ -468,6 +469,7 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
           (niwa-compact-target--agent-archive-path
            (plist-get target :session) canonical-path))
          (summary (niwa-compact-target--append-hook-audits summary hook-audits))
+         (anchor (niwa-transcript-without-state (plist-get target :anchor-text)))
          (execution-archive-text
           (niwa-compact-target--execution-row-archive-text target)))
     (unless (niwa-agent-conversation-save invocation)
@@ -478,7 +480,7 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
      'utf-8-unix)
     (let ((inhibit-read-only t))
       (erase-buffer)
-      (insert (plist-get target :anchor-text))
+      (insert anchor)
       (unless (bolp) (insert "\n"))
       (insert (niwa-session-artifacts-summary-block summary))
       ;; Do not entrust the current assignment to a lossy model summary.
@@ -517,10 +519,12 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
       (funcall after-rewrite))
     (unless (niwa-agent-conversation-save invocation)
       (error "Could not persist compacted agent transcript"))
-    (setf (niwa-session-workspace-instruction-hashes session)
-          (cl-delete (plist-get target :origin)
-                     (niwa-session-workspace-instruction-hashes session)
-                     :key #'caar :test #'equal))
+    ;; A native transcript cut does not invalidate SDK restoration receipts.
+    (unless (plist-member target :native-history-record)
+      (setf (niwa-session-workspace-instruction-hashes session)
+            (cl-loop for entry in (niwa-session-workspace-instruction-hashes session)
+                     if (equal (plist-get target :origin) (caar entry))
+                     collect (list (car entry)) else collect entry)))
     (niwa-compact-target--commit-execution-row-archive target)
     archive-path))
 

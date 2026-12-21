@@ -178,6 +178,9 @@
 (autoload 'niwa-session-rewind-review-plan "niwa-session-rewind-review")
 (autoload 'niwa-workspace-snapshot-available-p "niwa-workspace-snapshot")
 
+;; `niwa-shared-conversation'
+(autoload 'niwa-shared-conversation-ranges "niwa-shared-conversation")
+
 ;; `niwa-transcript'
 (declare-function niwa-transcript--skip-leading-properties-drawer "niwa-transcript" (pos))
 (declare-function niwa-transcript--skip-leading-summary-block "niwa-transcript" (pos))
@@ -924,11 +927,56 @@ TARGET identifies the retained segment and turn."
       (when (file-directory-p plans)
         (delete-directory plans t)))))
 
-(defun niwa-session-rewind--retained-mail-receipts (session directory buffer)
-  "Read SESSION's coordination receipts from DIRECTORY and BUFFER.
+(defun niwa-session-rewind--instruction-path (session file)
+  "Resolve receipt FILE only inside SESSION's own checkout.
+A Conversation Fork can inherit the source mapping without owning a worktree."
+  (when-let* ((directory (or (niwa-session-working-directory session)
+                             (niwa-session-worktree-directory session)))
+              (root (file-name-as-directory (expand-file-name directory)))
+              (path (expand-file-name file)))
+    (if (string-prefix-p root path) path
+      (when-let* ((source (niwa-session-worktree-source-root session))
+                  (from (file-name-as-directory (expand-file-name source)))
+                  ((string-prefix-p from path)))
+        (file-name-concat root (substring path (length from)))))))
+
+(defun niwa-session-rewind-retain-path-scopes (source candidate segment)
+  "Add SOURCE's retained root instruction paths in SEGMENT to CANDIDATE.
+The current buffer holds the retained transcript.  Only the injection
+records establish when a path was learned; never inherit a delivery hash."
+  (when (and (> segment (or (plist-get (car (last (niwa-session-chapters candidate))) :segment) 0))
+             (not (and (niwa-session-draft source) (not (niwa-session-draft candidate)))))
+    (unless (derived-mode-p 'org-mode)
+      (delay-mode-hooks (org-mode))
+      (niwa-transcript-restore-properties))
+    (let ((isolated (niwa-shared-conversation-ranges)))
+      (dolist (span (niwa-transcript-audit-buffer-spans 'injected-reminders))
+        (let ((record (plist-get span :record)) (at (plist-get span :start)))
+          (when (and (equal (or (plist-get record :recipient) "/root") "/root")
+                     (not (cl-some (lambda (range)
+                                     (and (<= (plist-get range :start) at)
+                                          (< at (plist-get range :end))))
+                                   isolated)))
+            (dolist (item (plist-get record :items))
+              (when-let* ((type (plist-get item :type))
+                          ((eq (car-safe type) 'workspace-instructions))
+                          ((equal (or (plist-get item :recipient) "/root") "/root"))
+                          (file (cdr type))
+                          ((stringp file)) ((file-name-absolute-p file))
+                          (original (if (niwa-session-worktree-source-root source)
+                                        (niwa-session-rewind--instruction-path source file)
+                                      file))
+                          (retained (niwa-session-rewind--instruction-path candidate original)))
+                (cl-pushnew (list (list "/root" retained))
+                            (niwa-session-workspace-instruction-hashes candidate) :test #'equal)))))))))
+
+(defun niwa-session-rewind--retained-receipts (session candidate directory buffer)
+  "Collect SESSION's retained paths for CANDIDATE and return mail receipt IDs.
+Read staged segments from DIRECTORY and BUFFER.
 BUFFER contains the already trimmed last segment of the retained history."
   (let ((last (buffer-local-value 'buffer-file-name buffer)) ids)
-    (cl-labels ((collect-ids ()
+    (cl-labels ((collect-ids (segment)
+                  (niwa-session-rewind-retain-path-scopes session candidate segment)
                   (dolist (span (niwa-transcript-audit-buffer-spans 'mailbox-receipt))
                     (let ((id (plist-get (plist-get span :record) :id)))
                       (when (and (stringp id)
@@ -940,8 +988,8 @@ BUFFER contains the already trimmed last segment of the retained history."
             (insert-file-contents path)
             (delay-mode-hooks (org-mode))
             (niwa-transcript-restore-properties)
-            (collect-ids))))
-      (with-current-buffer buffer (collect-ids)))
+            (collect-ids (niwa-session-artifacts-segment-number (file-name-nondirectory path))))))
+      (with-current-buffer buffer (collect-ids (niwa-session-current-segment candidate))))
     (when ids
       (cl-set-difference ids (niwa-coordination-acknowledged-mail-ids session ids) :test #'equal))))
 
@@ -978,11 +1026,11 @@ publication control directories are never copied."
            do (delete-file path))
   (niwa-session-rewind--prune-remote-rewind-staging
    candidate target staging-path)
-  (niwa-session-codec-write
-   (niwa-session-artifacts-sidecar-path staging-path)
-   (niwa-session-checkpoint-add-receipts
-    candidate (niwa-session-artifacts--live-sidecar candidate staging-buffer)
-    (niwa-session-rewind--retained-mail-receipts session staging-path staging-buffer)))
+  (let ((ids (niwa-session-rewind--retained-receipts session candidate staging-path staging-buffer)))
+    (niwa-session-codec-write
+     (niwa-session-artifacts-sidecar-path staging-path)
+     (niwa-session-checkpoint-add-receipts
+      candidate (niwa-session-artifacts--live-sidecar candidate staging-buffer) ids)))
   (let ((decoded
          (niwa-session-codec-deserialize
           (niwa-session-codec-read

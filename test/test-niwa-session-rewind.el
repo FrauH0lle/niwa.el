@@ -24,6 +24,7 @@
 (require 'niwa-session-publication)
 (require 'niwa-session-recovery)
 (require 'niwa-session-durability)
+(require 'niwa-tool-fs-read)
 
 
 (defun test-niwa-rewind--publish-backups (session &rest pairs)
@@ -550,6 +551,8 @@ them are set, so the committing save keeps them."
   (cl-destructuring-bind (workspace . tempdir)
       (test-niwa-session-persistence--make-tempdir-workspace)
     (let* ((session (niwa-session-create "main" workspace))
+           (kept (file-name-concat tempdir "kept/AGENTS.md"))
+           (later (file-name-concat tempdir "later/AGENTS.md"))
            (data-buf (generate-new-buffer " *test-keep-turn-data*")))
       (unwind-protect
           (progn
@@ -564,6 +567,9 @@ them are set, so the committing save keeps them."
               (niwa-session-artifacts-save session data-buf)
               (goto-char (point-max))
               (insert "First prompt\n")
+              (insert (niwa--format-hook-audit-record
+                       `(:type injected-reminders :phase start :recipient "/root"
+                         :items ((:type (workspace-instructions . ,kept) :recipient "/root" :body "old")))))
               (let ((start (point)))
                 (insert "First reply.\n")
                 (put-text-property start (point) 'gptel 'response))
@@ -571,6 +577,12 @@ them are set, so the committing save keeps them."
               (niwa-session-artifacts-save session data-buf t)
               (goto-char (point-max))
               (insert "Second prompt\n")
+              (insert (niwa--format-hook-audit-record
+                       `(:type injected-reminders :phase start :recipient "/root"
+                         :items ((:type (workspace-instructions . ,later) :recipient "/root" :body "later")))))
+              (setf (niwa-session-workspace-instruction-hashes session)
+                    (list (cons (list "/root" kept) (make-string 64 ?a))
+                          (cons (list "/root" later) (make-string 64 ?b))))
               (let ((start (point)))
                 (insert "Second reply.\n")
                 (put-text-property start (point) 'gptel 'response))
@@ -592,6 +604,13 @@ them are set, so the committing save keeps them."
                          data-buf target 'after)))
               ;; Turn 1 survives with its reply; turn 2 is gone.
               (should (= 1 (niwa-session-turn-count session)))
+              (should (equal (list (list (list "/root" kept)))
+                             (niwa-session-workspace-instruction-hashes session)))
+              (make-directory (file-name-directory kept) t)
+              (write-region "current guidance" nil kept nil 'silent)
+              (let ((entries (plist-get (niwa-tool-fs-read-workspace-context session "/root" t) :entries)))
+                (should (= 1 (length entries)))
+                (should (string-search "current guidance" (plist-get (car entries) :body))))
               (with-current-buffer data-buf
                 (should (string-match-p "First prompt" (buffer-string)))
                 (should (string-match-p "First reply" (buffer-string)))
@@ -2108,6 +2127,71 @@ them are set, so the committing save keeps them."
             (mapcar
              #'car
              (niwa-session-rewind-reduce-agent-transcripts entries 5))))))
+
+(niwa-deftest niwa-session-rewind-retain-path-scopes ()
+  ,test
+  (test)
+  :doc "a rewound conversation fork reads only its Worktree parent's checkout"
+  (with-temp-buffer
+    (org-mode)
+    (let* ((worktree (niwa-session--create :working-directory "/copy/" :worktree-source-root "/repo/"
+                                          :worktree-directory "/copy/" :fork-type 'worktree
+                                          :worktree-branch "wt" :worktree-base-commit "abc"))
+           (child (niwa-session-fork-clone-session worktree 'fork :session-id "child"
+                                                   :forked-from-session-id "parent"
+                                                   :current-segment 1 :forked-from-turn 2))
+           (expected '((("/root" "/copy/sub/AGENTS.md")))))
+      (setf (niwa-session-fork-type child) 'conversation)
+      (should (string-prefix-p "Conversation Fork" (niwa-session-fork-provenance-body child)))
+      (should-not (niwa-session-worktree-directory child))
+      (should-not (niwa-session-worktree-branch child))
+      (should-not (niwa-session-worktree-base-commit child))
+      (insert (niwa--format-hook-audit-record
+               '(:type injected-reminders :phase start
+                 :items ((:type (workspace-instructions . "/repo/sub/AGENTS.md") :recipient "/root")))))
+      (niwa-session-rewind-retain-path-scopes worktree child 1)
+      (should (equal expected (niwa-session-workspace-instruction-hashes child)))
+      (let ((earlier (niwa-session-rewind--rewind-candidate child '(:segment 1 :cum-turn 1) 'after)))
+        (niwa-session-rewind-retain-path-scopes child earlier 1)
+        (should (equal expected (niwa-session-workspace-instruction-hashes earlier))))
+      (insert (niwa--format-hook-audit-record
+               '(:type injected-reminders :phase start
+                 :items ((:type (workspace-instructions . "/copy/sub/AGENTS.md") :recipient "/root")))))
+      (let ((rewound (niwa-session-rewind--rewind-candidate child '(:segment 1 :cum-turn 2) 'after)))
+        (insert (niwa--format-hook-audit-record
+                 '(:type injected-reminders :phase start
+                   :items ((:type (workspace-instructions . "/copy-other/sub/AGENTS.md") :recipient "/root")
+                           (:type (workspace-instructions . "/copy/../outside/AGENTS.md") :recipient "/root")))))
+        (niwa-session-rewind-retain-path-scopes child rewound 1)
+        (should (equal expected (niwa-session-workspace-instruction-hashes rewound))))))
+  :doc "retains the active chat's room guidance only, once per worktree path"
+  (with-temp-buffer
+    (org-mode)
+    (let ((source (niwa-session--create))
+          (child (niwa-session--create :chapters '((:segment 2))
+                                       :worktree-source-root "/repo/" :worktree-directory "/repo/.worktrees/copy/")))
+      (niwa--insert-user-turn "Room question")
+      (insert (niwa--format-hook-audit-record
+               '(:type injected-reminders :phase start
+                 :items ((:type (workspace-instructions . "/repo/sub/AGENTS.md") :recipient "/root")
+                         (:type (workspace-instructions . "/repo/.worktrees/copy/sub/AGENTS.md") :recipient "/root")
+                         (:type (workspace-instructions . "/repo/agent/AGENTS.md") :recipient "/root/a"))))
+              (niwa--format-hook-audit-record
+               '(:type injected-reminders :recipient "shared:item"
+                 :items ((:type (workspace-instructions . "/repo/item/AGENTS.md")))))
+              (propertize "Room reply.\n" 'gptel 'response))
+      (niwa--insert-user-turn "Private question")
+      (insert (niwa--format-hook-audit-record
+               '(:type guest-prompt :name "Guest" :shared (:itemId "doc" :questionId "q1")))
+              (niwa--format-hook-audit-record
+               '(:type injected-reminders :phase start
+                 :items ((:type (workspace-instructions . "/repo/private/AGENTS.md") :recipient "/root")))))
+      (niwa-session-rewind-retain-path-scopes source child 2)
+      (should-not (niwa-session-workspace-instruction-hashes child))
+      (niwa-session-rewind-retain-path-scopes source child 3)
+      (niwa-session-rewind-retain-path-scopes source child 4)
+      (should (equal '((("/root" "/repo/.worktrees/copy/sub/AGENTS.md")))
+                     (niwa-session-workspace-instruction-hashes child))))))
 
 (niwa-deftest niwa-session-rewind--rewind-candidate ()
   ,test

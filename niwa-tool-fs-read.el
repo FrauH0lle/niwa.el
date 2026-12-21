@@ -11,6 +11,7 @@
   (require 'subr-x))
 
 (require 'niwa-agents)
+(require 'niwa-engine)
 (require 'niwa-execution-target)
 (require 'niwa-file-state)
 (require 'niwa-pin)
@@ -27,6 +28,12 @@
                   (cap &optional model))
 (declare-function gptel--model-mime-capable-p "ext:gptel-request"
                   (mime &optional model))
+
+;; `niwa-context-delivery'
+(declare-function niwa-context-delivery-owner "niwa-context-delivery" (info))
+(declare-function niwa-context-delivery-path-less-p "niwa-context-delivery" (a b))
+(autoload 'niwa-context-delivery-owner "niwa-context-delivery")
+(autoload 'niwa-context-delivery-path-less-p "niwa-context-delivery")
 
 ;; `niwa-history-search'
 (declare-function niwa-history-search-start
@@ -1670,20 +1677,28 @@ Saved history returns a canceller while preparation continues asynchronously."
                 (funcall deliver (niwa-tool-fs-handler-result result))))))
          args)
       (niwa-tool-fs-read--run
-       (lambda (k) (niwa-tool-fs-read--file args k))
-       (lambda (result)
-         ;; Instructions follow a successful read, which a failed one
-         ;; would not have reached before reads could wait for helpers.
-         (unless (eq 'error (plist-get (niwa-tool-fs-handler-result result) :status))
-           (niwa-tool-fs-read--queue-workspace-instructions
-            (plist-get (niwa-tool-fs-read--normalize-read-args args) :file_path)))
-         (funcall callback (niwa-tool-fs-handler-result result)))))))
+       (lambda (settle)
+         (niwa-tool-fs-read--file
+          args (lambda (result)
+                 ;; A helper can still fail while discovering instructions.
+                 ;; Only settle once the successful read is ready to deliver.
+                 (unless (eq 'error (plist-get (niwa-tool-fs-handler-result result) :status))
+                   (niwa-tool-fs-read--queue-workspace-instructions
+                    (plist-get (niwa-tool-fs-read--normalize-read-args args) :file_path)))
+                 (funcall settle result))))
+       (lambda (result) (funcall callback (niwa-tool-fs-handler-result result)))))))
 
 (defun niwa-tool-fs-read--workspace-instruction-owner ()
-  "Return the canonical conversation owner for the current read."
-  (or (and niwa--agent-invocation
-           (niwa-agent-invocation-path niwa--agent-invocation))
-      "/root"))
+  "Return (SCOPE . RECIPIENT) for the current read."
+  (let* ((engine (or (bound-and-true-p niwa-tools--current-engine)
+                     (niwa-engine-owner niwa--current-request)))
+         (info (and engine (niwa-engine-info engine)))
+         (owner (niwa-context-delivery-owner info)))
+    (cond
+     ((or (plist-get info :niwa-shared-item) (plist-get info :niwa-native-isolated))
+      (cons (or niwa--current-request (error "Missing isolated request")) owner))
+     ((niwa-agent-path-p owner) (cons niwa--session owner))
+     (t (error "Invalid workspace instruction recipient")))))
 
 (defun niwa-tool-fs-read--instruction-hashes (scope)
   "Return acknowledged instruction hashes for session or request SCOPE."
@@ -1691,51 +1706,48 @@ Saved history returns a canceller while preparation continues asynchronously."
       (niwa-request-workspace-instruction-hashes scope)
     (niwa-session-workspace-instruction-hashes scope)))
 
-(defun niwa-tool-fs-read--workspace-instruction (scope owner file)
+(defun niwa-tool-fs-read--workspace-instruction (scope owner file changed)
   "Render instruction FILE for SCOPE and OWNER with a deferred hash commit.
-A removed file explicitly withdraws its earlier instructions.  Its empty-content
-hash keeps that absence restorable until new instructions are discovered."
-  (let* ((present (file-exists-p file))
-         (content (if present (with-temp-buffer (insert-file-contents file) (buffer-string)) ""))
-         (hash (secure-hash 'sha256 content))
+With CHANGED, omit a previously acknowledged value.  Only a missing file
+withdraws earlier instructions; other read failures must not clear them."
+  (let* ((content (condition-case nil
+                      (with-temp-buffer (insert-file-contents file) (buffer-string))
+                    (file-missing nil)))
+         ;; A missing file and a present empty file are distinct observations.
+         (hash (if content (secure-hash 'sha256 content) (make-string 64 ?0)))
          (key (list owner file)))
-    (list :hash hash
-          :body (if present
-                    (format
-                     (concat "The following host-loaded path-scoped workspace instructions apply. "
-                             "These contents replace earlier instructions from this file; other paths are unchanged. "
-                             "More deeply nested instructions override broader ones on conflict:"
-                             "\n\n<workspace-instructions path=\"%s\">\n%s\n</workspace-instructions>")
-                     (xml-escape-string file t) content)
-                  (format "Path-scoped instruction file %s is no longer present. Its earlier instructions no longer apply; other path scopes are unchanged."
-                          file))
-          :commit (lambda ()
-                    (let ((hashes (niwa-tool-fs-read--instruction-hashes scope)))
-                      (setf (alist-get key hashes nil nil #'equal) hash)
-                      (if (niwa-request-p scope)
-                          (setf (niwa-request-workspace-instruction-hashes scope) hashes)
-                        (setf (niwa-session-workspace-instruction-hashes scope) hashes)))))))
+    (unless (and changed (equal hash (alist-get key (niwa-tool-fs-read--instruction-hashes scope)
+                                                nil nil #'equal)))
+      (list :hash hash
+            :body (if content
+                      (format
+                       (concat "The following host-loaded path-scoped workspace instructions apply. "
+                               "These contents replace earlier instructions from this file; other paths are unchanged. "
+                               "More deeply nested instructions override broader ones on conflict:"
+                               "\n\n<workspace-instructions path=\"%s\">\n%s\n</workspace-instructions>")
+                       (xml-escape-string file t) content)
+                    (format "Path-scoped instruction file %s is no longer present. Its earlier instructions no longer apply; other path scopes are unchanged."
+                            file))
+            :commit (lambda ()
+                      (let ((hashes (niwa-tool-fs-read--instruction-hashes scope)))
+                        (setf (alist-get key hashes nil nil #'equal) hash)
+                        (if (niwa-request-p scope)
+                            (setf (niwa-request-workspace-instruction-hashes scope) hashes)
+                          (setf (niwa-session-workspace-instruction-hashes scope) hashes))))))))
 
-(defun niwa-tool-fs-read-workspace-context (scope owner)
+(defun niwa-tool-fs-read-workspace-context (scope owner &optional changed)
   "Prepare current path instructions already learned by OWNER in SCOPE.
 SCOPE is the session, or the request for a fresh isolated conversation.
+With CHANGED, omit paths whose current value OWNER already acknowledged.
 Return reminder entries and deferred commits, ordered broadest scope first and
 AGENTS.local.md after AGENTS.md.  Do not acknowledge them until delivery."
   (let ((files (cl-loop for (key . _hash) in (niwa-tool-fs-read--instruction-hashes scope)
                         when (equal owner (car key)) collect (cadr key)))
         entries commits)
-    (setq files
-          (sort (delete-dups files)
-                (lambda (a b)
-                  (let ((a-dir (file-name-directory a)) (b-dir (file-name-directory b)))
-                    (if (equal a-dir b-dir)
-                        (let ((a-local (equal (file-name-nondirectory a) "AGENTS.local.md"))
-                              (b-local (equal (file-name-nondirectory b) "AGENTS.local.md")))
-                          (if (eq a-local b-local) (string-lessp a b) (not a-local)))
-                      (string-lessp a-dir b-dir))))))
-    (dolist (file files)
-      (let ((instruction (niwa-tool-fs-read--workspace-instruction scope owner file)))
-        (push (list :type (cons 'workspace-instructions file) :body (plist-get instruction :body)
+    (dolist (file (sort (delete-dups files) #'niwa-context-delivery-path-less-p))
+      (when-let* ((instruction (niwa-tool-fs-read--workspace-instruction scope owner file changed)))
+        (push (list :type (cons 'workspace-instructions file) :recipient owner
+                    :body (plist-get instruction :body)
                     :hash (plist-get instruction :hash))
               entries)
         (push (plist-get instruction :commit) commits)))
@@ -1752,16 +1764,9 @@ AGENTS.local.md after AGENTS.md.  Do not acknowledge them until delivery."
                     (file-truename
                      (niwa-conversation-working-directory session))))
               ((file-in-directory-p target-dir cwd)))
-    (let ((baseline
-           (mapcar #'file-truename
-                   (niwa-system-workspace-config-files workspace cwd)))
-          (owner (niwa-tool-fs-read--workspace-instruction-owner))
-          (scope (if (and (not niwa--agent-invocation)
-                          (bound-and-true-p niwa--current-request)
-                          (plist-get (niwa-request-context niwa--current-request)
-                                     :niwa-native-isolated))
-                     niwa--current-request
-                   session)))
+    (pcase-let ((baseline (mapcar #'file-truename
+                                 (niwa-system-workspace-config-files workspace cwd)))
+                (`(,scope . ,owner) (niwa-tool-fs-read--workspace-instruction-owner)))
       ;; Queue one event per instruction file, broadest scope first, so a
       ;; shared ancestor read via several sibling directories in the same
       ;; turn coalesces into a single delivery.
@@ -1769,19 +1774,15 @@ AGENTS.local.md after AGENTS.md.  Do not acknowledge them until delivery."
                      workspace target-dir))
         (let ((file (file-truename file)))
           (unless (or (equal file path) (member file baseline))
-            (let* ((instruction (niwa-tool-fs-read--workspace-instruction scope owner file))
-                   (hash (plist-get instruction :hash))
-                   (key (list owner file)))
-              (unless (equal hash
-                             (alist-get
-                              key
-                              (niwa-tool-fs-read--instruction-hashes scope)
-                              nil nil #'equal))
-                (niwa-reminders-queue-turn-event
-                 (current-buffer)
-                 (cons 'workspace-instructions file)
-                 (plist-get instruction :body)
-                 (plist-get instruction :commit))))))))))
+            (when-let* ((instruction (niwa-tool-fs-read--workspace-instruction scope owner file t)))
+              (niwa-reminders-queue-turn-event
+               (current-buffer)
+               (cons 'workspace-instructions file)
+               (list :body (plist-get instruction :body)
+                     :refresh (lambda ()
+                                (when-let* ((current (niwa-tool-fs-read--workspace-instruction
+                                                      scope owner file t)))
+                                  (plist-put current :recipient owner))))))))))))
 
 (provide 'niwa-tool-fs-read)
 

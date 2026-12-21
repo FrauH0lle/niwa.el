@@ -97,6 +97,17 @@ Text travels separately in the reminder message at the end of WAIT."
     (dolist (candidate candidates)
       (when (nth 2 candidate) (nconc candidate (list slot))))))
 
+(defun niwa-attachment-rebase (candidates before after)
+  "Follow CANDIDATES through state replacement from BEFORE to AFTER.
+Only the same prompt object can retain its slot; never match by content."
+  (let ((old (niwa-attachment-prompts before)) (new (niwa-attachment-prompts after)))
+    (dolist (candidate candidates)
+      (when-let* ((slot (nth 3 candidate)))
+        (setf (nth 3 candidate)
+              (or (and (<= 0 slot) (< slot (length old))
+                       (cl-position (elt old slot) new :test #'eq))
+                  -1))))))
+
 (defun niwa-attachment--wire (body native)
   "Collect user text and typed media from one outbound BODY, NATIVE for ACP."
   (let (text media)

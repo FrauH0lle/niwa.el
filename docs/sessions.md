@@ -1009,7 +1009,8 @@ At Roland's request for cache stability and engine parity, Claude uses the same
 static system instructions and system-placement selected context as gptel.
 Workspace configuration, environment, Goal facts and policy, tools, skills,
 memory, journal and resources reach the conversation as reminders from the
-first prompt, after the user's input. Later prompts and tool boundaries deliver
+first prompt, before any excerpt and the user's input on a fresh native ID.
+Resuming an existing ID does not rebuild its history. Later prompts and tool boundaries deliver
 only changed observations, using gptel's shared context renderer and trusted
 [injection records](reminders.md#the-injection-record). Records tagged with the
 native conversation ID establish what that conversation received; isolated and

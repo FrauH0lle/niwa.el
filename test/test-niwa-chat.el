@@ -7,6 +7,7 @@
 ;;; Code:
 
 (require 'niwa-chat)
+(require 'niwa-context-delivery)
 (require 'niwa-meter-pricing)
 (require 'niwa-session-catalog)
 (require 'niwa-collaboration-artifact-room)
@@ -1118,18 +1119,30 @@
 		       (with-temp-buffer
 			 (setq-local niwa--session session)
 			 (setq-local niwa--workspace workspace)
-			 (setf (niwa-session-workspace-instruction-hashes session)
-			       '((("/root" "/workspace/AGENTS.md") . "root")
-			         (("/root/agent" "/workspace/AGENTS.md") . "agent")))
 			 (cl-letf (((symbol-function 'niwa-hooks-run-event)
 				    (lambda (_event _payload callback &rest _)
 				      (funcall callback nil))))
+			   (dolist (source '("rewind" "resume" "clear"))
+			     (niwa-context-delivery-admit "/root" 0 [(:role "user" :content "OLD")]
+						          '(:state-prefix "old"))
+			     (should (niwa-context-delivery-base "/root"))
+			     (niwa--run-session-start-hooks source)
+			     (should-not (niwa-context-delivery-base "/root")))
+			   (setf (niwa-session-workspace-instruction-hashes session)
+				 '((("/root" "/workspace/AGENTS.md") . "root")
+				   (("/root/agent" "/workspace/AGENTS.md") . "agent")))
 			   (niwa--run-session-start-hooks "compact")
 			   (should
 			    (equal (niwa-session-workspace-instruction-hashes session)
-				   '((("/root/agent" "/workspace/AGENTS.md") . "agent"))))
-			   (niwa--run-session-start-hooks "resume"))
-			 (should-not (niwa-session-workspace-instruction-hashes session)))
+				   '((("/root" "/workspace/AGENTS.md"))
+				     (("/root/agent" "/workspace/AGENTS.md") . "agent"))))
+			   (niwa--run-session-start-hooks "resume")
+			   (should (equal (niwa-session-workspace-instruction-hashes session)
+					  '((("/root" "/workspace/AGENTS.md"))
+					    (("/root/agent" "/workspace/AGENTS.md")))))
+			   (niwa--run-session-start-hooks "clear"))
+			 (should (equal (niwa-session-workspace-instruction-hashes session)
+					'((("/root/agent" "/workspace/AGENTS.md"))))))
 			     (delete-directory root t)))
 
 		 :doc "records the loaded code's revision once per start"

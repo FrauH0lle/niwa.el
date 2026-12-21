@@ -53,7 +53,7 @@ These identify repeated lifecycle events, not summaries reissued under new IDs."
          (session (if root-p (niwa-request-session owner)
                     (niwa-agent-invocation-parent-session owner)))
          (start (plist-get state :start))
-         (tail (buffer-substring start (point-max)))
+         (tail (niwa-transcript-without-state (buffer-substring start (point-max))))
          (plan (niwa-execution-transcript-prepare-archive
                 (current-buffer)
                 (niwa-compact-evidence-archived-tool-use-ids (point-min) start))))

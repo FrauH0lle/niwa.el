@@ -246,11 +246,13 @@ for line in sys.stdin:
         elif method == "session/prompt":
             if not prompt_number:
                 wait_gate("NIWA_ACP_TEST_FIRST_PROMPT_GATE")
+            texts = [part["text"] for part in params["prompt"] if part["type"] == "text"]
+            # Fixture commands exercise authored input, not a leading delivery.
+            prompt = next((text for text in texts if not text.startswith("<!-- niwa-delivery:")), "")
             history_response = None
             if history_root:
                 history_path = Path(history_root, session_id + ".json")
                 history = json.loads(history_path.read_text())
-                prompt = params["prompt"][0]["text"]
                 history.append(prompt)
                 history_path.write_text(json.dumps(history))
                 command = prompt.partition("\n\n<!-- niwa-delivery:")[0].strip()
@@ -285,7 +287,6 @@ for line in sys.stdin:
                 prompt_response = script.get("promptResponse", {"stopReason": "end_turn"})
                 response_text = script.get("responseText", "continued after full context")
             prompt_number += 1
-            prompt = params["prompt"][0]["text"]
             if prompt == "buffered-after-response":
                 terminal = {"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}}
                 stale = {"jsonrpc": "2.0", "method": "session/update", "params": {
@@ -664,7 +665,7 @@ for line in sys.stdin:
                 chunk("foreign", "another-session")
                 if response_text is None:
                     if echo_all_text:
-                        prompt = "\n".join(block["text"] for block in params["prompt"] if block["type"] == "text")
+                        prompt = "\n".join(texts)
                     chunk("answer:")
                     chunk(prompt)
                 else:
