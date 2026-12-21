@@ -440,6 +440,8 @@ independent of execution order; setup belongs inside the case or `:before-each`,
 not in a separate template form. Shared fixtures isolate tool registries and
 their lookup cache as well as cleaning up runtime state.
 
+Keep concurrent workers × `NIWA_TEST_JOBS` near the CPU count; timing flakes under overload aren’t evidence.
+
 Cases stay together so that a fixture built once per worker is reused rather
 than rebuilt on every worker. Discovery records each case's defining file. A
 whole file is one unit; a file larger than one worker's share of the selected

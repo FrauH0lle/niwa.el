@@ -75,6 +75,7 @@ The architecture track runs this skill unattended, with the overrides in
 - Contention checks (several copies plus a CPU hog pinned to one CPU) each get
   their own CPU from the coordinator: the reviewer CPU 0, workers one each
   counting down from the second-highest CPU (CPU 30 on 32 CPUs).
+- Keep concurrent workers × `NIWA_TEST_JOBS` near the CPU count; timing flakes under overload aren’t evidence.
 - At most eight test-running agents on this 32-CPU, 62 GB machine; scale down
   on smaller machines. Read-only agents such as the proxy user do not count.
 - A worker may split its work across helper agents on disjoint files. Its
