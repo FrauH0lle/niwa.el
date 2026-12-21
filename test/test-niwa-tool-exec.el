@@ -2165,6 +2165,22 @@ A synchronous result must come with exactly one matching acknowledgement."
              "bash" '(:command "sleep 10") "" '(:state lost :status error))
             :header))))
 
+(niwa-deftest niwa-tool-exec--render-eval ()
+  ,test
+  (test)
+  :doc "summarizes the whole expression with whitespace collapsed in the header"
+  (cl-flet ((header (expression)
+              (plist-get (niwa-tool-exec--render-eval
+                          "eval" (list :expression expression) "ok" nil)
+                         :header)))
+    (should (equal "eval: live (progn (defun foo (x) (+ x 1)) (foo 2))"
+                   (header "(progn\n  (defun foo (x)\r\n\t(+ x 1))\n  (foo 2))\n")))
+    (should (equal "eval: live (progn (defun foo (x) (message \"abcdefghijklmnopqrstuvwxy..."
+                   (header "(progn\n  (defun foo (x)\n    (message \"abcdefghijklmnopqrstuvwxyz\")))")))
+    (should (equal "eval: live (+ 1 2)" (header "(+ 1 2)")))
+    (should (equal "eval: live (list \"héllo\" \"日本語\")"
+                   (header "(list\n \"héllo\"\n \"日本語\")")))))
+
 (provide 'test-niwa-tool-exec)
 
 ;;; test-niwa-tool-exec.el ends here

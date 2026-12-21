@@ -1041,7 +1041,7 @@ the full command, bounded output and execution details."
   "Return rendering plist for eval NAME with ARGS, RESULT and RENDER-DATA."
   (when (stringp result)
     (let* ((expression (or (plist-get args :expression) ""))
-           (first-line (car (split-string expression "\n")))
+           (summary (string-join (split-string expression) " "))
            (mode (let ((raw (plist-get args :mode)))
                    (if (or (null raw)
                            (eq raw :json-false)
@@ -1056,7 +1056,7 @@ the full command, bounded output and execution details."
       (list :header (format "%s: %s %s"
                             (or name "eval")
                             mode
-                            (niwa--truncate-display (niwa-tool-web-summary first-line) 60 "..."))
+                            (niwa--truncate-display (niwa-tool-web-summary summary) 60 "..."))
             :body result
             :body-mode 'emacs-lisp-mode
             :child-calls (plist-get render-data :calls)
