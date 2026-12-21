@@ -43,6 +43,9 @@
 (autoload 'niwa-session-codec-portable-authority-p "niwa-session-codec")
 
 ;; `niwa-session-durability'
+(declare-function niwa-session-durability-run-owned-program-async
+                  "niwa-session-durability" (session operations callback))
+(autoload 'niwa-session-durability-run-owned-program-async "niwa-session-durability")
 (declare-function niwa-session-durability-call-with-reserved-lease
                   "niwa-session-durability" (session function))
 (declare-function niwa-session-durability-call-outside-transaction
@@ -273,9 +276,13 @@ for every marker.  Observations belong only to this call."
 
 (defun niwa-journal-capture-evidence (workspace capture)
   "Read and verify frozen evidence for CAPTURE in WORKSPACE."
-  (let ((record (or (niwa-journal-capture-read workspace (plist-get capture :id))
-                    (error "Journal capture descriptor is missing")))
-        texts)
+  (niwa-journal-capture--verified-evidence
+   (or (niwa-journal-capture-read workspace (plist-get capture :id))
+       (error "Journal capture descriptor is missing"))))
+
+(defun niwa-journal-capture--verified-evidence (record)
+  "Return the evidence in RECORD after checking both hashes."
+  (let (texts)
     (dolist (field '((:evidence . :evidence-sha256) (:notes . :notes-sha256)))
       (let ((text (plist-get record (car field))))
         (unless (and (stringp text)
@@ -313,25 +320,91 @@ Repeated triggers preserve the first seal.  This reads no mutable transcript,
 starts no inference, and returns the sealed capture descriptors."
   (unless (memq trigger niwa-journal-store-triggers)
     (error "Invalid journal capture trigger"))
-  ;; One transaction: the ownership test, the authority assertion and the
-  ;; reservation share one target clock reading.
   (niwa-session-durability-with-transaction
-    (when (and niwa-journal-enabled
-               (buffer-live-p buffer)
-               (niwa-workspace-p (niwa-session-workspace session))
-               (eq buffer (niwa-session-root-buffer session))
-               (niwa-session-save-path session)
-               (niwa-session-durability-lease-owned-p session 0))
-      (with-current-buffer buffer
-        (unless (or niwa--agent-invocation
-                    (bound-and-true-p niwa-session--read-only-mode))
-          ;; Carry the ownership clock in the recovery probe without
-          ;; letting admission reacquire an expired lease.
-          (niwa-session-recovery-refresh session)
-          (when (niwa-session-durability-lease-owned-p session)
-            (niwa-session-artifacts-assert-mutation-authority session buffer)
-            (niwa-session-durability-call-with-reserved-lease
-             session (lambda () (niwa-journal-capture--seal-owned session trigger captures)))))))))
+    (when (niwa-journal-capture--admit-seal session buffer)
+      (niwa-session-durability-call-with-reserved-lease
+       session (lambda () (niwa-journal-capture--seal-owned session trigger captures))))))
+
+(defun niwa-journal-capture--admit-seal (session buffer)
+  "Return non-nil if BUFFER may seal SESSION's captures without reacquiring."
+  (and niwa-journal-enabled
+       (buffer-live-p buffer)
+       (niwa-workspace-p (niwa-session-workspace session))
+       (eq buffer (niwa-session-root-buffer session))
+       (niwa-session-save-path session)
+       (niwa-session-durability-lease-owned-p session 0)
+       (with-current-buffer buffer
+         (unless (or niwa--agent-invocation
+                     (bound-and-true-p niwa-session--read-only-mode))
+           ;; Carry the ownership clock in the recovery probe without
+           ;; letting admission reacquire an expired lease.
+           (niwa-session-recovery-refresh session)
+           (and (niwa-session-durability-lease-owned-p session)
+                (niwa-session-artifacts-assert-mutation-authority session buffer))))))
+
+(defun niwa-journal-capture-idle-candidate (workspace id)
+  "Return the verified descriptor and its byte hash for WORKSPACE capture ID."
+  (let* ((read (car (niwa-session-control-fs-run-program
+                     (list (niwa-journal-capture--read-operation workspace id)))))
+         (record (niwa-journal-capture-read workspace id read)))
+    (when record
+      (niwa-journal-capture--verified-evidence record)
+      (cons record (secure-hash 'sha256 (encode-coding-string (plist-get read :value) 'utf-8-unix))))))
+
+(defun niwa-journal-capture--from-session-p (session capture)
+  "Return non-nil if CAPTURE belongs to SESSION and its current source."
+  (and (equal (plist-get (plist-get capture :metadata) :session)
+              (niwa-session-session-id session))
+       (equal (niwa-session-control-fs-physical-path (niwa-session-save-path session))
+              (niwa-session-control-fs-physical-path
+               (niwa-journal-capture-source-directory (niwa-session-workspace session) capture)))))
+
+(defun niwa-journal-capture--idle-operations (session candidate)
+  "Return the checks and immutable seal for SESSION's verified CANDIDATE."
+  (let* ((workspace (niwa-session-workspace session))
+         (id (plist-get (car candidate) :id))
+         (expires (plist-get (niwa-session-lease session) :expires-at)))
+    (list (list :op 'verify-hash :path (niwa-journal-capture-file workspace id "capture.json")
+                :content (cdr candidate))
+          (list :op 'verify :path (niwa-journal-capture-file workspace id "ready") :content "ready\n")
+          (list :op 'absent :path (niwa-journal-capture-file workspace id "retired"))
+          (list :op 'before-time :path (directory-file-name (niwa-session-save-path session))
+                :content (number-to-string (floor expires)))
+          (list :op 'create :path (niwa-journal-capture-file workspace id "seal.json")
+                :content (json-serialize (list :capture-id id :trigger "idle"))))))
+
+(defun niwa-journal-capture-seal-idle (session buffer candidate current-p callback)
+  "Seal CANDIDATE for SESSION rooted in BUFFER while CURRENT-P still holds.
+Call CALLBACK with non-nil for a sealed checkpoint and any error.
+Use one fenced create instead of reserving a lease across a yield."
+  (niwa-session-durability-with-transaction
+    (let ((workspace (niwa-session-workspace session))
+          (capture (car candidate)))
+      (cond
+       ((not (and (niwa-journal-capture--admit-seal session buffer)
+                  (niwa-journal-capture--from-session-p session capture)
+                  (funcall current-p)))
+        (funcall callback nil nil))
+       ;; A client-local source and remote evidence cannot share a program.
+       ((or (not (plist-get (niwa-session-lease session) :bytes))
+            (not (equal (file-remote-p (niwa-session-save-path session))
+                        (file-remote-p (niwa-workspace-root workspace)))))
+        (funcall callback
+                 (niwa-session-durability-call-with-reserved-lease
+                  session (lambda () (niwa-journal-capture--seal-owned session 'idle (list capture))))
+                 nil))
+       (t
+        (niwa-session-durability-run-owned-program-async
+         session (niwa-journal-capture--idle-operations session candidate)
+         (lambda (results failure)
+           (let (sealed)
+             (condition-case err
+                 (pcase (plist-get (car (last results)) :status)
+                   ('ok (setq sealed t))
+                   ('conflict (setq sealed (niwa-journal-capture-trigger workspace capture)))
+                   (_ (mapc #'niwa-session-control-fs-program-value results)))
+               (error (setq failure err)))
+             (funcall callback sealed failure)))))))))
 
 (defun niwa-journal-capture-seal-and-schedule (session buffer trigger &optional captures)
   "Seal SESSION's checkpoints with TRIGGER, then schedule digest processing.
@@ -348,19 +421,14 @@ scheduler itself declines work while exit inhibits scheduling."
 
 (defun niwa-journal-capture--seal-owned (session trigger captures)
   "Seal selected CAPTURES with TRIGGER while SESSION's authority is held."
-  (let* ((workspace (niwa-session-workspace session))
-         (source (niwa-session-control-fs-physical-path (niwa-session-save-path session)))
-         sealed)
+  (let ((workspace (niwa-session-workspace session)) sealed)
     (dolist (capture (or captures (niwa-journal-capture-list workspace)))
-      (when (equal (plist-get (plist-get capture :metadata) :session)
-                   (niwa-session-session-id session))
-        (when (and (equal source (niwa-session-control-fs-physical-path
-                                  (niwa-journal-capture-source-directory workspace capture)))
-                   (niwa-journal-capture--pending-p workspace (plist-get capture :id)))
-          (niwa-journal-capture-evidence workspace capture)
-          (unless (niwa-journal-capture--write-seal workspace (plist-get capture :id) trigger)
-            (niwa-journal-capture-trigger workspace capture))
-          (push capture sealed))))
+      (when (and (niwa-journal-capture--from-session-p session capture)
+                 (niwa-journal-capture--pending-p workspace (plist-get capture :id)))
+        (niwa-journal-capture-evidence workspace capture)
+        (unless (niwa-journal-capture--write-seal workspace (plist-get capture :id) trigger)
+          (niwa-journal-capture-trigger workspace capture))
+        (push capture sealed)))
     (nreverse sealed)))
 
 (defun niwa-journal-capture--turns (session)

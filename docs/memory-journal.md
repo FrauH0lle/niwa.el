@@ -141,13 +141,16 @@ root turn restarts a per-session period of `niwa-journal-seal-idle-minutes`
 no running request, the ready checkpoints are sealed with the `idle` trigger
 once the workspace transport is idle, and a processing opportunity is queued.
 The timer lists the session's evidence pins, not every capture in the
-workspace. It yields between reading a descriptor and sealing it. Each
-slice rechecks that the same root is quiet; a pin alone never proves
-readiness or authority. A request still running when the period ends
-restarts it instead. While the
-session still has asynchronous publication work, such as agents delivering
-results, the seal retries after five seconds, doubling up to one period, instead
-of draining that work in the editor. A publication awaiting explicit retry or
+workspace. It yields after verifying each descriptor and rechecks that the
+same root is quiet before sealing it. When the source and evidence share a
+single target and the client knows the committed lease bytes, the seal
+program checks the live lease, descriptor hash and readiness together.
+Local and direct-async SSH or SCP connections run it asynchronously. Other
+TRAMP methods run it synchronously once the transport is idle.
+A request running when the period ends or between slices restarts the period.
+While the session has asynchronous publication work, such as agents delivering
+results, the scan retries after five seconds, doubling up to one period,
+instead of draining that work in the editor. A publication awaiting explicit retry or
 abandonment restarts the period instead, since sealing cannot proceed until
 then. Later turns
 form a new checkpoint, so a long-running session produces digests without

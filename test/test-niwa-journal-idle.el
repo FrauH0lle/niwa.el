@@ -27,7 +27,8 @@
 (defun niwa-test-journal-idle--drain ()
   "Wait until due idle seals have left their transport queue."
   (with-timeout (5 (ert-fail "Idle seal did not run"))
-    (while (> (hash-table-count niwa-journal-idle--seal-pending) 0)
+    (while (or (> (hash-table-count niwa-journal-idle--seal-writing) 0)
+               (> (hash-table-count niwa-journal-idle--seal-pending) 0))
       (accept-process-output nil 0.01))))
 
 (defmacro niwa-test-journal-idle--recording (calls &rest body)
@@ -155,6 +156,97 @@
        (should (eq 'idle (niwa-journal-capture-trigger workspace capture)))
        (should (equal (list (list 'process workspace nil)) calls)))))
 
+  :doc "a request or publication starting after selection cannot lose the idle seal"
+  (dolist (interruption '(request publication))
+    (niwa-test-journal-capture--with-portable-session
+     (lambda (session buffer)
+       (niwa-session-set-root-buffer session buffer)
+       (niwa-test-journal-capture--turn session buffer "Request" "Result")
+       (let* ((workspace (niwa-session-workspace session))
+              (capture (car (niwa-journal-capture-list workspace)))
+              (turn (niwa-session-turn-count session))
+              (pending niwa-journal-idle--seal-pending)
+              calls)
+         (niwa-test-journal-idle--recording calls
+           (niwa-journal-idle--seal-due session buffer turn)
+           ;; Run only enumeration and selection.  The seal must still be a
+           ;; separately queued timer when the competing work starts.
+           (dotimes (_ 2)
+             (let ((timer (gethash session pending))
+                   (niwa-transport--background-resume-at 0))
+               (should (timerp timer))
+               (cancel-timer timer)
+               (apply (timer--function timer) (timer--args timer))))
+           (should (timerp (gethash session pending)))
+           (should-not calls)
+           (if (eq interruption 'request)
+               (with-current-buffer buffer
+                 (let ((niwa--current-request 'running))
+                   (niwa-test-journal-idle--drain))) ; fails, no new turn
+             (cl-letf (((symbol-function 'niwa-session-publication-busy-p)
+                        (lambda (_session) t)))
+               (niwa-test-journal-idle--drain)))
+           (should-not (niwa-journal-capture-trigger workspace capture))
+           (let ((retry (gethash session niwa-journal-idle--seal-timers)))
+             (should (timerp retry))
+             (when (eq interruption 'publication)
+               (let ((scan (nth 3 (timer--args retry))))
+                 (should (equal capture (car (plist-get scan :candidate))))
+                 (should (equal (list (plist-get capture :id)) (plist-get scan :ids)))))
+             (apply (timer--function retry) (timer--args retry)))
+           (niwa-test-journal-idle--drain))
+         (should (eq 'idle (niwa-journal-capture-trigger workspace capture)))
+         (should (equal (list (list 'process workspace nil)) calls))))))
+
+  :doc "the asynchronous create rechecks selected bytes and preserves an intervening seal"
+  (niwa-test-journal-capture--with-portable-session
+   (lambda (session buffer)
+     (niwa-session-set-root-buffer session buffer)
+     (niwa-test-journal-capture--turn session buffer "Request" "Result")
+     (let* ((workspace (niwa-session-workspace session))
+            (capture (car (niwa-journal-capture-list workspace)))
+            (id (plist-get capture :id))
+            (path (niwa-journal-capture-file workspace id "capture.json"))
+            (candidate (niwa-journal-capture-idle-candidate workspace id))
+            result
+            (deliver (lambda (ok failure) (setq result (list ok failure)))))
+       ;; Even a still-valid descriptor is not the one verified before yielding.
+       (write-region " " nil path t 'silent)
+       (niwa-journal-capture-seal-idle session buffer candidate #'always deliver)
+       (should-not result)
+       (test-niwa-publication-async--wait (lambda () result))
+       (should (cadr result))
+       (should-not (niwa-journal-capture-trigger workspace capture))
+       (setq candidate (niwa-journal-capture-idle-candidate workspace id) result nil)
+       (should (niwa-journal-capture-seal session buffer 'clear (list capture)))
+       (niwa-journal-capture-seal-idle session buffer candidate #'always deliver)
+       (test-niwa-publication-async--wait (lambda () result))
+       (should (equal '(clear nil) result))
+       (should (eq 'clear (niwa-journal-capture-trigger workspace capture))))))
+
+  :doc "a newer turn cancels an outstanding seal continuation, not the newer timer"
+  (niwa-test-journal-capture--with-portable-session
+   (lambda (session buffer)
+     (niwa-session-set-root-buffer session buffer)
+     (niwa-test-journal-capture--turn session buffer "Request" "Result")
+     (let ((turn (niwa-session-turn-count session))
+           calls deliver)
+       (niwa-test-journal-idle--recording calls
+         (cl-letf (((symbol-function 'niwa-journal-capture-seal-idle)
+                    (lambda (_session _buffer _candidate _current-p callback)
+                      (setq deliver callback))))
+           (niwa-journal-idle--seal-due session buffer turn)
+           (test-niwa-publication-async--wait (lambda () deliver)))
+         (should (gethash session niwa-journal-idle--seal-writing))
+         (cl-incf (niwa-session-turn-count session))
+         (niwa-journal-idle-arm-seal session buffer)
+         (should-not (gethash session niwa-journal-idle--seal-writing))
+         (let ((timer (gethash session niwa-journal-idle--seal-timers)))
+           (funcall deliver t nil)
+           (should-not calls)
+           (should (timerp timer))
+           (should (eq timer (gethash session niwa-journal-idle--seal-timers))))))))
+
   :doc "a busy session publication defers the seal instead of draining it inline"
   (niwa-test-journal-capture--with-portable-session
    (lambda (session buffer)
@@ -188,19 +280,19 @@
                    (should (< (- (float-time) start) 0.5)))
                  (should-not (niwa-journal-capture-trigger workspace capture))
                  (let ((retry (gethash session niwa-journal-idle--seal-timers)))
-                   (should (equal 5 (car (last (timer--args retry)))))
+                   (should (equal 5 (plist-get (nth 3 (timer--args retry)) :delay)))
                    ;; Still busy: the next retry backs off instead of polling.
                    (apply (timer--function retry) (timer--args retry))
                    (niwa-test-journal-idle--drain)
                    (setq retry (gethash session niwa-journal-idle--seal-timers))
-                   (should (equal 10 (car (last (timer--args retry)))))
+                   (should (equal 10 (plist-get (nth 3 (timer--args retry)) :delay)))
                    (should-not (niwa-journal-capture-trigger workspace capture))
                    ;; A zero-minute period cannot collapse the backoff to zero.
                    (let ((niwa-journal-seal-idle-minutes 0))
                      (apply (timer--function retry) (timer--args retry))
                      (niwa-test-journal-idle--drain))
                    (setq retry (gethash session niwa-journal-idle--seal-timers))
-                   (should (equal 5 (car (last (timer--args retry)))))
+                   (should (equal 5 (plist-get (nth 3 (timer--args retry)) :delay)))
                    (funcall release)
                    (test-niwa-publication-async--wait
                     (lambda () (not (niwa-session-publication-busy-p session))))
@@ -242,7 +334,7 @@
              (niwa-journal-idle--seal-due session buffer turn)
              (niwa-test-journal-idle--drain)
              (let ((period (gethash session niwa-journal-idle--seal-timers)))
-               (should (equal (list session buffer turn) (timer--args period)))
+               (should (equal (list session buffer turn (list :delay 1200)) (timer--args period)))
                (should (> (float-time (time-subtract (timer--time period) nil)) 60))
                ;; A zero-minute period still waits instead of retrying at once.
                (let ((niwa-journal-seal-idle-minutes 0))
