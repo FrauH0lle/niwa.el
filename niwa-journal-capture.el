@@ -43,9 +43,6 @@
 (autoload 'niwa-session-codec-portable-authority-p "niwa-session-codec")
 
 ;; `niwa-session-durability'
-(declare-function niwa-session-durability-run-owned-program-async
-                  "niwa-session-durability" (session operations callback))
-(autoload 'niwa-session-durability-run-owned-program-async "niwa-session-durability")
 (declare-function niwa-session-durability-call-with-reserved-lease
                   "niwa-session-durability" (session function))
 (declare-function niwa-session-durability-call-outside-transaction
@@ -373,38 +370,30 @@ starts no inference, and returns the sealed capture descriptors."
           (list :op 'create :path (niwa-journal-capture-file workspace id "seal.json")
                 :content (json-serialize (list :capture-id id :trigger "idle"))))))
 
-(defun niwa-journal-capture-seal-idle (session buffer candidate current-p callback)
+(defun niwa-journal-capture-seal-idle (session buffer candidate current-p)
   "Seal CANDIDATE for SESSION rooted in BUFFER while CURRENT-P still holds.
-Call CALLBACK with non-nil for a sealed checkpoint and any error.
-Use one fenced create instead of reserving a lease across a yield."
+Return non-nil if sealed.  Finish before another checkpoint can prepare
+from an unsealed predecessor or a release can give up the writer lease."
   (niwa-session-durability-with-transaction
     (let ((workspace (niwa-session-workspace session))
           (capture (car candidate)))
-      (cond
-       ((not (and (niwa-journal-capture--admit-seal session buffer)
-                  (niwa-journal-capture--from-session-p session capture)
-                  (funcall current-p)))
-        (funcall callback nil nil))
-       ;; A client-local source and remote evidence cannot share a program.
-       ((or (not (plist-get (niwa-session-lease session) :bytes))
-            (not (equal (file-remote-p (niwa-session-save-path session))
-                        (file-remote-p (niwa-workspace-root workspace)))))
-        (funcall callback
-                 (niwa-session-durability-call-with-reserved-lease
-                  session (lambda () (niwa-journal-capture--seal-owned session 'idle (list capture))))
-                 nil))
-       (t
-        (niwa-session-durability-run-owned-program-async
-         session (niwa-journal-capture--idle-operations session candidate)
-         (lambda (results failure)
-           (let (sealed)
-             (condition-case err
+      (when (and (niwa-journal-capture--admit-seal session buffer)
+                 (niwa-journal-capture--from-session-p session capture)
+                 (funcall current-p))
+        (niwa-session-durability-call-with-reserved-lease
+         session
+         (lambda ()
+           (when (funcall current-p)
+             ;; A client-local source and remote evidence cannot share a program.
+             (if (not (equal (file-remote-p (niwa-session-save-path session))
+                             (file-remote-p (niwa-workspace-root workspace))))
+                 (niwa-journal-capture--seal-owned session 'idle (list capture))
+               (let ((results (niwa-session-control-fs-run-program
+                               (niwa-journal-capture--idle-operations session candidate))))
                  (pcase (plist-get (car (last results)) :status)
-                   ('ok (setq sealed t))
-                   ('conflict (setq sealed (niwa-journal-capture-trigger workspace capture)))
-                   (_ (mapc #'niwa-session-control-fs-program-value results)))
-               (error (setq failure err)))
-             (funcall callback sealed failure)))))))))
+                   ('ok t)
+                   ('conflict (niwa-journal-capture-trigger workspace capture))
+                   (_ (mapc #'niwa-session-control-fs-program-value results))))))))))))
 
 (defun niwa-journal-capture-seal-and-schedule (session buffer trigger &optional captures)
   "Seal SESSION's checkpoints with TRIGGER, then schedule digest processing.

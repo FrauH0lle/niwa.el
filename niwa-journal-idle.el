@@ -27,7 +27,7 @@
 
 ;; `niwa-journal-capture'
 (declare-function niwa-journal-capture-idle-candidate "niwa-journal-capture" (workspace id))
-(declare-function niwa-journal-capture-seal-idle "niwa-journal-capture" (session buffer candidate current-p callback))
+(declare-function niwa-journal-capture-seal-idle "niwa-journal-capture" (session buffer candidate current-p))
 (defvar niwa-journal-enabled)
 (autoload 'niwa-journal-capture-idle-candidate "niwa-journal-capture")
 (autoload 'niwa-journal-capture-seal-idle "niwa-journal-capture")
@@ -93,9 +93,6 @@ every retry, so a zero-minute period cannot make them immediate.")
 (defvar niwa-journal-idle--seal-pending (make-hash-table :test #'eq)
   "Due idle seals waiting for their transport, keyed by session.")
 
-(defvar niwa-journal-idle--seal-writing (make-hash-table :test #'eq)
-  "Scan awaiting a fenced create, keyed by session until cancelled or delivered.")
-
 (defvar niwa-journal-idle--maintenance-timer nil
   "Timer for the next maintenance opportunity, or nil when none is armed.")
 
@@ -116,7 +113,6 @@ every retry, so a zero-minute period cannot make them immediate.")
 
 (defun niwa-journal-idle--cancel-seal (session)
   "Cancel SESSION's armed or due idle seal."
-  (remhash session niwa-journal-idle--seal-writing)
   (when-let* ((timer (gethash session niwa-journal-idle--seal-timers)))
     (cancel-timer timer)
     (remhash session niwa-journal-idle--seal-timers))
@@ -143,47 +139,35 @@ in a separate slice.  Never hold a publication lease across a yield."
     (when (and niwa-journal-enabled path)
       (condition-case err
           (cond
-           ((null ids)
-            (niwa-journal-idle--seal-next session buffer turn (niwa-journal-pins-capture-ids path)
-                                          nil sealed nil))
+           ((null ids) (setq ids (niwa-journal-pins-capture-ids path)))
            (candidate
-            (puthash session scan niwa-journal-idle--seal-writing)
-            (niwa-journal-capture-seal-idle
-             session buffer candidate
-             (lambda () (and (eq scan (gethash session niwa-journal-idle--seal-writing))
-                             (niwa-journal-idle--seal-ready-p session buffer turn)))
-             (lambda (ok failure)
-               (when (eq scan (gethash session niwa-journal-idle--seal-writing))
-                 (remhash session niwa-journal-idle--seal-writing)
-                 (niwa-journal-idle--seal-next session buffer turn (cdr ids) nil
-                                               (or sealed ok) failure)))))
+            (when (niwa-journal-capture-seal-idle
+                   session buffer candidate
+                   (lambda () (niwa-journal-idle--seal-ready-p session buffer turn)))
+              (setq sealed t))
+            (setq ids (cdr ids) candidate nil))
            (t
             (setq candidate (niwa-journal-capture-idle-candidate workspace (car ids)))
-            (niwa-journal-idle--seal-next session buffer turn (if candidate ids (cdr ids))
-                                          candidate sealed nil)))
+            (unless candidate (setq ids (cdr ids)))))
         (error
-         (remhash session niwa-journal-idle--seal-writing)
-         (niwa-journal-idle--seal-next session buffer turn (cdr ids) nil sealed err))))))
-
-(defun niwa-journal-idle--seal-next (session buffer turn ids candidate sealed failure)
-  "Continue SESSION's scan of IDS from BUFFER's TURN after a step.
-CANDIDATE awaits a seal; SEALED records progress and FAILURE a failed step."
-  (when (and failure (not niwa-transport-background-contended))
-    (niwa-diagnostic-warning (niwa-diagnostic-scope session) 'niwa
-                             (format "Journal capture sealing failed: %s"
-                                     (error-message-string failure)) :warning))
-  ;; Transport retries a contended step with its old cursor.
-  (unless (or niwa-transport-background-contended
-              (gethash session niwa-journal-idle--seal-timers))
-    (cond
-     (ids (niwa-journal-idle--seal-due session buffer turn
-                                       (list :ids ids :candidate candidate :sealed sealed)))
-     (sealed
-      (condition-case err
-          (niwa-journal-process-schedule (niwa-session-workspace session))
-        (error
-         (niwa-diagnostic-warning (niwa-diagnostic-scope session) 'niwa
-                                  (error-message-string err) :warning)))))))
+         (unless niwa-transport-background-contended
+           (niwa-diagnostic-warning (niwa-diagnostic-scope session) 'niwa
+                                    (format "Journal capture sealing failed: %s"
+                                            (error-message-string err)) :warning))
+         (setq ids (cdr ids) candidate nil)))
+      ;; A contended step retries with the old cursor.  A newer turn's
+      ;; timer belongs to that turn, not this continuation.
+      (unless (or niwa-transport-background-contended
+                  (gethash session niwa-journal-idle--seal-timers))
+        (cond
+         (ids (niwa-journal-idle--seal-due session buffer turn
+                                           (list :ids ids :candidate candidate :sealed sealed)))
+         (sealed
+          (condition-case err
+              (niwa-journal-process-schedule workspace)
+            (error
+             (niwa-diagnostic-warning (niwa-diagnostic-scope session) 'niwa
+                                      (error-message-string err) :warning)))))))))
 
 (defun niwa-journal-idle--seal-ready-p (session buffer turn)
   "Return non-nil if SESSION is still quiet in BUFFER since TURN.
@@ -339,7 +323,6 @@ processed without waiting for a turn.  Only queues; nothing runs here."
   "Cancel every idle seal and the maintenance timers."
   (maphash (lambda (_session timer) (cancel-timer timer)) niwa-journal-idle--seal-timers)
   (clrhash niwa-journal-idle--seal-timers)
-  (clrhash niwa-journal-idle--seal-writing)
   (niwa-transport-cancel-idle niwa-journal-idle--seal-pending 'journal-idle-seal)
   (when niwa-journal-idle--maintenance-timer
     (cancel-timer niwa-journal-idle--maintenance-timer)

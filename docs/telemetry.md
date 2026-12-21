@@ -294,7 +294,8 @@ cancellation releases the fence and leaves the machine retryable.
 - `control-lock-retry` when a scheduled idle task backs off after trying
   a held lock. It goes to the same watched sessions and memory passes as
   lag rows, even if the task caught the contention itself. Overlapping
-  passes share one append per workspace per retry. `:kind` names the
+  passes share one append per workspace per retry. Even when handed off to
+  the main thread, the append tries the lock without waiting. `:kind` names the
   scheduler tag, `:timer-callback` the deferred work and `:delay-ms` the
   next retry delay. Match `:lock-hash` against the first 16 hex characters
   of SHA-256 of the UTF-8 physical lock directory spelling, including any

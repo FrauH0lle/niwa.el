@@ -1096,19 +1096,21 @@ workspace scan during idle sealing took over four seconds for about 1,600
 capture directories. Since the source pin precedes readiness and outlives
 the need for a seal, idle sealing now enumerates the session's pins, reads
 one descriptor per slice and verifies the evidence before yielding. The next
-slice rechecks the quiet root and mutation authority. When the source and
-evidence share a target and the client knows its committed lease bytes, one
-program proves those bytes, the latest generation, descriptor hash, readiness,
-absence of retirement and target deadline before creating the first seal.
-Otherwise sealing still reserves the lease. No reservation spans a yield.
+slice rechecks the quiet root and mutation authority, then seals one
+checkpoint synchronously under the same publication reservation as the
+other lifecycle triggers. No reservation spans a yield. On a shared target,
+one program checks the descriptor hash, readiness, absence of retirement
+and target deadline before creating the first seal.
 
-In four local replays under parallel test load with 1,600 retired capture
-directories and one ready checkpoint, the longest idle callback fell from
-56.3 ms with a synchronous reservation to 14.7 ms with the asynchronous
-create. The delivery callback took at most 0.018 ms. Local-shell TRAMP
-lacks direct-async support: the same program ran synchronously, and the
-longest callback fell from 244 to 113 ms across four single-checkpoint
-replays. These are sample maxima, not deadlines or live SSH measurements.
+A detached create under the election lock reduced local callback latency
+but did not serialize with checkpoint preparation or explicit lease release.
+A paused writer could seal after a successor had selected overlapping turns,
+or after release. Renewal could also invalidate the proof and lose the idle
+opportunity. Keep the final write in the reserved slice. Four local replays
+with 1,600 retired capture directories and one ready checkpoint used six
+control programs each, with a longest callback of 47 ms. Four single-checkpoint
+local-shell TRAMP replays peaked at 124 ms. These are sample maxima, not
+deadlines or live SSH measurements.
 
 Opening a session queues recovery, processing and a consolidation offer. This partially
 reverses the 2026-09-19 decision: the startup cost it measured was journal

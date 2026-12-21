@@ -254,6 +254,27 @@
 (niwa-deftest niwa-telemetry-record-control-retry ()
   ,test
   (test)
+  :doc "worker retries carry try-lock mode through the main-thread handoff"
+  (let* ((root (make-temp-file "niwa-retry-worker-" t))
+         (workspace (niwa-session-workspace (test-niwa-telemetry--session root)))
+         (append-rows (symbol-function 'niwa-telemetry--append-workspace))
+         (niwa-transport--try-locks nil)
+         attempts)
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa-telemetry--append-workspace)
+                   (lambda (&rest args)
+                     (push (list (current-thread) (niwa-transport-try-locks-p)) attempts)
+                     (apply append-rows args))))
+          (thread-join
+           (make-thread
+            (lambda ()
+              (let ((niwa-transport--try-locks t)
+                    (niwa-telemetry--lag-pass-windows (list (list workspace :pass-id "pass"))))
+                (niwa-telemetry-record-control-retry 'journal-process #'ignore (cons root nil) 1)))))
+          (niwa-test--await 5 "Worker batch was not delivered" attempts)
+          (should (equal attempts (list (list main-thread t)))))
+      (delete-directory root t)))
+
   :doc "a consumed contention records each actual retry beside session and pass lag"
   (let* ((root (make-temp-file "niwa-retry-telemetry-" t))
          (session (test-niwa-telemetry--session root))

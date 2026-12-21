@@ -66,6 +66,8 @@
 
 ;; `niwa-transport'
 (defvar niwa-transport--depth)
+(defvar niwa-transport--try-locks)
+(defvar niwa-transport-background-contended)
 
 ;; `niwa-utilities'
 (autoload 'niwa--run-periodic-timer "niwa-utilities")
@@ -1071,7 +1073,7 @@ names and a stable hash for matching repeated attempts."
       (when niwa-telemetry--workspace-batch
         (let ((batch niwa-telemetry--workspace-batch)
               (niwa-telemetry--workspace-batch nil))
-          (niwa-telemetry--lag-publish-workspace-batch batch))))))
+          (niwa-telemetry--lag-publish-workspace-batch batch t))))))
 
 ;;;###autoload
 (defun niwa-telemetry-memory-pass-start (workspace pass-id)
@@ -1130,17 +1132,20 @@ settled, expired and stopped handles are harmless.  Return nil."
              :input-pending (or (plist-get counts :input-pending) 0)))))))
   nil)
 
-(defun niwa-telemetry--lag-publish-workspace-batch (batch)
-  "Append BATCH's sampled workspace rows on the main thread."
+(defun niwa-telemetry--lag-publish-workspace-batch (batch &optional try-locks)
+  "Append BATCH's sampled workspace rows on the main thread.
+With TRY-LOCKS, never wait on the lock that caused the retry."
   (if (not (eq (current-thread) main-thread))
       ;; A synchronous target program can enter GTK through Emacs's wait loop.
-      (run-at-time 0.01 nil #'niwa-telemetry--lag-publish-workspace-batch batch)
+      (run-at-time 0.01 nil #'niwa-telemetry--lag-publish-workspace-batch batch try-locks)
     (maphash
      (lambda (_root rows)
        (when niwa-telemetry-enabled
          (condition-case err
-             (niwa-telemetry--append-workspace
-              (car rows) (apply #'concat (nreverse (cdr rows))))
+             (let ((niwa-transport--try-locks (or try-locks (bound-and-true-p niwa-transport--try-locks)))
+                   (niwa-transport-background-contended nil))
+               (niwa-telemetry--append-workspace
+                (car rows) (apply #'concat (nreverse (cdr rows)))))
            (error (niwa-diagnostic-message (niwa-diagnostic-scope (car rows)) "Workspace telemetry failed: %s"
                     (error-message-string err))))))
      batch)))

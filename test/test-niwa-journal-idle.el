@@ -15,6 +15,7 @@
 (require 'niwa-journal-capture)
 (require 'niwa-journal-idle)
 (require 'niwa-session-publication)
+(require 'niwa-session-control-fs)
 (require 'niwa-session-durability)
 (require 'niwa-session-publication-test-helpers
          (file-name-concat
@@ -27,8 +28,7 @@
 (defun niwa-test-journal-idle--drain ()
   "Wait until due idle seals have left their transport queue."
   (with-timeout (5 (ert-fail "Idle seal did not run"))
-    (while (or (> (hash-table-count niwa-journal-idle--seal-writing) 0)
-               (> (hash-table-count niwa-journal-idle--seal-pending) 0))
+    (while (> (hash-table-count niwa-journal-idle--seal-pending) 0)
       (accept-process-output nil 0.01))))
 
 (defmacro niwa-test-journal-idle--recording (calls &rest body)
@@ -42,6 +42,72 @@
              ((symbol-function 'niwa-journal-cleanup-schedule)
               (lambda (workspace &optional _force) (push (list 'cleanup workspace) ,calls))))
      ,@body))
+
+(defun niwa-test-journal-idle--race (action)
+  "Run ACTION at the first event-loop opportunity after idle seal dispatch.
+Pause a detached seal before verification for renewal, or after all proofs
+for release and checkpoint publication.  A reserved synchronous seal must
+already be durable when control returns to the next event."
+  (niwa-test-journal-capture--with-portable-session
+   (lambda (session buffer)
+     (niwa-session-set-root-buffer session buffer)
+     (niwa-test-journal-capture--turn session buffer "Request" "Result")
+     (let* ((workspace (niwa-session-workspace session))
+            (capture (car (niwa-journal-capture-list workspace)))
+            (seal (niwa-journal-capture-file workspace (plist-get capture :id) "seal.json"))
+            (paused (file-name-concat (niwa-workspace-root workspace) "paused"))
+            (resume (lambda ()
+                      (write-region "" nil (concat paused ".continue") nil 'silent)
+                      (should (niwa-session-control-fs-wait-async 5))))
+            (before (eq action 'renew))
+            (point (if before "if [[ -n $held ]]; then\n" "  pin_parent \"$parent\""))
+            (guard (if before "[[ -n $lock_directory && $* == *seal.json* ]]"
+                     "[[ -n $lock_directory && $op == create* && $leaf == seal.json ]]"))
+            calls)
+       (unwind-protect
+           (niwa-test-journal-idle--recording calls
+             (let ((niwa-session-control-fs--program-script
+                    (string-replace
+                     point (concat "if " guard "; then\n"
+                                   "  marker=" (shell-quote-argument paused) "\n"
+                                   "  : >\"$marker\"\n"
+                                   "  for i in {1..1000}; do test -e \"$marker.continue\" && break; sleep .01; done\n"
+                                   "  test -e \"$marker.continue\" || exit 79\nfi\n" point)
+                     niwa-session-control-fs--program-script)))
+               (niwa-journal-idle--seal-due session buffer (niwa-session-turn-count session))
+               (niwa-test--await 5 "Neither a completed seal nor a paused writer"
+                 (or (file-exists-p seal) (file-exists-p paused))))
+             (pcase action
+               ('publish
+                (let ((niwa-journal-enabled nil))
+                  (niwa-test-journal-capture--turn session buffer "Second" "Result"))
+                (let ((prepared (niwa-journal-capture--prepare
+                                 session (niwa-journal-capture--freeze-policy)
+                                 (niwa-workspace-identity-client))))
+                  (funcall resume)
+                  (should (niwa-session-durability-call-with-reserved-lease
+                           session (lambda () (niwa-journal-capture--publish session prepared))))
+                  (let ((turns (cl-mapcan
+                                (lambda (record) (copy-sequence (plist-get (plist-get record :metadata) :turns)))
+                                (niwa-journal-capture-list workspace))))
+                    (should (equal '(1 2) (sort turns #'<))))))
+               ('release
+                (niwa-session-durability-lease-release (niwa-session-save-path session) session)
+                (should-not (niwa-session-lease session))
+                (let ((released (file-exists-p seal)))
+                  (funcall resume)
+                  (should (eq released (file-exists-p seal)))))
+               ('renew
+                (let ((bytes (plist-get (niwa-session-lease session) :bytes))
+                      (niwa-session-lease-seconds (+ niwa-session-lease-seconds 10)))
+                  (niwa-session-durability-heartbeat session)
+                  (niwa-test--await 5 "Heartbeat did not settle"
+                    (not (niwa-session-lease-renewal-job session)))
+                  (should-not (equal bytes (plist-get (niwa-session-lease session) :bytes))))
+                (funcall resume)
+                (niwa-test-journal-idle--drain)
+                (should (eq 'idle (niwa-journal-capture-trigger workspace capture))))))
+         (funcall resume))))))
 
 (niwa-deftest niwa-journal-idle-arm-seal
   (:vars* ((niwa-journal-idle--inhibit-scheduling nil)
@@ -198,7 +264,16 @@
          (should (eq 'idle (niwa-journal-capture-trigger workspace capture)))
          (should (equal (list (list 'process workspace nil)) calls))))))
 
-  :doc "the asynchronous create rechecks selected bytes and preserves an intervening seal"
+  :doc "a successor prepared after dispatch cannot overlap a late seal"
+  (niwa-test-journal-idle--race 'publish)
+
+  :doc "a detached seal cannot commit after lease release"
+  (niwa-test-journal-idle--race 'release)
+
+  :doc "a heartbeat after dispatch cannot strand the quiet checkpoint"
+  (niwa-test-journal-idle--race 'renew)
+
+  :doc "the reserved create rechecks selected bytes and preserves an intervening seal"
   (niwa-test-journal-capture--with-portable-session
    (lambda (session buffer)
      (niwa-session-set-root-buffer session buffer)
@@ -207,45 +282,42 @@
             (capture (car (niwa-journal-capture-list workspace)))
             (id (plist-get capture :id))
             (path (niwa-journal-capture-file workspace id "capture.json"))
-            (candidate (niwa-journal-capture-idle-candidate workspace id))
-            result
-            (deliver (lambda (ok failure) (setq result (list ok failure)))))
+            (candidate (niwa-journal-capture-idle-candidate workspace id)))
        ;; Even a still-valid descriptor is not the one verified before yielding.
        (write-region " " nil path t 'silent)
-       (niwa-journal-capture-seal-idle session buffer candidate #'always deliver)
-       (should-not result)
-       (test-niwa-publication-async--wait (lambda () result))
-       (should (cadr result))
+       (should-error (niwa-journal-capture-seal-idle session buffer candidate #'always)
+                     :type 'file-error)
        (should-not (niwa-journal-capture-trigger workspace capture))
-       (setq candidate (niwa-journal-capture-idle-candidate workspace id) result nil)
+       (setq candidate (niwa-journal-capture-idle-candidate workspace id))
        (should (niwa-journal-capture-seal session buffer 'clear (list capture)))
-       (niwa-journal-capture-seal-idle session buffer candidate #'always deliver)
-       (test-niwa-publication-async--wait (lambda () result))
-       (should (equal '(clear nil) result))
+       (should (eq 'clear (niwa-journal-capture-seal-idle session buffer candidate #'always)))
        (should (eq 'clear (niwa-journal-capture-trigger workspace capture))))))
 
-  :doc "a newer turn cancels an outstanding seal continuation, not the newer timer"
+  :doc "a newer turn during reservation abandons this seal without replacing the new timer"
   (niwa-test-journal-capture--with-portable-session
    (lambda (session buffer)
      (niwa-session-set-root-buffer session buffer)
      (niwa-test-journal-capture--turn session buffer "Request" "Result")
-     (let ((turn (niwa-session-turn-count session))
-           calls deliver)
+     (let* ((workspace (niwa-session-workspace session))
+            (capture (car (niwa-journal-capture-list workspace)))
+            (turn (niwa-session-turn-count session))
+            (reserve (symbol-function 'niwa-session-durability-call-with-reserved-lease))
+            timer calls)
        (niwa-test-journal-idle--recording calls
-         (cl-letf (((symbol-function 'niwa-journal-capture-seal-idle)
-                    (lambda (_session _buffer _candidate _current-p callback)
-                      (setq deliver callback))))
+         (cl-letf (((symbol-function 'niwa-session-durability-call-with-reserved-lease)
+                    (lambda (owner function)
+                      (funcall reserve owner
+                               (lambda ()
+                                 (cl-incf (niwa-session-turn-count session))
+                                 (niwa-journal-idle-arm-seal session buffer)
+                                 (setq timer (gethash session niwa-journal-idle--seal-timers))
+                                 (funcall function))))))
            (niwa-journal-idle--seal-due session buffer turn)
-           (test-niwa-publication-async--wait (lambda () deliver)))
-         (should (gethash session niwa-journal-idle--seal-writing))
-         (cl-incf (niwa-session-turn-count session))
-         (niwa-journal-idle-arm-seal session buffer)
-         (should-not (gethash session niwa-journal-idle--seal-writing))
-         (let ((timer (gethash session niwa-journal-idle--seal-timers)))
-           (funcall deliver t nil)
-           (should-not calls)
-           (should (timerp timer))
-           (should (eq timer (gethash session niwa-journal-idle--seal-timers))))))))
+           (niwa-test-journal-idle--drain)))
+       (should-not calls)
+       (should-not (niwa-journal-capture-trigger workspace capture))
+       (should (timerp timer))
+       (should (eq timer (gethash session niwa-journal-idle--seal-timers))))))
 
   :doc "a busy session publication defers the seal instead of draining it inline"
   (niwa-test-journal-capture--with-portable-session
