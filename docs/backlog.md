@@ -10,17 +10,8 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Inbox
 
-- Make Usage also visible in browser
 - Get inspiration for prompts and instructions from deepseek superagent prototype
 
-- **Steer from the browser.** Let the browser send a steering message to a
-  running turn, as Emacs can.
-- **`/btw` during a running Claude Code turn.** `/btw` forks settled native
-  history, so while the parent turn runs it refuses with "/btw needs settled,
-  current Claude history; finish a parent turn first"
-  (`niwa-claude-code-btw.el`). A side question is most useful exactly then.
-  Fork from the last settled history, or the current one up to the running
-  turn, so `/btw` works without waiting for the parent request to finish.
 - **From an annotated screenshot to a draft PR/MR.** Give a vision-capable
   model the actual issue image, not just its URL. Test “move this button here”
   with an arrow marking the target. Verify the change in a browser on desktop
@@ -69,17 +60,12 @@ Remove items when they are implemented, obsolete, or no longer valuable.
     pending or declined grants. Gap: the connector returns the installation
     permissions and core discards them; organization approval looks the same
     as a missing installation.
-  - *Repository choice.* Any authorized repository must be selectable, and a
-    delayed approval recoverable. Gap: the helper returns only the first 100
-    choices, and Check again appears only for an empty list.
   - *Private checkout sync.* After a private clone, fetching must keep
     working. Gap: nothing refreshes the checkout with the App; only the
     first clone uses it.
   - *Whose quota.* Show which account served a task and its delegated
     workers, from launch evidence, silent when unknown (no "account unknown"
     label). Gap: only a general warning; verify an actual worker.
-  - *Watcher health.* Show live state after changes. Gap: "watching" means
-    enabled, and the panel says "Only you" even when admission was edited.
   - *Pre-watch summary.* Before Watch, show who can start, how follow-ups work
     and which model runs. Gap: the panel shows generic text; models are on
     another page.
@@ -120,10 +106,9 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   share launch previews with `niwa://presets/`. Still open: distinguish what
   ran from those prospective settings in task views; expose each role's
   preset, backend, model, effort and sources with matching setters in both
-  interfaces and verify changes in both directions. Label bound follow-ups;
-  record routing facts (rule, reuse of an existing task) at routing time
-  and render only those, never infer reuse from `:created`; and say beside
-  New threads that Workspace chat also routes incoming work.
+  interfaces and verify changes in both directions. Record routing facts
+  (rule, reuse of an existing task) at routing time and render only those,
+  never infer reuse from `:created`.
 - **GitHub and GitLab webhooks with polling fallback.** On hosted Niwa, use
   verified issue, comment and PR/MR events to wake the matching connector,
   not to start tasks directly. Route by GitHub installation and repository
@@ -163,12 +148,6 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   draft MR publication, inline feedback, branch updates, merge notices and
   binding release. Document gaps by server version, API and permissions.
   Explain unavailable actions without weakening access or approval checks.
-- **Classify sessions by origin.** Mark each session as user-created or
-  auto-created (timers, schedules, workspace chat, Router workers, Delegate
-  tasks). The browser lobby groups or filters auto-created sessions to cut
-  clutter, and cleanup uses separate ages: short for routine automatic
-  sessions such as a Dependabot status check, long or never for user
-  sessions. `niwa-session-max-age-days` currently applies one age to all.
 - **Stranded agents: detect, recover and prevent.** In one session tree
   with about 20 retained agents (2026-12-01), turns repeatedly stopped
   without anyone noticing: a fail-closed PreToolUse hook timed out under
@@ -201,8 +180,7 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   Emacs lags (2026-12-12). `ask` is no longer offered to unattended roots or
   their agents until the owner sends a turn, nor in a turn that took up Router
   mail; blocked tasks report their question instead (2026-12-12). Still open:
-  `ask` has no timeout; and agent reports to a chat the user is watching wait behind the lag
-  gate like other background turns.
+  `ask` has no timeout.
 - **Micro-VM execution for unattended tasks** (needs planning first): run
   Inbox, Router and scheduled sessions in a local micro-VM such as
   [Gondolin](https://github.com/earendil-works/gondolin) (libkrun/QEMU; see its
@@ -218,10 +196,6 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   lets the agent rewrite history (keep Rewind snapshots outside the mount);
   no CPU/memory governance. Compare first with the existing Podman target with
   no network plus a credential proxy.
-- **Structured Delegate report** (implemented 2026-12-13, see
-  [ADR 0140](adr/0140-report-delegate-work-as-structured-state.md)): states,
-  summary and one open question; progress and blocked records are visible to the
-  owner and send no mail. Open: wake the requester on `blocked`.
 - **Per-message hand-back** (adopted 2026-12-12; needs a design pass and a new
   ADR): let a task hand back or drop one Inbox message while it keeps the
   thread binding. Today `inbox` `hand_back` releases the whole thread
@@ -237,122 +211,12 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   for the full shared-editor suite and live local browser, relay and remote
   artifact scenarios. Exercise HTML **Discuss** under the actual response
   headers from Emacs and the rebuilt relay. Fail the job on missing prerequisites.
-- **Split independent browser scenarios.** Give phone and desktop layouts,
-  reconnect recovery and pending decisions independently runnable tests. Keep
-  ordered steps together only when the transition is what the test proves.
-  Verify that an early failure no longer masks later changed assertions.
-- **Automate installed-package acceptance.** Provide one command that installs
-  the Eask archive in isolation, starts a cold Emacs daemon outside the checkout
-  and exercises `/browser` through its autoloads. Verify packaged viewer assets,
-  chat and HTML without Node on the host path, and listener shutdown on stop.
 - **Consolidate browser checks.** Give local development and CI one browser
   runner with affected and full modes. Report the suites selected, fall back
   to the full set for unmapped browser changes, and use the same commands in
   the development and scoped check instructions.
 
 ## Defects
-
-- **Continue another machine's Claude history in agents, `/btw` and fork.**
-  A root send now continues a foreign history from the transcript excerpt
-  (3da26af0), but retained agents, `/btw` and fork still refuse with the
-  `niwa-claude-code-recover-history` hint after a laptop/desktop takeover.
-  Give them the same admitted, edit-refusing continuation.
-- **Ask the browser user before a model switch trims.** A browser
-  collaborator's model or preset change that no longer fits the context
-  trims unattended (`niwa-model-switch`, 9f2b8450), because a
-  `read-multiple-choice` would ask whoever sits at Emacs. Ask the person who
-  made the change in the browser instead, with the same trim, compact and
-  cancel choices through the existing remote interaction form, and fall back
-  to the unattended trim only when nobody answers.
-- **Confirm agent request estimates track the meter after the overflow fixes.**
-  In the 2026-12-19 sweep, eight retained gptel agents (Astra, 252k usable)
-  hit 15 context-limit rejections although their last meters read 42-68% of
-  the limit. Two causes were reproduced from the transcripts and fixed: the
-  size check charged replayed Responses `encrypted_content` from earlier turns
-  at chars/4 (perf-harness-3: ~140k phantom tokens), and a rewritten
-  `niwa-render-data` block invalidated recorded tool batches, so the next turn
-  replayed the untrimmed transcript (lease-tramp 107k -> 386k, control-programs
-  152k -> 479k). Mail no longer re-wakes an agent into the request that
-  overflowed, and a refused request gets one automatic summary first. In the
-  next sweep, compare `context-refused` estimates with the last meter; a gap
-  beyond chars/4 noise means another counted payload part remains.
-- **Tool results without a declared size limit skip the spill step.**
-  Output spilling applies only to tools declaring `max-result-size`; `read`,
-  `grep`, inbox, `wait-for-mail`, delegation and `skill` results enter a
-  request unbounded. The 2026-12-19 overflows came from estimate drift, not
-  from these, so bound them when a measured case appears.
-- **Working-context edit fails with "no longer matches request".** A sweep
-  agent (`control-programs`) trimmed twice, then its third edit failed with
-  this error although it fetched and edited in one form. Reproduce from its
-  transcript before assuming a stale cross-call buffer.
-- **First Claude request after a `$skill` start can fail its context receipt.**
-  On 2026-12-19 a fresh Claude Code root (Opus, `niwa-compaction` t) started
-  with `$weekly-sweep` stopped at its first tool batch with "Claude did not
-  acknowledge required context before continuing"
-  (`niwa-claude-code-context-check`). A plain follow-up resumed it. Modules had
-  just been reloaded into the running Emacs, so reproduce in a clean Emacs
-  before attributing it.
-- **Work that stalls the main thread long enough to have caused OOMs.**
-  Since October the main Emacs was OOM-killed seven times: 10-24,
-  11-12 (twice), 11-23 (twice) and 12-12 (10:10 and 11:08, both about
-  51-54 GiB, growing about 3 GB a minute while unresponsive). The GC
-  suppression is fixed: since 8967bf88 the native lag heartbeat's timed
-  wait bound `gc-cons-threshold`, and Emacs swaps that binding at thread
-  switches without running its watcher, so any long non-yielding
-  main-thread work ran without GC while the heartbeat waited. A same-size
-  kill on 2026-09-02 (about 55-58 GiB) predates 8967bf88, so a second
-  growth source is not excluded. Both 2026-12-12 kills began as live Eval
-  opened a loopback GPG passphrase prompt, but that prompt is one trigger,
-  not the cause, and a fenced `emacs -Q` with niwa did not stall on it.
-  The non-yielding work itself is still unknown. If it makes only
-  garbage, it should now be a stall with flat memory that ends in a lag
-  row naming it; if it accumulates live data, memory still grows. If it
-  never ends, capture a Lisp backtrace with SIGUSR2 (`debug-on-event`)
-  and keep the watchdog log.
-  Later on 2026-12-12: in both kills the last telemetry record was the
-  start of the first command hook spawned while the prompt was pending.
-  That hook process was locked to the live Eval worker thread and never
-  finished; hook, Bash and other waited processes are now unlocked, live
-  Eval refuses minibuffer prompts and uses pinentry mode `error`, and
-  TRAMP operations from live Eval run on the main thread. Fenced
-  reproductions of that chain (TTY and GUI, real hook, redraw pressure)
-  stayed below 250 MB, so the allocating loop itself is still unidentified.
-  Unbounded printing (`%S` on shared structure) is now bounded in hook
-  payloads and diagnostics; printing inside an Eval form is not.
-- **Trace fresh worktree index loss.** Two sweep worktrees on 2026-12-12
-  showed every file as deleted and untracked. [Bootstrap](development.md#worktree-bootstrap)
-  now detects an empty index. An alternate `GIT_INDEX_FILE` during `git worktree add`
-  can reproduce the symptom, but the original cause is unknown. On recurrence,
-  capture whether that variable is set at creation and compare `git ls-files`
-  with it unset immediately after creation and after bootstrap.
-- **Graphical view failures.** Two cases fail in the graphical test run on
-  both master `26632c23` and the tool-name cutover (2026-12-17): a stale
-  draft-wake assertion and a short-draft composer height. Decide whether
-  the assertions or the behavior are wrong.
-- **Journal concurrency flake.** A journal process-concurrency test failed
-  once in a full run (2026-12-17) and did not recur under stress. The test
-  now reports the competing client's output; capture it on recurrence.
-- **Closed sessions keep runaway publication history.** Collection runs only
-  for an open session after it publishes. A session that published 8,570
-  generations on 2026-12-02, before the bounded collector (`1042d400`), still
-  holds 17 GB in `.publications` because it has not been collected since.
-  Collect closed sessions too, for example on open or from a command, with
-  the same retention and proof rules.
-- **Unidentified lock holder behind idle stalls.** On 2026-12-12 an
-  idle-scheduled task froze the event loop 29 times for up to 17 s while
-  another process held a control lock. Scheduled background work now tries
-  control locks instead of waiting and retries with backoff, so the freeze is
-  gone, but neither the task nor the holder is known. Lag rows now name the
-  deferred task (`niwa-transport--idle-attempt>...`) and count active turns.
-  When contended retries or a stall reappear in telemetry, identify the
-  holder and check whether it holds the lock longer than it needs to.
-- **Recovery-marker control programs on remote sessions.** Synchronous
-  control programs blocked a long TRAMP session 14-26% of wall time on
-  2026-12-19. Batching journal capture, collection and coordination reads
-  and streaming large programs over a pipe removed most of it. Recovery-marker
-  checks still run about 29 synchronous programs (about 1.0 s) per turn on a
-  remote session. Batch them with the other turn-start reads or make them
-  asynchronous.
 
 ## Harness guidance and work-mode tool sets
 
