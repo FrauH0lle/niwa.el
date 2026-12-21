@@ -156,20 +156,22 @@
     }
 
     function repository(row) {
-      const block = el('div', '', {class: 'github-repo'});
+      const block = el('div', '', {class: 'github-repo', 'data-repository': row.id});
       const add = node => block.append(node);
       add(el('strong', row.repository));
       let state = row.status;
       if (!row.checkout) state = status.restricted ? 'Not checked out yet. The host owner can retry.' : 'Not checked out yet';
       else if (!row.rev) state = status.restricted ? 'Checked out. The host owner starts watching.' : 'Checked out. Not watching yet';
+      if (row.watching) state = `Watching · ${state}`;
       add(el('p', state, {class: 'github-state'}));
+      if (row.rev) add(el('p', row.admission || 'Admission unavailable. Check connection settings.'));
       if (row.renewal && row.renewal.ok === false) {
-        add(el('p', `GitHub access could not be renewed (${row.renewal.error || 'unknown error'}). Watching stops when the current access expires.`));
+        add(el('p', `GitHub access could not be renewed (${row.renewal.error || 'unknown error'}). Polling may fail until access is renewed.`));
       }
       const actions = el('div', '', {class: 'github-actions'});
       // A workspace owner without host authority may only pause and resume what exists.
       if (status.restricted) {
-        if (row.rev) actions.append(row.watching
+        if (row.rev) actions.append(row.enabled
           ? button('Pause', async () => { await client.pause(row); await reloadAll(); }, true)
           : button('Resume', async () => { await client.resume(row); await reloadAll(); }, true));
         add(actions);
@@ -177,7 +179,7 @@
       }
       if (!row.checkout) actions.append(button('Retry checkout', async () => { await client.clone(row); await reloadAll(); }));
       else if (!row.rev) actions.append(button('Start watching', () => watch(row)));
-      else if (row.watching) actions.append(button('Pause', async () => { await client.pause(row); await reloadAll(); }, true));
+      else if (row.enabled) actions.append(button('Pause', async () => { await client.pause(row); await reloadAll(); }, true));
       else actions.append(button('Resume', async () => { await client.resume(row); await reloadAll(); }, true));
       actions.append(button('Disconnect', async () => {
         if (!await confirm({title: `Disconnect ${row.repository}?`, label: 'Disconnect', danger: true,
@@ -191,6 +193,9 @@
     }
 
     function render() {
+      const active = doc.activeElement;
+      const focused = active && container.contains(active);
+      const repositoryId = node => node.closest('.github-repo')?.dataset.repository;
       container.replaceChildren();
       container.hidden = !status || !status.configured;
       if (container.hidden) return;
@@ -243,7 +248,7 @@
       if (first && !code && !review && !status.restricted) {
         // The example names the actual bot, so what she copies is what the connector will accept.
         const example = `@${first.bot} Find where the version is defined and suggest one test. Report privately in Niwa. Do not edit files.`;
-        line(`Try it: open a new issue in ${first.repository} with this text. Only you can start work. The answer appears under Sessions → Tasks in this workspace, marked “Needs you” if it has a question. Nothing is posted to GitHub.`);
+        line(`Try it: open a new issue in ${first.repository} with this text. The answer appears under Sessions → Tasks in this workspace, marked “Needs you” if it has a question. Nothing is posted to GitHub.`);
         body.push(el('pre', example, {class: 'github-example', style: 'white-space:pre-wrap;overflow-wrap:anywhere'}),
                   button('Copy example', async () => {
                     try { await clipboard.writeText(example); message = 'Copied. Paste it into a new issue.'; }
@@ -252,6 +257,11 @@
       }
       if (message) body.push(el('p', message, {role: 'status'}));
       container.append(...body);
+      if (focused) {
+        Array.from(container.querySelectorAll('button, a')).find(node =>
+          node.textContent === active.textContent && repositoryId(node) === repositoryId(active)
+        )?.focus({preventScroll: true});
+      }
     }
 
     return {

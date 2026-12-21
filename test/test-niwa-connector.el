@@ -562,7 +562,9 @@ Return its exit status; a connector refusal exits with 73."
   (niwa-coordination-test--with-workspace
     (niwa-recording-test--with-processes
       (niwa-connector-install niwa-recording-test--root)
-      (let* ((package (niwa-connector-read-package (niwa-connector--installed-root "recording")))
+      (let* (changes
+             (niwa-connector-status-changed-functions (list (lambda (ws) (push ws changes))))
+             (package (niwa-connector-read-package (niwa-connector--installed-root "recording")))
              (instance (niwa-connector-start workspace "repo" package (make-hash-table)))
              (process (niwa-connector--instance-process instance)))
         (niwa-recording-test--wait (lambda () (niwa-workspace-adapter-available-p instance)))
@@ -573,8 +575,14 @@ Return its exit status; a connector refusal exits with 73."
         (niwa-recording-test--wait (lambda () (eq 'backoff (niwa-connector--instance-phase instance))))
         (cancel-timer (niwa-connector--instance-timer instance))
         (should-not (process-live-p process))
+        (should (equal changes (list workspace workspace)))
         (should (equal "Reconnecting" (niwa-connections--status workspace "repo")))
-        (should (equal "Reconnecting" (plist-get (aref (niwa-connections--browser-rows workspace) 0) :status)))))))
+        (should (equal "Reconnecting" (plist-get (aref (niwa-connections--browser-rows workspace) 0) :status)))
+        ;; No child remains to send a sentinel when an owner pauses during backoff.
+        (niwa-connections--set-enabled workspace "repo" nil)
+        (should-not (niwa-connections--instance workspace "repo"))
+        (should (equal "Paused" (plist-get (aref (niwa-connections--browser-rows workspace) 0) :status)))
+        (should (equal changes (make-list 3 workspace)))))))
 
 (niwa-deftest niwa-workspace-inbox-submit/connector-notice (:quiet t)
   (niwa-coordination-test--with-workspace

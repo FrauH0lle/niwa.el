@@ -1008,6 +1008,8 @@ def offline_opener(*_handlers):
         global startup_attempts
         uri = urlsplit(request.full_url)
         path = uri.path
+        if phase == "poll" and "since=" in uri.query and not (directory / "renewed").exists():
+            raise HTTPError(request.full_url, 401, "Expired", Message(), BytesIO())
         if phase == "probe":
             with (directory / "requests").open("a") as log:
                 print(uri.path + "?" + uri.query, file=log)
@@ -1103,6 +1105,7 @@ class ProcessTest(unittest.TestCase):
                 self.assertEqual(remote.exists(), phase == "after")
                 restarted = self.launch()
                 self.assertTrue(self.read(restarted)["ok"])
+                self.assertEqual(self.read(restarted), dict(type="poll_health", ok=True))
                 self.send(restarted, type="status", send_id=phase)
                 result = self.read(restarted)
                 self.assertEqual((result["type"], result["send_id"], result["state"]), ("send_result", phase, state))
@@ -1169,6 +1172,18 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(process.communicate(timeout=5), (b"", b""))
         self.assertEqual(list(self.state.iterdir()), [])
 
+    def test_no_feeds_reports_idle_instead_of_waiting_for_a_poll(self):
+        process = self.launch(values=dict(repository="acme/widget", issues=False, pull_requests=False, discussions=False))
+        self.assertTrue(self.read(process)["ok"])
+        self.assertEqual(self.read(process), dict(type="poll_health", ok=None))
+
+    def test_feed_failures_report_unhealthy_until_successful_poll(self):
+        process = self.launch("poll", values=dict(repository="acme/widget", poll_seconds=5))
+        self.assertTrue(self.read(process)["can_read"])
+        self.assertEqual(self.read(process), dict(type="poll_health", ok=False))
+        (self.directory / "renewed").touch()
+        self.assertEqual(self.read(process), dict(type="poll_health", ok=True))
+
     def test_fetch_stdio_returns_bounded_body_or_reason(self):
         process = self.launch("fetch")
         configured = self.read(process)
@@ -1177,6 +1192,7 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(configured["inbox_views"], [
             dict(name="body", target="event_id", kinds=["opened", "comment"], surfaces=["issue", "pr"]),
             dict(name="review", target="thread_id", thread_prefix="pr:")])
+        self.assertEqual(self.read(process), dict(type="poll_health", ok=True))
         for request_id, event_id in (("1", "comment:91"), ("2", "comment:92")):
             self.send(process, type="fetch", request_id=request_id, event_id=event_id)
             frame = self.read(process)

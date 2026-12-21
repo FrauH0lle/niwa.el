@@ -453,10 +453,7 @@
   const lobby = window.niwaLobbyView.create(
     {state, send, el, notice: flashNotice, sessions, files, store: lobbyStore, confirmInSheet,
      navigate: link => nav.navigate(link),
-     onTab: tab => {
-       nav.note({tab});
-       if (tab === 'connections') refreshPanels('connections');
-     },
+     onTab: tab => nav.note({tab}), refreshConnections: () => refreshPanels('connections'),
      initialTab: () => nav.entry().tab, connectionsHead: githubBox});
   const boardCopy = window.niwaBoardCopy.create({send});
   const hostView = window.niwaHostView.create(
@@ -2153,6 +2150,8 @@
       lobby.renamed(frame);
     } else if (frame.t === 'schedule-action') {
       lobby.scheduleResult(frame);
+    } else if (frame.t === 'connections-changed') {
+      if (state.owner && lobby.active() && lobby.tab() === 'connections') lobby.reload();
     } else if (frame.t === 'connections') {
       lobby.connections(frame.rows, frame.connectors, frame.restricted);
     } else if (frame.t === 'outbox-receipt') {

@@ -91,6 +91,7 @@ async function open(browser, viewport) {
       socket.send(Buffer.from(envelope));
     }));
     page.push[id] = send;
+    page.dropConnection = () => socket.close({code: 1001});
     send({t: 'challenge', challenge: 'c'});
     socket.onMessage(message => {
       if (typeof message === 'string') return;
@@ -166,6 +167,57 @@ test('a phone lobby row opens its session; Rename, Delete and Refresh wait in me
     assert.equal(await wide.locator('#lobby-refresh-menu').isVisible(), false);
     assert.equal(await wide.locator('#lobby-new').innerText(), '+ New session');
   } finally { await browser.close(); }
+});
+
+test('Connections follows the watcher after startup without reopening the tab', async () => {
+  const browser = await chromium.launch();
+  const original = answers[lobbyRoom.id];
+  const row = {id: 400, repository: 'acme/widget', checkout: 'github-400', rev: 'r1', enabled: true,
+    status: 'Connecting', admission: 'Allowed account IDs: 11'};
+  answers[lobbyRoom.id] = (frame, reply) => {
+    original(frame, reply);
+    if (frame.t === 'github-onboarding') {
+      if (frame.action === 'begin') {
+        reply({t: frame.t, reqId: frame.reqId, action: frame.action, ok: false, error: 'Verification unavailable'});
+        return;
+      }
+      const page = frame.page || 0;
+      reply({t: frame.t, reqId: frame.reqId, action: frame.action, ok: true, configured: true,
+        rows: [{...row, id: 401, repository: 'acme/other'}, row],
+        verified: {user: {login: 'tester'}, page, pages: 2,
+          choices: [{installation_id: 42, repository_id: page + 1, full_name: `acme/choice-${page + 1}`}]}});
+    }
+  };
+  try {
+    const page = await open(browser, PHONE);
+    await page.goto(lobbyRoom.link);
+    await page.getByRole('tab', {name: 'Connections'}).click();
+    await page.getByRole('button', {name: 'Next page'}).click();
+    const last = page.getByRole('button', {name: 'Connect & check out acme/choice-2'});
+    await last.waitFor();
+    const pause = page.locator('.github-repo', {hasText: 'acme/widget'}).getByRole('button', {name: 'Pause'});
+    await pause.focus();
+    Object.assign(row, {watching: true, status: 'Ready'});
+    await page.push[lobbyRoom.id]({t: 'connections-changed'});
+    await page.getByText('Watching · Ready').first().waitFor();
+    assert.ok(await pause.evaluate(node => node === document.activeElement));
+    assert.ok(await last.isVisible());
+    Object.assign(row, {watching: false, status: 'Last poll failed. Retrying.'});
+    await page.push[lobbyRoom.id]({t: 'connections-changed'});
+    await page.getByText('Last poll failed. Retrying.').first().waitFor();
+    assert.equal(await page.getByRole('button', {name: 'Copy example'}).count(), 0);
+    await page.getByRole('button', {name: 'Previous page'}).click();
+    await page.getByText('Page 1 of 2').waitFor();
+    row.admission = 'Allowed account IDs: 15';
+    page.dropConnection();
+    await page.getByText('Allowed account IDs: 15').first().waitFor({timeout: 10000});
+    await page.getByRole('button', {name: 'Check again'}).click();
+    await page.getByText('Verification unavailable').first().waitFor();
+    assert.equal(await page.getByRole('button', {name: /Connect & check out/}).count(), 0);
+  } finally {
+    answers[lobbyRoom.id] = original;
+    await browser.close();
+  }
 });
 
 test('owner edits and confirms pending connection settings at phone size', async () => {

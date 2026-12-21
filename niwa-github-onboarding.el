@@ -29,25 +29,43 @@
 (require 'niwa-workspace)
 (require 'niwa-workspace-writer)
 
-(declare-function niwa-collaboration--guest "niwa-collaboration-guest" (room peer))
-(declare-function niwa-collaboration-host-authority-p "niwa-collaboration-invitation" (room guest))
+;; `niwa-collaboration'
 (declare-function niwa-collaboration--owner-token-proved-p "niwa-collaboration" (room peer frame))
 (declare-function niwa-collaboration--peer-credentials "niwa-collaboration" (room peer))
-(declare-function niwa-collaboration--request-id-p "niwa-collaboration-guest" (value))
 (declare-function niwa-collaboration--send-guarded "niwa-collaboration" (room peer frame))
+
+;; `niwa-collaboration-guest'
+(declare-function niwa-collaboration--guest "niwa-collaboration-guest" (room peer))
+(declare-function niwa-collaboration--request-id-p "niwa-collaboration-guest" (value))
+
+;; `niwa-collaboration-invitation'
+(declare-function niwa-collaboration-host-authority-p "niwa-collaboration-invitation" (room guest))
+
+;; `niwa-connector'
+(declare-function niwa-connector--inbox-reading-p "niwa-connector" (instance))
+(declare-function niwa-connector--installed-root "niwa-connector" (name))
+(declare-function niwa-connector--instance-phase "niwa-connector" (instance))
+(declare-function niwa-connector--instance-poll-health "niwa-connector" (instance))
+(declare-function niwa-connector--instance-process "niwa-connector" (instance))
+(declare-function niwa-connector-package-root "niwa-connector" (package))
+(defvar niwa-connector-status-changed-functions)
+
+;; `niwa-connector-settings'
 (declare-function niwa-connections--browser-action "niwa-connector-settings" (workspace frame reply))
 (declare-function niwa-connections--browser-connectors "niwa-connector-settings" ())
-(declare-function niwa-connections--names "niwa-connector-settings" (workspace))
-(declare-function niwa-connector--installed-root "niwa-connector" (name))
-(declare-function niwa-connector-package-root "niwa-connector" (package))
-(declare-function niwa-connections--snapshot "niwa-connector-settings" (workspace connection))
-(declare-function niwa-connections--set-enabled "niwa-connector-settings" (workspace connection enabled &optional rev))
 (declare-function niwa-connections--instance "niwa-connector-settings" (workspace connection))
+(declare-function niwa-connections--names "niwa-connector-settings" (workspace))
+(declare-function niwa-connections--set-enabled "niwa-connector-settings" (workspace connection enabled &optional rev))
+(declare-function niwa-connections--snapshot "niwa-connector-settings" (workspace connection))
 (declare-function niwa-connections--status "niwa-connector-settings" (workspace connection))
-(declare-function niwa-worktree-task-registered-p "niwa-worktree" (root directory task-id))
-(declare-function niwa-worktree-repository-root "niwa-worktree" (directory))
 (defvar niwa-connections--bind-id)
-(declare-function niwa-connector--instance-phase "niwa-connector" (instance))
+
+;; `niwa-workspace-inbox'
+(declare-function niwa-workspace-inbox-accepted-settings "niwa-workspace-inbox" (workspace))
+
+;; `niwa-worktree'
+(declare-function niwa-worktree-repository-root "niwa-worktree" (directory))
+(declare-function niwa-worktree-task-registered-p "niwa-worktree" (root directory task-id))
 
 (defcustom niwa-github-onboarding-command nil
   "Command (a list of strings) that runs the onboarding helper, or nil.
@@ -210,33 +228,55 @@ managed, so a manual connection of the same name never matches."
   (and (niwa-github-onboarding--connection-p workspace id)
        (eq t (gethash "enabled" (cdr (niwa-connections--snapshot workspace (niwa-github-onboarding--name id))) t))))
 
-(defun niwa-github-onboarding--row (workspace id)
-  "Return the owner-visible row of repository ID in WORKSPACE, or nil."
+(defun niwa-github-onboarding--admission (settings)
+  "Describe accepted GitHub admission from SETTINGS, not pending edits."
+  (when-let* ((values (plist-get settings :provider-values))
+              (policy (json-parse-string values)))
+    (let ((allowed (gethash "allow_users" policy))
+          (blocked (gethash "block_users" policy)))
+      (concat "Allowed account IDs: " (if (length> allowed 0) (mapconcat #'number-to-string allowed ", ") "none")
+              (when (eq t (gethash "allow_collaborators" policy)) "; also verified collaborators")
+              (when (length> blocked 0)
+                (concat "; blocked IDs (always excluded): " (mapconcat #'number-to-string blocked ", ")))))))
+
+(defun niwa-github-onboarding--row (workspace id names accepted)
+  "Project WORKSPACE repository ID using connection NAMES and ACCEPTED settings."
   (when-let* ((record (niwa-github-onboarding--read workspace id)))
     (let* ((name (niwa-github-onboarding--name id))
-           (exists (niwa-github-onboarding--connection-p workspace id))
+           (exists (member name names))
            (snapshot (and exists (ignore-errors (niwa-connections--snapshot workspace name))))
            ;; A connection kept from an earlier binding is not this binding's: no revision to resume.
            (managed (and snapshot (equal (gethash "bind_id" (cdr snapshot)) (plist-get record :bind_id))))
            (enabled (and managed (eq t (gethash "enabled" (cdr snapshot) t))))
+           (instance (and enabled (niwa-connections--instance workspace name)))
+           (reading (and instance (niwa-connector--inbox-reading-p instance)
+                         (process-live-p (niwa-connector--instance-process instance))))
+           (health (and reading (niwa-connector--instance-poll-health instance)))
            (renewal (gethash (niwa-github-onboarding--key workspace id) niwa-github-onboarding--renewals)))
       (append
        (list :id id :connection name :repository (plist-get (plist-get record :repository) :full_name)
              :user (plist-get (plist-get record :github_user) :login) :bot (plist-get (plist-get record :bot) :login)
              :generation (plist-get record :bind_id)
-             :watching (if enabled t :json-false)
-             :status (cond (enabled (niwa-connections--status workspace name)) (managed "Paused") (t "Not watching")))
+             :enabled (if enabled t :json-false) :watching (if (eq health t) t :json-false)
+             :status (cond ((eq health :null) "No feeds enabled")
+                           ((eq health :false) "Last poll failed for one or more feeds. Retrying.")
+                           ((and reading (not health)) "Waiting for the first poll")
+                           (enabled (niwa-connections--status workspace name))
+                           (managed "Paused") (t "Not watching")))
        (when (plist-get record :checkout) (list :checkout name))
-       (when managed (list :rev (car snapshot)))
+       (when managed
+         (list :rev (car snapshot) :admission (ignore-errors (niwa-github-onboarding--admission (gethash name accepted)))))
        (when renewal (list :renewal renewal))))))
 
 (defun niwa-github-onboarding--status (workspace &optional page)
   "Return WORKSPACE's owner status, including zero-based PAGE of verified choices."
   (let* ((flow (gethash (niwa-workspace-state-dir workspace) niwa-github-onboarding--flows))
-         (ids (niwa-github-onboarding--ids workspace)))
+         (ids (niwa-github-onboarding--ids workspace))
+         (names (and ids (require 'niwa-connector-settings) (niwa-connections--names workspace)))
+         (accepted (and names (ignore-errors (niwa-workspace-inbox-accepted-settings workspace)))))
     (append
      (list :ok t :configured (if niwa-github-onboarding-command t :json-false)
-           :rows (vconcat (delq nil (mapcar (lambda (id) (niwa-github-onboarding--row workspace id)) ids))))
+           :rows (vconcat (delq nil (mapcar (lambda (id) (niwa-github-onboarding--row workspace id names accepted)) ids))))
      (when-let* ((user (plist-get flow :user)))
        ;; Keep the full selection authority on the host, not in a single sealed frame.
        (let* ((all (plist-get flow :choices))
@@ -465,6 +505,7 @@ Record the outcome for the status and call CALLBACK with the helper's reply."
                                       :at (format-time-string "%FT%TZ" nil t))
                                 (when-let* ((err (plist-get result :error))) (list :error err)))
                     niwa-github-onboarding--renewals)
+           (run-hook-with-args 'niwa-connector-status-changed-functions workspace)
            (when callback (funcall callback result))))))))
 
 (defun niwa-github-onboarding--connector-environment (workspace connection package)

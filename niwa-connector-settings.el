@@ -420,6 +420,7 @@ REV, if provided, must still match at the file replacement."
     ;; Do not let the old process attach an event to the newly accepted source.
     (niwa-connector-stop workspace connection)
     (niwa-workspace-inbox-commit-settings workspace connection effective)
+    (run-hook-with-args 'niwa-connector-status-changed-functions workspace)
     (niwa-connector-stop workspace connection (lambda () (niwa-connections--sync workspace connection)))))
 
 (defun niwa-connections--check-source (old effective)
@@ -663,12 +664,13 @@ RESTRICTED: a workspace owner without host authority never sees those."
   "Project WORKSPACE's validated connection settings for an owner viewer.
 With RESTRICTED, project them for a workspace owner without host authority."
   (vconcat
-   (cl-loop for name in (niwa-connections--names workspace) collect
+   (cl-loop with accepted = (ignore-errors (niwa-workspace-inbox-accepted-settings workspace))
+            for name in (niwa-connections--names workspace) collect
             (condition-case nil
                 (pcase-let* ((`(,rev . ,snapshot) (niwa-connections--snapshot workspace name))
                              (`(,config ,package ,description ,effective)
                               (niwa-connections--config workspace name snapshot))
-                             (old (niwa-workspace-inbox-connection-settings workspace name))
+                             (old (gethash name accepted))
                              (enabled (eq t (gethash "enabled" config t)))
                              (result (when-let* ((instance (niwa-connections--instance workspace name)))
                                        (niwa-connections--current-configuration instance))))
@@ -850,6 +852,7 @@ if non-nil, must still match the file."
       (user-error "Its GitHub binding was disconnected; connect the repository again"))
     (puthash "enabled" (if enabled t :false) config)
     (niwa-connections--write workspace connection config (or rev current))
+    (run-hook-with-args 'niwa-connector-status-changed-functions workspace)
     (niwa-connector-stop workspace connection
                          (lambda () (niwa-connections--sync workspace connection)))))
 

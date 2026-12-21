@@ -108,11 +108,11 @@ async function viewSmokeTest() {
         reply.accept = {digest: 'reviewed', disclosure: 'Watch issues on acme/widget'};
       } else {
         assert.equal(frame.accept, 'reviewed');
-        Object.assign(row, {watching: true, rev: 'r1', status: 'Watching'});
+        Object.assign(row, {enabled: true, watching: true, rev: 'r1', status: 'Ready', admission: 'Allowed account IDs: 11, 12'});
       }
     }
-    if (frame.action === 'pause') { assert.equal(frame.rev, 'r1'); Object.assign(row, {watching: false, rev: 'r2', status: 'Paused'}); }
-    if (frame.action === 'resume') { assert.equal(frame.rev, 'r2'); Object.assign(row, {watching: true, rev: 'r3', status: 'Watching'}); }
+    if (frame.action === 'pause') { assert.equal(frame.rev, 'r1'); Object.assign(row, {enabled: false, watching: false, rev: 'r2', status: 'Paused'}); }
+    if (frame.action === 'resume') { assert.equal(frame.rev, 'r2'); Object.assign(row, {enabled: true, watching: false, rev: 'r3', status: 'Connecting'}); }
     if (frame.action === 'clone') row.checkout = 'github-400';
     if (frame.action === 'begin') Object.assign(reply, {userCode: 'ABCD-1234', interval: 0.001,
       verificationUri: 'https://github.com/login/device', installUrl: 'https://github.com/apps/niwa'});
@@ -163,7 +163,8 @@ async function viewSmokeTest() {
   assert.equal(widget.watching, false);
   await container.find('Accept and start watching').listeners.click();
   assert.match(container.textContent, /acme\/widget[\s\S]*Watching/);
-  assert.match(container.textContent, /Only you can start work/);
+  assert.match(container.textContent, /Allowed account IDs: 11, 12/);
+  assert.doesNotMatch(container.textContent, /Only you/);
   // The example names the actual bot's mention and says where the private result appears.
   const example = '@garden[bot] Find where the version is defined and suggest one test. Report privately in Niwa. Do not edit files.';
   assert.match(container.textContent, new RegExp(example.replace(/[[\]]/g, '\\$&')));
@@ -178,7 +179,12 @@ async function viewSmokeTest() {
   assert.match(container.textContent, /Paused/);
   assert.equal(container.find('Pause'), null);
   await container.find('Resume').listeners.click();
-  assert.match(container.textContent, /Watching/);
+  assert.match(container.textContent, /Connecting/);
+  assert.ok(container.find('Pause'));
+  assert.equal(container.find('Copy example'), null);
+  Object.assign(status.rows[0], {watching: true, status: 'Ready'});
+  await view.refresh();
+  assert.match(container.textContent, /Watching · Ready/);
   // Disconnect asks first, through the viewer's confirmation helper; declining changes nothing.
   const sentBefore = sent.length;
   await container.find('Disconnect').listeners.click();
@@ -199,7 +205,7 @@ async function viewSmokeTest() {
   assert.equal(status.rows[0].checkout, 'github-400');
   // A workspace owner without host authority can pause and resume, nothing else.
   Object.assign(status, {restricted: true, verified: {user: {login: 'host'}, choices: []}});
-  Object.assign(status.rows[0], {checkout: 'github-400', rev: 'r1', watching: true, status: 'Watching'});
+  Object.assign(status.rows[0], {checkout: 'github-400', rev: 'r1', enabled: true, watching: true, status: 'Ready'});
   await view.refresh();
   assert.ok(container.find('Pause'));
   for (const label of ['Disconnect', 'Retry checkout', 'Start watching', 'Add repository', 'Connect GitHub']) {

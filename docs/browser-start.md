@@ -35,7 +35,12 @@ instance. Ask your administrator for a replacement if it leaks.
    in the workspace (existing files stay untouched) and shows it as a row.
    Then **Start watching**. Use **Add repository** for more repositories;
    **Pause** and **Resume** stop and restart watching. GitHub access is
-   read-only, and only you can start work.
+   read-only. Initially only your verified account can start work. Each row
+   shows the accepted account IDs, collaborator access and any blocks.
+   **Watching** means a live connector last polled all its feeds successfully.
+   If a feed fails, the panel reports the failure until a successful retry.
+   **No feeds enabled** means issues, pull requests and discussions are all off.
+   You can still pause an enabled connection while it reconnects.
 6. **Try the example.** **Copy example**, open a new issue in that repository
    and paste it. It names the bot and asks where the version is defined and for
    one test, privately and without edits. Nothing is posted to GitHub.

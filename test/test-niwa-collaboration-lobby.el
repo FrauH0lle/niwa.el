@@ -2021,5 +2021,15 @@ The list of stopped transports is bound to `stopped'."
             (should (equal "link" (plist-get (car sent) :link)))))
       (kill-buffer buffer))))
 
+(niwa-deftest niwa-collaboration-lobby--connections-changed ()
+  (let ((guests (make-hash-table)) sent)
+    (puthash 1 '(:owner t) guests)
+    (puthash 2 '(:writable t) guests)
+    (cl-letf (((symbol-function 'niwa-collaboration-lobby--find) (lambda (_) (list :guests guests)))
+              ((symbol-function 'niwa-collaboration--send-guarded)
+               (lambda (_ peer frame) (push (cons peer frame) sent))))
+      (niwa-collaboration-lobby--connections-changed 'workspace)
+      (should (equal sent '((1 :t "connections-changed")))))))
+
 (provide 'test-niwa-collaboration-lobby)
 ;;; test-niwa-collaboration-lobby.el ends here

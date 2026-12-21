@@ -482,6 +482,7 @@ grant reply authority.
 | Connector → Niwa | `ready` |
 | Niwa → Connector | `configure {connection, values, state_dir, probe?}` |
 | Connector → Niwa | `configured {ok, account?, can_read?, can_post?, can_fetch?, can_review?, inbox_views?, error?, retryable?, retry_in?}` |
+| Connector → Niwa | Optional `poll_health {ok}` on the first poll and when health changes; GitHub reports false while any feed is incomplete and null when no feeds are enabled, without changing `can_read` or granting access |
 | Connector → Niwa | `event {event_id, thread_id?, facts}` |
 | Niwa → Connector | `ack {event_id}` |
 | Niwa → Connector | Optional `fetch {request_id, event_id}` or `fetch {request_id, thread_id}` |

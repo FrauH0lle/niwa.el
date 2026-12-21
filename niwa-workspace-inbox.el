@@ -728,6 +728,12 @@ CURRENT is the active settings; draft pull request Allow it lacks is marked new.
           (when (plist-get (plist-get settings :inbox) :semantic)
             "\n\nThe fast model receives the semantic criterion and event facts, including private text.")))
 
+(defun niwa-workspace-inbox-accepted-settings (workspace)
+  "Return WORKSPACE's accepted settings keyed by connection for one snapshot."
+  (let ((table (make-hash-table :test #'equal)))
+    (dolist (entry (niwa-workspace-inbox--settings-read-all workspace) table)
+      (puthash (plist-get entry :connection) (plist-get entry :settings) table))))
+
 (defun niwa-workspace-inbox-connection-settings (workspace connection)
   "Return the active settings for CONNECTION in WORKSPACE, or nil.
 Fails closed: absent settings mean no rules and `draft-only' at the Outbox."

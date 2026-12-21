@@ -56,7 +56,7 @@
   function create({state, send, el, notice, sessions, files, store, navigate,
                    onTab = () => {}, initialTab = () => null,
                    confirm = text => window.confirm(text), confirmInSheet,
-                   connectionsHead = null}) {
+                   connectionsHead = null, refreshConnections = () => {}}) {
     const section = document.getElementById('lobby');
     const tabs = document.getElementById('lobby-tabs');
     const sessionsTab = document.getElementById('lobby-tab-sessions');
@@ -80,6 +80,7 @@
     const phone = window.matchMedia?.('(max-width:640px)');
 
     let active = false;
+    let connectionsStale = false;
     let tab = 'sessions';
     let requestSequence = 0;
     const opening = new Map();
@@ -136,7 +137,10 @@
     function reload() {
       if (tab === 'files') files.refresh();
       else if (tab === 'artifacts') store.refresh();
-      else if (tab === 'connections' && state.owner) send({t: 'connections-refresh'});
+      else if (tab === 'connections' && state.owner) {
+        send({t: 'connections-refresh'});
+        refreshConnections();
+      }
       else send({t: 'lobby-refresh'});
     }
 
@@ -624,6 +628,10 @@
     }
 
     function show(frame) {
+      if (connectionsStale) {
+        connectionsStale = false;
+        if (tab === 'connections') reload();
+      }
       if (!active) {
         active = true;
         if (state.owner) setupConnections();
@@ -745,8 +753,9 @@
     }
 
     return Object.freeze({show, patchSession, open, opened, deleted, renamed, created, counts, select, scheduleResult,
-                          connections, connectionResult,
+                          connections, connectionResult, reload,
                           disconnected: () => {
+                            connectionsStale = tab === 'connections';
                             if (request) connectionResult({reqId: request.frame.reqId, message: 'Disconnected. Try again after reconnecting.'});
                             for (const requests of [opening, deleting, renaming, scheduleActions]) requests.clear();
                           },

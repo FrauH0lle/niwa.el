@@ -22,7 +22,10 @@
 (cl-defstruct niwa-connector--instance
   "Running or restarting connector for one workspace connection."
   workspace connection package values state-dir log process timer failures
-  configuration phase pending probe stopped)
+  configuration phase poll-health pending probe stopped)
+
+(defvar niwa-connector-status-changed-functions nil
+  "Functions called with the workspace when a watcher's status changes.")
 
 (defvar niwa-connector--instances (make-hash-table :test #'equal)
   "Connector instances keyed by workspace root and connection name.")
@@ -683,7 +686,16 @@ Return a cancellation function."
                                 :state_dir (niwa-connector--instance-state-dir instance))
                           (when (niwa-connector--instance-probe instance) '(:probe t))))))
       ("configured"
-       (when (eq phase 'configuring) (niwa-connector--configured instance process message)))
+       (when (eq phase 'configuring)
+         (niwa-connector--configured instance process message)
+         (unless (niwa-connector--instance-probe instance)
+           (run-hook-with-args 'niwa-connector-status-changed-functions (niwa-connector--instance-workspace instance)))))
+      ("poll_health"
+       (let ((ok (gethash "ok" message)))
+         (when (and (eq phase 'configured) (memq ok '(t :false :null))
+                    (not (eq ok (niwa-connector--instance-poll-health instance))))
+           (setf (niwa-connector--instance-poll-health instance) ok)
+           (run-hook-with-args 'niwa-connector-status-changed-functions (niwa-connector--instance-workspace instance)))))
       ("event"
        (when (niwa-connector--inbox-reading-p instance)
          (niwa-connector--event instance process message)))
@@ -760,7 +772,9 @@ Return a cancellation function."
      (t (when-let* ((ready-at (process-get process 'niwa-configured-at))
                     ((> (- (float-time) ready-at) 60)))
           (setf (niwa-connector--instance-failures instance) 0))
-        (niwa-connector--restart instance)))))
+        (niwa-connector--restart instance)))
+    (unless (niwa-connector--instance-probe instance)
+      (run-hook-with-args 'niwa-connector-status-changed-functions (niwa-connector--instance-workspace instance)))))
 
 (defvar niwa-connector-environment-functions nil
   "Functions that add environment variables to one connector process.
@@ -808,6 +822,7 @@ is logged to the connection's log and counts as nil.")
                         :sentinel (lambda (p event) (niwa-connector--sentinel instance p event)))))
           (setf (niwa-connector--instance-process instance) process
                 (niwa-connector--instance-configuration instance) nil
+                (niwa-connector--instance-poll-health instance) nil
                 (niwa-connector--instance-phase instance) 'starting)
           (niwa-connector--configure-timeout instance process))
       (error

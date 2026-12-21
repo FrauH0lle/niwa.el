@@ -250,6 +250,7 @@ class Connector:
         # A scan may advance past an unacknowledged event only with a durable copy.
         self.state.save()
         self.offer(emit)
+        return not incomplete if scans else None
 
     def offer(self, emit):
         state = self.state.data
@@ -617,6 +618,7 @@ def run(provider_factory):
     if probe:
         return
     deadline = 0
+    health = object()  # None is a reported state: no feeds enabled.
     while True:
         try:
             message = messages.get(timeout=max(0, deadline - time.monotonic()))
@@ -640,5 +642,8 @@ def run(provider_factory):
                 emit(dict(type="publish_result", send_id=message["send_id"], state="not_sent",
                           error="This connection has no publisher"))
         if time.monotonic() >= deadline:
-            connector.poll(emit)
+            current = connector.poll(emit)
+            if current != health:
+                health = current
+                emit(dict(type="poll_health", ok=health))
             deadline = time.monotonic() + provider.interval

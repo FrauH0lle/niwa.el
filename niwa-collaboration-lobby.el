@@ -123,6 +123,15 @@
 (declare-function niwa-collaboration-files-handle-remove
                   "niwa-collaboration-files" (owner peer frame root))
 
+;; `niwa-connector'
+(defvar niwa-connector-status-changed-functions)
+
+;; `niwa-connector-settings'
+(declare-function niwa-connections--browser-action "niwa-connector-settings"
+                  (workspace frame reply &optional restricted))
+(declare-function niwa-connections--browser-connectors "niwa-connector-settings" ())
+(declare-function niwa-connections--browser-rows "niwa-connector-settings" (workspace &optional restricted))
+
 ;; `niwa-github-onboarding'
 (declare-function niwa-github-onboarding-lobby-frame "niwa-github-onboarding" (lobby peer frame))
 
@@ -640,10 +649,15 @@ CHAT-ID is the Workspace chat's session id."
        (append (list :t "schedule-action" :reqId req)
                (if failure (list :ok :json-false :message failure) (list :ok t)))))))
 
-(declare-function niwa-connections--browser-rows "niwa-connector-settings" (workspace &optional restricted))
-(declare-function niwa-connections--browser-connectors "niwa-connector-settings" ())
-(declare-function niwa-connections--browser-action "niwa-connector-settings"
-                  (workspace frame reply &optional restricted))
+(defun niwa-collaboration-lobby--connections-changed (workspace)
+  "Tell WORKSPACE's lobby owners to refresh visible connection panels."
+  (when-let* ((lobby (niwa-collaboration-lobby--find workspace)))
+    (maphash (lambda (peer guest)
+               (when (plist-get guest :owner)
+                 (niwa-collaboration--send-guarded lobby peer '(:t "connections-changed"))))
+             (plist-get lobby :guests))))
+
+(add-hook 'niwa-connector-status-changed-functions #'niwa-collaboration-lobby--connections-changed)
 
 (defun niwa-collaboration-lobby--connection-frame (lobby peer frame)
   "Handle an owner-authorized connection FRAME from PEER in LOBBY.

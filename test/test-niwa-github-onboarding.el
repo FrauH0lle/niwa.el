@@ -19,6 +19,7 @@
 (require 'niwa-collaboration-invitation)
 (require 'niwa-connector-settings)
 (require 'niwa-github-onboarding)
+(require 'niwa-workspace-inbox)
 (require 'niwa-workspace-writer)
 
 (defmacro niwa-github-test--with-workspace (replies &rest body)
@@ -76,6 +77,10 @@ With CHECKED-OUT the record also says it is checked out."
                              :repository (list :id id :full_name (if (= id 400) "acme/widget" "acme/gadget"))
                              :bot '(:login "garden[bot]" :id 91) :bind_id (format "b%d" id))
                        (when checked-out (list :checkout (list :status "ready" :head niwa-github-test--head)))))))
+
+(defun niwa-github-test--first-row (workspace)
+  "Return the first projected GitHub row for WORKSPACE."
+  (aref (plist-get (niwa-github-onboarding--status workspace) :rows) 0))
 
 (defun niwa-github-test--frame (workspace id action &rest extra)
   "Return the targeted ACTION frame for repository ID with its current generation in WORKSPACE."
@@ -219,7 +224,7 @@ With CHECKED-OUT the record also says it is checked out."
     ;; An interrupted clone leaves the binding with no checkout and a retry on its row.
     (act '(:action "select" :installation 42 :repository 400))
     (should (eq (plist-get result :ok) :json-false))
-    (let ((row (aref (plist-get (niwa-github-onboarding--status workspace) :rows) 0)))
+    (let ((row (niwa-github-test--first-row workspace)))
       (should (equal (plist-get row :repository) "acme/widget"))
       (should-not (plist-get row :checkout)))
     (act (niwa-github-test--frame workspace 400 "clone"))
@@ -306,14 +311,6 @@ With CHECKED-OUT the record also says it is checked out."
           (should (string-match-p "Another verification" (plist-get result :error)))
           (should-not (gethash key niwa-github-onboarding--flows)))))))
 
-(niwa-deftest niwa-github-onboarding--begin/failed-recheck ()
-  (niwa-github-test--with-workspace (list '(:ok :json-false :error "Verification unavailable"))
-    (niwa-github-test--verify workspace)
-    (act '(:action "begin"))
-    (should (equal "Verification unavailable" (plist-get result :error)))
-    (act '(:action "status"))
-    (should-not (plist-get result :verified))))
-
 (ert-deftest niwa-github-onboarding-the-latest-selection-wins-whatever-order-the-helper-answers ()
   (dolist (order '(oldest-first newest-first))
     (niwa-github-test--with-workspace nil
@@ -363,7 +360,8 @@ With CHECKED-OUT the record also says it is checked out."
 (ert-deftest niwa-github-onboarding-watch-waits-for-renewal-and-failure-is-visible ()
   (niwa-github-test--with-workspace
       (list '(:ok :json-false :error "GitHub request failed: HTTP 403") '(:ok t) '(:ok t))
-    (let (created bound)
+    (let* (created bound changes
+           (niwa-connector-status-changed-functions (list (lambda (ws) (push ws changes)))))
       (cl-letf (((symbol-function 'niwa-connections--browser-connectors) (lambda () [(:name "github" :schema "s")]))
                 ((symbol-function 'niwa-connections--browser-action)
                  (lambda (_w frame reply) (push frame created) (setq bound niwa-connections--bind-id)
@@ -372,8 +370,9 @@ With CHECKED-OUT the record also says it is checked out."
         (act (niwa-github-test--frame workspace 400 "watch"))
         (should (eq (plist-get result :ok) :json-false))
         (should-not created)
+        (should (equal changes (list workspace)))
         (should (zerop (hash-table-count niwa-github-onboarding--timers)))
-        (let ((renewal (plist-get (aref (plist-get (niwa-github-onboarding--status workspace) :rows) 0) :renewal)))
+        (let ((renewal (plist-get (niwa-github-test--first-row workspace) :renewal)))
           (should (eq (plist-get renewal :ok) :json-false))
           (should (string-match-p "403" (plist-get renewal :error))))
         (act (niwa-github-test--frame workspace 400 "watch" :accept "digest"))
@@ -729,16 +728,87 @@ workspace's replies."
       (should (zerop (hash-table-count niwa-github-onboarding--timers)))
       (should-not (gethash (niwa-github-onboarding--key workspace 400) niwa-github-onboarding--renewals)))))
 
+(niwa-deftest niwa-github-onboarding--status/shared-settings-snapshot (:quiet t)
+  (niwa-github-test--with-installed-connection :paused
+    (niwa-github-test--bind workspace 501 t)
+    (niwa-github-test--connection-file workspace "github-501" "b501" :paused)
+    (let ((read-all (symbol-function 'niwa-workspace-inbox--settings-read-all)) (reads 0))
+      (cl-letf (((symbol-function 'niwa-workspace-inbox--settings-read-all)
+                 (lambda (ws) (cl-incf reads) (funcall read-all ws))))
+        (should (= 2 (length (plist-get (niwa-github-onboarding--status workspace) :rows))))
+        (should (= 1 reads))))))
+
+(niwa-deftest niwa-github-onboarding--begin/failed-recheck ()
+  (niwa-github-test--with-workspace (list '(:ok :json-false :error "Verification unavailable"))
+    (niwa-github-test--verify workspace)
+    (act '(:action "begin"))
+    (should (equal "Verification unavailable" (plist-get result :error)))
+    (act '(:action "status"))
+    (should-not (plist-get result :verified))))
+
+(niwa-deftest niwa-github-onboarding--row/paused-policy-change (:quiet t)
+  (niwa-github-test--with-installed-connection :paused
+    (let* ((name "github-400")
+           (config (cdr (niwa-connections--snapshot workspace name)))
+           (values (gethash "values" config))
+           (package (niwa-connector-read-package (niwa-connector--installed-root "github")))
+           admission
+           (niwa-connector-status-changed-functions
+            (list (lambda (ws) (setq admission (plist-get (niwa-github-test--first-row ws) :admission))))))
+      (puthash "allow_users" [15] values)
+      (niwa-connections--save workspace name config (niwa-connections--form-effective package values) #'ignore)
+      (should (equal "Allowed account IDs: 15" admission)))))
+
+(niwa-deftest niwa-github-onboarding--row/accepted-admission-and-live-reads (:quiet t)
+  (niwa-github-test--with-installed-connection nil
+    (let* ((name "github-400")
+           (package (niwa-connector-read-package (niwa-connector--installed-root "github")))
+           (values (json-parse-string
+                    "{\"repository\":\"acme/widget\",\"allow_users\":[11,12],\"block_users\":[12],\"allow_collaborators\":true}"))
+           (process (make-pipe-process :name "niwa-watch-test" :noquery t))
+           (instance (make-niwa-connector--instance :workspace workspace :phase 'configured :process process :package package
+                                                    :configuration (json-parse-string "{\"ok\":true,\"can_read\":true}")))
+           (niwa-connector--instances (make-hash-table :test #'equal))
+           changes
+           (niwa-connector-status-changed-functions (list (lambda (ws) (push ws changes)))))
+      (unwind-protect
+          (progn
+            (niwa-workspace-inbox-commit-settings workspace name (niwa-connections--form-effective package values))
+            (puthash (niwa-connector--key workspace name) instance niwa-connector--instances)
+            (should (eq :json-false (plist-get (niwa-github-test--first-row workspace) :watching)))
+            (niwa-connector--dispatch instance process "{\"type\":\"poll_health\",\"ok\":null}")
+            (let ((row (niwa-github-test--first-row workspace)))
+              (should (eq :json-false (plist-get row :watching)))
+              (should (equal "No feeds enabled" (plist-get row :status))))
+            (niwa-connector--dispatch instance process "{\"type\":\"poll_health\",\"ok\":true}")
+            (let ((row (niwa-github-test--first-row workspace)))
+              (should (eq t (plist-get row :watching)))
+              (should (equal (plist-get row :admission)
+                             "Allowed account IDs: 11, 12; also verified collaborators; blocked IDs (always excluded): 12")))
+            (niwa-connector--dispatch instance process "{\"type\":\"poll_health\",\"ok\":false}")
+            (let ((row (niwa-github-test--first-row workspace)))
+              (should (eq :json-false (plist-get row :watching)))
+              (should (string-prefix-p "Last poll failed" (plist-get row :status))))
+            (niwa-connector--dispatch instance process "{\"type\":\"poll_health\",\"ok\":true}")
+            (should (eq t (plist-get (niwa-github-test--first-row workspace) :watching)))
+            (should (equal changes (make-list 4 workspace)))
+            (delete-process process)
+            (let ((row (niwa-github-test--first-row workspace)))
+              (should (eq t (plist-get row :enabled)))
+              (should (eq :json-false (plist-get row :watching)))
+              (should (equal "Reconnecting" (plist-get row :status)))))
+        (when (process-live-p process) (delete-process process))))))
+
 (ert-deftest niwa-github-onboarding-row-offers-watching-for-a-retained-connection ()
   (niwa-github-test--with-installed-connection :paused
     ;; The connection was accepted for the binding it has.
-    (let ((row (niwa-github-onboarding--row workspace 400)))
+    (let ((row (niwa-github-test--first-row workspace)))
       (should (stringp (plist-get row :rev)))
       (should (equal (plist-get row :status) "Paused")))
     ;; After a disconnect and a new connect the old connection is only retained: no revision to
     ;; resume at, and watching needs the owner's review again.
     (niwa-github-onboarding--write workspace (plist-put (niwa-github-onboarding--read workspace 400) :bind_id "new"))
-    (let ((row (niwa-github-onboarding--row workspace 400)))
+    (let ((row (niwa-github-test--first-row workspace)))
       (should-not (plist-get row :rev))
       (should-not (eq t (plist-get row :watching)))
       (should (equal (plist-get row :status) "Not watching"))
