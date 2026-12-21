@@ -12,6 +12,7 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-session-test-support"))
 (require 'niwa-agent-control)
+(require 'niwa-claude-code-history)
 (require 'niwa-coordination)
 (require 'niwa-execution)
 (require 'niwa-session-control-fs)
@@ -1222,6 +1223,29 @@
           (kill-buffer child-buffer)))
       (test-niwa-session-persistence--cleanup-fork-fixture fixture))))
 
+
+(niwa-deftest niwa-session-fork-create/missing-takeover-answer (:quiet t)
+  (let* ((fixture (test-niwa-session-persistence--make-fork-ready))
+         (session (plist-get fixture :session))
+         (buffer (plist-get fixture :buffer))
+         (target '(:fork-point-id "fixture-fork"))
+         (owner (niwa-request--create :turn 2))
+         (prior (niwa-claude-code-history-detached
+                 '(:boundaries ((:turn 1 :id "A" :message-id "answer-a"
+                                        :host "other-machine" :directory "/other/"))) 2))
+         (local (niwa-claude-code-history-open owner "B" nil prior))
+         child)
+    (unwind-protect
+        (progn
+          (niwa-claude-code-history-settle owner prior local '(:status success))
+          (setf (niwa-session-external-conversations session) (list (cons "root" local)))
+          (dolist (kind '(conversation worktree))
+            (should (string-search "unavailable for external conversations"
+                                   (error-message-string
+                                    (should-error (setq child (niwa-session-fork-create buffer target kind))
+                                                  :type 'user-error))))))
+      (when (buffer-live-p child) (kill-buffer child))
+      (test-niwa-session-persistence--cleanup-fork-fixture fixture))))
 
 (niwa-deftest niwa-session-fork-create/after-takeover (:quiet t)
   (dolist (kind '(conversation worktree))

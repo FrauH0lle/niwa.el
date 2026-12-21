@@ -913,6 +913,9 @@ A session retaining a native identity in its root or any child conversation
 rejects Save As. Conversation and Worktree Fork check each surviving native
 answer at the selected turn before arming, not just the current installation
 of the latest answer. A local answer or edited history blocks the fork.
+If the root retains a native identity, the selected reply needs its own
+recorded message ID. An earlier answer or a takeover checkpoint cannot
+stand in for it.
 After takeover, both forks detach unedited foreign answers in the child only.
 Its next Claude request continues from a labelled excerpt
 through the selected response, not the source's native session.

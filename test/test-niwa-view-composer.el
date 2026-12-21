@@ -44,6 +44,7 @@
 (require 'niwa-file-state)
 (require 'niwa-pending-inputs)
 (require 'niwa-session-persistence)
+(require 'niwa-session-rewind)
 (require 'niwa-tool-ui)
 (require 'niwa-tools)
 

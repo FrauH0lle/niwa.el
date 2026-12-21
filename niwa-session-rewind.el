@@ -781,7 +781,13 @@ Check the selected answers, not the current installation of the tip."
     (let* ((turn (plist-get target :cum-turn))
            (transcripts (niwa-session-rewind-reduce-agent-transcripts
                          (niwa-session-agent-transcripts session) turn))
-           (histories (niwa-session-rewind--reduce-native-histories session turn transcripts)))
+           (histories (niwa-session-rewind--reduce-native-histories session turn transcripts))
+           (answer (car (last (plist-get (cdr (assoc "root" histories)) :boundaries)))))
+      ;; A takeover checkpoint or an earlier answer can survive when the
+      ;; adapter omitted the selected root answer's message ID.
+      (when (and (niwa-engine-external-history-p session t)
+                 (not (and (equal turn (plist-get answer :turn)) (plist-get answer :message-id))))
+        (user-error "Forking is unavailable for external conversations without a recorded answer at turn %s" turn))
       (dolist (entry histories)
         (let ((record (cdr entry)))
           (when (plist-get record :id)
