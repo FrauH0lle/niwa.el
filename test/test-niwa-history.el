@@ -649,15 +649,49 @@
                              (niwa-working-context-note-messages backend note))
                      (niwa-history-test--parse backend)))))
 
+  :doc "a damaged opening delimiter on trusted data refuses replay"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local gptel-mode t niwa--session (niwa-session--create))
+    (insert "OMITTED" (niwa--format-hook-audit-record (niwa-selection-receipt nil nil (point-max))))
+    (search-backward niwa--hook-audit-open)
+    (subst-char-in-region (point) (1+ (point)) (char-after) ?!)
+    (should (niwa-transcript-audit-trusted-range-p (point) (1+ (point))))
+    (should-error (niwa-history-test--parse (gptel--make-openai)) :type 'user-error))
+
+  :doc "transformed Org directives, tool blocks and whitespace are opaque user content"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local gptel-mode t niwa--session (niwa-session--create))
+    (insert "$fixture")
+    (let ((text "  * New\n:PROPERTIES:\n:GPTEL_TOPIC: branch\n:END:\n#+begin_tool text\nλ\n#+end_tool\n"))
+      (niwa-selection-dispatch 1 (point-max) text)
+      (should (equal (list (list :role "user" :content text))
+                     (niwa-history-test--parse (gptel--make-openai-responses))))))
+
+  :doc "a cutoff cannot split authored input from a later dispatch, with or without a receipt"
+  (dolist (selected '(nil t))
+    (with-temp-buffer
+      (niwa--transcript-org-mode)
+      (setq-local gptel-mode t niwa--session (niwa-session--create)
+                  gptel-backend (gptel--make-openai-responses))
+      (when selected
+        (insert "Earlier")
+        (insert (niwa--format-hook-audit-record (niwa-selection-receipt nil nil (point-max)))))
+      (let ((start (point)))
+        (insert "$fixture")
+        (let ((cut (point)))
+          (niwa-selection-dispatch start cut "Expanded λ")
+          (should-error (niwa-history--prepare-buffer-advice #'gptel--create-prompt-buffer cut)
+                        :type 'user-error)))))
+
   :doc "transformed-only history must not broaden restricted requests"
-  (dolist (scope '(region narrowing topic branching messages projected-topic))
+  (dolist (scope '(region narrowing topic branching messages))
     (with-temp-buffer
       (niwa--transcript-org-mode)
       (setq-local gptel-mode t niwa--session (niwa-session--create))
       (insert "Earlier input")
-      (niwa-selection-dispatch 1 (point-max) (if (eq scope 'projected-topic)
-                                                 "* New\n:PROPERTIES:\n:GPTEL_TOPIC: branch\n:END:\nExpanded λ"
-                                               "Expanded λ"))
+      (niwa-selection-dispatch 1 (point-max) "Expanded λ")
       (insert (propertize "Previous response.\n" 'gptel 'response))
       (let ((start (point)))
         (when (eq scope 'topic) (insert "* Local\n:PROPERTIES:\n:GPTEL_TOPIC: branch\n:END:\n"))

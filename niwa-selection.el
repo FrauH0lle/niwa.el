@@ -95,7 +95,8 @@ Measure backwards from each attached audit so leading drawers can move."
                (niwa-selection-fail))
              (let ((raw (buffer-substring-no-properties from at)))
                (push (list from to (concat (substring raw 0 (- (length raw) (length (string-trim-left raw))))
-                                           (string-trim (substring-no-properties text))
+                                           (propertize (string-trim (substring-no-properties text))
+                                                       'niwa-selection-dispatch record)
                                            (substring raw (length (string-trim-right raw))))) changes)))))))
     (nreverse changes)))
 

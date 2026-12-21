@@ -359,6 +359,14 @@ render allocation."
                 spans)))
       (nreverse spans))))
 
+(defun niwa-transcript-audit--check-gap (start end unreadable)
+  "Reject trusted data outside decoded blocks in START..END via UNREADABLE."
+  (dolist (property '((niwa-hook-audit . t) (gptel . niwa-hook-audit)))
+    (let ((at start))
+      (while (setq at (text-property-any at end (car property) (cdr property)))
+        (unless (eq (char-after at) ?\n) (funcall unreadable))
+        (setq at (1+ at))))))
+
 (defun niwa-transcript-audit-buffer-spans (&optional type start end unreadable)
   "Return current buffer audit spans, optionally restricted to TYPE.
 Positions are absolute.  START and END bound the scan, defaulting to the
@@ -371,16 +379,19 @@ only pure decoding.  Never copy the whole transcript."
       (widen)
       (narrow-to-region (or start (point-min)) (or end (point-max)))
       (goto-char (point-min))
-      (let (spans)
+      (let ((strict (and (not type) unreadable)) (cursor (point-min)) spans)
         (while (search-forward niwa--hook-audit-open nil t)
           (let ((open (match-beginning 0)) (body (point)))
             (when (niwa-transcript-audit-trusted-range-p open body)
-              (if-let* ((finish (search-forward niwa--hook-audit-close nil t)))
-                  (when (niwa-transcript-audit-trusted-range-p open finish)
-                    (if-let* ((record (niwa-transcript-audit--typed-record nil body (match-beginning 0) type)))
-                        (push (list :record record :start open :end finish) spans)
-                      (when (and unreadable (not type)) (funcall unreadable))))
-                (when (and unreadable (not type)) (funcall unreadable))))))
+              (when-let* ((finish (search-forward niwa--hook-audit-close nil t))
+                          ((niwa-transcript-audit-trusted-range-p open finish))
+                          (record (niwa-transcript-audit--typed-record nil body (match-beginning 0) type)))
+                ;; Strict scans must account for every trusted run, even if
+                ;; a damaged opening delimiter made the search skip it.
+                (when strict (niwa-transcript-audit--check-gap cursor open strict))
+                (setq cursor finish)
+                (push (list :record record :start open :end finish) spans)))))
+        (when strict (niwa-transcript-audit--check-gap cursor (point-max) strict))
         (nreverse spans)))))
 
 (defun niwa-transcript-audit-records (text &optional type)

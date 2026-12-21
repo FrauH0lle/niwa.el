@@ -246,13 +246,16 @@
               (should (< (- (float-time) started) 10))))
           (with-current-buffer source
             (erase-buffer)
-            (insert "alpha\nbeta\ngamma\n"))
+            (insert (propertize "alpha" 'gptel 'niwa-hook-audit 'niwa-hook-audit t) "\nbeta\ngamma\n"))
           (with-current-buffer target
             (erase-buffer)
             (insert "alpha\nbeta\n")
             (setq marker (copy-marker 3))
+            (put-text-property 7 11 'niwa-hook-audit t)
             (niwa-session-artifacts-replace-transcript-contents source)
             (should (equal "alpha\nbeta\ngamma\n" (buffer-string)))
+            (should (eq (get-text-property 3 'gptel) 'niwa-hook-audit))
+            (should-not (get-text-property 8 'niwa-hook-audit))
             (should (= 3 (marker-position marker)))))
       (kill-buffer source)
       (kill-buffer target))))

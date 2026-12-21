@@ -366,6 +366,9 @@ Respect BACKEND and MAX-ENTRIES, and never read beyond the selected context."
           (let* ((next (next-single-property-change
 			position 'niwa-history-fragment text (length text)))
 		 (record (get-text-property position 'niwa-history-fragment text)))
+              (when (eq (car-safe record) 'transformed-dispatch)
+                (let ((body (plist-get (cdr record) :text)))
+                  (push (list position next (gptel--parse-list backend (list (cons 'prompt body)))) replays)))
               (when (and (stringp record)
                          (not (text-property-not-all position next 'gptel 'response text)))
                 (push (list position next (niwa-working-context-note-messages backend record)) replays))
@@ -447,14 +450,19 @@ Respect BACKEND and MAX-ENTRIES, and never read beyond the selected context."
   messages)
 
 (defun niwa-history--insert-projection (text)
-  "Insert projected TEXT, carrying notes past Org as opaque response slots."
-  (let ((at 0))
-    (while-let ((start (text-property-not-all at (length text) 'niwa-selection-note nil text)))
-      (insert (substring text at start))
-      (setq at (next-single-property-change start 'niwa-selection-note text (length text)))
-      (insert (propertize "\n.\n" 'gptel 'response 'niwa-history-fragment
-                          (substring-no-properties (car (get-text-property start 'niwa-selection-note text))))))
-    (insert (substring text at))))
+  "Insert projected TEXT with opaque slots for notes and dispatched prompts."
+  (let ((at 0) (end (length text)))
+    (while (< at end)
+      (let ((next (min (next-single-property-change at 'niwa-selection-note text end)
+                       (next-single-property-change at 'niwa-selection-dispatch text end)))
+            (note (get-text-property at 'niwa-selection-note text))
+            (dispatch (get-text-property at 'niwa-selection-dispatch text)))
+        (insert (cond
+                 (note (propertize "\n.\n" 'gptel 'response 'niwa-history-fragment
+                                   (substring-no-properties (car note))))
+                 (dispatch (propertize "\n.\n" 'niwa-history-fragment (cons 'transformed-dispatch dispatch)))
+                 (t (substring text at next))))
+        (setq at next)))))
 
 (defun niwa-history--prepare-buffer-advice (original &rest arguments)
   "Carry validated fragments through ORIGINAL's prompt-buffer projection.
@@ -474,6 +482,8 @@ so backend parsers read its call metadata once and retain the entire result."
            (project (plist-get resolved :project)))
       (when (and project (or (use-region-p) (buffer-narrowed-p)
                              (< end (or (plist-get resolved :end) end))
+                             (cl-some (lambda (pair) (< (car pair) end (cdr pair)))
+                                      (plist-get resolved :dispatches))
                              (bound-and-true-p gptel--num-messages-to-send)
                              (bound-and-true-p gptel-org-branching-context)
                              (and (derived-mode-p 'org-mode)
@@ -557,7 +567,7 @@ so backend parsers read its call metadata once and retain the entire result."
                     (let* ((next (next-single-property-change
                                   position 'niwa-history-fragment nil (point-max)))
                            (record (get-text-property position 'niwa-history-fragment)))
-                      (when (consp record)
+                      (when (and (consp record) (not (eq (car record) 'transformed-dispatch)))
 			(put-text-property
 			 position next 'niwa-history-fragment
 			 (plist-put (copy-sequence record) :prepared-hash

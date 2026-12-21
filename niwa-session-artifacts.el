@@ -347,7 +347,18 @@ The cost bound preserves markers through ordinary edits without spending
 minutes comparing unrelated large transcripts.  The generous time bound
 is a last-resort plain replacement; callers follow either path with a full
 rerender."
-  (replace-region-contents (point-min) (point-max) source 5.0 8000))
+  (replace-region-contents (point-min) (point-max) source 5.0 8000)
+  ;; The diff keeps old properties on matching characters, even a lone
+  ;; character inside a replaced audit.  Only the staged roles are valid.
+  (with-silent-modifications
+    (let ((offset (- (point-min) (with-current-buffer source (point-min)))))
+      (dolist (property '(gptel niwa-hook-audit niwa-render-data))
+        (remove-list-of-text-properties (point-min) (point-max) (list property))
+        (cl-loop for at = (- (point-min) offset) then next
+                 while (< at (- (point-max) offset))
+                 for next = (next-single-property-change at property source (- (point-max) offset))
+                 for value = (get-text-property at property source)
+                 when value do (put-text-property (+ offset at) (+ offset next) property value))))))
 
 
 ;;
