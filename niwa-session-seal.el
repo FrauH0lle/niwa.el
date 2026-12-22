@@ -19,9 +19,6 @@
 (eval-when-compile
   (require 'niwa-session-durability))
 
-;; `niwa-execution-transcript'
-(autoload 'niwa-execution-transcript-prepare-archive "niwa-execution-transcript")
-
 ;; `niwa-working-context'
 (autoload 'niwa-working-context-record "niwa-working-context")
 (autoload 'niwa-working-context--begin "niwa-working-context")
@@ -45,6 +42,7 @@
 (autoload 'niwa-shared-conversation-ranges "niwa-shared-conversation")
 
 ;; `niwa-tool-render-data'
+(autoload 'niwa-tool-render-data-executions "niwa-tool-render-data")
 (autoload 'niwa-tool-render-data-for-tool "niwa-tool-render-data")
 
 (defconst niwa-session-seal--tail-properties
@@ -203,11 +201,18 @@ They serve readers of the whole transcript without reading a part.")
            for key = (intern (format ":%s" slot))
            append (list key (plist-get plist key))))
 
+(defun niwa-session-seal--nested-executions (part at tool-use-id data)
+  "Return PART's entries at AT for executions nested in TOOL-USE-ID's DATA."
+  (cl-loop for (id) in (niwa-tool-render-data-executions data)
+           unless (or (null id) (equal id (plist-get data :execution-id)))
+           collect (cl-list* part at (list :type 'nested :tool-use-id tool-use-id :owner nil :execution-id id))))
+
 (defun niwa-session-seal--facts (frame part start end)
   "Return FRAME's facts extended by audit records from START to END, as a plist.
 PART numbers the sealed part that will hold them.  Lists are newest first.
 Execution records and tool rows with an execution keep only (PART LOGICAL
 . IDENTITY): their payload can be large, and only explicit lookups need it.
+An execution nested in such a row or record has an identity of type `nested'.
 Shared-item turn ranges are logical and oldest first."
   (let* ((receipt (niwa-sealed-frame-receipt frame)) (project (niwa-sealed-frame-project frame))
          (logical (let ((base (niwa-selection-base))) (lambda (pos) (+ base (- pos start)))))
@@ -215,11 +220,13 @@ Shared-item turn ranges are logical and oldest first."
     (pcase-dolist (`(,kind ,from ,to) (niwa-transcript-segments start end))
       (when-let* (((eq kind 'tool))
                   (id (niwa-transcript--tool-id-in-range from to))
-                  (execution (plist-get (niwa-tool-render-data-for-tool (current-buffer) id)
-                                        :execution-id)))
-        (push (cl-list* part (funcall logical from)
-                        (list :type 'tool :tool-use-id id :owner nil :execution-id execution))
-              executions)))
+                  (data (niwa-tool-render-data-for-tool (current-buffer) id)))
+        (setq executions (nconc (niwa-session-seal--nested-executions part (funcall logical from) id data)
+                                executions))
+        (when-let* ((execution (plist-get data :execution-id)))
+          (push (cl-list* part (funcall logical from)
+                          (list :type 'tool :tool-use-id id :owner nil :execution-id execution))
+                executions))))
     (dolist (span (niwa-transcript-audit-buffer-spans nil start end #'niwa-selection-fail))
       (let ((record (plist-get span :record)))
         (pcase (plist-get record :type)
@@ -236,6 +243,11 @@ Shared-item turn ranges are logical and oldest first."
                            (secure-hash 'sha256 (plist-get item :body)))
                      guidance))))
           ((or 'execution-completion 'execution-archive 'execution-breadcrumb)
+           (setq executions
+                 (nconc (niwa-session-seal--nested-executions
+                         part (funcall logical (plist-get span :start))
+                         (plist-get record :tool-use-id) (plist-get record :render-data))
+                        executions))
            (push (cl-list* part (funcall logical (plist-get span :start))
                            (niwa-transcript-audit-execution-stub record))
                  executions)))))
@@ -263,7 +275,7 @@ Include the newest record of each identity satisfying PREDICATE, reading
 only the parts that hold one."
   (cl-loop with parts = (niwa-sealed-frame-parts niwa-selection-sealed)
            for (part _ . stub) in (niwa-sealed-frame-executions niwa-selection-sealed)
-           when (and (not (eq (plist-get stub :type) 'tool)) (funcall predicate stub))
+           when (and (not (memq (plist-get stub :type) '(tool nested))) (funcall predicate stub))
            collect (cl-find stub (reverse (niwa-transcript-audit-records
                                            (niwa-session-seal-part-text (nth (1- part) parts))
                                            (plist-get stub :type)))
@@ -477,7 +489,7 @@ A child epoch's tail is its archive once EXISTS returns non-nil for that name."
   "Return the ids of the executions sealed in FRAME, reading no part.
 A nil FRAME seals none."
   (cl-loop for (_ _ . stub) in (and frame (niwa-sealed-frame-executions frame))
-           when (and (memq (plist-get stub :type) '(tool execution-archive execution-completion))
+           when (and (memq (plist-get stub :type) '(tool nested execution-archive execution-completion))
                      (plist-get stub :execution-id))
            collect it))
 
@@ -521,21 +533,26 @@ tail starts where the last part ends.  Child epochs are staged in agents/."
               begins)))
     begins))
 
-(defun niwa-session-seal--live-limit (buffer start end)
-  "Return the first position from START to END in BUFFER of a running execution.
-A late completion rewrites its row, which must stay in the tail until then.
-An agent's start row need not: its current status is saved separately."
-  (let (rows)
-    (pcase-dolist (`(,kind ,from ,to) (niwa-transcript-segments start end))
-      (when-let* (((eq kind 'tool)) (id (niwa-transcript--tool-id-in-range from to)))
-        (push (cons id from) rows)))
-    (dolist (span (niwa-transcript-audit-buffer-spans 'execution-archive start end))
-      (push (cons (plist-get (plist-get span :record) :tool-use-id) (plist-get span :start)) rows))
-    (cl-loop for (id . _) in (plist-get (niwa-execution-transcript-prepare-archive
-                                         buffer (delete-dups (mapcar #'car rows)))
-                                        :live)
-             minimize (cl-loop for (row . at) in rows when (equal row id) minimize at)
-             into limit
+(defun niwa-session-seal--live-limit (start end)
+  "Return the first position from START to END of a row whose execution runs.
+A late completion rewrites the row, or a reopen marks it lost, so it must
+stay in the tail until then.  A nested call's row is not rewritten but gets
+a record, so an execution runs only while no row or record says it settled.
+An agent's start row need not stay: its current status is saved separately."
+  (let ((settled (make-hash-table :test #'equal)) live)
+    (cl-flet ((note (at data)
+                (pcase-dolist (`(,id . ,state) (niwa-tool-render-data-executions data))
+                  (pcase state
+                    ('live (push (cons id at) live))
+                    ('settled (puthash id t settled))))))
+      (pcase-dolist (`(,kind ,from ,to) (niwa-transcript-segments start (point-max)))
+        (when-let* (((eq kind 'tool)) (id (niwa-transcript--tool-id-in-range from to)))
+          (note from (niwa-tool-render-data-for-tool (current-buffer) id))))
+      (dolist (span (niwa-transcript-audit-buffer-spans nil start (point-max)))
+        (when (memq (plist-get (plist-get span :record) :type) '(execution-archive execution-completion))
+          (note (plist-get span :start) (plist-get (plist-get span :record) :render-data)))))
+    (cl-loop for (id . at) in live
+             unless (gethash id settled) minimize at into limit
              finally return (and limit (< limit end) limit))))
 
 (defun niwa-session-seal--cut (buffer &optional after)
@@ -555,7 +572,7 @@ Prompts up to AFTER, a child's inherited copy, task and summary, are sealed."
            (starts (cl-loop for prompt in (cdr (butlast owned (1- (max 1 niwa-compact-evidence-tail-turns))))
                             collect (plist-get prompt :pos)))
            (newest (car (last starts)))
-           (limit (and newest (niwa-session-seal--live-limit buffer start newest))))
+           (limit (and newest (niwa-session-seal--live-limit start newest))))
       (or (car (last (if limit (cl-remove-if (lambda (at) (> at limit)) starts) starts)))
           (if newest "a running execution precedes every settled prompt"
             "no settled turn precedes the preserved tail")))))

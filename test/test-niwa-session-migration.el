@@ -7,6 +7,7 @@
 
 (require 'gptel-request)
 (require 'niwa-plugin-registry)
+(require 'niwa-agent-control)
 (require 'niwa-agent-conversation)
 (require 'niwa-claude-code-history)
 (require 'niwa-coordination)
@@ -399,10 +400,11 @@ Native auto-compaction can still occur."))
   :doc "refuse offsets inside rewritten receipts"
   (niwa-migration-test--backfill 'interior))
 
-(defun niwa-migration-test--seal-source ()
+(defun niwa-migration-test--seal-source (&optional row)
   "Return (SESSION-DIRECTORY WORKSPACE . TEMPDIR) of a closed v0.13.0 session.
 Its real saves publish one head per multibyte turn, with fork points and an
-old working-context edit.  An older manifest names the head's exact files."
+old working-context edit.  An older manifest names the head's exact files.
+Turn 2 calls the tool of ROW, if non-nil."
   (pcase-let* ((`(,session . ,tempdir) (test-niwa-session-persistence--make-materialized-session))
                (directory (directory-file-name (niwa-session-save-path session)))
                (buf (get-buffer "*test-data-buf*"))
@@ -418,6 +420,7 @@ old working-context edit.  An older manifest names the head's exact files."
                 (propertize (format "Antwort %d — ä語 %s\n" i (make-string (- 2000 (* 300 i)) ?ö))
                             'gptel 'response))
         (when (= i 1) (niwa-migration-test--old-edit 'working-context "first" '(("Notiz — 要約"))))
+        (when (and row (= i 2)) (insert row))
         (niwa-session-artifacts-save session buf t))
       (setf (niwa-session-external-conversations session)
             (list (list "root" :engine 'claude-code :state 'ready :host "host" :directory "/tmp/" :id "native"
@@ -644,6 +647,46 @@ Return a plist of what readers of the whole conversation get."
                                             (advice-add 'niwa-session-seal-restore :before
                                                         (lambda (&rest _) (kill-emacs 71))))))))
       (should (equal before (niwa-migration-test--tree directory))))))
+
+(niwa-deftest niwa-migrate-session--v0.13.0-seal/running (:quiet t)
+  (let ((facts '(:kind monitor :execution-id "x1" :state running :live-execution-p t))
+        (restore-monitors (symbol-function 'niwa-agent-control-restore-lost-monitors)))
+    (dolist (nested '(nil t))
+      (pcase-let* ((data (if nested `(:kind eval :calls ((:id "s1/1" :tool "monitor" :render-data ,facts))) facts))
+                   (`(,directory ,workspace . ,tempdir)
+                    (niwa-migration-test--seal-source
+                     (propertize (concat "#+begin_tool (eval)\n(:name \"eval\" :args nil)\n\nok ü\n"
+                                         (niwa-tool-render-data-format data "s1") "#+end_tool\n")
+                                 'gptel '(tool . "s1"))))
+                   (original (file-name-concat tempdir "original")))
+        (unwind-protect
+            (cl-flet ((view (threshold)
+                        (delete-directory directory t)
+                        (copy-directory original directory t t t)
+                        (niwa-migration-test--seal-run directory threshold)
+                        (let ((niwa-session-seal--cache nil) restored lost)
+                          (unwind-protect
+                              (cl-letf (((symbol-function 'niwa-agent-control-restore-lost-monitors)
+                                         (lambda (session monitors &rest rest)
+                                           (setq lost (mapcar (lambda (facts) (plist-get facts :execution-id))
+                                                              monitors))
+                                           (apply restore-monitors session monitors rest))))
+                                (setq restored (niwa-session-persistence-restore directory nil nil workspace))
+                                (with-current-buffer restored
+                                  (list (length (niwa-selection-sealed-parts))
+                                        (and (string-search "Frage 2" (buffer-string)) t)
+                                        (and (string-search "Frage 1" (buffer-string)) t)
+                                        lost
+                                        (let ((text (niwa-session-seal-transcript-text niwa--session restored)))
+                                          (and (string-match ":state \\([a-z]+\\)" text) (match-string 1 text))))))
+                            (test-niwa-session-persistence--release-and-kill
+                             restored (and restored (buffer-local-value 'niwa--session restored)))))))
+              (copy-directory directory original t t t)
+              (ert-info ((format "nested %S" nested))
+                ;; The row stays in the tail, where the reopen can repair it.
+                (should (equal '(0 t t ("x1") "lost") (view most-positive-fixnum)))
+                (should (equal '(1 t nil ("x1") "lost") (view 10)))))
+          (test-niwa-session-persistence--cleanup tempdir))))))
 
 (niwa-deftest niwa-session-codec-validate-current-sidecar/epoch (:quiet t)
   (niwa-migration-test--with-source niwa-session-codec-format-version

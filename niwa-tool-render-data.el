@@ -72,6 +72,21 @@ This is evidence of what was recorded, not proof of a literal call."
                        (eq status 'error))))
         child))))
 
+(defun niwa-tool-render-data-executions (data)
+  "Return (ID . STATE) for each execution in render DATA, its own first.
+Nested calls count too, as deep as a repair descends.  STATE is `live' or
+`settled', or nil if the facts do not say: an `archived' row defers to a
+newer segment.  A live row may lack an ID."
+  (append (when (or (plist-get data :execution-id) (plist-get data :live-execution-p))
+            (list (cons (plist-get data :execution-id)
+                        (cond ((or (plist-get data :live-execution-p)
+                                   (memq (plist-get data :state) '(queued running stopping)))
+                               'live)
+                              ((memq (plist-get data :state) '(completed lost)) 'settled)))))
+          (when (memq (plist-get data :kind) '(eval ptc))
+            (cl-loop for call in (plist-get data :calls)
+                     nconc (niwa-tool-render-data-executions (plist-get call :render-data))))))
+
 (defun niwa-tool-render-data-direct-call (name data &optional args)
   "Return NAME's direct child for display from render DATA and call ARGS.
 Older Eval receipts marked computed calls direct too.  Require a matching

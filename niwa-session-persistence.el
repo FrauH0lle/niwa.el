@@ -236,8 +236,7 @@
 (autoload 'niwa-tool-render-data-call-range-p "niwa-tool-render-data")
 (autoload 'niwa-tool-render-data-reconcile-lost-executions
   "niwa-tool-render-data")
-(autoload 'niwa-tool-render-data-without-owner
-  "niwa-tool-render-data")
+(autoload 'niwa-tool-render-data-executions "niwa-tool-render-data")
 
 ;; `niwa-transcript-audit'
 (autoload 'niwa-transcript-audit-records "niwa-transcript-audit")
@@ -249,8 +248,12 @@
   "niwa-transcript-restore")
 (autoload 'niwa-transcript-restore-properties "niwa-transcript-restore")
 
+;; `niwa-selection'
+(autoload 'niwa-selection-sealed-parts "niwa-selection")
+
 ;; `niwa-session-seal'
 (autoload 'niwa-session-seal-execution-ids "niwa-session-seal")
+(autoload 'niwa-session-seal-part-text "niwa-session-seal")
 (autoload 'niwa-session-seal-restore "niwa-session-seal")
 (autoload 'niwa-session-seal-segment-frame "niwa-session-seal")
 
@@ -351,14 +354,12 @@ FRAME indexes.  SETTLED are those one of them says ended."
         (delay-mode-hooks (org-mode))
         (niwa-transcript-restore-properties)
         ;; Nested calls too, as deep as the repair descends.
-        (cl-labels ((collect (data)
-                      (when-let* ((id (plist-get data :execution-id)))
+        (cl-flet ((collect (data)
+                    (pcase-dolist (`(,id . ,state) (niwa-tool-render-data-executions data))
+                      (when id
                         (cl-pushnew id ids :test #'equal)
-                        (when (memq (plist-get data :state) '(completed lost))
-                          (cl-pushnew id settled :test #'equal)))
-                      (when (memq (plist-get data :kind) '(eval ptc))
-                        (dolist (call (plist-get data :calls))
-                          (collect (plist-get call :render-data))))))
+                        (when (eq state 'settled)
+                          (cl-pushnew id settled :test #'equal))))))
           (dolist (record
                    (niwa-transcript-audit-records
                     (buffer-string)))
@@ -377,7 +378,7 @@ FRAME indexes.  SETTLED are those one of them says ended."
                         (end (+ (point-min) (cadr block)))
                         ((niwa-tool-render-data-call-range-p
                           stored begin end)))
-              (collect (niwa-tool-render-data-without-owner stored)))))))
+              (collect stored))))))
     (cons ids settled)))
 
 (defconst niwa-session-persistence--segment-backup-max-bytes
@@ -721,9 +722,15 @@ synchronous commit lands first."
 Use the same canonical prompt derivation as the live and restored prompt
 index, excluding structural mailbox deliveries, metadata, summaries and
 tool/reasoning scaffolding.  Keep the first non-empty line, truncated to
-120 characters."
-  (plist-get (car (niwa-session-artifacts-collect-prompts buffer 120))
-             :preview))
+120 characters.  The first sealed part, if any, holds the first prompt."
+  (cl-flet ((preview (buffer)
+              (plist-get (car (niwa-session-artifacts-collect-prompts buffer 120)) :preview)))
+    (or (when-let* (((buffer-live-p buffer))
+                    (part (car (niwa-selection-sealed-parts buffer))))
+          (with-temp-buffer
+            (insert (niwa-session-seal-part-text part))
+            (preview (current-buffer))))
+        (preview buffer))))
 
 
 ;;

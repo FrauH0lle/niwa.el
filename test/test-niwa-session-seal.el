@@ -607,15 +607,15 @@ session and its root buffer."
     (funcall operation session buf)))
 
 (defun test-niwa-session-seal--state (session buffer)
-  "Return SESSION's request, prompt index and receipts in its root BUFFER."
+  "Return SESSION's request, prompts and receipts in its root BUFFER."
   (with-current-buffer buffer
     (test-niwa-session-seal--check-positions session)
     (list (niwa-session-seal--projection nil)
           (test-niwa-session-seal--without-positions (niwa-session-prompt-index session))
           (niwa-session-turn-count session)
-          (plist-get (niwa-session-codec-read
-                      (plist-get (niwa-session-publication-read (niwa-session-save-path session)) :sidecar))
-                     :coordination-receipts)
+          (let ((sidecar (niwa-session-codec-read
+                          (plist-get (niwa-session-publication-read (niwa-session-save-path session)) :sidecar))))
+            (list (plist-get sidecar :first-user-message) (plist-get sidecar :coordination-receipts)))
           (niwa-working-context-record))))
 
 (defun test-niwa-session-seal--same-state (expected actual)
@@ -647,8 +647,8 @@ session and its root buffer."
           (lambda (session buffer)
             (let ((reads niwa-session-seal-reads))
               (test-niwa-session-seal--rewind session buffer id boundary)
-              ;; A Rewind inside the tail reads no part.
-              (when (= parts 2) (should (= reads niwa-session-seal-reads))))
+              ;; A Rewind inside the tail reads only the first prompt's part.
+              (when (= parts 2) (should (= (1+ reads) niwa-session-seal-reads))))
             (with-current-buffer buffer
               (should (= parts (length (niwa-selection-sealed-parts)))))
             (test-niwa-session-seal--state session buffer)))))))
