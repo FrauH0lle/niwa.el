@@ -19,6 +19,7 @@
 (require 'gptel-openai-responses)
 (require 'niwa-agent-conversation)
 (require 'niwa-agent-runtime)
+(require 'niwa-compact)
 (require 'niwa-compact-evidence)
 (require 'niwa-tool-render-data)
 (require 'niwa-transcript)
@@ -207,6 +208,50 @@
                         (should (string-search value (prin1-to-string (aref fresh (niwa-context-delivery-slot fresh)))))
                         (when (eq change 'backend)
                           (should (cl-every (lambda (item) (plist-get item :parts)) fresh)))))))))))
+      (niwa-history-uninstall))))
+
+(niwa-deftest niwa--compact-provider-wait/removed-receipt (:quiet t)
+  ,test
+  (test)
+  :doc "a receipt removed while WAIT prepares diffs still leaves one current state copy"
+  (let ((gptel--known-backends nil))
+    (niwa-history-install)
+    (unwind-protect
+        (with-temp-buffer
+          (niwa--transcript-org-mode)
+          (setq-local gptel-mode t gptel-use-tools nil gptel-use-context nil
+                      gptel-backend (gptel-make-openai-responses "Responses" :key "fixture")
+                      gptel-model 'gpt-4o
+                      niwa--session (niwa-session--create
+                                     :workspace (niwa-workspace--create :root default-directory)
+                                     :working-directory default-directory))
+          (let ((value "FIRST") resume sent)
+            (cl-letf (((symbol-function 'niwa-context-delivery--observations)
+                       (lambda (&rest _) (list (cons 'context-memory value))))
+                      ((symbol-function 'niwa-reminders-prepare-edited-files)
+                       (lambda (fsm continuation) (setq resume (apply-partially continuation fsm)) #'ignore))
+                      ((symbol-function 'niwa--compact-provider-send)
+                       (lambda (fsm) (setq sent (plist-get (gptel-fsm-info fsm) :data)))))
+              (cl-flet ((turn ()
+                          (goto-char (point-max))
+                          (gptel-request nil :system "SYSTEM" :dry-run t :stream nil)))
+                (insert "Question\n")
+                (niwa--compact-provider-wait (turn))
+                (funcall resume)
+                (insert (propertize "Answer.\n" 'gptel 'response) "Continue.\n")
+                (let ((fsm (turn)))
+                  (should (plist-get (gptel-fsm-info fsm) :niwa-realized-state))
+                  (setq value "SECOND" sent nil)
+                  (niwa--compact-provider-wait fsm)
+                  (let ((span (car (niwa-transcript-audit-buffer-spans 'injected-reminders))))
+                    (delete-region (plist-get span :start) (plist-get span :end)))
+                  (funcall resume))
+                (let ((wire (plist-get sent :input)))
+                  (ert-info ((format "wire: %S" wire))
+                    (should-not (string-search "FIRST" (prin1-to-string wire)))
+                    (should (equal "SYSTEM" (plist-get (aref wire 0) :content)))
+                    (should (string-search "SECOND" (prin1-to-string (aref wire 1))))
+                    (should (string-search "Question" (prin1-to-string (aref wire 2))))))))))
       (niwa-history-uninstall))))
 
 (niwa-deftest niwa-context-delivery-coalesce ()

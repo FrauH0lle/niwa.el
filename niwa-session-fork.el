@@ -214,7 +214,9 @@
 
 ;; `niwa-utilities'
 (declare-function niwa--normalize-message-text "niwa-utilities" (text))
+(declare-function niwa-instruction-file-name "niwa-utilities" (file))
 (autoload 'niwa--normalize-message-text "niwa-utilities")
+(autoload 'niwa-instruction-file-name "niwa-utilities")
 
 ;; `niwa-view'
 (defvar niwa--data-buffer)
@@ -906,7 +908,8 @@ Return `(:roots ALIST :dropped LIST)'."
   "Retarget SESSION's working directory and copied file snapshots."
   ;; The clone still has its parent's working directory, not necessarily
   ;; the Git root used to retarget file snapshots.
-  (let* ((cwd (niwa-session-working-directory session))
+  (let* ((cwd (file-name-as-directory
+               (niwa-instruction-file-name (niwa-session-working-directory session))))
          (old (file-name-as-directory (or (file-remote-p cwd 'localname 'never) cwd)))
          (new (niwa-session-worktree-directory session))
          (roots (niwa-session-ancestor-checkout-roots session)))

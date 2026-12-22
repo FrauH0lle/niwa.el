@@ -1043,6 +1043,11 @@ its containing directory does."
                (string= name-a name-b)
                (niwa--same-file-p parent-a parent-b))))))
 
+(defun niwa-instruction-file-name (file)
+  "Return FILE's canonical name as learned instruction paths record it.
+Discovery, relocation and Fork/Rewind recovery must compare this one form."
+  (file-truename file))
+
 (defun niwa--file-in-directory-p (file directory)
   "Return non-nil when FILE is under DIRECTORY, tolerating path aliases."
   (let* ((file (expand-file-name file))

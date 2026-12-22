@@ -457,7 +457,10 @@ selection changes explicit invocation rules.
   payload injection or exact native SDK receipt, so cancellation leaves the
   guidance eligible for retry. Each note conversation owns its session's hashes;
   another chat cannot suppress its guidance. Isolated item questions learn paths
-  only for that request. Fork and rewind recover paths from retained deliveries;
+  only for that request. Learned paths are canonical (`file-truename`), and Fork
+  and rewind recover them from retained deliveries under the canonical working
+  directory, so a symlinked directory keeps its scopes. Reopening a relocated
+  checkout moves learned paths with the working directory.
   Save As carries learned paths but not acknowledgements. An unreadable path
   stops dispatch with a visible error, not a withdrawal. Local compaction, rewind, and
   cold resume reset the relevant local-history delivery acknowledgements.

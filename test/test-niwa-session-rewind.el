@@ -25,6 +25,7 @@
 (require 'niwa-session-recovery)
 (require 'niwa-session-durability)
 (require 'niwa-tool-fs-read)
+(require 'niwa-utilities)
 
 
 (defun test-niwa-rewind--publish-backups (session &rest pairs)
@@ -2157,11 +2158,13 @@ them are set, so the committing save keeps them."
 (niwa-deftest niwa-session-rewind--instruction-path ()
   (let ((session (niwa-session--create :working-directory "/ssh:alias:/repo/work/current/"
                                        :ancestor-checkout-roots '("/repo/" "/repo/work/first/"))))
-    (dolist (file '("/repo/lib/AGENTS.md" "/repo/work/first/lib/AGENTS.md"
-                    "/ssh:alias:/repo/work/current/lib/AGENTS.md"))
-      (should (equal "/ssh:alias:/repo/work/current/lib/AGENTS.md"
-                     (niwa-session-rewind--instruction-path session file))))
-    (should-not (niwa-session-rewind--instruction-path session "/repo-other/lib/AGENTS.md"))))
+    ;; The fixture host is unreachable; canonical names are the target's concern.
+    (cl-letf (((symbol-function 'niwa-instruction-file-name) #'identity))
+      (dolist (file '("/repo/lib/AGENTS.md" "/repo/work/first/lib/AGENTS.md"
+                      "/ssh:alias:/repo/work/current/lib/AGENTS.md"))
+        (should (equal "/ssh:alias:/repo/work/current/lib/AGENTS.md"
+                       (niwa-session-rewind--instruction-path session file))))
+      (should-not (niwa-session-rewind--instruction-path session "/repo-other/lib/AGENTS.md")))))
 
 (niwa-deftest niwa-session-rewind-retain-path-scopes ()
   ,test
@@ -2253,7 +2256,36 @@ them are set, so the committing save keeps them."
       (niwa-session-rewind-retain-path-scopes source child 3)
       (niwa-session-rewind-retain-path-scopes source child 4)
       (should (equal '((("/root" "/repo/.worktrees/copy/sub/AGENTS.md")))
-                     (niwa-session-workspace-instruction-hashes child))))))
+                     (niwa-session-workspace-instruction-hashes child)))))
+  :doc "a symlinked working directory keeps the canonical path discovery learned, also after a Worktree Fork"
+  (let* ((root (file-name-as-directory (file-truename (make-temp-file "niwa-rewind-link-" t))))
+         (file (file-name-concat root "real/sub/AGENTS.md"))
+         (link (file-name-as-directory (file-name-concat root "link")))
+         (worktree (file-name-as-directory (file-name-concat root "wt"))))
+    (unwind-protect
+        (with-temp-buffer
+          (org-mode)
+          (make-directory (file-name-directory file) t)
+          (make-directory worktree)
+          (make-symbolic-link (file-name-concat root "real") (directory-file-name link))
+          ;; Discovery records the file's truename.
+          (should (equal file (file-truename (file-name-concat link "sub/AGENTS.md"))))
+          (insert (niwa--format-hook-audit-record
+                   `(:type injected-reminders :phase start
+                     :items ((:type (workspace-instructions . ,file) :recipient "/root")))))
+          (let* ((parent (niwa-session--create :working-directory link))
+                 (rewound (niwa-session-rewind--rewind-candidate parent '(:segment 1 :cum-turn 1) 'after))
+                 (child (niwa-session-fork-clone-session parent 'fork :current-segment 1 :forked-from-turn 2)))
+            (niwa-session-rewind-retain-path-scopes parent rewound 1)
+            (should (equal `((("/root" ,file))) (niwa-session-workspace-instruction-hashes rewound)))
+            (setf (niwa-session-worktree-source-root child) link
+                  (niwa-session-worktree-directory child) worktree
+                  (niwa-session-fork-type child) 'worktree)
+            (niwa-session-fork--retarget-worktree-state child)
+            (niwa-session-rewind-retain-path-scopes parent child 1)
+            (should (equal `((("/root" ,(file-name-concat worktree "sub/AGENTS.md"))))
+                           (niwa-session-workspace-instruction-hashes child)))))
+      (delete-directory root t))))
 
 (niwa-deftest niwa-session-rewind--rewind-candidate ()
   ,test

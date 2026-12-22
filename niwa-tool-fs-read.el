@@ -1758,13 +1758,13 @@ AGENTS.local.md after AGENTS.md.  Do not acknowledge them until delivery."
   (when-let* ((session (bound-and-true-p niwa--session))
               (workspace (niwa-session-workspace session))
               ((file-exists-p path))
-              (path (file-truename path))
+              (path (niwa-instruction-file-name path))
               (target-dir (file-name-directory path))
               (cwd (file-name-as-directory
-                    (file-truename
+                    (niwa-instruction-file-name
                      (niwa-conversation-working-directory session))))
               ((file-in-directory-p target-dir cwd)))
-    (pcase-let ((baseline (mapcar #'file-truename
+    (pcase-let ((baseline (mapcar #'niwa-instruction-file-name
                                  (niwa-system-workspace-config-files workspace cwd)))
                 (`(,scope . ,owner) (niwa-tool-fs-read--workspace-instruction-owner)))
       ;; Queue one event per instruction file, broadest scope first, so a
@@ -1772,7 +1772,7 @@ AGENTS.local.md after AGENTS.md.  Do not acknowledge them until delivery."
       ;; turn coalesces into a single delivery.
       (dolist (file (niwa-system-workspace-config-files
                      workspace target-dir))
-        (let ((file (file-truename file)))
+        (let ((file (niwa-instruction-file-name file)))
           (unless (or (equal file path) (member file baseline))
             (when-let* ((instruction (niwa-tool-fs-read--workspace-instruction scope owner file t)))
               (niwa-reminders-queue-turn-event

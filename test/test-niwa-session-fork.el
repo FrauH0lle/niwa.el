@@ -21,6 +21,7 @@
 (require 'niwa-session-control-fs)
 (require 'niwa-session-persistence)
 (require 'niwa-session-rewind)
+(require 'niwa-utilities)
 (require 'niwa-working-context)
 
 
@@ -1542,14 +1543,16 @@
   (let* ((cwd "/ssh:alias:/repo/sub/")
          (parent (niwa-session--create :working-directory cwd :ancestor-checkout-roots '("/repo/")))
          (child (niwa-session-fork-clone-session parent 'fork)))
-    (setf (niwa-session-worktree-source-root child) "/ssh:alias:/repo/"
-          (niwa-session-worktree-directory child) "/ssh:alias:/copy/")
-    (niwa-session-fork--retarget-worktree-state child)
-    (should (equal '("/repo/" "/repo/sub/") (niwa-session-ancestor-checkout-roots child)))
-    (should (equal '("/repo/") (niwa-session-ancestor-checkout-roots parent)))
-    (setf (niwa-session-working-directory child) cwd)
-    (niwa-session-fork--retarget-worktree-state child)
-    (should (equal '("/repo/" "/repo/sub/") (niwa-session-ancestor-checkout-roots child))))
+    ;; The fixture host is unreachable; canonical names are the target's concern.
+    (cl-letf (((symbol-function 'niwa-instruction-file-name) #'identity))
+      (setf (niwa-session-worktree-source-root child) "/ssh:alias:/repo/"
+            (niwa-session-worktree-directory child) "/ssh:alias:/copy/")
+      (niwa-session-fork--retarget-worktree-state child)
+      (should (equal '("/repo/" "/repo/sub/") (niwa-session-ancestor-checkout-roots child)))
+      (should (equal '("/repo/") (niwa-session-ancestor-checkout-roots parent)))
+      (setf (niwa-session-working-directory child) cwd)
+      (niwa-session-fork--retarget-worktree-state child)
+      (should (equal '("/repo/" "/repo/sub/") (niwa-session-ancestor-checkout-roots child)))))
   :doc "retargets the working directory and copied snapshot paths"
   (let* ((source-root
           (file-name-as-directory

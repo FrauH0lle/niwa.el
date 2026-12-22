@@ -135,14 +135,12 @@ The first entry is the prefix.  Never infer host ownership from prose.")
         (error nil)))))
 
 (defun niwa-context-delivery-realized (info)
-  "Return INFO's admitted chain while its receipts remain in this source."
+  "Return INFO's admitted chain, the state bytes in its own payload.
+The chain belongs to the request, so it removes those bytes even after the
+source lost their receipts; reuse checks the receipts separately."
   ;; A model switch retires future reuse, not ownership of in-flight bytes.
-  (let* ((base (plist-get info :niwa-realized-state))
-         (receipts (and base (niwa-context-delivery--records))))
+  (let ((base (plist-get info :niwa-realized-state)))
     (and base (equal (niwa-context-delivery-owner info) (plist-get (nth 2 (car base)) :recipient))
-         (cl-loop for entry in (reverse base)
-                  always (when-let* ((tail (member (nth 2 entry) receipts)))
-                           (setq receipts (cdr tail)) t))
          base)))
 
 (defun niwa-context-delivery-admit (owner slot messages record &optional info)

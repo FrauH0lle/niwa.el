@@ -934,8 +934,10 @@ TARGET identifies the retained segment and turn."
 (defun niwa-session-rewind--instruction-path (session file)
   "Resolve receipt FILE under SESSION's current working directory.
 Match the deepest checkout, including the current one: linked worktrees
-can themselves live below the directory they were forked from."
+can themselves live below the directory they were forked from.  Compare
+and return the canonical names discovery records."
   (when-let* ((cwd (niwa-session-working-directory session))
+              (cwd (file-name-as-directory (niwa-instruction-file-name cwd)))
               (root (file-name-as-directory (or (file-remote-p cwd 'localname 'never) cwd)))
               (path (expand-file-name (or (file-remote-p file 'localname 'never) file) "/")))
     (let ((best (and (string-prefix-p root path) root)))

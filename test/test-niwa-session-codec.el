@@ -13,6 +13,7 @@
           "niwa-session-test-support"))
 (require 'niwa-session-checkpoint)
 (require 'niwa-session-catalog)
+(require 'niwa-tool-fs-read)
 
 (niwa-deftest niwa-session-persistence--check-note-references-p ()
   ,test
@@ -1054,15 +1055,20 @@
     (should (equal "Legacy" (niwa-session-name session)))
     (dolist (key '(:permission-mode :permission-rules :resource-grants))
       (should-not (plist-member saved key))))
-  :doc "preserves relocated working directories under the new workspace root"
+  :doc "relocates the working directory and learned instruction paths under the new workspace root"
   (let* ((old-root (make-temp-file "niwa-old-root-" t))
          (new-root (make-temp-file "niwa-new-root-" t))
          (old-cwd (file-name-concat old-root "packages/api"))
-         (new-cwd (file-name-concat new-root "packages/api")))
+         (new-cwd (file-name-concat new-root "packages/api"))
+         (old-file (file-name-concat old-root "relay/AGENTS.md"))
+         (new-file (file-name-concat new-root "relay/AGENTS.md")))
     (unwind-protect
         (progn
           (make-directory old-cwd t)
           (make-directory new-cwd t)
+          (dolist (file (list old-file new-file))
+            (make-directory (file-name-directory file) t)
+            (with-temp-file file (insert (if (equal file old-file) "OLD GUIDANCE" "NEW GUIDANCE"))))
           (let* ((saved-workspace
                   (test-niwa-session-persistence--make-workspace old-root))
                  (saved-plist
@@ -1079,14 +1085,21 @@
                    (sidecar
                     (test-niwa-session-persistence--complete-sidecar
                      (list :workspace saved-plist
-                           :working-directory old-cwd)))
+                           :working-directory old-cwd
+                           :workspace-instruction-hashes
+                           `((("/root" ,old-file)) (("/root/a" "/elsewhere/AGENTS.md") . nil)))))
                    (session
                     (plist-get
                      (niwa-session-codec-deserialize
                       sidecar opened-workspace)
                      :session)))
             (should (equal (file-name-as-directory new-cwd)
-                           (niwa-session-working-directory session))))))
+                           (niwa-session-working-directory session)))
+            (should (equal `((("/root" ,new-file)) (("/root/a" "/elsewhere/AGENTS.md")))
+                           (niwa-session-workspace-instruction-hashes session)))
+            (let ((body (plist-get (car (plist-get (niwa-tool-fs-read-workspace-context session "/root") :entries))
+                                   :body)))
+              (should (string-search "NEW GUIDANCE" body))))))
       (niwa-workspace-clear-registry)
       (when (file-directory-p old-root)
         (delete-directory old-root t))
