@@ -84,9 +84,11 @@
 
 ;; `niwa-utilities'
 (declare-function niwa--plain-data-p "niwa-utilities" (value))
-(declare-function niwa-instruction-file-name "niwa-utilities" (file))
+(declare-function niwa-instruction-moved-roots "niwa-utilities" (roots from to))
+(declare-function niwa-instruction-retained-path "niwa-utilities" (directory roots file))
 (autoload 'niwa--plain-data-p "niwa-utilities")
-(autoload 'niwa-instruction-file-name "niwa-utilities")
+(autoload 'niwa-instruction-moved-roots "niwa-utilities")
+(autoload 'niwa-instruction-retained-path "niwa-utilities")
 
 ;; `niwa-workspace'
 (defvar niwa-workspace-additional-roots)
@@ -244,30 +246,6 @@ identity requires confirmation so callers can discard copied authority."
 ;;
 ;;; Working directory restore
 
-(defun niwa-session-codec--relocate (plist target native)
-  "Map target-native NATIVE from PLIST's saved root below TARGET's root."
-  (let ((saved-root (file-name-as-directory
-                     (expand-file-name
-                      (plist-get (plist-get plist :workspace) :target-native-root))))
-        (current-root (niwa-execution-target-native-root target)))
-    (cond ((string-prefix-p current-root native) native)
-          ((string-prefix-p saved-root native)
-           (concat current-root (substring native (length saved-root))))
-          (t native))))
-
-(defun niwa-session-codec--relocate-instruction-hashes (hashes plist target)
-  "Move learned instruction paths in HASHES with PLIST's working directory.
-TARGET is the restored execution target; moved paths become canonical."
-  (cl-loop for (key . hash) in hashes
-           for file = (cadr key)
-           for native = (or (file-remote-p file 'localname 'never) file)
-           for moved = (niwa-session-codec--relocate plist target native)
-           collect (cons (list (car key)
-                               (if (equal moved native) file
-                                 (niwa-instruction-file-name
-                                  (niwa-execution-target-expand-path target moved))))
-                         hash)))
-
 (defun niwa-session-codec--working-directory-from-plist
     (plist workspace target)
   "Return PLIST's restored working directory for WORKSPACE.
@@ -275,13 +253,27 @@ TARGET is the restored execution target; moved paths become canonical."
 TARGET qualifies the persisted target-native path through the current
 client's live filesystem authority.  Paths below a prior target-native root
 are mapped below the opened workspace root before containment is checked."
-  (let ((raw (plist-get plist :working-directory)))
+  (let* ((raw (plist-get plist :working-directory))
+         (saved-workspace (plist-get plist :workspace))
+         (saved-root
+          (file-name-as-directory
+           (expand-file-name
+            (plist-get saved-workspace :target-native-root))))
+         (current-native-root
+          (niwa-execution-target-native-root target)))
     (unless (and (stringp raw)
                  (file-name-absolute-p raw)
                  (not (file-remote-p raw)))
       (error "Invalid target-native working directory: %S" raw))
-    (let* ((mapped (niwa-session-codec--relocate
-                    plist target (file-name-as-directory (expand-file-name raw))))
+    (let* ((native-directory (file-name-as-directory (expand-file-name raw)))
+           (mapped
+            (cond
+             ((string-prefix-p current-native-root native-directory)
+              native-directory)
+             ((string-prefix-p saved-root native-directory)
+              (concat current-native-root
+                      (substring native-directory (length saved-root))))
+             (t native-directory)))
            (dir
             (file-name-as-directory
              (niwa-execution-target-expand-path target mapped)))
@@ -840,6 +832,25 @@ owners is dropped."
             (niwa-session-codec--working-directory-from-plist
              plist workspace execution-target)))
          (prompt-index (plist-get plist :prompt-index))
+         ;; A relocated checkout becomes an ancestor, so restored paths and
+         ;; later receipt recovery map through the same roots.  A Note draft
+         ;; keeps its own directory.
+         (ancestor-roots
+          (if draft-directory (copy-sequence (plist-get plist :ancestor-checkout-roots))
+            (niwa-instruction-moved-roots
+             (plist-get plist :ancestor-checkout-roots)
+             (niwa-execution-target-expand-path
+              execution-target (file-name-as-directory (expand-file-name raw-directory)))
+             working-directory)))
+         (instruction-hashes
+          (cl-loop for (key . hash) in (niwa-session-codec--sanitize-workspace-instruction-hashes
+                                        (plist-get plist :workspace-instruction-hashes))
+                   collect (cons (list (car key)
+                                       (or (and (not draft-directory)
+                                                (niwa-instruction-retained-path
+                                                 working-directory ancestor-roots (cadr key)))
+                                           (cadr key)))
+                                 hash)))
          (latest-user-message (plist-get plist :latest-user-message))
          (agent-registry
           (niwa-agent-persistence-deserialize-registry
@@ -923,12 +934,7 @@ owners is dropped."
                      :turn-count       (plist-get plist :total-turn-count)
                      :last-observed-date (plist-get plist :last-observed-date)
                      :workspace-instruction-hashes
-                     (let ((hashes (niwa-session-codec--sanitize-workspace-instruction-hashes
-                                    (plist-get plist :workspace-instruction-hashes))))
-                       ;; A Note draft keeps its own directory, like its working directory.
-                       (if draft-directory hashes
-                         (niwa-session-codec--relocate-instruction-hashes
-                          hashes plist execution-target)))
+                     instruction-hashes
                      :last-task-write-turn
                      (plist-get plist :last-task-write-turn)
                      :task-status-notes task-status-notes
@@ -946,7 +952,7 @@ owners is dropped."
                      :forked-from-fork-point-id
                      (plist-get plist :forked-from-fork-point-id)
                      :history-copy-boundary (plist-get plist :history-copy-boundary)
-                     :ancestor-checkout-roots (copy-sequence (plist-get plist :ancestor-checkout-roots))
+                     :ancestor-checkout-roots ancestor-roots
                      :worktree-source-root
                      (plist-get plist :worktree-source-root)
                      :worktree-directory

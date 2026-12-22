@@ -18,6 +18,7 @@
 (require 'niwa-compact-target)
 (require 'niwa-session-rewind)
 (require 'niwa-session-rewind-review)
+(require 'tramp-sh)
 (require 'niwa-session-artifacts)
 (require 'niwa-persistence)
 (require 'niwa-schedule)
@@ -25,7 +26,6 @@
 (require 'niwa-session-recovery)
 (require 'niwa-session-durability)
 (require 'niwa-tool-fs-read)
-(require 'niwa-utilities)
 
 
 (defun test-niwa-rewind--publish-backups (session &rest pairs)
@@ -2156,13 +2156,17 @@ them are set, so the committing save keeps them."
              (niwa-session-rewind-reduce-agent-transcripts entries 5))))))
 
 (niwa-deftest niwa-session-rewind--instruction-path ()
-  (let ((session (niwa-session--create :working-directory "/ssh:alias:/repo/work/current/"
-                                       :ancestor-checkout-roots '("/repo/" "/repo/work/first/"))))
-    ;; The fixture host is unreachable; canonical names are the target's concern.
-    (cl-letf (((symbol-function 'niwa-instruction-file-name) #'identity))
-      (dolist (file '("/repo/lib/AGENTS.md" "/repo/work/first/lib/AGENTS.md"
-                      "/ssh:alias:/repo/work/current/lib/AGENTS.md"))
-        (should (equal "/ssh:alias:/repo/work/current/lib/AGENTS.md"
+  ,test
+  (test)
+  :doc "maps receipts under the deepest checkout without connecting to an unreachable remote host"
+  (let* ((host "/ssh:nobody@10.255.255.1:")
+         (session (niwa-session--create :working-directory (concat host "/repo/work/current/")
+                                        :ancestor-checkout-roots '("/repo/" "/repo/work/first/"))))
+    (cl-letf (((symbol-function 'tramp-maybe-open-connection)
+               (lambda (&rest _) (ert-fail "Receipt recovery connected to the remote host"))))
+      (dolist (file (list "/repo/lib/AGENTS.md" "/repo/work/first/lib/AGENTS.md"
+                          (concat host "/repo/work/current/lib/AGENTS.md")))
+        (should (equal (concat host "/repo/work/current/lib/AGENTS.md")
                        (niwa-session-rewind--instruction-path session file))))
       (should-not (niwa-session-rewind--instruction-path session "/repo-other/lib/AGENTS.md")))))
 

@@ -21,8 +21,8 @@
 (require 'niwa-session-control-fs)
 (require 'niwa-session-persistence)
 (require 'niwa-session-rewind)
-(require 'niwa-utilities)
 (require 'niwa-working-context)
+(require 'tramp-sh)
 
 
 (defun test-niwa-fork--publish (session buffer &rest entries)
@@ -1539,14 +1539,14 @@
 (niwa-deftest niwa-session-fork--retarget-worktree-state ()
   ,test
   (test)
-  :doc "tracks each prior working directory once, without the client-specific remote prefix"
-  (let* ((cwd "/ssh:alias:/repo/sub/")
+  :doc "tracks each prior working directory once, without the client-specific remote prefix or a connection"
+  (let* ((cwd "/ssh:nobody@10.255.255.1:/repo/sub/")
          (parent (niwa-session--create :working-directory cwd :ancestor-checkout-roots '("/repo/")))
          (child (niwa-session-fork-clone-session parent 'fork)))
-    ;; The fixture host is unreachable; canonical names are the target's concern.
-    (cl-letf (((symbol-function 'niwa-instruction-file-name) #'identity))
-      (setf (niwa-session-worktree-source-root child) "/ssh:alias:/repo/"
-            (niwa-session-worktree-directory child) "/ssh:alias:/copy/")
+    (cl-letf (((symbol-function 'tramp-maybe-open-connection)
+               (lambda (&rest _) (ert-fail "Worktree retargeting connected to the remote host"))))
+      (setf (niwa-session-worktree-source-root child) "/ssh:nobody@10.255.255.1:/repo/"
+            (niwa-session-worktree-directory child) "/ssh:nobody@10.255.255.1:/copy/")
       (niwa-session-fork--retarget-worktree-state child)
       (should (equal '("/repo/" "/repo/sub/") (niwa-session-ancestor-checkout-roots child)))
       (should (equal '("/repo/") (niwa-session-ancestor-checkout-roots parent)))

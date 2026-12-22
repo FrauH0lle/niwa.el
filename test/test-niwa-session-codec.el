@@ -13,6 +13,8 @@
           "niwa-session-test-support"))
 (require 'niwa-session-checkpoint)
 (require 'niwa-session-catalog)
+(require 'niwa-session-fork)
+(require 'niwa-session-rewind)
 (require 'niwa-tool-fs-read)
 
 (niwa-deftest niwa-session-persistence--check-note-references-p ()
@@ -1055,20 +1057,23 @@
     (should (equal "Legacy" (niwa-session-name session)))
     (dolist (key '(:permission-mode :permission-rules :resource-grants))
       (should-not (plist-member saved key))))
-  :doc "relocates the working directory and learned instruction paths under the new workspace root"
-  (let* ((old-root (make-temp-file "niwa-old-root-" t))
-         (new-root (make-temp-file "niwa-new-root-" t))
+  :doc "relocates the working directory and learned paths from a symlinked root, also for Rewind and Fork"
+  (let* ((base (file-name-as-directory (file-truename (make-temp-file "niwa-relocate-" t))))
+         (old-root (file-name-concat base "link-old"))
+         (new-root (file-name-concat base "new"))
          (old-cwd (file-name-concat old-root "packages/api"))
          (new-cwd (file-name-concat new-root "packages/api"))
-         (old-file (file-name-concat old-root "relay/AGENTS.md"))
-         (new-file (file-name-concat new-root "relay/AGENTS.md")))
+         ;; Discovery learned the canonical name below the symlinked root.
+         (old-file (file-name-concat base "real-old/packages/api/relay/AGENTS.md"))
+         (new-file (file-name-concat new-cwd "relay/AGENTS.md")))
     (unwind-protect
         (progn
-          (make-directory old-cwd t)
-          (make-directory new-cwd t)
+          (make-directory (file-name-concat base "real-old") t)
+          (make-symbolic-link (file-name-concat base "real-old") old-root)
           (dolist (file (list old-file new-file))
             (make-directory (file-name-directory file) t)
             (with-temp-file file (insert (if (equal file old-file) "OLD GUIDANCE" "NEW GUIDANCE"))))
+          (should (equal old-file (file-truename (file-name-concat old-cwd "relay/AGENTS.md"))))
           (let* ((saved-workspace
                   (test-niwa-session-persistence--make-workspace old-root))
                  (saved-plist
@@ -1092,19 +1097,29 @@
                     (plist-get
                      (niwa-session-codec-deserialize
                       sidecar opened-workspace)
-                     :session)))
-            (should (equal (file-name-as-directory new-cwd)
-                           (niwa-session-working-directory session)))
-            (should (equal `((("/root" ,new-file)) (("/root/a" "/elsewhere/AGENTS.md")))
-                           (niwa-session-workspace-instruction-hashes session)))
-            (let ((body (plist-get (car (plist-get (niwa-tool-fs-read-workspace-context session "/root") :entries))
-                                   :body)))
-              (should (string-search "NEW GUIDANCE" body))))))
+                     :session))
+                   (expected `((("/root" ,new-file)))))
+              (should (equal (file-name-as-directory new-cwd)
+                             (niwa-session-working-directory session)))
+              (should (equal `((("/root" ,new-file)) (("/root/a" "/elsewhere/AGENTS.md")))
+                             (niwa-session-workspace-instruction-hashes session)))
+              (let ((body (plist-get (car (plist-get (niwa-tool-fs-read-workspace-context session "/root") :entries))
+                                     :body)))
+                (should (string-search "NEW GUIDANCE" body)))
+              ;; Receipts keep the old canonical path; recovery maps it like resume did.
+              (with-temp-buffer
+                (org-mode)
+                (insert (niwa--format-hook-audit-record
+                         `(:type injected-reminders :phase start
+                           :items ((:type (workspace-instructions . ,old-file) :recipient "/root")))))
+                (let ((rewound (niwa-session-rewind--rewind-candidate session '(:segment 1 :cum-turn 1) 'after))
+                      (child (niwa-session-fork-clone-session session 'fork :current-segment 1 :forked-from-turn 2)))
+                  (niwa-session-rewind-retain-path-scopes session rewound 1)
+                  (should (equal expected (niwa-session-workspace-instruction-hashes rewound)))
+                  (niwa-session-rewind-retain-path-scopes session child 1)
+                  (should (equal expected (niwa-session-workspace-instruction-hashes child))))))))
       (niwa-workspace-clear-registry)
-      (when (file-directory-p old-root)
-        (delete-directory old-root t))
-      (when (file-directory-p new-root)
-        (delete-directory new-root t))))
+      (delete-directory base t)))
 
   :doc "preserves saved working directories already under a nested current root"
   (let* ((old-root (file-name-as-directory

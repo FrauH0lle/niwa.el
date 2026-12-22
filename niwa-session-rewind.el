@@ -932,19 +932,9 @@ TARGET identifies the retained segment and turn."
         (delete-directory plans t)))))
 
 (defun niwa-session-rewind--instruction-path (session file)
-  "Resolve receipt FILE under SESSION's current working directory.
-Match the deepest checkout, including the current one: linked worktrees
-can themselves live below the directory they were forked from.  Compare
-and return the canonical names discovery records."
-  (when-let* ((cwd (niwa-session-working-directory session))
-              (cwd (file-name-as-directory (niwa-instruction-file-name cwd)))
-              (root (file-name-as-directory (or (file-remote-p cwd 'localname 'never) cwd)))
-              (path (expand-file-name (or (file-remote-p file 'localname 'never) file) "/")))
-    (let ((best (and (string-prefix-p root path) root)))
-      (dolist (from (niwa-session-ancestor-checkout-roots session))
-        (when (and (> (length from) (length best)) (string-prefix-p from path))
-          (setq best from)))
-      (when best (file-name-concat cwd (substring path (length best)))))))
+  "Resolve receipt FILE under SESSION's current working directory."
+  (when-let* ((cwd (niwa-session-working-directory session)))
+    (niwa-instruction-retained-path cwd (niwa-session-ancestor-checkout-roots session) file)))
 
 (defun niwa-session-rewind-retain-path-scopes (source candidate segment)
   "Add SOURCE's retained root instruction paths in SEGMENT to CANDIDATE.

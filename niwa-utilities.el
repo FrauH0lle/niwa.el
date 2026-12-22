@@ -1045,8 +1045,36 @@ its containing directory does."
 
 (defun niwa-instruction-file-name (file)
   "Return FILE's canonical name as learned instruction paths record it.
-Discovery, relocation and Fork/Rewind recovery must compare this one form."
-  (file-truename file))
+Discovery, relocation and Fork/Rewind recovery must compare this one form.
+A remote name keeps its expanded form: resolving it would need a connection."
+  (if (file-remote-p file) (expand-file-name file) (file-truename file)))
+
+(defun niwa-instruction--root-forms (directory)
+  "Return DIRECTORY's stored and canonical target-native forms.
+Receipts learned below either form belong to that checkout."
+  (delete-dups
+   (mapcar (lambda (name) (file-name-as-directory (or (file-remote-p name 'localname 'never) name)))
+           (list (expand-file-name directory) (niwa-instruction-file-name directory)))))
+
+(defun niwa-instruction-moved-roots (roots from to)
+  "Return ancestor checkout ROOTS after moving from directory FROM to TO."
+  (let ((current (niwa-instruction--root-forms to)))
+    (append roots (cl-remove-if (lambda (form) (or (member form roots) (member form current)))
+                                (niwa-instruction--root-forms from)))))
+
+(defun niwa-instruction-retained-path (directory roots file)
+  "Return learned FILE's canonical name below working DIRECTORY, or nil.
+ROOTS are earlier target-native checkouts.  Match the deepest one, including
+DIRECTORY itself: linked worktrees can live below the directory they were
+forked from."
+  (let* ((cwd (file-name-as-directory (niwa-instruction-file-name directory)))
+         (root (file-name-as-directory (or (file-remote-p cwd 'localname 'never) cwd)))
+         (path (expand-file-name (or (file-remote-p file 'localname 'never) file) "/"))
+         (best (and (string-prefix-p root path) root)))
+    (dolist (from roots)
+      (when (and (> (length from) (length best)) (string-prefix-p from path))
+        (setq best from)))
+    (when best (file-name-concat cwd (substring path (length best))))))
 
 (defun niwa--file-in-directory-p (file directory)
   "Return non-nil when FILE is under DIRECTORY, tolerating path aliases."
