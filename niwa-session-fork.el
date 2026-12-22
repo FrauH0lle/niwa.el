@@ -102,7 +102,7 @@
   "niwa-session-durability")
 
 ;; `niwa-session-persistence'
-(declare-function niwa-session-persistence--execution-successor-ids "niwa-session-persistence" (text))
+(declare-function niwa-session-persistence--execution-ids "niwa-session-persistence" (text))
 (declare-function niwa-session-persistence--reconcile-lost-execution-file "niwa-session-persistence" (path text &optional successor-execution-ids artifact-callback lost-monitor))
 (declare-function niwa-session-persistence-allocate-session-id "niwa-session-persistence" (sessions-dir))
 (declare-function niwa-session-persistence-find-live-buffer "niwa-session-persistence" (session-id buf-name))
@@ -110,7 +110,7 @@
 (declare-function niwa-session-persistence-lock-release "niwa-session-persistence" (session-dir &optional session))
 (declare-function niwa-session-persistence-restore "niwa-session-persistence" (session-dir &optional lifecycle-source session-override workspace))
 (declare-function niwa-session-persistence-write-current-buffer-atomically "niwa-session-persistence" (path))
-(autoload 'niwa-session-persistence--execution-successor-ids
+(autoload 'niwa-session-persistence--execution-ids
   "niwa-session-persistence")
 (autoload 'niwa-session-persistence--reconcile-lost-execution-file
   "niwa-session-persistence")
@@ -633,30 +633,39 @@ caches never become fork authority."
       (setq buffer-file-name
             (niwa-session-artifacts-segment-path
              staging-path picked-segment)
-            buffer-file-truename nil)
-      (when (> (niwa-tool-render-data-reconcile-lost-executions staging-buffer) 0)
-        ;; This bare Org staging buffer has no gptel save hook.  Repairs can
-        ;; change text length, so serialize its moved properties before saving.
-        (niwa-session-artifacts-stabilize-gptel-bounds))
-      (set-buffer-modified-p t)
-      (niwa-session-artifacts-save-buffer-silently))
+            buffer-file-truename nil))
     ;; The private child has staged copies, not an immutable publication yet.
-    (let ((successor-ids
-           (niwa-session-persistence--execution-successor-ids
-            (with-current-buffer staging-buffer (buffer-string)))))
-      (cl-loop for segment downfrom (1- picked-segment) to 1
-               for path = (niwa-session-artifacts-segment-path
-                           staging-path segment)
-               for text = (when (file-regular-p path)
-                            (with-temp-buffer
-                              (insert-file-contents path)
-                              (buffer-string)))
-               when text
-               do (niwa-session-persistence--reconcile-lost-execution-file
-                   path text successor-ids)
-               and do
-               (dolist (id (niwa-session-persistence--execution-successor-ids text))
-                 (cl-pushnew id successor-ids :test #'equal))))
+    ;; As on reopen, an execution any copied segment says ended is not lost.
+    (let* ((newest (niwa-session-persistence--execution-ids
+                    (with-current-buffer staging-buffer (buffer-string))))
+           (older
+            (cl-loop for segment downfrom (1- picked-segment) to 1
+                     for path = (niwa-session-artifacts-segment-path
+                                 staging-path segment)
+                     for text = (when (file-regular-p path)
+                                  (with-temp-buffer
+                                    (insert-file-contents path)
+                                    (buffer-string)))
+                     when text
+                     collect (list path text
+                                   (niwa-session-persistence--execution-ids text))))
+           (settled
+            (apply #'append (cdr newest)
+                   (mapcar (lambda (entry) (cdr (nth 2 entry))) older)))
+           (successor-ids (append (car newest) settled)))
+      (with-current-buffer staging-buffer
+        (when (> (niwa-tool-render-data-reconcile-lost-executions
+                  staging-buffer settled)
+                 0)
+          ;; This bare Org staging buffer has no gptel save hook.  Repairs can
+          ;; change text length, so serialize its moved properties before saving.
+          (niwa-session-artifacts-stabilize-gptel-bounds))
+        (set-buffer-modified-p t)
+        (niwa-session-artifacts-save-buffer-silently))
+      (pcase-dolist (`(,path ,text ,ids) older)
+        (niwa-session-persistence--reconcile-lost-execution-file
+         path text successor-ids)
+        (setq successor-ids (append (car ids) successor-ids))))
     (when picked-cum-turn
       (dolist (entry
                (niwa-session-rewind-state-at-turn

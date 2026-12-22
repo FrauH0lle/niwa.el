@@ -331,27 +331,35 @@ Restoring a transcript is slow, so this looks only for the spellings."
   (or (string-search ":execution-id" text)
       (string-search niwa-session-persistence--execution-record-prefix text)))
 
-(defun niwa-session-persistence--execution-successor-ids (text)
-  "Return structured execution ids present in transcript TEXT."
+(defun niwa-session-persistence--execution-ids (text)
+  "Return (IDS . SETTLED) for the structured executions in transcript TEXT.
+IDS are those a row or record holds as a fact.  SETTLED are those one of
+them says ended."
   (when (and text (niwa-session-persistence--execution-ids-p text))
     (with-temp-buffer
       (insert text)
       (delay-mode-hooks (org-mode))
       (niwa-transcript-restore-properties)
-      (let (ids)
+      (let (ids settled)
         ;; Nested calls too, as deep as the repair descends.
         (cl-labels ((collect (data)
                       (when-let* ((id (plist-get data :execution-id)))
-                        (cl-pushnew id ids :test #'equal))
+                        (cl-pushnew id ids :test #'equal)
+                        (when (memq (plist-get data :state) '(completed lost))
+                          (cl-pushnew id settled :test #'equal)))
                       (when (memq (plist-get data :kind) '(eval ptc))
                         (dolist (call (plist-get data :calls))
                           (collect (plist-get call :render-data))))))
           (dolist (record
                    (niwa-transcript-audit-records
                     (buffer-string)))
-            (when (memq (plist-get record :type)
-                        '(execution-archive execution-completion))
-              (collect (plist-get record :render-data))))
+            (pcase (plist-get record :type)
+              ((or 'execution-archive 'execution-completion)
+               (collect (plist-get record :render-data)))
+              ;; Written only for a finished execution.
+              ('execution-breadcrumb
+               (when-let* ((id (plist-get record :execution-id)))
+                 (cl-pushnew id settled :test #'equal)))))
           (dolist (block
                    (niwa-tool-render-data-blocks
                     (buffer-substring-no-properties (point-min) (point-max))))
@@ -361,7 +369,7 @@ Restoring a transcript is slow, so this looks only for the spellings."
                         ((niwa-tool-render-data-call-range-p
                           stored begin end)))
               (collect (niwa-tool-render-data-without-owner stored)))))
-        ids))))
+        (cons ids settled)))))
 
 (defconst niwa-session-persistence--segment-backup-max-bytes
   (* 64 1024 1024)
@@ -419,34 +427,45 @@ passed to `niwa-tool-render-data-reconcile-lost-executions'."
         count))))
 
 (defun niwa-session-persistence-reconcile-lost-execution-segments
-    (session &optional exclude-path artifact-callback lost-monitor)
+    (session &optional exclude-path artifact-callback lost-monitor
+             settled-callback)
   "Repair stale execution rows in SESSION segments except EXCLUDE-PATH.
 
+An execution is lost only if no segment, EXCLUDE-PATH's included, says it
+ended.  Call SETTLED-CALLBACK with the ids of those that did, for the
+repair of EXCLUDE-PATH's own rows.
 ARTIFACT-CALLBACK and LOST-MONITOR have the meanings described by
 `niwa-session-persistence--reconcile-lost-execution-file'."
-  (let ((save-path (niwa-session-save-path session))
-        (successor-ids
-         (and exclude-path
-              (niwa-session-persistence--execution-successor-ids
-               (niwa-session-persistence--segment-text
-                session exclude-path))))
-        (count 0))
-    (cl-loop for segment downfrom (niwa-session-current-segment session) to 1
-             for path = (niwa-session-artifacts-segment-path
-                         save-path segment)
-             for text = (unless (and exclude-path
-                                     (string= (expand-file-name path)
-                                              (expand-file-name exclude-path)))
-                          (niwa-session-persistence--segment-text session path))
-             when text
-             do (cl-incf
-                 count
-                 (or (niwa-session-persistence--reconcile-lost-execution-file
-                      path text successor-ids artifact-callback lost-monitor)
-                     0))
-             and do
-             (dolist (id (niwa-session-persistence--execution-successor-ids text))
-               (cl-pushnew id successor-ids :test #'equal)))
+  (let* ((save-path (niwa-session-save-path session))
+         (newest
+          (and exclude-path
+               (niwa-session-persistence--execution-ids
+                (niwa-session-persistence--segment-text session exclude-path))))
+         ;; (PATH TEXT IDS), newest first.
+         (segments
+          (cl-loop for segment downfrom (niwa-session-current-segment session) to 1
+                   for path = (niwa-session-artifacts-segment-path
+                               save-path segment)
+                   for text = (unless (and exclude-path
+                                           (string= (expand-file-name path)
+                                                    (expand-file-name exclude-path)))
+                                (niwa-session-persistence--segment-text session path))
+                   when text
+                   collect (list path text
+                                 (niwa-session-persistence--execution-ids text))))
+         (settled
+          (apply #'append (cdr newest)
+                 (mapcar (lambda (entry) (cdr (nth 2 entry))) segments)))
+         (successor-ids (append (car newest) settled))
+         (count 0))
+    (when settled-callback
+      (funcall settled-callback settled))
+    (pcase-dolist (`(,path ,text ,ids) segments)
+      (cl-incf count
+               (or (niwa-session-persistence--reconcile-lost-execution-file
+                    path text successor-ids artifact-callback lost-monitor)
+                   0))
+      (setq successor-ids (append (car ids) successor-ids)))
     count))
 
 (defun niwa-session-persistence--flush-diagnostic-logs-now (session)
@@ -1284,14 +1303,16 @@ not search unrelated buffers or infer roles from view-local variables."
 
 (defun niwa-session-persistence--hydrate-restored-buffer
     (buf session workspace segment-path acquired additional-roots
-         lifecycle-source &optional artifact-callback checkpoint-callback lost-monitors)
+         lifecycle-source &optional artifact-callback checkpoint-callback lost-monitors
+         settled-ids)
   "Hydrate fresh restore buffer BUF and return its durable repair count.
 SESSION and WORKSPACE are planted before niwa restores persisted state.
 SEGMENT-PATH is reconciled when ACQUIRED owns the session lock.  Additional
 workspace roots and LIFECYCLE-SOURCE restore the saved session environment.
 ARTIFACT-CALLBACK collects remote transcript replacements for one batch.
 CHECKPOINT-CALLBACK receives the candidate frozen with repaired root bytes.
-LOST-MONITORS contains the lost facts already repaired in older segments."
+LOST-MONITORS contains the lost facts already repaired in older segments.
+SETTLED-IDS names the executions some segment says ended."
   (let (checkpoint-captured)
     (with-current-buffer buf
       (unless (derived-mode-p 'org-mode)
@@ -1310,7 +1331,7 @@ LOST-MONITORS contains the lost facts already repaired in older segments."
         (niwa-session-artifacts-check-target-incarnation session buf)
         (let ((transcript-repairs
                (niwa-tool-render-data-reconcile-lost-executions
-                buf nil (lambda (facts) (push facts lost-monitors)))))
+                buf settled-ids (lambda (facts) (push facts lost-monitors)))))
           (when lost-monitors
             (niwa-agent-control-restore-lost-monitors session lost-monitors))
           (when (> transcript-repairs 0)
@@ -1646,7 +1667,7 @@ mentions-shown reset to empty hash tables on load."
                      (segment-path
                       (niwa-session-artifacts-segment-path
                        session-dir segment-n))
-                     repair-checkpoint lost-monitors
+                     repair-checkpoint lost-monitors settled-ids
                      (agent-repairs 0))
                 (setq
                  buf
@@ -1665,7 +1686,8 @@ mentions-shown reset to empty hash tables on load."
                 (when (and acquired (not live))
                   (niwa-session-persistence-reconcile-lost-execution-segments
                    session segment-path repair-callback
-                   (lambda (facts) (push facts lost-monitors))))
+                   (lambda (facts) (push facts lost-monitors))
+                   (lambda (ids) (setq settled-ids ids))))
                 (with-current-buffer buf
                   (niwa-session-set-root-buffer session buf)
                   (unless (equal (buffer-name) buf-name)
@@ -1686,7 +1708,7 @@ mentions-shown reset to empty hash tables on load."
                          buf session workspace segment-path acquired
                          additional-roots lifecycle-source repair-callback
                          (lambda (candidate) (setq repair-checkpoint candidate))
-                         lost-monitors)))
+                         lost-monitors settled-ids)))
                 (niwa-session-persistence--finish-restored-buffer
                  buf session live
                  (and acquired

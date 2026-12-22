@@ -640,18 +640,20 @@ containing both a `.lock` and a lease, or a persisted authority profile that
 disagrees with its workspace category, is rejected rather than guessed.
 A `.lock` or plain sidecar without a lease is not supported.
 
-Resume marks stale running executions in closed segments as lost or archived
-and republishes those segments; Fork applies the same repair to its copy. An
-execution that a later segment records, also as a nested call, is archived, not
-lost. Rows already saved as `lost` are not corrected. Repair still reads the
-segment text, but skips restoring transcript properties when the text contains
-neither an execution ID or live-execution field nor the encoded start of a
-hidden execution record. A match is only a reason to parse, not evidence that
-an execution belongs to the segment. Publication cleanup keeps only the newest
-generations, so the replaced text would disappear within a few saves; resume
-first appends it to `segment-repair-backups.eld` as one plist per line with
-`:time`, `:segment` and `:content`, rotating into one `.1` archive above 64
-MiB. A failed backup is reported and does not block the repair.
+Resume marks stale running executions in the restored and all older segments as
+lost or archived and republishes those segments; Fork applies the same repair to its copy. An
+execution that a later segment records, or that any row or record says ended,
+is archived, not lost, also as a nested call; `queued` and `stopping` count as
+stale like `running`. Rows already saved as `lost` are not corrected. Repair
+still reads the segment text, but skips restoring transcript properties when
+the text contains neither an execution ID or live-execution field nor the
+encoded start of a hidden execution record. A match is only a reason to parse,
+not evidence that an execution belongs to the segment. Publication cleanup
+keeps only the newest generations, so the replaced text would disappear within
+a few saves; resume first appends it to `segment-repair-backups.eld` as one
+plist per line with `:time`, `:segment` and `:content`, rotating into one `.1`
+archive above 64 MiB. A failed backup is reported and does not block the
+repair.
 
 Saving a transcript decodes raw UTF-8 byte runs, which a unibyte string
 inserted into the buffer leaves behind, before computing `GPTEL_BOUNDS`; the
@@ -2797,14 +2799,11 @@ reminder: prior commands may still run or have partial effects, so the next
 turn must inspect current state and prefer the newest user request. Aborting a
 live root request queues the same reminder before the explicit save boundary.
 Saved ToolCall rows remain readable, but eval expressions are not checkpointed
-or replayed. Resume atomically reconciles
-running execution rows across the restored segment and its archived predecessors
-before rendering the view. The scan proceeds newest to oldest: a later
-`execution-archive` or `execution-completion` record marks an older copy as
-archived/superseded. Structured execution rows in later segments provide the
-same successor evidence, including rows retained in a compacted tail; a row
-with no successor becomes `lost`. For each lost monitor, resume publishes a
-non-waking root mailbox notice with the same repair, for the next model turn.
+or replayed. Resume atomically repairs stale execution rows across the restored
+segment and its archived predecessors before rendering the view;
+[Committed conversation checkpoints](#committed-conversation-checkpoints) says
+when a row becomes `archived` or `lost`. For each lost monitor, resume publishes
+a non-waking root mailbox notice with the same repair, for the next model turn.
 Reconciliation can change transcript length;
 both fork staging and restored-buffer hydration reserialize `GPTEL_BOUNDS`
 before saving or publishing repaired text. This keeps later tool and hidden-audit spans aligned after

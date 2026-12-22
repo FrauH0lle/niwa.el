@@ -617,7 +617,7 @@ LOST-MONITOR with the repaired facts for each monitor actually lost."
     (when (and (listp data)
                (or (plist-get data :execution-id)
                    (plist-get data :live-execution-p))
-               (or (eq (plist-get data :state) 'running)
+               (or (memq (plist-get data :state) '(queued running stopping))
                    (plist-get data :live-execution-p)))
       (setq repaired
             (niwa-tool-render-data--plist-merge
