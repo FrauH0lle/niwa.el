@@ -134,7 +134,24 @@
         (should (string-search "draft text" (niwa-work-test--call t "read" :file_path draft)))
         (niwa-coordination-register-task workspace (niwa-session-session-id niwa--session) t)
         (niwa-work-test--call nil "read" :file_path draft)
-        (niwa-work-test--call nil "grep" :path plans :pattern "draft")))))
+        (niwa-work-test--call nil "grep" :path plans :pattern "draft"))
+      ;; Publishing a draft that is open for editing makes saving it fail like apply-patch.
+      (with-current-buffer author
+        (niwa-work-test--call t "apply-patch" :patch
+                              "*** Begin Patch\n*** Add File: sessions://current/plans/later.md\n+draft\n*** End Patch")
+        (let ((buffer (save-window-excursion (niwa-view--visit-resource (concat plans "later.md")))))
+          (unwind-protect
+              (with-current-buffer buffer
+                (should-not buffer-read-only)
+                (niwa-plan-write-current "# Published\n" owner author "local/plans/later.md")
+                (revert-buffer t t)
+                (goto-char (point-max))
+                (insert "shadow\n")
+                (should (string-search "immutable" (error-message-string (should-error (save-buffer)))))
+                (let ((file buffer-file-name))
+                  (should (equal "# Published\n" (with-temp-buffer (insert-file-contents file) (buffer-string))))))
+            (with-current-buffer buffer (set-buffer-modified-p nil))
+            (kill-buffer buffer)))))))
 
 (niwa-deftest niwa-resource-work-saved-plan
   (:doc "Saved plans use the verified publication, not fixed cache bytes" :quiet t)

@@ -1494,6 +1494,21 @@
                              boundary (point-max)))))))
 
 
+(niwa-deftest niwa-view--preview-mode
+  (:doc "keeps modes that preserve the text, including dispatchers and parentless modes, and skips text-replacing ones")
+  (let ((auto-mode-alist
+         '(("\\.md\\'" . poly-niwa-test-mode) ("\\.md\\'" . text-mode)
+           ("\\.go\\'" . go-ts-mode-maybe) ("\\.diff\\'" . diff-mode) ("\\.gcov\\'" . compilation-mode)
+           ("\\.png\\'" . image-mode) ("\\.pdf\\'" . doc-view-mode-maybe) ("\\.zip\\'" . archive-mode)
+           ("\\.tar\\'" . tar-mode) ("\\.hex\\'" . hexl-mode) ("\\.ses\\'" . ses-mode)
+           ("\\.missing\\'" . niwa-test-undefined-mode))))
+    (cl-letf (((symbol-function 'poly-niwa-test-mode) (lambda () (interactive) (ert-fail "Chose a polymode"))))
+      (pcase-dolist (`(,name . ,mode) '(("a.md" . text-mode) ("a.go" . go-ts-mode-maybe)
+                                        ("a.diff" . diff-mode) ("a.gcov" . compilation-mode)))
+        (should (eq mode (niwa-view--preview-mode (concat "artifact://a/files/" name)))))
+      (dolist (name '("a.png" "a.pdf" "a.zip" "a.tar" "a.hex" "a.ses" "a.missing" "dir/"))
+        (should-not (niwa-view--preview-mode (concat "artifact://a/files/" name)))))))
+
 (provide 'test-niwa-view-markdown)
 
 ;;; test-niwa-view-markdown.el ends here

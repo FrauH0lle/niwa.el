@@ -42,7 +42,9 @@
 (declare-function niwa-resource-execute "niwa-resource" (attempt &optional executor options))
 (declare-function niwa-resource-parse-address "niwa-resource" (address))
 (declare-function niwa-resource-prepare "niwa-resource" (operation address context))
+(declare-function niwa-resource-discard-attempts "niwa-resource" (attempts))
 (autoload 'niwa-resource-caller-context "niwa-resource")
+(autoload 'niwa-resource-discard-attempts "niwa-resource")
 (autoload 'niwa-resource-execute "niwa-resource")
 (autoload 'niwa-resource-error-message "niwa-resource")
 (autoload 'niwa-resource-parse-address "niwa-resource")
@@ -379,6 +381,10 @@ Trailing sentence punctuation is not part of the address.")
             (with-current-buffer buffer (niwa-view--goto-citation line window)))
           buffer))))))
 
+(defvar-local niwa-view--plan-save nil
+  "(SESSION . ADDRESS) of the plan draft this buffer visits.")
+(put 'niwa-view--plan-save 'permanent-local t)
+
 (defun niwa-view--resource-file-buffer (path address)
   "Return the file buffer for PATH and canonical ADDRESS."
   (unless (file-exists-p path)
@@ -387,9 +393,24 @@ Trailing sentence punctuation is not part of the address.")
   (let* ((editable (string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/\\(?:work\\|plans\\)/\\|memory://\\)"
                                    address))
          (read-only (not (or editable (find-buffer-visiting path))))
+         (session niwa--session)
          (buffer (find-file-noselect path)))
-    (when read-only (with-current-buffer buffer (read-only-mode 1)))
+    (with-current-buffer buffer
+      (when read-only (read-only-mode 1))
+      (when (string-match-p "\\`sessions://[^/]+/plans/" address)
+        (setq niwa-view--plan-save (cons session address))
+        (add-hook 'write-contents-functions #'niwa-view--check-plan-save nil t)))
     buffer))
+
+(defun niwa-view--check-plan-save ()
+  "Refuse to save a plan draft that has since become a managed snapshot.
+Publication can happen in any session or agent, so recheck the write
+authority apply-patch uses at each save.  Return nil to let it proceed;
+unlike `before-save-hook', an error here aborts the save."
+  (when-let* ((plan niwa-view--plan-save))
+    (niwa-resource-discard-attempts
+     (list (niwa-resource-prepare 'apply-patch (cdr plan) (list :session (car plan)))))))
+(put 'niwa-view--check-plan-save 'permanent-local-hook t)
 
 (defun niwa-view--visit-note (identity label)
   "Jump to open note IDENTITY, or preview a retained UUID document.
@@ -444,17 +465,23 @@ Resolution waits for the click, so a redraw does no note lookup."
         (error "Emacs could not decode the image"))
       (propertize (format "[%s]" (or (plist-get view :mime) "image")) 'display image))))
 
+(defconst niwa-view--text-replacing-modes
+  '(image-mode doc-view-mode doc-view-mode-maybe archive-mode tar-mode hexl-mode ses-mode)
+  "Modes, and their derivatives, that would replace a preview's text.")
+
 (defun niwa-view--preview-mode (address)
-  "Return the first text or prog mode `auto-mode-alist' gives ADDRESS.
-Dispatchers such as polymode and content modes such as `image-mode' would
-replace the preview text, so they are skipped."
+  "Return the first mode `auto-mode-alist' gives ADDRESS that keeps its text.
+Skip `niwa-view--text-replacing-modes' and polymodes, which polymode itself
+recognizes by their `poly-NAME-mode' names."
   (cl-loop for (regexp . spec) in auto-mode-alist
            for mode = (if (consp spec) (car spec) spec)
            when (and mode (symbolp mode) (string-match-p regexp address)
                      (progn (setq mode (major-mode-remap mode))
                             (when (autoloadp (symbol-function mode))
                               (ignore-errors (autoload-do-load (symbol-function mode) mode)))
-                            (provided-mode-derived-p mode '(text-mode prog-mode))))
+                            (and (fboundp mode)
+                                 (not (string-match-p "\\`poly-.+-mode\\'" (symbol-name mode)))
+                                 (not (provided-mode-derived-p mode niwa-view--text-replacing-modes)))))
            return mode))
 
 (defun niwa-view--display-resource (address &optional line)

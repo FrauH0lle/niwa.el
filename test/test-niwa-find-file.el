@@ -190,7 +190,7 @@
   (let* ((root (make-temp-file "niwa-find-journal-" t))
          (niwa-journal-max-age-days nil)
          ;; A polymode-style dispatcher and image-mode would replace the preview text.
-         (auto-mode-alist (append '(("\\.md\\'" . niwa-test-poly-markdown-mode) ("\\.md\\'" . image-mode)
+         (auto-mode-alist (append '(("\\.md\\'" . poly-niwa-test-mode) ("\\.md\\'" . image-mode)
                                     ("\\.md\\'" . text-mode))
                                   auto-mode-alist))
          (file (plist-get (niwa-journal-store-publish-digest
@@ -205,7 +205,7 @@
          (name (format "*%s*" address))
          preview)
     (unwind-protect
-        (cl-letf (((symbol-function 'niwa-test-poly-markdown-mode)
+        (cl-letf (((symbol-function 'poly-niwa-test-mode)
                    (lambda () (interactive) (ert-fail "Previewed through a polymode dispatcher"))))
          (save-window-excursion
           (with-temp-buffer
