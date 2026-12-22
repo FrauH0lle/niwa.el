@@ -640,15 +640,18 @@ containing both a `.lock` and a lease, or a persisted authority profile that
 disagrees with its workspace category, is rejected rather than guessed.
 A `.lock` or plain sidecar without a lease is not supported.
 
-Resume marks stale running executions in closed segments as lost or archived and
-republishes those segments. It still reads the segment text, but skips restoring
-transcript properties when the text contains neither an execution ID field nor a
-live-execution field. A field match is only a reason to parse, not evidence that
+Resume marks stale running executions in closed segments as lost or archived
+and republishes those segments; Fork applies the same repair to its copy. An
+execution that a later segment records, also as a nested call, is archived, not
+lost. Rows already saved as `lost` are not corrected. Repair still reads the
+segment text, but skips restoring transcript properties when the text contains
+neither an execution ID or live-execution field nor the encoded start of a
+hidden execution record. A match is only a reason to parse, not evidence that
 an execution belongs to the segment. Publication cleanup keeps only the newest
 generations, so the replaced text would disappear within a few saves; resume
 first appends it to `segment-repair-backups.eld` as one plist per line with
-`:time`, `:segment` and `:content`, rotating into one `.1` archive above 64 MiB.
-A failed backup is reported and does not block the repair.
+`:time`, `:segment` and `:content`, rotating into one `.1` archive above 64
+MiB. A failed backup is reported and does not block the repair.
 
 Saving a transcript decodes raw UTF-8 byte runs, which a unibyte string
 inserted into the buffer leaves behind, before computing `GPTEL_BOUNDS`; the

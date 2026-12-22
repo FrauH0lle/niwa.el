@@ -321,34 +321,46 @@ Portable transcripts live in the publication, not at PATH itself."
       session (file-name-nondirectory path) t)
      'utf-8-unix)))
 
+(defconst niwa-session-persistence--execution-record-prefix
+  (base64-encode-string "(:type executio")
+  "Encoded start of every hidden execution record.")
+
+(defun niwa-session-persistence--execution-ids-p (text)
+  "Return non-nil when transcript TEXT may name an execution.
+Restoring a transcript is slow, so this looks only for the spellings."
+  (or (string-search ":execution-id" text)
+      (string-search niwa-session-persistence--execution-record-prefix text)))
+
 (defun niwa-session-persistence--execution-successor-ids (text)
   "Return structured execution ids present in transcript TEXT."
-  (when (and text (string-search ":execution-id" text))
+  (when (and text (niwa-session-persistence--execution-ids-p text))
     (with-temp-buffer
       (insert text)
       (delay-mode-hooks (org-mode))
       (niwa-transcript-restore-properties)
       (let (ids)
-        (dolist (record
-                 (niwa-transcript-audit-records
-                  (buffer-string)))
-          (when (memq (plist-get record :type)
-                      '(execution-archive execution-completion))
-            (when-let* ((id (plist-get (plist-get record :render-data)
-                                       :execution-id)))
-              (cl-pushnew id ids :test #'equal))))
-        (dolist (block
-                 (niwa-tool-render-data-blocks
-                  (buffer-substring-no-properties (point-min) (point-max))))
-          (when-let* ((stored (caddr block))
-                      (begin (+ (point-min) (car block)))
-                      (end (+ (point-min) (cadr block)))
-                      ((niwa-tool-render-data-call-range-p
-                        stored begin end))
-                      (data
-                       (niwa-tool-render-data-without-owner stored))
-                      (id (plist-get data :execution-id)))
-            (cl-pushnew id ids :test #'equal)))
+        ;; Nested calls too, as deep as the repair descends.
+        (cl-labels ((collect (data)
+                      (when-let* ((id (plist-get data :execution-id)))
+                        (cl-pushnew id ids :test #'equal))
+                      (when (memq (plist-get data :kind) '(eval ptc))
+                        (dolist (call (plist-get data :calls))
+                          (collect (plist-get call :render-data))))))
+          (dolist (record
+                   (niwa-transcript-audit-records
+                    (buffer-string)))
+            (when (memq (plist-get record :type)
+                        '(execution-archive execution-completion))
+              (collect (plist-get record :render-data))))
+          (dolist (block
+                   (niwa-tool-render-data-blocks
+                    (buffer-substring-no-properties (point-min) (point-max))))
+            (when-let* ((stored (caddr block))
+                        (begin (+ (point-min) (car block)))
+                        (end (+ (point-min) (cadr block)))
+                        ((niwa-tool-render-data-call-range-p
+                          stored begin end)))
+              (collect (niwa-tool-render-data-without-owner stored)))))
         ids))))
 
 (defconst niwa-session-persistence--segment-backup-max-bytes
@@ -384,7 +396,7 @@ rollback.  A failed backup is reported and does not block the repair."
 When ARTIFACT-CALLBACK is non-nil, pass it the repaired replacement instead
 of writing PATH directly.  SUCCESSOR-EXECUTION-IDS and LOST-MONITOR are
 passed to `niwa-tool-render-data-reconcile-lost-executions'."
-  (when (and text (or (string-search ":execution-id" text)
+  (when (and text (or (niwa-session-persistence--execution-ids-p text)
                       (string-search ":live-execution-p" text)))
     (with-temp-buffer
       (insert text)
