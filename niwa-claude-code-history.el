@@ -105,13 +105,16 @@ The record is attached to OWNER's turn context."
           (plist-put (niwa-engine-info owner) :niwa-claude-history record))
     record))
 
-(defun niwa-claude-code-history-settle (owner history record outcome)
+(defun niwa-claude-code-history-settle (owner history record outcome &optional committing)
   "Record OWNER's native OUTCOME on RECORD, opened from previous HISTORY.
 Without RECORD, a retained HISTORY failed to start; it is marked so recovery
 can be offered, and its diagnosis names excerpt recovery.  Divergence
 observed during the turn is preserved.  Successful answers retain the exact
 native message boundary, replacing any checkpoint at the same root turn.
-If prompt preparation failed after opening RECORD, restore the prior history."
+If prompt preparation failed after opening RECORD, restore the prior history.
+Success shows an acknowledged replacement's estimate unless COMMITTING: a
+staged edit then commits against the transcript it selected from, and its
+caller shows the estimate afterwards."
   (cond
    ((and record (not (eq 'success (plist-get outcome :status)))
          (not (plist-get (niwa-engine-info owner) :niwa-acp-prompted))
@@ -137,10 +140,7 @@ If prompt preparation failed after opening RECORD, restore the prior history."
     (unless (eq 'diverged (plist-get record :state))
       (plist-put record :state
                  (if (eq 'success (plist-get outcome :status)) 'ready 'uncertain)))
-    ;; A staged edit must commit against the transcript it selected from;
-    ;; its restart shows this estimate afterwards.
-    (when (and (eq 'success (plist-get outcome :status))
-               (not (plist-get (niwa-engine-info owner) :niwa-native-edit)))
+    (when (and (eq 'success (plist-get outcome :status)) (not committing))
       (niwa-claude-code-history-show-replacement owner))
     (when-let* (((eq 'success (plist-get outcome :status)))
                 (id (plist-get (niwa-engine-info owner) :niwa-native-message-id)))

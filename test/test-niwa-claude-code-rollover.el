@@ -1116,6 +1116,30 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
                  do (should (string-blank-p (buffer-substring (plist-get receipt :end) (plist-get row :start))))))
       (should (eq 'success (niwa-session-last-outcome session)))))
 
+  :doc "a replacement that ends its turn with a staged edit still shows its estimate"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping)
+            (cons "middle" `((toolBatches . ,(vector
+                                              (vector '((name . "eval") (id . "call-second")
+                                                        (args . ((expression . "(with-current-buffer (niwa-context-buffer) (goto-char (point-max)) (insert \"SECOND-\" \"NOTE\"))")))))))
+                             (suppressResponseOnStop . t) (terminalReasons . t))))
+    (let ((decide (symbol-function 'niwa-claude-code--native-restart-stop))
+          (stops 0))
+      (cl-letf (((symbol-function 'niwa-claude-code--native-restart-stop)
+                 (lambda (request)
+                   (let ((decision (funcall decide request)))
+                     (when (and decision (= 2 (cl-incf stops)))
+                       (niwa-turn-end-at-boundary request 'test))
+                     decision))))
+        (send "QUESTION-Q1 work"))
+      (should (= 2 stops)))
+    (should (equal '(("session/new" "original") ("session/new" "middle"))
+                   (niwa-claude-code-rollover-test--opens trace)))
+    (let ((rows (niwa-transcript-audit-buffer-spans 'working-context-edit))
+          (receipt (car (last (niwa-transcript-audit-buffer-spans 'working-context)))))
+      (should (= 1 (length rows)))
+      (should (string-blank-p (buffer-substring (plist-get receipt :end) (plist-get (car rows) :start))))))
+
   :doc "a replacement can compact natively and the next turn can edit again"
   (niwa-claude-code-rollover-test--with
       (list (cons "original" niwa-claude-code-rollover-test--stopping)

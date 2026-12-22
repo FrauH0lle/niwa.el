@@ -252,7 +252,7 @@ error: the stopped turn has no answer and must not settle as one."
                    ;; Native compaction rotated the prompt out of this segment.
                    (or child (eql segment (niwa-session-current-segment session))))
         (error "Claude stopped for a context restart that cannot proceed; send again to continue natively"))
-      (niwa-claude-code-history-settle request history record outcome)
+      (niwa-claude-code-history-settle request history record outcome t)
       (with-current-buffer buffer
         ;; Roll back the selection only together with its native reference.
         (let (failure)
