@@ -434,35 +434,59 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
         (unless (eq mode 'attached) (should (string-search "Retired selection." text))))))
 
   :doc "a gptel edit supersedes the acknowledged native receipt, even on recovery"
+  (dolist (lost '(nil t))
+    (niwa-claude-code-rollover-test--with
+        (list (cons "original" niwa-claude-code-rollover-test--stopping)
+              '("replacement") '("returned") '("recovered"))
+      (send "QUESTION-Q1 work")
+      (niwa-model-set-session-provider
+       session (list :backend (gptel-make-openai "fixture-api" :key "fixture" :models '(gpt-4o))
+                     :model 'gpt-4o) buffer)
+      (niwa--dispatch-request
+       nil
+       (lambda ()
+         (goto-char (point-max))
+         (let* ((niwa--current-request (niwa-request--create :session session :turn 2))
+                (info (list :niwa-request niwa--current-request :niwa-history-start (point-marker)
+                            :data '(:messages [])))
+                (receipt (copy-tree (niwa-working-context-record))))
+           (should receipt)
+           (plist-put receipt :selection nil)
+           (setq niwa-working-context--pending
+                 (list niwa--current-request (point-marker) receipt '(:type working-context-edit)))
+           (niwa-working-context-settle (gptel-make-fsm :state 'DONE :info info) info)
+           (should (equal receipt (niwa-working-context-record))))))
+      (niwa-model-set-session-provider session (niwa-model-resolve-provider "Claude Code:sonnet") buffer)
+      (if lost
+          (progn
+            (let ((inhibit-read-only t)
+                  (last (car (last (niwa-transcript-audit-buffer-spans 'working-context)))))
+              (delete-region (plist-get last :start) (plist-get last :end)))
+            (should (plist-get (niwa-working-context-record) :selection))
+            (send "QUESTION-Q3")
+            (should-not (niwa-claude-code-rollover-test--prompts trace "returned"))
+            (should (eq 'error (plist-get (niwa-engine-info request) :niwa-acp-outcome))))
+        (dolist (id '("returned" "recovered"))
+          (when (equal id "recovered") (niwa-claude-code-recover-history))
+          (send "QUESTION-Q3")
+          (let ((text (car (niwa-claude-code-rollover-test--prompts trace id))))
+            (should text)
+            (should (string-search "Selected conversation" text))
+            (should-not (string-search "SENTINEL-KEPT" text)))))))
+
+  :doc "a cleared root rotates without a summary"
   (niwa-claude-code-rollover-test--with
       (list (cons "original" niwa-claude-code-rollover-test--stopping)
-            '("replacement") '("returned") '("recovered"))
+            '("replacement") '("returned"))
     (send "QUESTION-Q1 work")
-    (niwa-model-set-session-provider
-     session (list :backend (gptel-make-openai "fixture-api" :key "fixture" :models '(gpt-4o))
-                   :model 'gpt-4o) buffer)
-    (niwa--dispatch-request
-     nil
-     (lambda ()
-       (goto-char (point-max))
-       (let* ((niwa--current-request (niwa-request--create :session session :turn 2))
-              (info (list :niwa-request niwa--current-request :niwa-history-start (point-marker)
-                          :data '(:messages [])))
-              (receipt (copy-tree (niwa-working-context-record))))
-         (should receipt)
-         (plist-put receipt :selection nil)
-         (setq niwa-working-context--pending
-               (list niwa--current-request (point-marker) receipt '(:type working-context-edit)))
-         (niwa-working-context-settle (gptel-make-fsm :state 'DONE :info info) info)
-         (should (equal receipt (niwa-working-context-record))))))
-    (niwa-model-set-session-provider session (niwa-model-resolve-provider "Claude Code:sonnet") buffer)
-    (dolist (id '("returned" "recovered"))
-      (when (equal id "recovered") (niwa-claude-code-recover-history))
-      (send "QUESTION-Q3")
-      (let ((text (car (niwa-claude-code-rollover-test--prompts trace id))))
-        (should text)
-        (should (string-search "Selected conversation" text))
-        (should-not (string-search "SENTINEL-KEPT" text)))))
+    (niwa-claude-code-recover-history)
+    (should (niwa-session-artifacts-start-fresh-segment session buffer :clear t))
+    (should-not (niwa-working-context-record))
+    (should-not (niwa-session-artifacts-segment-summary-bounds))
+    (send "QUESTION-Q3")
+    (let ((text (car (niwa-claude-code-rollover-test--prompts trace "returned"))))
+      (should text)
+      (should-not (string-search "SENTINEL-KEPT" text))))
 
   :doc "interruption after detachment preserves the new engine's later receipts"
   (dolist (cleanup '(niwa-session-artifacts-save-instructions

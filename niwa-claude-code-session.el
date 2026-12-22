@@ -116,7 +116,7 @@ RECEIPT identifies a new selection published at this same boundary."
            (turn (or at-turn (niwa-current-turn session))))
       (setf (niwa-session-external-conversations session)
             (cons (cons scope (niwa-claude-code-history-detached
-                               history turn (and receipt (niwa-claude-code-history-epoch session child))))
+                               history turn (and receipt (niwa-claude-code-history-requirement session child receipt))))
                   (cl-remove scope previous :key #'car :test #'equal)))
       (if (equal scope "root")
           (niwa-claude-code-reset-root-delivery session)

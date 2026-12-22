@@ -66,13 +66,18 @@ place, so only a new anchored summary proves that its epoch changed."
                      "")
                  (format "segment:%s" (niwa-session-current-segment session)))))
 
+(defun niwa-claude-code-history-requirement (session child receipt)
+  "Bind SESSION's published RECEIPT to its root or CHILD epoch."
+  (list (niwa-claude-code-history-epoch session child)
+        (secure-hash 'sha256 (niwa--format-hook-audit-record receipt))))
+
 (defun niwa-claude-code-history--required (history)
-  "Return the epoch requiring a selection at HISTORY's latest native boundary."
+  "Return the required (EPOCH DIGEST) at HISTORY's latest native boundary."
   (plist-get (car (last (plist-get history :boundaries))) :selection))
 
-(defun niwa-claude-code-history-detached (history turn &optional epoch)
-  "Return a transcript continuation replacing HISTORY at TURN with EPOCH."
-  (let ((required (or epoch (niwa-claude-code-history--required history)))
+(defun niwa-claude-code-history-detached (history turn &optional requirement)
+  "Return a transcript continuation replacing HISTORY at TURN with REQUIREMENT."
+  (let ((required (or requirement (niwa-claude-code-history--required history)))
         (boundaries (unless (eq 'diverged (plist-get history :state))
                       (cl-remove turn (copy-tree (plist-get history :boundaries))
                                  :key (lambda (entry) (plist-get entry :turn))))))
@@ -80,15 +85,15 @@ place, so only a new anchored summary proves that its epoch changed."
           :boundaries (append boundaries (list (append (list :turn turn :detached t)
                                                       (when required (list :selection required))))))))
 
-(defun niwa-claude-code-history-note-selection (session child)
-  "Mark the current epoch of SESSION as having a published selection.
+(defun niwa-claude-code-history-note-selection (session child receipt)
+  "Record the published RECEIPT for the current epoch of SESSION.
 A retained CHILD owns a separate timeline at its parent turn."
   (let* ((scope (if child (niwa-agent-invocation-require-path child) "root"))
          (history (assoc scope (niwa-session-external-conversations session))))
     (when history
       (let ((turn (if child (niwa-agent-invocation-parent-turn child) (niwa-current-turn session))))
         (setcdr history (niwa-claude-code-history-detached
-                         (cdr history) turn (niwa-claude-code-history-epoch session child)))))))
+                         (cdr history) turn (niwa-claude-code-history-requirement session child receipt)))))))
 
 (defun niwa-claude-code-history-open (owner id &optional boundary prior-history)
   "Return OWNER's in-flight native record for conversation ID.
@@ -288,13 +293,17 @@ Reading images and preparing the final prompt can both yield to edits."
          (chars (buffer-chars-modified-tick))
          (resolved (and (or required end) (niwa-working-context-resolve)))
          (receipt (plist-get resolved :record)))
-    (when (and required (not receipt)
-               (or (equal required (niwa-claude-code-history-epoch session child))
-                   (not (if child
-                            (when-let* ((start (niwa-compact-evidence-agent-task-heading)))
-                              (car (niwa-transcript-summary-source start t)))
-                          (niwa-session-artifacts-segment-summary-bounds)))))
-      (user-error "Claude history lost its published working selection"))
+    (when required
+      (let ((epoch (niwa-claude-code-history-epoch session child)))
+        (unless (if (equal (car required) epoch)
+                    (and receipt (equal required (niwa-claude-code-history-requirement session child receipt)))
+                  (if child
+                      (when-let* ((start (niwa-compact-evidence-agent-task-heading)))
+                        (car (niwa-transcript-summary-source start t)))
+                    (or (niwa-session-artifacts-segment-summary-bounds)
+                        (equal (plist-get (car (last (niwa-session-chapters session))) :segment)
+                               (1- (niwa-session-current-segment session))))))
+          (user-error "Claude history lost its published working selection"))))
     (prog1 (funcall finish (and end (niwa-claude-code-history-content session child end resolved))
                     (and end receipt))
       (when (and resolved (/= tick (buffer-modified-tick)))

@@ -1303,6 +1303,7 @@
             (setq-local niwa--session session niwa--workspace workspace)
             (add-hook 'before-save-hook #'niwa-session-artifacts-stabilize-gptel-bounds nil t)
             (niwa-session-artifacts-save session source t)
+            (should (niwa-session-artifacts-start-fresh-segment session source :clear t))
             (goto-char (point-max))
             (let ((start (point)) (image (niwa-selection-store-image session "image/png" "UElYRUxT")))
               (insert "First prompt\n")
@@ -1343,7 +1344,9 @@
                 (cl-letf (((symbol-function 'niwa--run-session-start-hooks) #'ignore)
                           ((symbol-function 'niwa-model-apply-session-policy) #'ignore))
                   (setq child (niwa-session-fork-create source (cdadr targets) 'conversation))
-                  (with-current-buffer child (check "EARLY-NOTE" "LATE-NOTE"))
+                  (with-current-buffer child
+                    (should (= 2 (niwa-session-current-segment niwa--session)))
+                    (check "EARLY-NOTE" "LATE-NOTE"))
                   (check "LATE-NOTE" "EARLY-NOTE")
                   (should (niwa-session-rewind-rewind
                            source (cdar targets) 'before 'conversation (lambda (_) t)))

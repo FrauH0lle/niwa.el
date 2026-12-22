@@ -238,7 +238,7 @@
   (with-temp-buffer
     (let* ((fsm (niwa-agent-context-test--start "/root/a")) (info (gptel-fsm-info fsm))
            (prior (niwa-claude-code-history-detached
-                   nil 1 (niwa-claude-code-history-epoch niwa--session t))) fork)
+                   nil 1 (niwa-claude-code-history-requirement niwa--session t '(:type working-context)))) fork)
       (setf (niwa-agent-invocation-parent-turn niwa--agent-invocation) 2
             (niwa-session-external-conversations niwa--session) (list (cons "/root/a" prior)))
       (niwa-agent-context-test--edit fsm)

@@ -470,7 +470,7 @@ An agent callback can settle with TERMINAL status before gptel enters DONE."
             (when selection (insert-before-markers (niwa--format-hook-audit-record selection)))
             (insert-before-markers (niwa--format-hook-audit-record (nth 3 pending)))))
         (when (and selection (niwa-session-external-conversations niwa--session))
-          (niwa-claude-code-history-note-selection niwa--session niwa--agent-invocation))
+          (niwa-claude-code-history-note-selection niwa--session niwa--agent-invocation selection))
         (unless (or niwa--agent-invocation (not selection))
           (let* ((data (plist-get info :data))
                  (items (plist-get data (niwa-history--message-key data)))

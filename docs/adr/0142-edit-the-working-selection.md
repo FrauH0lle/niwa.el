@@ -236,10 +236,11 @@ does not send the prompt. Draining saves and assembling context can both run
 cancellation callbacks. Recheck ownership after the drain before installing
 the native ID and after prompt assembly before recording dispatch.
 
-Native checkpoints remember which transcript epoch requires a receipt,
-not which engine last edited it. Use the latest verified receipt in the
-transcript. If it is absent, refuse unless the root has rotated to a new
-segment with a summary or the child has a new producer-owned summary.
+Native checkpoints bind a transcript epoch to the latest published receipt
+on either engine. Within that epoch the verified receipt must match: losing
+the newest edit cannot revive an earlier selection. A root rotation with a
+summary, a clear that closed the preceding chapter, or a child rewrite with
+a new producer-owned summary retires the earlier requirement.
 
 The replacement receives fresh state followed by the selected sequence,
 subsequent work and a neutral continuation cue. Historical roles are quoted
