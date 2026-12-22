@@ -695,9 +695,14 @@ newest first. A hit in a part names it as `:part`, and its position counts in th
 Breadcrumb deduplication uses the index and reads no part.
 A native history's `:input-boundary` also counts from the segment or child epoch start, so it
 stays valid across a seal. Queued follow-ups and steering hold no transcript positions, so they do not
-delay a seal. A running execution or agent does: its row still changes, so its turn and every
-later one stay in the tail until it settles. When a settled agent runs again, its sealed start row keeps the
-status it had, as in an older segment.
+delay a seal.
+
+A running execution does. Its row is rewritten when it finishes, so its turn and every later one stay in
+the tail until then. Sealing the row anyway would save little, because commands rarely outlast a few turns,
+and a restart would then have to repair a lost command inside a sealed part. A running agent does not
+delay a seal. Its start row is sealed as it is and never rewritten there; the Emacs view and the browser
+take the status of every `agent-start` row, direct or started from Lisp, from the session's saved
+`:agent-transcripts` entry. A row whose agent has no entry any more is never shown as running.
 
 A collaboration room projects the whole logical transcript. Each sealed part is read and projected once per room and
 cached by its SHA-256; entries whose part leaves the frame are dropped. Occurrence numbering, execution

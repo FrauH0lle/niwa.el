@@ -347,12 +347,13 @@ inherits from.  The value lists (PATH CELL . READINGS), a nested child first."
   (:owner child :parts 1 :shared (1) :nested (:owner child :parts 1)))
 
 ;; Settling rewrites a row's hidden facts.  Only the successor may tell: it
-;; archives a running execution and completes a settled one.
+;; archives a running execution and completes a settled one.  An agent's row
+;; may be sealed before it settles, and then keeps the facts it had.
 (niwa-deftest niwa-transcript-project-evidence/settled-row (:quiet t)
-  (cl-flet ((readings (running settled receipt)
+  (cl-flet ((readings (running settled receipt &optional seal)
               (niwa-test-journal-capture--with-portable-session
                (lambda (session root)
-                 (let ((niwa-journal-enabled nil) (ids 0))
+                 (let ((niwa-journal-enabled nil) (niwa-session-seal--cache nil) (ids 0))
                    (cl-letf (((symbol-function 'niwa-prompt-index-new-id)
                               (lambda (&rest _) (format "id-%d" (cl-incf ids)))))
                      (with-current-buffer root
@@ -366,14 +367,20 @@ inherits from.  The value lists (PATH CELL . READINGS), a nested child first."
                          (test-niwa-seal-matrix--prompt nil (format "Frage %d — ü" i))
                          (insert (propertize (format "Antwort %d\n" i) 'gptel 'response))
                          (when (and receipt (= i 2)) (test-niwa-seal-matrix--select)))
-                       (when settled (should (niwa-tool-render-data-update root "s1" settled)))
+                       (when seal
+                         (test-niwa-seal-matrix--settle session nil t)
+                         (should-not (string-search "Gestartet" (buffer-string))))
+                       (when settled
+                         (should (eq (not seal) (and (niwa-tool-render-data-update root "s1" settled) t))))
                        (test-niwa-seal-matrix--save session nil)
                        (assq-delete-all 'successor (test-niwa-seal-matrix--observe nil)))))))))
     (let* ((running ',running) (settled ',settled)
            (control (readings running nil ,receipt)))
       (should (string-search "Starte — ü" (alist-get 'whole-evidence control)))
       (should-not (string-search ":kind" (alist-get 'whole-evidence control)))
-      (should (equal control (readings running settled ,receipt)))))
+      (should (equal control (readings running settled ,receipt)))
+      (when (eq 'collaboration-event (plist-get running :kind))
+        (should (equal control (readings running settled ,receipt t))))))
   (running settled receipt)
   (:kind bash :execution-id "x1" :state running :live-execution-p t)
   (:state completed :live-execution-p nil :execution-output "fertig ü") nil

@@ -36,9 +36,6 @@
 (declare-function niwa-agent-invocation-transcript-relative-path "niwa-agents" (cl-x) t)
 
 ;; `niwa-agent-control'
-(autoload 'niwa-agent-control-active-activity-p "niwa-agent-control")
-(declare-function niwa-agent-record-activity "niwa-agent-control" (cl-x) t)
-(declare-function niwa-agent-record-id "niwa-agent-control" (cl-x) t)
 (declare-function niwa-agent-record-conversation-buffer "niwa-agent-control" (cl-x) t)
 
 ;; `niwa-compact-estimation'
@@ -48,7 +45,6 @@
 (autoload 'niwa-shared-conversation-ranges "niwa-shared-conversation")
 
 ;; `niwa-tool-render-data'
-(autoload 'niwa-tool-render-data-find-agent-block "niwa-tool-render-data")
 (autoload 'niwa-tool-render-data-for-tool "niwa-tool-render-data")
 
 (defconst niwa-session-seal--tail-properties
@@ -526,9 +522,9 @@ tail starts where the last part ends.  Child epochs are staged in agents/."
     begins))
 
 (defun niwa-session-seal--live-limit (buffer start end)
-  "Return the first position from START to END in BUFFER of running work.
-A late completion rewrites an execution's row and an agent's progress its
-start row, so both must stay in the tail while they run."
+  "Return the first position from START to END in BUFFER of a running execution.
+A late completion rewrites its row, which must stay in the tail until then.
+An agent's start row need not: its current status is saved separately."
   (let (rows)
     (pcase-dolist (`(,kind ,from ,to) (niwa-transcript-segments start end))
       (when-let* (((eq kind 'tool)) (id (niwa-transcript--tool-id-in-range from to)))
@@ -540,12 +536,7 @@ start row, so both must stay in the tail while they run."
                                         :live)
              minimize (cl-loop for (row . at) in rows when (equal row id) minimize at)
              into limit
-             finally return
-             (cl-loop for (_ . record) in (and niwa--session (niwa-session-agent-registry niwa--session))
-                      for row = (and (niwa-agent-control-active-activity-p (niwa-agent-record-activity record))
-                                     (niwa-tool-render-data-find-agent-block (niwa-agent-record-id record)))
-                      when row do (setq limit (min (car row) (or limit (car row))))
-                      finally return (and limit (< limit end) limit)))))
+             finally return (and limit (< limit end) limit))))
 
 (defun niwa-session-seal--cut (buffer &optional after)
   "Return the prompt start in BUFFER that may begin its tail, or a reason.
@@ -566,7 +557,7 @@ Prompts up to AFTER, a child's inherited copy, task and summary, are sealed."
            (newest (car (last starts)))
            (limit (and newest (niwa-session-seal--live-limit buffer start newest))))
       (or (car (last (if limit (cl-remove-if (lambda (at) (> at limit)) starts) starts)))
-          (if newest "a running execution or agent precedes every settled prompt"
+          (if newest "a running execution precedes every settled prompt"
             "no settled turn precedes the preserved tail")))))
 
 (defun niwa-session-seal-turn (session buffer &optional invocation)

@@ -1323,10 +1323,10 @@ nothing concerning it can be older."
                           (get-text-property
                            (car bounds) 'niwa-view-hook-audit-record))
                      (and source
-                          (niwa-view-render-source-buffer source)
+                          (buffer-live-p niwa--data-buffer)
                           (car (niwa-view--hook-audit-records-from-text
                                 (niwa-view-disclosure-data-substring
-                                 (niwa-view-render-source-buffer source)
+                                 niwa--data-buffer
                                  (car source)
                                  (cdr source)))))))
          (collapsed (and bounds

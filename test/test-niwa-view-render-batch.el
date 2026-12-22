@@ -2444,6 +2444,151 @@ projection."
       (show)
       (should (niwa-view-historical-segment-p)))))
 
+;; Rows that keep facts of their own: a command and two agent starts, the
+;; second from Lisp.
+(defun niwa-batch-test--insert-rows (session)
+  "Insert a turn of rows after turn 1 of the current buffer of SESSION.
+Its agents a1 and a2 have saved entries that say they run."
+  (cl-flet ((row (id form result facts)
+              (insert "#+begin_tool\n"
+                      (propertize (concat (prin1-to-string form) "\n\n" result "\n"
+                                          (niwa-tool-render-data-format facts id))
+                                  'gptel (cons 'tool id))
+                      "#+end_tool\n"))
+            (start (name)
+              (list :kind 'collaboration-event :event 'started :path (concat "/root/" name)
+                    :agent-id name :status 'running)))
+    (goto-char (point-min))
+    (search-forward "Frage 02")
+    (goto-char (match-beginning 0))
+    (insert "Arbeite ü日本\n")
+    (row "b1" '(:name "bash" :args (:command "printf ü")) "ERGEBNIS — 語"
+         '(:kind bash :execution-id "exec-1" :state completed :status success))
+    (row "s1" '(:name "agent-start" :args (:task_name "a1" :message "m")) "Gestartet ü" (start "a1"))
+    (let ((args '(:task_name "a2" :message "m")))
+      (row "e1" '(:name "eval" :args (:expression "(niwa-call-tool \"agent-start\" :task_name \"a2\" :message \"m\")"))
+           "Result:\n{\"path\":\"/root/a2\"}"
+           (list :kind 'eval :direct-tool "agent-start" :status 'success
+                 :calls (list (list :id "e1/1" :order 1 :tool "agent-start" :args args :status 'success
+                                    :result "{\"path\":\"/root/a2\"}" :render-data (start "a2"))))))
+    (insert (propertize "Erledigt — 語\n" 'gptel 'response)))
+  (dolist (name '("a1" "a2"))
+    (push (list name :agent-path (concat "/root/" name) :status 'running)
+          (niwa-session-agent-transcripts session))))
+
+(defun niwa-batch-test--show-rows (session data-buf seal)
+  "Show all of SESSION's DATA-BUF, with its rows sealed when SEAL."
+  (with-current-buffer data-buf
+    (niwa-batch-test--insert-rows session)
+    (niwa-session-artifacts-stabilize-gptel-bounds)
+    (niwa-session-artifacts-save session data-buf t)
+    (when seal
+      (let ((niwa-session-seal-threshold 10)) (should (niwa-session-seal-turn session data-buf)))
+      (should-not (string-search "ERGEBNIS" (buffer-string)))))
+  (niwa-view--full-rerender)
+  (should (string-search "Started /root/a1" (buffer-string))))
+
+(niwa-deftest niwa-view-agent-start-status (:quiet t)
+  (niwa-batch-test--with-sealable
+    (let ((niwa-view-render-page-bytes 100000) (niwa-view-tool-group-collapse-threshold 100)
+          (niwa-view-render--search-pages (mapcar #'list (number-sequence 0 20000 8)))
+          (niwa-view-agent-refresh-delay 0) restored)
+      (niwa-tools-register)
+      (cl-flet ((shown (name)
+                  (goto-char (point-min))
+                  (search-forward (concat "Started /root/" name))
+                  (goto-char (match-beginning 0))
+                  (list (char-before (1- (point))) (get-text-property (point) 'niwa-view-agent-status)))
+                (settle (name status)
+                  (setf (plist-get (cdr (assoc name (niwa-session-agent-transcripts session))) :status) status)
+                  (cl-letf (((symbol-function 'niwa-view-rerender)
+                             (lambda (&rest _) (ert-fail "Redrew the transcript"))))
+                    (niwa-view-refresh-agent-rendering view-buf (concat "/root/" name)))))
+        (niwa-batch-test--show-rows session data-buf ,seal)
+        ;; Without a retained agent a row does not run, whatever is saved.
+        (should (equal '(?… nil) (shown "a1")))
+        (should (equal '(?… nil) (shown "a2")))
+        (setf (niwa-session-agent-registry session)
+              (cl-loop for name in '("a1" "a2") for path = (concat "/root/" name)
+                       collect (cons path (niwa-agent-record--create :id name :path path :activity 'running))))
+        (niwa-view--full-rerender)
+        (should (equal '(?● running) (shown "a1")))
+        (should (equal '(?● running) (shown "a2")))
+        ;; Settling refreshes the row in place; a redraw agrees.
+        (settle "a1" 'completed)
+        (settle "a2" 'error)
+        (dotimes (_ 2)
+          (should (equal '(?✓ completed) (shown "a1")))
+          (should (equal '(?× error) (shown "a2")))
+          (niwa-view--full-rerender))
+        ;; An agent that starts again runs again.
+        (settle "a1" 'running)
+        (should (equal '(?● running) (shown "a1")))
+        ;; A cold reopen reads the status from the sidecar.
+        (setf (niwa-session-agent-registry session) nil)
+        (with-current-buffer data-buf (niwa-session-artifacts-save session data-buf t))
+        (let ((directory (niwa-session-save-path session)) (view (generate-new-buffer " *test-reopened-view*")))
+          (test-niwa-session-persistence--release-and-kill data-buf session)
+          (unwind-protect
+              (progn
+                (setq restored (niwa-session-persistence-restore
+                                directory nil nil (niwa-session-workspace session)))
+                (niwa-view--setup view restored)
+                (with-current-buffer view
+                  (niwa-view--full-rerender)
+                  (should (equal '(?… nil) (shown "a1")))
+                  (should (equal '(?× error) (shown "a2")))))
+            (dolist (buffer (buffer-list))
+              (when (eq (buffer-local-value 'niwa--data-buffer buffer) restored) (kill-buffer buffer)))
+            (test-niwa-session-persistence--release-and-kill
+             restored (and (buffer-live-p restored) (buffer-local-value 'niwa--session restored))))))))
+  (seal) nil t)
+
+(niwa-deftest niwa-view-audit-insert-history-link/sealed (:quiet t)
+  (niwa-batch-test--with-sealable
+    (let ((niwa-view-render-page-bytes 100000) (niwa-view-tool-group-collapse-threshold 100)
+          (niwa-view-render--search-pages (mapcar #'list (number-sequence 0 20000 8))))
+      (niwa-tools-register)
+      (niwa-batch-test--show-rows session data-buf ,seal)
+      (goto-char (point-min))
+      (goto-char (prop-match-beginning
+                  (text-property-search-forward 'niwa-view-tool-use-id "b1" #'equal)))
+      (niwa-view-toggle-section)
+      (should (search-forward "ERGEBNIS — 語" nil t))
+      (let (shown)
+        (cl-letf (((symbol-function 'niwa-view-audit-show-history) (lambda (id) (setq shown id))))
+          (funcall (get-text-property
+                    (text-property-not-all (point) (point-max) 'niwa-view-zone-activate nil)
+                    'niwa-view-zone-activate)))
+        (should (equal "exec-1" shown)))))
+  (seal) nil t)
+
+(niwa-deftest niwa-view-render--priority-turns/sealed (:quiet t)
+  (niwa-batch-test--with-sealable
+    (with-current-buffer data-buf
+      (let ((niwa-session-seal-threshold 10)) (should (niwa-session-seal-turn session data-buf))))
+    (niwa-view--full-rerender)
+    (let* ((origin (plist-get niwa-view-render--pages :origin))
+           (niwa-view-render--search-pages
+            (mapcar (lambda (offset) (list (+ origin offset))) (number-sequence 0 2000 8))))
+      ;; A redraw in the background draws the turn under the reader first.
+      (dolist (text '("Antwort 01" "Antwort 05" "Antwort 08"))
+        (niwa-view--full-rerender)
+        (goto-char (point-min))
+        (search-forward text)
+        (let ((priority (symbol-function 'niwa-view-render--priority-turns)) first)
+          (cl-letf (((symbol-function 'niwa-view-render--priority-turns)
+                     (lambda (turns &optional anchors-only)
+                       (let ((selected (funcall priority turns anchors-only)))
+                         (unless anchors-only (setq first selected))
+                         selected))))
+            (niwa-view-render-batched-full)
+            (cl-loop repeat 200 until first
+                     do (niwa-view-render--batch-step view-buf niwa-view-render--batch)))
+          (niwa-view-render-cancel-batch)
+          (should (= 1 (length first)))
+          (should (string-search text (niwa-batch-test--page-text (list :turns first) data-buf))))))))
+
 (niwa-deftest niwa-view-render--page-index/sealed-targets ()
   ,test
   (test)

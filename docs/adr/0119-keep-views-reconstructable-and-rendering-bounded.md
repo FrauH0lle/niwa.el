@@ -38,8 +38,9 @@ seal the prefix before the prompt of the oldest turn compaction would keep
 verbatim (`niwa-compact-evidence-tail-turns`, at least the newest turn). The cut snaps back to
 the start of its dialogue source and never passes a running execution row, so
 no provider group, tool batch or live execution is split; a long turn overshoots
-until it settles. Unsent input, the newest turn and anything still running stay
-in the buffer.
+until it settles. Unsent input, the newest turn and any running execution stay
+in the buffer. A running agent's start row may be sealed: views take its status
+from the session's saved agent entry, not from the row.
 
 A seal does not start a successor segment. The segment keeps its number, so
 root addresses (conversation, segment, character range) and the native

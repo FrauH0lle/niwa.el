@@ -652,16 +652,37 @@ Returns nil (verbatim) when no data buffer is attached, so
 (defun niwa-view--session-render-state-fingerprint (session)
   "Return state from SESSION that can affect cached tool renderings.
 
-Agent registry state is deliberately absent: agent handle status
-reaches a rendering only through render-data blocks patched into the
-transcript text, which the content term of the cache key already
-invalidates, while registry activity changes on every agent tick and
-would defeat the cache exactly when it matters.  New live-state
-dependencies must either ride a text patch or clear
-`niwa-view--tool-rendering-cache' at the mutation point."
+Agent registry state is deliberately absent: it changes on every agent
+tick and would defeat the cache exactly when it matters.  An agent handle's
+status is looked up when its rendering is inserted instead, by
+`niwa-view--rendering-agent-status'.  New live-state dependencies must do
+the same, ride a text patch or clear `niwa-view--tool-rendering-cache' at
+the mutation point."
   (when session
     (list           :plan-pending
           (and (niwa-session-pending-plan-approval session) t))))
+
+(defun niwa-view-agent-start-status (agent-id status)
+  "Return the current status of AGENT-ID, whose start row holds STATUS.
+A sealed row, or one started from Lisp, keeps the status it was written with.
+The session's transcript entry has the current one, also after a reopen.
+Return nil for an agent said to run that the session no longer retains."
+  (if-let* ((agent-id)
+            (session (or (bound-and-true-p niwa--session)
+                         (and (buffer-live-p niwa--data-buffer)
+                              (buffer-local-value 'niwa--session niwa--data-buffer)))))
+      (let* ((entry (assoc agent-id (niwa-session-agent-transcripts session)))
+             (status (if entry (plist-get (cdr entry) :status) status)))
+        (unless (and (eq status 'running)
+                     (not (cl-find agent-id (niwa-session-agent-registry session)
+                                   :key (lambda (pair) (niwa-agent-record-id (cdr pair))) :test #'equal)))
+          status))
+    status))
+
+(defun niwa-view--rendering-agent-status (rendering)
+  "Return the current status of agent RENDERING, which may be cached."
+  (niwa-view-agent-start-status (plist-get rendering :agent-id)
+                                (plist-get rendering :agent-status)))
 
 (defun niwa-view--stamp-agent-handle (start end rendering)
   "Stamp START..END with handle properties from RENDERING."
@@ -670,7 +691,7 @@ dependencies must either ride a text patch or clear
      start end
      `(niwa-view-agent-path ,agent-path
        niwa-view-agent-handle-p t
-       niwa-view-agent-status ,(plist-get rendering :agent-status)))))
+       niwa-view-agent-status ,(niwa-view--rendering-agent-status rendering)))))
 
 (defun niwa-view--rendering-header-face (rendering)
   "Return the face for RENDERING's visible header line."
@@ -679,7 +700,7 @@ dependencies must either ride a text patch or clear
     'niwa-view-handle-error)
    ((and (eq (or (plist-get rendering :vtype) 'tool-summary)
              'agent-handle)
-         (eq (plist-get rendering :agent-status) 'running))
+         (eq (niwa-view--rendering-agent-status rendering) 'running))
     'niwa-view-agent-running)
    (t 'niwa-view-tool-summary)))
 
@@ -736,7 +757,7 @@ Execution outcome remains independent of lifecycle and disclosure state."
                      (niwa-view--fit-group-header
                       (or (plist-get rendering :header) "Tool") rendering)
                    (or (plist-get rendering :header) "Tool")))
-         (status (plist-get rendering :agent-status))
+         (status (niwa-view--rendering-agent-status rendering))
          (tool-status (niwa-view--rendering-status rendering))
          (agent-p (eq vtype 'agent-handle))
          (prompt-p (eq vtype 'prompt-summary))

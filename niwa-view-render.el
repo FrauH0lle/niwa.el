@@ -198,9 +198,6 @@
 (declare-function niwa-view-render-sweep-responses "niwa-view-redraw" ())
 (declare-function niwa-view--response-summary "niwa-view-disclosure" (data-buf data-start data-end))
 
-;; `niwa-view-sealed-pages'
-(autoload 'niwa-view-render-source-buffer "niwa-view-sealed-pages")
-
 ;; `niwa-view-segments'
 (declare-function niwa-view-historical-segment-p
                   "niwa-view-segments" ())
@@ -3454,10 +3451,11 @@ EXPANDED means insert the disclosure body expanded."
                           (get-text-property
                            (car bounds) 'niwa-view-hook-context-events))
                      (and source
-                          (niwa-view-render-source-buffer source)
+                          (buffer-live-p
+                           (niwa-view-segments-display-buffer))
                           (niwa-view--hook-context-events-from-text
                            (niwa-view-disclosure-data-substring
-                            (niwa-view-render-source-buffer source)
+                            (niwa-view-segments-display-buffer)
                             (car source)
                             (cdr source))))))
          (collapsed (and bounds

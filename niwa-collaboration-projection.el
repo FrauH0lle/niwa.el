@@ -59,6 +59,9 @@
 (declare-function niwa-view-audit-displayed-p "niwa-view-audit" (record))
 (autoload 'niwa-view-audit-displayed-p "niwa-view-audit")
 
+;; `niwa-view-tool-render'
+(autoload 'niwa-view-agent-start-status "niwa-view-tool-render")
+
 (require 'niwa-activity-group)
 (require 'niwa-collaboration-artifact-projection)
 (require 'niwa-selection-address)
@@ -570,6 +573,17 @@ are exported, with one shared text/structure budget across the entire tree."
                                 (list :render-data data))
                                :render-data)
                             data))
+                    (data (if (and (eq (plist-get data :kind) 'collaboration-event)
+                                   (eq (plist-get data :event) 'started))
+                              (plist-put (copy-sequence data) :status
+                                         (pcase (niwa-collaboration--observe
+                                                 #'niwa-view-agent-start-status
+                                                 (plist-get data :agent-id) (plist-get data :status))
+                                           ('aborted 'cancelled)
+                                           ;; The browser marks a status it does not know neutrally.
+                                           ((or 'nil 'incomplete) 'unknown)
+                                           (status status)))
+                            data))
                     (result (or (and (equal name "bash")
                                      (niwa-collaboration--execution-output data))
                                 (and direct (equal name "bash")
@@ -588,11 +602,12 @@ are exported, with one shared text/structure budget across the entire tree."
                                    (plist-get rendering :child-calls)))
                     (header (plist-get rendering :header))
                     (status
-                     (pcase (or (and (memq (plist-get data :status) '(denied cancelled running warning))
+                     (pcase (or (and (memq (plist-get data :status) '(denied cancelled running warning unknown))
                                      (plist-get data :status))
                                 (niwa-view--rendering-status rendering data))
                        ('error "failed") ('denied "denied") ('cancelled "cancelled")
-                       ('running "running") ('warning "warning") (_ "completed")))
+                       ('running "running") ('warning "warning")
+                       ('unknown "unknown") (_ "completed")))
                     (row (list :id (text id 200) :name (text name 200)
                                :sourceId (text (if direct (plist-get direct :id) id) 200)
                                :groupable (if (and (not (plist-get rendering :coalesce-key))

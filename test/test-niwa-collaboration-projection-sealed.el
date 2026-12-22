@@ -288,6 +288,42 @@ PATH is the owner of a child transcript."
         (should (= reads niwa-session-seal-reads)))
       (test-niwa-sealed-projection--same (test-niwa-sealed-projection--uncut session buf)
                                          (niwa-collaboration--room-canonical-records room))))
+  :doc "a sealed agent start, direct or from Lisp, shows its agent's current status"
+  (test-niwa-sealed-projection--with-session
+    (insert "Starte ü\n")
+    (cl-flet ((facts (name) (list :kind 'collaboration-event :event 'started :path (concat "/root/" name)
+                                  :agent-id name :status 'running))
+              (statuses ()
+                (cl-loop with records = (niwa-collaboration--room-canonical-records room)
+                         for id in '("tool-s1" "tool-e1")
+                         for row = (cl-find id records :key (lambda (r) (plist-get r :id)) :test #'equal)
+                         collect (plist-get (plist-get row :presentation) :status)))
+              (settle (status)
+                (dolist (entry (niwa-session-agent-transcripts session))
+                  (setf (plist-get (cdr entry) :status) status))))
+      (test-niwa-sealed-projection--tool "s1" "agent-start" '(:task_name "a1" :message "m") "Gestartet" (facts "a1"))
+      (test-niwa-sealed-projection--tool
+       "e1" "eval" '(:expression "(niwa-call-tool \"agent-start\" :task_name \"a2\" :message \"m\")") "Result:\n{}"
+       (list :kind 'eval :direct-tool "agent-start" :status 'success
+             :calls (list (list :id "e1/1" :order 1 :tool "agent-start" :args '(:task_name "a2" :message "m")
+                                :status 'success :result "{}" :render-data (facts "a2")))))
+      (insert (propertize "Läuft\n" 'gptel 'response))
+      (setf (niwa-session-agent-transcripts session)
+            (cl-loop for name in '("a1" "a2") collect (list name :agent-path (concat "/root/" name) :status 'running)))
+      (test-niwa-sealed-projection--seal session buf 0 4)
+      ;; The session retains no such agent yet.
+      (should (equal '("unknown" "unknown") (statuses)))
+      (setf (niwa-session-agent-registry session)
+            (cl-loop for name in '("a1" "a2") for path = (concat "/root/" name)
+                     collect (cons path (niwa-agent-record--create :id name :path path :activity 'running))))
+      (should (equal '("running" "running") (statuses)))
+      (pcase-dolist (`(,status . ,shown) '((error . "failed") (aborted . "cancelled") (incomplete . "unknown")))
+        (settle status)
+        (should (equal (list shown shown) (statuses))))
+      (settle 'completed)
+      (should (equal '("completed" "completed") (statuses)))
+      (test-niwa-sealed-projection--same (test-niwa-sealed-projection--uncut session buf)
+                                         (niwa-collaboration--room-canonical-records room))))
   :doc "an edited artifact updates its sealed card without reading the part"
   (test-niwa-sealed-projection--with-session
     (let ((path (file-name-concat (niwa-artifact-store-directory (niwa-session-workspace session))

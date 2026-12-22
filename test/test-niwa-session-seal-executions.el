@@ -186,23 +186,55 @@ Seal the completion when SEAL."
     (ert-info ((format "sealed %S" seal))
       (should (equal "Auftrag — ü" (test-niwa-session-seal-executions--received seal))))))
 
-(niwa-deftest niwa-session-seal--cut/running-agent (:quiet t)
+(niwa-deftest niwa-session-seal--cut/running-work (:quiet t)
   (test-niwa-session-seal-executions--with-root
    (lambda (session buffer)
-     (let ((record (niwa-agent-record--create :id "a1" :path "/root/a1" :parent-path "/root" :activity 'running)))
+     (cl-flet ((start (id facts)
+                 (niwa--insert-user-turn (format "Starte %s — ü" id))
+                 (insert (test-niwa-session-seal-executions--row id facts)
+                         (propertize "Gestartet\n" 'gptel 'response)))
+               (tail () (let ((cut (niwa-session-seal--cut buffer)))
+                          (buffer-substring-no-properties cut (min (point-max) (+ cut 9))))))
        (test-niwa-session-seal-executions--turns 0 2)
-       (niwa--insert-user-turn "Starte — ü")
-       (insert (test-niwa-session-seal-executions--row
-                "s1" '(:kind collaboration-event :event started :path "/root/a1" :agent-id "a1" :status running))
-               (propertize "Gestartet\n" 'gptel 'response))
-       (test-niwa-session-seal-executions--turns 3 8)
-       (setf (niwa-session-agent-registry session) (list (cons "/root/a1" record)))
-       (let ((running (niwa-session-seal--cut buffer)))
-         (should (integerp running))
-         (should (string-prefix-p "Starte" (buffer-substring-no-properties running (point-max))))
-         ;; A settled agent no longer changes its row.
-         (setf (niwa-agent-record-activity record) 'idle)
-         (should (< running (niwa-session-seal--cut buffer))))))))
+       (start "s1" '(:kind collaboration-event :event started :path "/root/a1" :agent-id "a1" :status running))
+       (test-niwa-session-seal-executions--turns 3 5)
+       (start "x1" '(:kind bash :execution-id "e1" :state running :live-execution-p t))
+       (test-niwa-session-seal-executions--turns 6 9)
+       (setf (niwa-session-agent-registry session)
+             (list (cons "/root/a1" (niwa-agent-record--create :id "a1" :path "/root/a1" :activity 'running))))
+       ;; A running agent's row is sealed; a running execution's stays.
+       (should (equal "Starte x1" (tail)))
+       (should (niwa-tool-render-data-update buffer "x1" '(:state completed :live-execution-p nil)))
+       (should (string-prefix-p "Frage 7" (tail)))))))
+
+;; A Fork retains no agents, so none of its rows runs.
+(niwa-deftest niwa-session-fork-create/sealed-agent-start (:quiet t)
+  (dolist (seal '(nil t))
+    (dolist (status '(running completed))
+      (ert-info ((format "%s, sealed %S" status seal))
+        (test-niwa-session-seal-executions--with-root
+         (lambda (session buffer)
+           (niwa--insert-user-turn "Starte — ü")
+           (insert (test-niwa-session-seal-executions--row
+                    "s1" '(:kind collaboration-event :event started :path "/root/a1" :agent-id "a1" :status running))
+                   (propertize "Gestartet\n" 'gptel 'response))
+           (setf (niwa-session-turn-count session) 1
+                 (niwa-session-agent-transcripts session)
+                 (list (list "a1" :agent-path "/root/a1" :status status :parent-turn 1)))
+           (test-niwa-session-seal-executions--turns 0 7)
+           (setf (niwa-session-turn-count session) 8)
+           (test-niwa-session-seal-executions--settle session buffer seal)
+           (let ((child (cl-letf (((symbol-function 'niwa--run-session-start-hooks) #'ignore)
+                                  ((symbol-function 'niwa-model-apply-session-policy) #'ignore))
+                          (niwa-session-fork-create
+                           buffer (niwa-session-rewind-resolve-fork-target session '(:fork-point-id "fork-6"))
+                           'conversation))))
+             (unwind-protect
+                 (with-current-buffer child
+                   (should (assoc "a1" (niwa-session-agent-transcripts niwa--session)))
+                   (should (eq (and (eq status 'completed) status) (niwa-view-agent-start-status "a1" 'running))))
+               (test-niwa-session-persistence--release-and-kill
+                child (buffer-local-value 'niwa--session child))))))))))
 
 (provide 'test-niwa-session-seal-executions)
 ;;; test-niwa-session-seal-executions.el ends here
