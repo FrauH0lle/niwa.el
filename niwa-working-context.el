@@ -77,6 +77,7 @@
 
 ;; `niwa-shared-conversation'
 (autoload 'niwa-shared-conversation-ranges "niwa-shared-conversation")
+(autoload 'niwa-shared-conversation-sealed-ranges "niwa-shared-conversation")
 
 ;; `niwa-tool-registry'
 (autoload 'niwa-tool-for-gptel "niwa-tool-registry")
@@ -164,16 +165,19 @@ NATIVE allows Claude to check the same transcript boundary independently."
        (or (not info)
            (and (niwa-working-context-editable-payload-p (plist-get info :data))
                 (niwa-working-context--live-eval-p (plist-get info :tools))))
-       (not (niwa-shared-conversation-ranges))))
+       (not (or (niwa-shared-conversation-sealed-ranges) (niwa-shared-conversation-ranges)))))
 
 (defun niwa-working-context-resolve (&optional groups limit)
   "Resolve the owned selection once for this operation.
 At an edit boundary LIMIT include the whole dialogue proof, even for
-an initial edit.  GROUPS can supply already collected tool batches."
+an initial edit.  GROUPS can supply already collected tool batches.
+A sealed prefix supplies the receipt and projection need it holds."
   (let* ((begin (niwa-working-context--begin))
          (pending niwa-working-context--pending)
          (end (or limit (point-max)))
-         owned project dispatches)
+         (owned (plist-get niwa-selection-sealed :receipt))
+         (project (plist-get niwa-selection-sealed :project))
+         dispatches)
     (dolist (span (niwa-transcript-audit-buffer-spans nil (point-min) end #'niwa-selection-fail))
       (let ((record (plist-get span :record)))
         (pcase (plist-get record :type)
@@ -201,6 +205,7 @@ an initial edit.  GROUPS can supply already collected tool batches."
   "Verify TX at LIMIT against current dialogue and optional GROUPS."
   (let ((now (niwa-working-context-resolve groups limit)))
     (unless (and (equal (plist-get tx :record) (plist-get now :record))
+                 (equal (plist-get tx :sealed) (plist-get now :sealed))
                  (equal (plist-get tx :sources) (plist-get now :sources)))
       (error "Stale working context edit"))
     now))
@@ -250,10 +255,10 @@ through the last dispatch.  Both copies expire when this Eval finishes."
                    (limit (if native (or (plist-get info :niwa-native-edit-limit) (plist-get info :position))
                             (plist-get info :niwa-history-start)))
                    (resolved (niwa-working-context-resolve nil limit)))
-              (dolist (field '(:record :sources :old :groups)) (plist-put tx field (plist-get resolved field)))
+              (dolist (field '(:record :sealed :sources :old :groups)) (plist-put tx field (plist-get resolved field)))
               (plist-put tx :limit (copy-marker limit nil))
               (plist-put tx :visible
-                         (vconcat [nil] (mapcar #'niwa-working-context--visible (plist-get resolved :sources))))))
+                         (vconcat [nil] (mapcar #'niwa-working-context--visible (niwa-selection-sources resolved))))))
           (let ((buffer (generate-new-buffer " *niwa working context*")))
             (plist-put tx key buffer)
             (with-current-buffer buffer

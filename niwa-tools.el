@@ -20,6 +20,7 @@
 
 (require 'niwa-structs)
 (require 'niwa-attachment)
+(require 'niwa-selection-address)
 (autoload 'niwa-selection-prompt-images "niwa-selection")
 (autoload 'niwa-selection-steering "niwa-selection")
 (autoload 'niwa-history-stage-media "niwa-history")
@@ -1096,6 +1097,8 @@ function; the caller claims what it emits with
              (router-mail (and current (plist-get (niwa-engine-info current) :niwa-router-mail)))
              repeated fresh)
         (with-current-buffer buffer
+          (dolist (id (plist-get niwa-selection-sealed :mail))
+            (puthash id t delivered))
           (dolist (span (niwa-transcript-audit-buffer-spans 'mailbox-receipt))
             (when-let* ((id (plist-get (plist-get span :record) :id)))
               (puthash id t delivered))))

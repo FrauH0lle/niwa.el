@@ -1172,7 +1172,7 @@
                                  [header-line mouse-1])))
         (funcall command (list 'mouse-1 (list window 'header-line '(10 . 0) 0
                                               (cons line 10))))
-        (should (equal (list (list 3 42 window)) calls))
+        (should (equal (list (list 3 42 window nil)) calls))
         ;; The label carries no target.
         (funcall command (list 'mouse-1 (list window 'header-line '(1 . 0) 0
                                               (cons line 1))))

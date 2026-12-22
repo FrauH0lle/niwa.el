@@ -27,10 +27,15 @@
 (declare-function gptel-mode "ext:gptel" (&optional arg))
 (defvar gptel--markdown-block-map)
 (defvar gptel-system-prompt)
+(defvar niwa-selection-sealed)
 
 ;; `niwa-coordination'
 (declare-function niwa-coordination-acknowledged-mail-ids "niwa-coordination" (session ids))
 (autoload 'niwa-coordination-acknowledged-mail-ids "niwa-coordination")
+
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-turn "niwa-session-seal")
+(autoload 'niwa-session-seal--skip "niwa-session-seal")
 
 ;; `niwa-agent-conversation'
 (declare-function niwa-agent-conversation-fenced-p
@@ -397,14 +402,16 @@ Segments are zero-padded to four digits (`segment-0001.chat.org')."
 (defvar-local niwa-session--inspection-buffer-p nil
   "Non-nil in a read-only archived-segment inspection buffer.")
 
-(defun niwa-session-artifacts-source-range (logical end &optional child-segment)
+(defun niwa-session-artifacts-source-range (logical end &optional child-segment begin)
   "Return LOGICAL's source range through END, or nil for non-transcripts.
-END counts decoded body characters.  CHILD-SEGMENT numbers a live child."
+END counts decoded body characters.  CHILD-SEGMENT numbers a live child.
+BEGIN is the logical offset of a sealed part or a sealed segment's tail."
   (when-let* ((identity (and logical (niwa-selection-identity logical nil)))
-              (epoch (if (equal logical (car identity)) (or child-segment 1) (cdr identity))))
-    (unless (and (natnump end) (integerp epoch) (> epoch 0))
+              (epoch (if (equal logical (car identity)) (or child-segment 1) (cdr identity)))
+              (begin (or begin 0)))
+    (unless (and (natnump end) (natnump begin) (integerp epoch) (> epoch 0))
       (error "Invalid transcript range: %s" logical))
-    (list :conversation (car identity) :segment epoch :begin 0 :end end)))
+    (list :conversation (car identity) :segment epoch :begin begin :end (+ begin end))))
 
 (defun niwa-session-artifacts-source-length (content)
   "Count decoded characters in CONTENT after the leading properties drawer."
@@ -422,11 +429,12 @@ and child identity against EPOCHS.  Actual reads use that validated
 identity but require the extent to match the decoded transcript."
   (let ((range (plist-get properties :range)))
     (if (niwa-session-artifacts-source-range logical 0)
-        (and range
+        (and range (natnump (plist-get range :begin)) (natnump (plist-get range :end))
              (equal range (niwa-session-artifacts-source-range
                            logical (if content (niwa-session-artifacts-source-length content)
-                                     (plist-get range :end))
-                           (if epochs (gethash logical epochs) (plist-get range :segment)))))
+                                     (- (plist-get range :end) (plist-get range :begin)))
+                           (if epochs (gethash logical epochs) (plist-get range :segment))
+                           (plist-get range :begin))))
       (not (plist-member properties :range)))))
 
 (defun niwa-session-artifacts--verified-bytes (publication logical)
@@ -480,6 +488,20 @@ recorded hash; fixed portable caches are never an authority fallback."
       (and (> number 0)
            (equal logical (format "segment-%04d.chat.org" number))
            number))))
+
+(defun niwa-session-artifacts-part-name (segment part &optional index)
+  "Return root SEGMENT's sealed PART name, or its INDEX name."
+  (format "segment-%04d.p%04d.%s" segment part (if index "index.eld" "sealed.org")))
+
+(defun niwa-session-artifacts-part-number (logical)
+  "Return (SEGMENT . PART) for a canonical sealed root part LOGICAL, or nil."
+  (when (and (stringp logical)
+             (string-match "\\`segment-\\([0-9]+\\)\\.p\\([0-9]+\\)\\.sealed\\.org\\'" logical))
+    (let ((segment (string-to-number (match-string 1 logical)))
+          (part (string-to-number (match-string 2 logical))))
+      (and (> segment 0) (> part 0)
+           (equal logical (niwa-session-artifacts-part-name segment part))
+           (cons segment part)))))
 
 (defun niwa-session-artifacts--cold-segments (publication)
   "Return authoritative segment logical names in numeric order.
@@ -2265,19 +2287,29 @@ and returns nil.  A strict synchronous caller must retry after allocation."
         (niwa-session-artifacts-defer-first-save
          session (niwa-session-persistence-authoritative-buffer buffer))
         nil)
-    (niwa-session-artifacts--call-with-first-allocation
-     session
-     (lambda ()
-       ;; Explicitly synchronous: drain async work before anything is captured.
-       (niwa-session-artifacts--barrier session token)
-       (niwa-session-artifacts-call-with-checkpoint
-        session
-        (lambda ()
-          (niwa-telemetry-measure
-           session 'session-save 0
-           (lambda ()
-             (niwa-session-artifacts--save session buffer settled force token))
-           :kind 'full :settled (and settled t))))))))
+    (prog1
+        (niwa-session-artifacts--call-with-first-allocation
+         session
+         (lambda ()
+           ;; Explicitly synchronous: drain async work before anything is captured.
+           (niwa-session-artifacts--barrier session token)
+           (niwa-session-artifacts-call-with-checkpoint
+            session
+            (lambda ()
+              (niwa-telemetry-measure
+               session 'session-save 0
+               (lambda ()
+                 (niwa-session-artifacts--save session buffer settled force token))
+               :kind 'full :settled (and settled t))))))
+      (when-let* (settled
+                  (root (niwa-session-persistence-authoritative-buffer buffer))
+                  ((eq root (niwa-session-root-buffer session))))
+        (condition-case err
+            (niwa-session-seal-turn session root)
+          ;; A pending publication retries the seal batch itself.
+          (error (unless (niwa-session-pending-publication session)
+                   (with-current-buffer root
+                     (niwa-session-seal--skip session (error-message-string err))))))))))
 
 (defun niwa-session-artifacts--save (session buffer settled force &optional token)
   "Save SESSION from BUFFER as `niwa-session-artifacts-save' documents.
@@ -2823,73 +2855,77 @@ user\\='s view, by contrast, sees a foldable block."
 When SESSION is non-nil, refresh its SEGMENT index against the exact returned
 text.  SEGMENT defaults to SESSION's current segment.  Index preparation uses
 a private copy, so a failed preparation leaves SESSION unchanged."
-  (with-temp-buffer
-    (setq buffer-file-coding-system coding)
-    (insert text)
-    (let ((org-agenda-file-menu-enabled nil))
-      (org-mode))
-    (niwa-transcript-restore-properties t)
-    (org-entry-put (point-min) "NIWA_SEGMENT_FINALIZED_AT"
-                   (format-time-string "%FT%H-%M-%S"))
-    (niwa-session-artifacts-stabilize-gptel-bounds)
-    (when session
-      (let* ((segment (or segment (niwa-session-current-segment session)))
-             (candidate (copy-sequence session))
-             (index (copy-tree (niwa-session-prompt-index session)))
-             (fork-points
-              (niwa-session-artifacts-fork-point-spans (current-buffer))))
-        ;; A refresh must never silently erase a previously indexed completion.
-        ;; Continuations can live on an earlier prompt even when this segment
-        ;; now contains later prompts of its own.
-        (dolist (entry index)
-          (dolist (prompt (cdr entry))
-            (let* ((continuation (plist-get prompt :continuation))
-                   (source (cond
-                            ((eql (plist-get continuation :segment) segment)
-                             continuation)
-                            ((eql (car entry) segment) prompt)))
-                   (id (plist-get source :fork-point-id)))
-              (when id
-                (let ((span (cl-find id fork-points
-                                     :key (lambda (record)
-                                            (plist-get record :fork-point-id))
-                                     :test #'equal)))
-                  (unless span
-                    (error "Completed turn is missing from finalized segment"))
-                  (when (eq source continuation)
-                    (plist-put continuation :start
-                               (niwa-session-artifacts--continuation-start
-                                (current-buffer)))
-                    (plist-put continuation :transcript-cutoff
-                               (plist-get span :transcript-cutoff))))))))
-        (setf (niwa-session-current-segment candidate) segment
-              (niwa-session-prompt-index candidate) index)
-        (niwa-session-artifacts-update-prompt-index candidate (current-buffer))
-        (let ((refreshed (cdr (assoc segment
-                                    (niwa-session-prompt-index candidate)))))
-          (dolist (prompt (cdr (assoc segment
-                                     (niwa-session-prompt-index session))))
-            (when-let* ((id (plist-get prompt :fork-point-id)))
-              (unless (cl-find id refreshed
-                               :key (lambda (entry) (plist-get entry :fork-point-id))
-                               :test #'equal)
-                (error "Completed turn is no longer indexed in finalized segment")))
-            ;; Recovery can finalize a predecessor whose turn has already
-            ;; completed in a successor.  Reindexing its prompt must retain
-            ;; that separate segment's completion coordinates unchanged.
-            (when-let* ((continuation (plist-get prompt :continuation))
-                        ((not (eql segment (plist-get continuation :segment)))))
-              (let ((replacement
-                     (cl-find (plist-get prompt :file-turn) refreshed
-                              :key (lambda (entry) (plist-get entry :file-turn)))))
-                (unless replacement
-                  (error "Continued turn is no longer indexed in finalized segment"))
-                (when-let* ((id (plist-get prompt :exchange-id)))
-                  (plist-put replacement :exchange-id id))
-                (plist-put replacement :continuation (copy-tree continuation))))))
-        (setf (niwa-session-prompt-index session)
-              (niwa-session-prompt-index candidate))))
-    (buffer-string)))
+  (let ((sealed niwa-selection-sealed))
+    (with-temp-buffer
+      (setq buffer-file-coding-system coding)
+      (insert text)
+      (let ((org-agenda-file-menu-enabled nil))
+	(org-mode))
+      (niwa-transcript-restore-properties t)
+      (org-entry-put (point-min) "NIWA_SEGMENT_FINALIZED_AT"
+                     (format-time-string "%FT%H-%M-%S"))
+      (niwa-session-artifacts-stabilize-gptel-bounds)
+      (when session
+	(let* ((segment (or segment (niwa-session-current-segment session)))
+               (candidate (copy-sequence session))
+               (index (copy-tree (niwa-session-prompt-index session)))
+               (fork-points
+		(niwa-session-artifacts-fork-point-spans (current-buffer))))
+          ;; A refresh must never silently erase a previously indexed completion.
+          ;; Continuations can live on an earlier prompt even when this segment
+          ;; now contains later prompts of its own.
+          (dolist (entry index)
+            (dolist (prompt (cdr entry))
+              (let* ((continuation (plist-get prompt :continuation))
+                     (source (cond
+                              ((eql (plist-get continuation :segment) segment)
+                               continuation)
+                              ((eql (car entry) segment) prompt)))
+                     (id (plist-get source :fork-point-id)))
+		;; A sealed completion stays in its part.
+		(when (and id (not (plist-get source :part)))
+                  (let ((span (cl-find id fork-points
+                                       :key (lambda (record)
+                                              (plist-get record :fork-point-id))
+                                       :test #'equal)))
+                    (unless span
+                      (error "Completed turn is missing from finalized segment"))
+                    (when (eq source continuation)
+                      (plist-put continuation :start
+				 (niwa-session-artifacts--continuation-start
+                                  (current-buffer)))
+                      (plist-put continuation :transcript-cutoff
+				 (plist-get span :transcript-cutoff))))))))
+          (setf (niwa-session-current-segment candidate) segment
+		(niwa-session-prompt-index candidate) index)
+          ;; TEXT is the calling transcript's, so its sealed parts stay indexed.
+          (setq-local niwa-selection-sealed sealed)
+          (niwa-session-artifacts-update-prompt-index candidate (current-buffer))
+          (let ((refreshed (cdr (assoc segment
+                                       (niwa-session-prompt-index candidate)))))
+            (dolist (prompt (cdr (assoc segment
+					(niwa-session-prompt-index session))))
+              (when-let* ((id (plist-get prompt :fork-point-id)))
+		(unless (cl-find id refreshed
+				 :key (lambda (entry) (plist-get entry :fork-point-id))
+				 :test #'equal)
+                  (error "Completed turn is no longer indexed in finalized segment")))
+              ;; Recovery can finalize a predecessor whose turn has already
+              ;; completed in a successor.  Reindexing its prompt must retain
+              ;; that separate segment's completion coordinates unchanged.
+              (when-let* ((continuation (plist-get prompt :continuation))
+                          ((not (eql segment (plist-get continuation :segment)))))
+		(let ((replacement
+                       (cl-find (plist-get prompt :file-turn) refreshed
+				:key (lambda (entry) (plist-get entry :file-turn)))))
+                  (unless replacement
+                    (error "Continued turn is no longer indexed in finalized segment"))
+                  (when-let* ((id (plist-get prompt :exchange-id)))
+                    (plist-put replacement :exchange-id id))
+                  (plist-put replacement :continuation (copy-tree continuation))))))
+          (setf (niwa-session-prompt-index session)
+		(niwa-session-prompt-index candidate))))
+      (buffer-string))))
 
 (defun niwa-session-artifacts--publish-remote-segment-transition
     (session buffer old-segment old-text new-segment new-text checkpoint
@@ -2906,6 +2942,8 @@ CHECKPOINT carries the identities and root fields frozen with these segments."
       (let ((inhibit-read-only t))
         (erase-buffer)
         (insert new-text))
+      ;; The successor segment starts unsealed.
+      (setq-local niwa-selection-sealed nil)
       ;; Keep the live transition installed if publication becomes pending.
       ;; Retry can then publish the exact state represented in memory.
       (setq buffer-file-name new-segment
@@ -2991,6 +3029,7 @@ AFTER-REWRITE observes the retained or restored buffer."
             (tail-prompt-count
              (niwa-session-artifacts--prompt-count-in-text tail-text))
             (old-prompt-index (copy-tree (niwa-session-prompt-index session)))
+            (old-sealed niwa-selection-sealed)
             checkpoint
             old-freeze-tick
             committed
@@ -3157,6 +3196,7 @@ AFTER-REWRITE observes the retained or restored buffer."
                  (let ((inhibit-read-only t))
                    (erase-buffer)
                    (insert old-text))
+                 (setq-local niwa-selection-sealed old-sealed)
                  (when after-rewrite (funcall after-rewrite nil))
                  (niwa-session-artifacts--set-visited-segment-file
                   old-segment)
@@ -3197,6 +3237,7 @@ CLEAR also closes the current chat and rearms automatic naming."
             (old-naming-state (niwa-session-naming-state session))
             (old-naming-input (niwa-session-naming-input session))
             (old-prompt-index (copy-tree (niwa-session-prompt-index session)))
+            (old-sealed niwa-selection-sealed)
             (old-chapters (copy-tree (niwa-session-chapters session)))
             old-instructions
             capture committed checkpoint old-freeze-tick
@@ -3314,6 +3355,7 @@ CLEAR also closes the current chat and rearms automatic naming."
                    (let ((inhibit-read-only t))
                      (erase-buffer)
                      (insert old-text))
+                   (setq-local niwa-selection-sealed old-sealed)
                    (niwa-session-artifacts--set-visited-segment-file
                     old-segment)
                    (goto-char (min old-point (point-max)))

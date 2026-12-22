@@ -568,7 +568,9 @@ so backend parsers read its call metadata once and retain the entire result."
            (end (or (car arguments) (point)))
            (resolved (save-excursion (save-restriction (widen) (niwa-working-context-resolve))))
            (ancestor (and niwa--agent-invocation (min end (or (niwa-working-context--begin) end))))
-           (project (plist-get resolved :project)))
+           ;; gptel would drop the sealed prefix; a region or narrowing excludes it anyway.
+           (project (or (plist-get resolved :project)
+                        (and niwa-selection-sealed (not (use-region-p)) (not (buffer-narrowed-p))))))
       (when (and project (or (use-region-p) (buffer-narrowed-p)
                              (< end (or (plist-get resolved :end) end))
                              (cl-some (lambda (pair) (< (car pair) end (cdr pair)))

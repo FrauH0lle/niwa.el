@@ -65,7 +65,27 @@
 (autoload 'niwa-instruction-store-sync "niwa-persistence")
 (defvar niwa-instruction-store--inhibit)
 
+;; `niwa-session-seal'
+(declare-function niwa-session-seal-restore "niwa-session-seal" (session &optional segment))
+(declare-function niwa-session-seal-frame "niwa-session-seal" (session segment parts))
+(declare-function niwa-session-seal-part-text "niwa-session-seal" (part))
+(declare-function niwa-session-seal-join "niwa-session-seal" (parts tail))
+(declare-function niwa-session-seal-begins "niwa-session-seal" (directory))
+(autoload 'niwa-session-seal-restore "niwa-session-seal")
+(autoload 'niwa-session-seal-frame "niwa-session-seal")
+(autoload 'niwa-session-seal-part-text "niwa-session-seal")
+(autoload 'niwa-session-seal-join "niwa-session-seal")
+(autoload 'niwa-session-seal-begins "niwa-session-seal")
+(defvar niwa-selection-sealed)
+(defvar niwa--session)
+
 ;; `niwa-session-artifacts'
+(declare-function niwa-session-artifacts-part-name "niwa-session-artifacts" (segment part &optional index))
+(declare-function niwa-session-artifacts-part-number "niwa-session-artifacts" (logical))
+(declare-function niwa-session-artifacts-segment-number "niwa-session-artifacts" (logical))
+(autoload 'niwa-session-artifacts-part-name "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-part-number "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-segment-number "niwa-session-artifacts")
 (declare-function niwa-session-artifacts--live-sidecar "niwa-session-artifacts" (session &optional data-buffer))
 (declare-function niwa-session-artifacts--read-published-artifact "niwa-session-artifacts" (publication logical))
 (declare-function niwa-session-artifacts-assert-mutation-authority "niwa-session-artifacts" (session &optional buffer))
@@ -416,6 +436,23 @@ When BEFORE-TURN is non-nil, discard TARGET itself as well as later text."
             ;; this scratch buffer, so gptel's org config restore is
             ;; deliberately not involved.
             (niwa-transcript-restore-properties)))
+        (niwa-session-seal-restore session segment-n)
+        (let* ((parts (plist-get niwa-selection-sealed :parts))
+               (kept (cl-position (plist-get target :part) parts
+                                  :key (lambda (part) (plist-get part :logical)) :test #'equal))
+               (pos (plist-get target :pos)))
+          ;; A target in a sealed part unseals that part and every later one.
+          (when kept
+            (let ((texts (let ((niwa--session session))
+                           (mapcar #'niwa-session-seal-part-text (nthcdr kept parts))))
+                  (part (nth kept parts))
+                  (tail (buffer-string)))
+              (setq pos (- pos (- (1+ (length (car texts)))
+                                  (- (plist-get part :end) (plist-get part :begin)))))
+              (erase-buffer)
+              (insert (niwa-session-seal-join texts tail))
+              (setq pos (+ pos (niwa-session-artifacts-content-start (current-buffer))))
+              (setq-local niwa-selection-sealed (niwa-session-seal-frame session segment-n kept))))
         (let* ((id (plist-get target :fork-point-id))
                (fork-point
                 (cl-find id
@@ -425,12 +462,12 @@ When BEFORE-TURN is non-nil, discard TARGET itself as well as later text."
                                 (plist-get entry :fork-point-id))
                          :test #'equal))
                (cutoff (if before-turn
-                           (plist-get target :pos)
+                           pos
                          (plist-get fork-point :transcript-cutoff))))
           (unless cutoff
             (error "Rewind target is missing from segment %d" segment-n))
           (when (< cutoff (point-max))
-            (delete-region cutoff (point-max))))
+            (delete-region cutoff (point-max)))))
         (niwa-transcript-restore-properties t)
         (niwa-session-artifacts-strip-gptel-config-properties)
         (niwa-session-rewind--strip-blank-transcript-properties)
@@ -913,7 +950,8 @@ TARGET identifies the retained segment and turn."
         (when
             (or
              (and (string-match
-                   "\\`segment-\\([0-9]+\\)\\.chat\\.org\\'" logical)
+                   "\\`segment-\\([0-9]+\\)\\.\\(?:chat\\.org\\|p[0-9]+\\.\\(?:sealed\\.org\\|index\\.eld\\)\\)\\'"
+                   logical)
                   (> (string-to-number (match-string 1 logical))
                      target-segment))
              (and (string-prefix-p "agents/" logical)
@@ -976,13 +1014,15 @@ BUFFER contains the already trimmed last segment of the retained history."
                       (when (and (stringp id)
                                  (or (string-prefix-p "request:" id) (string-prefix-p "report:" id)))
                         (cl-pushnew id ids :test #'equal))))))
-      (dolist (path (directory-files directory t "\\`segment-[0-9]+\\.chat\\.org\\'"))
+      (dolist (path (directory-files directory t "\\`segment-[0-9]+\\.\\(?:chat\\|p[0-9]+\\.sealed\\)\\.org\\'"))
         (unless (equal path last)
           (with-temp-buffer
             (insert-file-contents path)
             (delay-mode-hooks (org-mode))
             (niwa-transcript-restore-properties)
-            (collect-ids (niwa-session-artifacts-segment-number (file-name-nondirectory path))))))
+            (let ((name (file-name-nondirectory path)))
+              (collect-ids (or (niwa-session-artifacts-segment-number name)
+                               (car (niwa-session-artifacts-part-number name))))))))
       (with-current-buffer buffer (collect-ids (niwa-session-current-segment candidate))))
     (when ids
       (cl-set-difference ids (niwa-coordination-acknowledged-mail-ids session ids) :test #'equal))))
@@ -1012,6 +1052,14 @@ publication control directories are never copied."
     (niwa-session-persistence-write-current-buffer-atomically
      buffer-file-name)
     (set-buffer-modified-p nil))
+  ;; Parts at and after a sealed target now belong to its tail.
+  (cl-loop with segment = (plist-get target :segment)
+           for part from (1+ (length (plist-get (buffer-local-value 'niwa-selection-sealed staging-buffer)
+                                                :parts)))
+           for path = (expand-file-name (niwa-session-artifacts-part-name segment part) staging-path)
+           while (file-exists-p path)
+           do (delete-file path)
+           (delete-file (expand-file-name (niwa-session-artifacts-part-name segment part t) staging-path)))
   (cl-loop for segment from (1+ (plist-get target :segment))
            to (or (niwa-session-current-segment session) 1)
            for path = (niwa-session-artifacts-segment-path
@@ -1044,6 +1092,7 @@ replacing SESSION's live lease runtime."
   (niwa--with-gc-busy
     (let* ((save-path (niwa-session-save-path session))
            (sidecar-name "session.meta.eld")
+           (begins (niwa-session-seal-begins staging-path))
            artifacts)
       (dolist (path (sort (directory-files-recursively staging-path ".*")
                           #'string<))
@@ -1053,8 +1102,11 @@ replacing SESSION's live lease runtime."
             ;; The staged file is handed over whole: reading every artifact
             ;; into a string doubled a large Save As's allocation.
             (push
-             (list :path (expand-file-name logical save-path)
-                   :source-file path)
+             (append (list :path (expand-file-name logical save-path)
+                           :source-file path)
+                     ;; A replacement keeps no committed range to inherit.
+                     (when-let* ((begin (assoc logical begins)))
+                       (list :begin (cdr begin))))
              artifacts))))
       ;; Input can arrive while confirming a rewind or preparing native history.
       (when state
@@ -1099,6 +1151,7 @@ step that fails afterwards has to name its own frame."
       ;; not have to change, so the retained leading blank lines still
       ;; carry the discarded turns' transcript properties.
       (niwa-session-rewind--strip-blank-transcript-properties)
+      (niwa-session-seal-restore session)
       (setq buffer-file-name
             (niwa-session-artifacts-segment-path
              (niwa-session-save-path session)

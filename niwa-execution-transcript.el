@@ -11,6 +11,7 @@
 
 (eval-when-compile (require 'cl-lib))
 (require 'niwa-tool-render-data)
+(require 'niwa-selection-address)
 (require 'niwa-transcript-audit)
 (require 'niwa-utilities)
 
@@ -66,6 +67,10 @@
   "niwa-session-persistence")
 (autoload 'niwa-session-persistence-checkpoints-active-p
   "niwa-session-persistence")
+
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-records "niwa-session-seal")
+(autoload 'niwa-session-seal-render-data "niwa-session-seal")
 
 ;; `niwa-transcript-restore'
 (declare-function niwa-transcript-restore-properties
@@ -441,7 +446,11 @@ Inspect archived records once per call, only when a live row is missing."
                                        (puthash id record archived))))))))
                          (copy-tree
                           (plist-get (gethash tool-use-id archived)
-                                     :render-data)))))
+                                     :render-data)))
+                       ;; A rotation of a sealed transcript archives its sealed rows too.
+                       (when (buffer-live-p data-buffer)
+                         (with-current-buffer data-buffer
+                           (and niwa-selection-sealed (niwa-session-seal-render-data tool-use-id))))))
                   ((or (plist-get render-data :execution-id)
                        (plist-get render-data :live-execution-p))))
         ;; Public execution facts exist even without a view.  A renderer's
@@ -515,10 +524,18 @@ Inspect archived records once per call, only when a live row is missing."
                  :render-data)))
           (copy-tree
            (gethash tool-use-id
-                    (niwa-execution-transcript--completion-index)))))))
+                    (niwa-execution-transcript--completion-index)))
+          ;; Only a row on a sealed page asks for a sealed completion.
+          (and niwa-selection-sealed
+               (plist-get
+                (car (niwa-session-seal-records
+                      (lambda (stub)
+                        (and (eq (plist-get stub :type) 'execution-completion)
+                             (equal tool-use-id (plist-get stub :tool-use-id))))))
+                :render-data))))))
 
 (defun niwa-execution-transcript--completion-index ()
-  "Return the current buffer's newest completion render data by tool-use id.
+  "Return the buffer's newest unsealed completion render data by tool-use id.
 A view asks once per bash row on every streamed update; parsing the whole
 transcript for each question made long turns quadratic.  Rebuild only
 after the text changes."

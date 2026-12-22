@@ -66,7 +66,22 @@
 
 ;; `niwa-view-redraw'
 (declare-function niwa-view-render-ensure-source "niwa-view-redraw" (position &optional owned))
+(declare-function niwa-view-render-origin "niwa-view-redraw" (buffer))
+(declare-function niwa-view-render-source-shift "niwa-view-redraw" (buffer))
+(declare-function niwa-view-render-source-transcript "niwa-view-redraw" (buffer))
+(autoload 'niwa-view-render-origin "niwa-view-redraw")
+(autoload 'niwa-view-render-source-shift "niwa-view-redraw")
+(autoload 'niwa-view-render-source-transcript "niwa-view-redraw")
 (defvar niwa-view-render-page-target)
+
+;; `niwa-session-seal'
+(declare-function niwa-session-seal-part-text "niwa-session-seal" (part))
+(declare-function niwa-session-seal-restore "niwa-session-seal" (session &optional segment))
+(autoload 'niwa-session-seal-part-text "niwa-session-seal")
+(autoload 'niwa-session-seal-restore "niwa-session-seal")
+(declare-function niwa--transcript-org-mode "niwa-transcript" ())
+(declare-function niwa-session-artifacts-content-start "niwa-session-artifacts" (buffer))
+(defvar niwa-selection-sealed)
 
 ;; `niwa-view-render'
 (declare-function niwa-view-render-capture-segment-state
@@ -207,17 +222,34 @@ session's root segments."
    'source
    (lambda () (niwa-view-segments--show-now number direction)) t))
 
-(defun niwa-view-segments--prompt-entry (buffer source-pos)
-  "Verify that SOURCE-POS is a canonical user prompt position in BUFFER."
-  (unless (and (integerp source-pos)
-               (cl-find source-pos
-                        (niwa-session-artifacts-collect-prompts buffer)
-                        :key (lambda (entry) (plist-get entry :pos))))
-    (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "No user prompt at source position %s" source-pos)))
+(defun niwa-view-segments--prompt-entry (buffer source-pos &optional part)
+  "Return the displayed position of BUFFER's canonical user prompt at SOURCE-POS.
+SOURCE-POS counts in BUFFER, or in the file text of BUFFER's sealed PART,
+which is read to verify the prompt."
+  (cl-flet ((prompt-p (buffer)
+              (and (integerp source-pos)
+                   (cl-find source-pos (niwa-session-artifacts-collect-prompts buffer)
+                            :key (lambda (entry) (plist-get entry :pos))))))
+    (or (if (not part)
+            (and (prompt-p buffer) source-pos)
+          (when-let* ((entry (cl-find part (plist-get (buffer-local-value 'niwa-selection-sealed buffer) :parts)
+                                      :key (lambda (entry) (plist-get entry :logical)) :test #'equal))
+                      (session (niwa-view-segments--session))
+                      (text (with-current-buffer buffer
+                              (let ((niwa--session (or niwa--session session)))
+                                (niwa-session-seal-part-text entry)))))
+            (with-temp-buffer
+              (insert text)
+              (niwa--transcript-org-mode)
+              (and (prompt-p (current-buffer))
+                   (+ (niwa-view-render-origin buffer) (plist-get entry :begin)
+                      (- source-pos (niwa-session-artifacts-content-start (current-buffer))))))))
+        (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "No user prompt at source position %s" source-pos))))
 
-(defun niwa-view-segments--show-now (number direction &optional source-pos)
+(defun niwa-view-segments--show-now (number direction &optional source-pos part)
   "Switch to NUMBER in DIRECTION with projection ownership held.
-When SOURCE-POS is non-nil, verify its prompt before replacing the view."
+When SOURCE-POS is non-nil, verify its prompt, in sealed PART if non-nil,
+before replacing the view, show it, and return its displayed position."
   (let* ((session (or (niwa-view-segments--session)
                       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Active view has no niwa session")))
          (entries (niwa-view-segments--entries session))
@@ -238,13 +270,18 @@ When SOURCE-POS is non-nil, verify its prompt before replacing the view."
              (old-buffer niwa-view-segments--buffer)
              (old-state (niwa-view-render-capture-segment-state))
              (target-state (gethash number niwa-view-segments--states))
-             (view-buffer (current-buffer)))
-        (when source-pos
-          (condition-case err
-              (niwa-view-segments--prompt-entry new-buffer source-pos)
-            (error
-             (kill-buffer new-buffer)
-             (signal (car err) (cdr err)))))
+             (view-buffer (current-buffer))
+             (target
+              (condition-case err
+                  (progn
+                    ;; An archived root segment pages its sealed parts as the live one does.
+                    (unless niwa-view--agent-transcript-p
+                      (with-current-buffer new-buffer
+                        (niwa-session-seal-restore session number)))
+                    (and source-pos (niwa-view-segments--prompt-entry new-buffer source-pos part)))
+                (error
+                 (kill-buffer new-buffer)
+                 (signal (car err) (cdr err))))))
         (with-current-buffer new-buffer
           (setq-local niwa--view-buffer view-buffer))
         (if old-number
@@ -255,13 +292,15 @@ When SOURCE-POS is non-nil, verify its prompt before replacing the view."
         (condition-case err
             (progn
               (niwa-view-composer-set-historical-visible t)
-              (niwa-view-render-project-segment
-               new-buffer target-state direction)
+              (let ((niwa-view-render-page-target (if target (list target) niwa-view-render-page-target)))
+                (niwa-view-render-project-segment
+                 new-buffer target-state direction))
               (unless (niwa-view-composer-session-fork-armed-p)
                 (niwa-view-composer-set-historical-visible nil))
               (when (and (buffer-live-p old-buffer)
                          (not (eq old-buffer new-buffer)))
-                (kill-buffer old-buffer)))
+                (kill-buffer old-buffer))
+              target)
           (error
            (setq niwa-view-segments--number old-number
                  niwa-view-segments--buffer old-buffer)
@@ -279,18 +318,21 @@ When SOURCE-POS is non-nil, verify its prompt before replacing the view."
                (setq buffer-read-only t)))
            (signal (car err) (cdr err))))))))
 
-(defun niwa-view-segments-prompt-header (buffer source-pos)
-  "Find the rendered header for BUFFER's prompt at SOURCE-POS."
+(defun niwa-view-segments-prompt-header (buffer position)
+  "Find the rendered header for BUFFER's prompt at displayed POSITION.
+A sealed part's rows count from BUFFER's origin."
   (let ((pos (point-min))
         (limit (niwa-view-transcript-tail))
         found)
     (while (and (< pos limit) (not found))
       (let* ((context (get-text-property pos 'niwa-view-turn-context))
-             (turn (plist-get context :turn)))
-        (when (and (eq (plist-get context :data) buffer)
+             (turn (plist-get context :turn))
+             (data (plist-get context :data))
+             (shift (and turn (niwa-view-render-source-shift data))))
+        (when (and turn (eq (niwa-view-render-source-transcript data) buffer)
                    (eq (plist-get turn :role) 'user)
-                   (<= (plist-get turn :start) source-pos)
-                   (< source-pos (plist-get turn :end))
+                   (<= (+ shift (plist-get turn :start)) position)
+                   (< position (+ shift (plist-get turn :end)))
                    (memq (get-text-property pos 'niwa-view-type)
                          '(turn-header turn-summary)))
           (setq found pos)))
@@ -318,9 +360,10 @@ When SOURCE-POS is non-nil, verify its prompt before replacing the view."
       (niwa-view-render-toggle-user-input))
     (goto-char position)))
 
-(defun niwa-view-segments-jump-to-prompt (segment source-pos &optional window)
+(defun niwa-view-segments-jump-to-prompt (segment source-pos &optional window part)
   "Open archived SEGMENT and reveal the user prompt at SOURCE-POS.
 Called in the owning view buffer.  WINDOW is the clicked view window, if any.
+SOURCE-POS counts in the file text of sealed PART when PART is non-nil.
 An invalid prompt or unreadable archive leaves the current projection intact."
   (let* ((session (or (niwa-view-segments--session)
                       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Active view has no niwa session")))
@@ -330,19 +373,20 @@ An invalid prompt or unreadable archive leaves the current projection intact."
     (niwa-view-render-mutate
      'source
      (lambda ()
-       (if (eql segment (niwa-view-segments-current-number))
-           (progn
-             (niwa-view-segments--prompt-entry niwa-view-segments--buffer source-pos)
-             (niwa-view-render-ensure-source source-pos t))
-         (let ((niwa-view-render-page-target (list source-pos)))
-           (niwa-view-segments--show-now segment 'backward source-pos)))
-       (when (eql segment (niwa-view-segments-current-number))
-         (let ((position (niwa-view-segments-prompt-header
-                          niwa-view-segments--buffer source-pos)))
-           (unless position
-             (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Archived prompt is not rendered at %s" source-pos))
-           (niwa-view-segments--reveal-prompt
-            position (or window (get-buffer-window (current-buffer) t))))))
+       (let ((target
+              (if (eql segment (niwa-view-segments-current-number))
+                  (let ((target (niwa-view-segments--prompt-entry
+                                 niwa-view-segments--buffer source-pos part)))
+                    (niwa-view-render-ensure-source target t)
+                    target)
+                (niwa-view-segments--show-now segment 'backward source-pos part))))
+         (when (eql segment (niwa-view-segments-current-number))
+           (let ((position (niwa-view-segments-prompt-header
+                            niwa-view-segments--buffer target)))
+             (unless position
+               (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Archived prompt is not rendered at %s" source-pos))
+             (niwa-view-segments--reveal-prompt
+              position (or window (get-buffer-window (current-buffer) t)))))))
      t)))
 
 (defun niwa-view-previous-segment ()

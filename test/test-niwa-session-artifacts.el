@@ -518,6 +518,30 @@
      (niwa-session-artifacts-segment-number logical))))
 
 
+(niwa-deftest niwa-session-artifacts-part-number ()
+  ,test
+  (test)
+  :doc "names sealed parts and their indexes canonically, apart from segments"
+  (should (equal "segment-0003.p0002.sealed.org" (niwa-session-artifacts-part-name 3 2)))
+  (should (equal "segment-0003.p0002.index.eld" (niwa-session-artifacts-part-name 3 2 t)))
+  (should (equal '(3 . 2) (niwa-session-artifacts-part-number "segment-0003.p0002.sealed.org")))
+  (should-not (niwa-session-artifacts-segment-number "segment-0003.p0002.sealed.org"))
+  (should (equal '("root" . 3) (niwa-selection-identity "segment-0003.p0002.sealed.org" nil)))
+  (dolist (logical '("segment-0003.p0000.sealed.org" "segment-0003.p02.sealed.org"
+                     "segment-0000.p0001.sealed.org" "segment-0003.p0002.index.eld"
+                     "nested/segment-0003.p0002.sealed.org"))
+    (should-not (niwa-session-artifacts-part-number logical)))
+  :doc "ranges carry the logical offset of a sealed part or tail"
+  (should (equal (list :conversation "root" :segment 3 :begin 10 :end 15)
+                 (niwa-session-artifacts-source-range "segment-0003.chat.org" 5 nil 10)))
+  (let ((entry (list :range (niwa-session-artifacts-source-range "segment-0003.chat.org" 2 nil 10))))
+    (should (niwa-session-artifacts-valid-range-p "segment-0003.chat.org" entry "ok"))
+    (should (niwa-session-artifacts-valid-range-p "segment-0003.chat.org" entry nil))
+    (should-not (niwa-session-artifacts-valid-range-p "segment-0003.chat.org" entry "okk"))
+    (setf (plist-get (plist-get entry :range) :begin) -1)
+    (should-not (niwa-session-artifacts-valid-range-p "segment-0003.chat.org" entry nil))))
+
+
 (niwa-deftest niwa-session-artifacts--cold-segments ()
   ,test
   (test)

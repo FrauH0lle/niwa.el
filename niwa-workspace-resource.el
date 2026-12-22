@@ -11,6 +11,7 @@
 (require 'niwa-execution-target)
 (require 'niwa-note-draft)
 (require 'niwa-resource)
+(require 'niwa-selection-address)
 (require 'niwa-structs)
 (require 'niwa-turn)
 
@@ -536,6 +537,9 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
     (save-restriction
       (widen)
       (when (> (1- (position-bytes (point-max))) niwa-workspace-resource--segment-limit)
+        (error "Oversized request evidence"))
+      ;; Parts would exceed the bound; a sealed segment outgrew it.
+      (when (member mail-id (plist-get niwa-selection-sealed :mail))
         (error "Oversized request evidence"))
       (when (> segment 1) (narrow-to-region (niwa-history-search-inherited-end) (point-max)))
       (let ((matches (cl-loop for span in (niwa-transcript-audit-buffer-spans 'mailbox-receipt (point-min))

@@ -14,6 +14,7 @@
   (require 'cl-lib))
 
 (require 'json)
+(require 'niwa-selection-address)
 
 ;; `niwa-agent-control'
 (declare-function niwa-agent-control-record-model-metadata
@@ -89,6 +90,9 @@
 (declare-function niwa-session-artifacts-transcript-segments
                   "niwa-session-artifacts"
                   (session live-buffer &optional agent-transcript-p))
+
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-records "niwa-session-seal")
 
 ;; `niwa-session-output'
 (autoload 'niwa-session-output-project "niwa-session-output")
@@ -459,8 +463,14 @@ a client cannot authorize a result by naming another agent or a path."
                                      (niwa-collaboration--project-execution
                                       buffer (plist-get audit :tool-use-id)
                                       (plist-get audit :facts))))))
-                    (reverse (niwa-transcript-audit-buffer-spans
-                              'execution-breadcrumb))))
+                    (append
+                     (reverse (niwa-transcript-audit-buffer-spans 'execution-breadcrumb))
+                     (mapcar (lambda (record) (list :record record))
+                             (niwa-session-seal-records
+                              (lambda (stub)
+                                (and (eq (plist-get stub :type) 'execution-breadcrumb)
+                                     (equal owner (plist-get stub :owner))
+                                     (equal id (plist-get stub :execution-id)))))))))
                  (not (equal owner "/root"))))))
     (cons record buffer)))
 
@@ -510,7 +520,14 @@ matching tool-use id.  Nested bash children have no separate source row."
                            (equal tool-id (plist-get record :tool-use-id))))
               (niwa-collaboration--project-execution
                buffer (plist-get record :tool-use-id) facts))))
-        (reverse (niwa-transcript-audit-buffer-spans))))
+        (append
+         (reverse (niwa-transcript-audit-buffer-spans))
+         (mapcar (lambda (record) (list :record record))
+                 (niwa-session-seal-records
+                  (lambda (stub)
+                    (and (memq (plist-get stub :type) '(execution-completion execution-archive))
+                         (equal id (plist-get stub :execution-id))
+                         (or (null tool-id) (equal tool-id (plist-get stub :tool-use-id))))))))))
      agent-transcript-p)))
 
 (defun niwa-collaboration--child-execution-facts (room owner id)

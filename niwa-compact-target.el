@@ -626,7 +626,7 @@ buffer under their live projection, as main compaction does for its view."
 (defun niwa-compact-target-main-target ()
   "Return the private target adapter for the current main-session segment."
   (let ((session niwa--session)
-        (resolved (and (niwa-session-artifacts-segment-summary-bounds)
+        (resolved (and (or (niwa-session-artifacts-segment-summary-bounds) niwa-selection-sealed)
                        (niwa-working-context-resolve))))
     (list :buffer (current-buffer)
           :session session

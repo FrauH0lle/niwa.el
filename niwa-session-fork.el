@@ -28,6 +28,10 @@
 (autoload 'niwa-coordination-externally-triggered-p "niwa-coordination")
 (autoload 'niwa-coordination-set-external-origin "niwa-coordination")
 
+;; `niwa-session-seal'
+(declare-function niwa-session-seal-join "niwa-session-seal" (parts tail))
+(autoload 'niwa-session-seal-join "niwa-session-seal")
+
 ;; `niwa-engine'
 (declare-function niwa-engine-assert-local-history "niwa-engine" (session operation &optional backend root-only))
 (autoload 'niwa-engine-assert-local-history "niwa-engine")
@@ -56,6 +60,13 @@
 (autoload 'niwa-transcript-restore-properties "niwa-transcript-restore")
 
 ;; `niwa-session-artifacts'
+(declare-function niwa-session-artifacts-part-name "niwa-session-artifacts" (segment part &optional index))
+(declare-function niwa-session-artifacts-part-number "niwa-session-artifacts" (logical))
+(declare-function niwa-session-artifacts-update-prompt-index "niwa-session-artifacts" (session buffer))
+(autoload 'niwa-session-artifacts-part-name "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-part-number "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-update-prompt-index "niwa-session-artifacts")
+(defvar niwa-selection-sealed)
 (declare-function niwa-session-artifacts--live-sidecar "niwa-session-artifacts" (session &optional data-buffer))
 (declare-function niwa-session-artifacts-artifact-present-p "niwa-session-artifacts" (session logical &optional committed-only))
 (declare-function niwa-session-artifacts-assert-mutation-authority "niwa-session-artifacts" (session &optional buffer))
@@ -636,6 +647,22 @@ caches never become fork authority."
               (file-name-nondirectory
                (niwa-session-artifacts-segment-path parent-save-path i))
               staging-path))
+    ;; Sealed parts before the cutoff travel with their segments' tails.
+    (let ((kept (length (plist-get (buffer-local-value 'niwa-selection-sealed staging-buffer) :parts))))
+      (pcase-dolist (`(,name . ,_) (plist-get (niwa-session-publication source) :artifacts))
+        (when-let* ((number (niwa-session-artifacts-part-number name))
+                    ((if (= (car number) picked-segment)
+                         (<= (cdr number) kept)
+                       (< (car number) picked-segment))))
+          (niwa-session-fork--materialize-fork-artifact source name staging-path t)
+          (niwa-session-fork--materialize-fork-artifact
+           source (niwa-session-artifacts-part-name (car number) (cdr number) t) staging-path t)
+          (with-temp-buffer
+            (insert-file-contents (expand-file-name name staging-path))
+            (delay-mode-hooks (org-mode))
+            (niwa-transcript-restore-properties)
+            (niwa-selection-copy-images source staging-path)
+            (niwa-session-rewind-retain-path-scopes source child (car number))))))
     (with-current-buffer staging-buffer
       (setq-local niwa--session child)
       (niwa-selection-copy-images source staging-path)
@@ -676,6 +703,8 @@ caches never become fork authority."
           ;; This bare Org staging buffer has no gptel save hook.  Repairs can
           ;; change text length, so serialize its moved properties before saving.
           (niwa-session-artifacts-stabilize-gptel-bounds))
+        ;; A cutoff inside a sealed part moves that part's prompts into the tail.
+        (niwa-session-artifacts-update-prompt-index child staging-buffer)
         (set-buffer-modified-p t)
         (niwa-session-artifacts-save-buffer-silently))
       (pcase-dolist (`(,path ,text ,ids) older)
@@ -730,16 +759,24 @@ caches never become fork authority."
 (defun niwa-session-fork-record-copy-boundary (child staging-path)
   "Bind CHILD's copied prefix to its own identity before publication.
 Read the exact staged segment in STAGING-PATH, not the live parent.
+A sealed segment counts its staged parts, so the proof covers its uncut text.
 The leading drawer can change independently when gptel saves bounds."
   (let* ((segment (or (niwa-session-current-segment child) 1))
-         (path (niwa-session-artifacts-segment-path staging-path segment)))
-    (with-temp-buffer
-      (let ((coding-system-for-read 'utf-8-unix)) (insert-file-contents path))
-      (let ((body (buffer-substring-no-properties (niwa-session-artifacts-content-start (current-buffer))
-                                                  (point-max))))
-        (setf (niwa-session-history-copy-boundary child)
-              (list (niwa-session-session-id child) segment
-                    (format "%d %s" (length body) (secure-hash 'sha256 body))))))))
+         (path (niwa-session-artifacts-segment-path staging-path segment))
+         (parts (directory-files staging-path t (format "\\`segment-%04d\\.p[0-9]+\\.sealed\\.org\\'" segment))))
+    (cl-flet ((file-text (file)
+                (with-temp-buffer
+                  (let ((coding-system-for-read 'utf-8-unix)) (insert-file-contents file))
+                  (buffer-string))))
+      (with-temp-buffer
+        (insert (if parts
+                    (niwa-session-seal-join (mapcar #'file-text parts) (file-text path))
+                  (file-text path)))
+        (let ((body (buffer-substring-no-properties
+                     (niwa-session-artifacts-content-start (current-buffer)) (point-max))))
+          (setf (niwa-session-history-copy-boundary child)
+                (list (niwa-session-session-id child) segment
+                      (format "%d %s" (length body) (secure-hash 'sha256 body)))))))))
 
 (defun niwa-session-fork--publish-fork
     (child buffer staging-buffer parent-save-path staging-path new-save-path

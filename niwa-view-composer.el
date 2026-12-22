@@ -1010,6 +1010,12 @@ VIEW defaults to the current buffer.  This does not display the composer."
           niwa-view--composer-buffer)
          ((buffer-live-p niwa-composer--view) view))))))
 
+;; `niwa-view-redraw'
+(declare-function niwa-view-render-sealed-position "niwa-view-redraw" (logical position &optional shown))
+(declare-function niwa-view-render-source-offset "niwa-view-redraw" (source))
+(autoload 'niwa-view-render-sealed-position "niwa-view-redraw")
+(autoload 'niwa-view-render-source-offset "niwa-view-redraw")
+
 (defvar-local niwa-view--armed-session-fork nil
   "Stable fork-point target armed for the next model-bound submission.")
 
@@ -1062,8 +1068,10 @@ calls this again to place the overlay on the new text."
   (when (overlayp niwa-view--armed-session-fork-overlay)
     (delete-overlay niwa-view--armed-session-fork-overlay)
     (setq niwa-view--armed-session-fork-overlay nil))
-  (when-let* ((cutoff (plist-get niwa-view--armed-session-fork
-                                 :transcript-cutoff)))
+  (when-let* ((cutoff (niwa-view-render-sealed-position
+                       (plist-get niwa-view--armed-session-fork :part)
+                       (plist-get niwa-view--armed-session-fork :transcript-cutoff)
+                       t)))
     (let ((pos (point-min))
           (limit (niwa-view-transcript-tail))
           start end)
@@ -1073,10 +1081,11 @@ calls this again to place the overlay on the new text."
                         limit)))
           (when (get-text-property pos 'niwa-view-turn-id)
             (when-let* (((not start))
-                        (source-start
-                         (niwa-view-disclosure-source-start
-                          (get-text-property pos 'niwa-view-source)))
-                        ((>= source-start cutoff)))
+                        ;; A gap's placeholder source does not order its hidden rows.
+                        ((not (get-text-property pos 'niwa-view-page-gap)))
+                        (source (get-text-property pos 'niwa-view-source))
+                        (source-start (niwa-view-disclosure-source-start source))
+                        ((>= (+ source-start (niwa-view-render-source-offset source)) cutoff)))
               (setq start pos))
             (setq end next))
           (setq pos next)))

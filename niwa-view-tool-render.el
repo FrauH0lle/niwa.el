@@ -108,6 +108,7 @@
 (defvar niwa-view-render--page-readers)
 (autoload 'niwa-view-render--gap "niwa-view-redraw")
 (autoload 'niwa-view-render--page-end "niwa-view-redraw")
+(autoload 'niwa-view-render-source-offset "niwa-view-redraw")
 
 ;; `niwa-view-render'
 (declare-function niwa-view-render-decoration "niwa-view-render" (text &optional inset))
@@ -1105,7 +1106,8 @@ An indivisible activity group or a pinned selection can exceed it.")
   "Return requested chunks of BODY for SOURCE and CHILD.
 Share RENDERING with the resident index to avoid re-preparing its result."
   (if-let* (((> (string-bytes body) niwa-view-render-page-bytes))
-            (start (niwa-view-disclosure-source-start source)))
+            (start (+ (niwa-view-disclosure-source-start source)
+                      (niwa-view-render-source-offset source))))
       (let* ((address (list start 0 child))
              (old (niwa-view-render--body address))
              (entry (if (eq body (plist-get old :text)) old

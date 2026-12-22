@@ -13,11 +13,15 @@
 (require 'cl-lib)
 (require 'niwa-meter-pricing)
 (require 'niwa-models)
+(require 'niwa-selection-address)
 (require 'niwa-structs)
 (require 'niwa-telemetry)
 (require 'niwa-telemetry-usage)
 (require 'niwa-transcript-audit)
 (require 'niwa-working-context)
+
+;; `niwa-prompt-index'
+(autoload 'niwa-session-artifacts-content-start "niwa-prompt-index")
 
 ;; `gptel-request'
 (declare-function gptel-fsm-state "ext:gptel-request" (cl-x) t)
@@ -336,7 +340,16 @@ excludes file-local variables block."
               (narrow-to-region pos (point-max))
               (niwa-compact-estimation-model-visible-chars))
             4))
-    (/ (niwa-compact-estimation-model-visible-chars) 4)))
+    (/ (niwa-compact-estimation-transcript-chars) 4)))
+
+(defun niwa-compact-estimation-transcript-chars ()
+  "Return the current transcript's model-visible characters, sealed parts included.
+The leading drawer is metadata, not model input."
+  (+ (or (plist-get niwa-selection-sealed :chars) 0)
+     (save-restriction
+       (narrow-to-region (max (point-min) (niwa-session-artifacts-content-start (current-buffer)))
+                         (point-max))
+       (niwa-compact-estimation-model-visible-chars))))
 
 (defconst niwa-compact-estimation--reminder-wrapper-chars
   (length "<system-reminder>\n\n</system-reminder>")

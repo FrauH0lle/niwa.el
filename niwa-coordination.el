@@ -35,6 +35,7 @@
 (eval-when-compile (require 'cl-lib))
 (require 'subr-x)
 (require 'niwa-launch-policy)
+(require 'niwa-selection-address)
 (require 'niwa-structs)
 (require 'niwa-workspace)
 
@@ -1177,13 +1178,15 @@ given.  The owner's attention is wanted while a question is open."
 (defun niwa-coordination-mail-seen-p (buffer mail-id)
   "Return non-nil when session BUFFER still holds mail MAIL-ID or has read it.
 The mailbox and checkpoint cover coordination mail across segments.  Other
-mail can have a transcript receipt.  Tentative mailbox rows never count."
+mail can have a transcript receipt, possibly sealed.  Tentative mailbox rows
+never count."
   (or (niwa-agent-control-mail-committed-p
        (buffer-local-value 'niwa--session buffer) mail-id)
       (with-current-buffer buffer
-        (cl-some (lambda (span)
-                   (equal (plist-get (plist-get span :record) :id) mail-id))
-                 (niwa-transcript-audit-buffer-spans 'mailbox-receipt)))))
+        (or (member mail-id (plist-get niwa-selection-sealed :mail))
+            (cl-some (lambda (span)
+                       (equal (plist-get (plist-get span :record) :id) mail-id))
+                     (niwa-transcript-audit-buffer-spans 'mailbox-receipt))))))
 
 (defun niwa-coordination--assignment-consumed-p (buffer id)
   "Return non-nil if BUFFER has read request ID, not merely received it."

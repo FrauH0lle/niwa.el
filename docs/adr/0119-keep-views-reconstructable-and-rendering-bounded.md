@@ -6,7 +6,8 @@ Status: accepted
 
 ## Draft revision for review: page the original conversation
 
-**Reader paging implemented; storage cuts and migration not implemented.**
+**Reader paging and root sealing implemented; agent sealing, browser part
+projection and offline migration not implemented.**
 The reader uses the existing displayed data buffer and the parser, single view
 writer, disclosure ownership and reader preservation in the
 [current decision](#current-decision).
@@ -27,40 +28,61 @@ stop a save from capturing the entire changed segment.
 | Model input | Current reminders, selected sources and new work | Delivery, editing or actual compaction |
 | View | Visible ranges plus a margin around each reader | Scroll, navigation, resize or live output at the tip |
 
-### Seal source without summarizing it (not implemented)
+### Seal source without summarizing it
 
-Use the encoded size of the active transcript, hidden records included,
-not tokens, turn count or rendered length. Start with a 2 MiB target to
-measure. At the next safe completed tool batch or turn checkpoint, seal
-the closed prefix and start a physical successor. A long turn can cross
-several such cuts. Never split an open provider group. Keep unfinished
-material and unsent input live; rebase stream, Retry, task, prompt and
-fork coordinates. Allow one open unit of overshoot. Store oversized payloads
-and metadata as immutable referenced artifacts, with bounded previews and
-paged disclosure rather than silent truncation.
+Measure the encoded size of the active transcript, hidden records included,
+not tokens, turn count or rendered length. After a settled save of the root
+conversation whose buffer body exceeds `niwa-session-seal-threshold` (2 MiB),
+seal the prefix before the newest settled turn's prompt. The cut snaps back to
+the start of its dialogue source and never passes a running execution row, so
+no provider group, tool batch or live execution is split; a long turn overshoots
+until it settles. Unsent input, the newest turn and anything still running stay
+in the buffer.
 
-A cut is not compaction, a new turn or a context rebuild. Do not copy the
-transcript into the successor, generate a summary, fire compaction hooks,
-reset reminder receipts or usage, detach Claude, or show a compacted row.
-Before and after the cut the same selection and arrivals must produce the
-same provider input. Real compaction and clear retain their logical boundaries.
+A seal does not start a successor segment. The segment keeps its number, so
+root addresses (conversation, segment, character range) and the native
+checkpoint epoch in [ADR 0142](0142-edit-the-working-selection.md) stay valid.
+The sealed prefix becomes immutable part `segment-NNNN.pKKKK.sealed.org`. It
+keeps the segment's property drawer and records its own gptel bounds. Index
+`segment-NNNN.pKKKK.index.eld` holds the role proofs for the part's sources,
+the cumulative proof chain and source count, and cumulative facts that
+readers would otherwise scan the sealed text for: the latest working-context
+receipt and projection need, mailbox receipt IDs,
+the latest guidance version per key, the model-visible character count and
+execution record identities. Manifest ranges tile
+the segment: each part and the tail carry their logical `:begin`, and
+publication rejects a head whose ranges leave a gap or overlap. Ordinary
+saves rewrite only the tail and sidecar; parts and indexes are carried forward
+by reference.
 
-Publish the sealed predecessor, successor, source index, selection references,
-mailbox checkpoint and execution archive under one guarded publication head.
-Reuse the [portable authority](0100-portable-project-session-authority.md).
-Recheck ownership, source revisions and expected head after any wait, at
-publication. Keep the prior head and unsaved bytes on precommit failure.
-Resolve an uncertain publication before another cut; never retry tool effects
-or a prompt to recover storage. Without durable backing, pause at a safe
-boundary rather than evict unsaved data. A late execution completion updates
-the original logical row via its durable completion record.
+A cut is not compaction, a new turn or a context rebuild. It does not
+summarize, fire compaction hooks, reset reminder receipts or usage, detach
+Claude or show a compacted row. Before publishing, the seal rebuilds the
+tail with the would-be frame and compares its sources and its projection,
+with and without the current receipt, against the suffix of the uncut
+buffer. Any difference skips the seal and leaves the segment as it was. Each skip records
+`transcript-seal-skipped` telemetry with a consecutive count. A new skip
+reason is shown once through the diagnostics; a later settled turn tries
+again, and a success resets the count.
 
-Use stable conversation and source identities across cuts. Agent pages belong
-to the retained child's publication, not unindexed compaction backups.
-Resolve flat selected ranges in batches instead of traversing all prior
-segments at each send. Store sealed indexes and unchanged selection data
-once; ordinary transcript saves rewrite the changed tail and references.
-The model's working set is additional to the tail and page cache. Full archive
+The part, its index, the rebased tail and the sidecar publish as one batch
+under the guarded head and [portable authority](0100-portable-project-session-authority.md),
+inside the same durability transaction, mutation-authority check and
+checkpoint capture as segment rotation. Before commit the seal restores the
+removed prefix. Once publication commits or becomes pending, the tail and
+frame stay installed. A pending head is resolved by the ordinary publication
+retry before another seal. No tool effect or prompt is retried to recover
+storage. Compaction of a sealed segment takes its evidence from the parts
+and the tail; only turns still in the tail can be kept verbatim after the
+summary. Reopening reads the manifest, the tail and only the newest index;
+parts are decoded on demand into a byte-bounded cache. A steady-state send
+or scroll within the tail reads no part.
+
+Rewind and Redo into a sealed part turn that part and later ones back into
+the tail; Fork and Save As copy the parts they keep unchanged. Parts are
+retained and collected with the head that references them. Agent transcripts
+and the browser projection of sealed parts are not implemented yet. Agent pages will belong to the
+retained child's publication, not unindexed compaction backups. Full archive
 disk usage and session-wide registry and manifest metadata still grow. This is
 not a constant bound on total session size.
 
@@ -89,6 +111,23 @@ the rest of the history in idle callbacks.
    between distant windows rather than retaining the whole interval. Release
    evicted markers, preparations and rendering caches. Honor mouse holds and
    pin active selections, which may temporarily exceed the budget.
+
+A sealed segment still shows its whole logical transcript. Each sealed part
+is a placeholder in the page index; the tail keeps its own live index. A
+part is decoded into a source buffer, parsed like the data buffer, only when
+a visible page, search, the first page or an explicit target reaches it, and
+released when no page needs it. Page addresses are logical characters of the
+segment, so an address taken before a seal shows the same text afterwards,
+while the page budget stays in encoded bytes. Rendering, scrolling and
+re-rendering inside the tail read no part.
+Next- and previous-query navigation walks parts and tail in display order
+and decodes a part only when the walk reaches it. A compaction summary
+sealed into the first part renders as the same row above its first turn,
+and sealed turns carry every per-turn button and property of live ones.
+When a seal commits or rolls back, the view redraws once through its single
+writer, shifting every displayed position by the change in the tail's
+origin, so each reader, point and window start stays on its logical
+address and only parts under a reader's visible pages are decoded.
 
 A page edge is not the conversation end. Only a window following the real
 tip advances with output. Elsewhere indicate newer work without moving the
@@ -715,6 +754,17 @@ Observers must not change execution or steal focus; a failed projection warns
 and retains the last good display where possible.
 
 ## Decision history
+
+### December 2026: seal at settled prompts inside the same segment
+
+The draft sealed at any safe completed tool batch and started a physical
+successor. Implementation kept two things fixed instead. A successor
+renumbers the segment, which is the native transcript epoch: every
+seal would have detached Claude and changed every root address, so the
+same selection would no longer produce the same provider input. A cut at the
+newest settled prompt is the one point where every earlier provider group and
+execution row is closed and the tail's projection can be checked against the
+uncut suffix. Mid-turn cuts would need open-group rebasing for no measured gain. The cost is one turn of overshoot.
 
 ### December 2026: stop after the reader pages
 

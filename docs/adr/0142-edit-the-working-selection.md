@@ -79,7 +79,7 @@ Exclude old bases and updates from the selection, summary evidence, preserved
 tail and new conversation seed. A child keeps its frozen component selection,
 not its parent's roster or Goal. Rebuilding does not repeat delivery effects.
 An ordinary continuation that retains its base is not a rebuild; neither is
-a [storage-only cut](0119-keep-views-reconstructable-and-rendering-bounded.md#draft-revision-for-review-page-the-original-conversation).
+a [storage-only seal](0119-keep-views-reconstructable-and-rendering-bounded.md#seal-source-without-summarizing-it).
 
 A live gptel turn replays the admitted prefix bytes plus later updates. Cold gptel restore
 starts a new prefix; native resume on the same ID keeps its receipts. Niwa
@@ -201,6 +201,15 @@ intact. Record a changed user input alongside its authored source when Niwa
 observes the transformation at dispatch. Rewrites inside a native provider
 are not observable. Migration does not invent these variants.
 
+Positions count characters from the start of the segment body, not from the
+buffer, so they survive a [seal](0119-keep-views-reconstructable-and-rendering-bounded.md#seal-source-without-summarizing-it).
+A receipt made after a seal names the sealed prefix as one source count and
+the digest of the proof chain at a part boundary, followed by full proofs for
+the remaining parts. A receipt made before the seal keeps its full proof list
+and is checked once against the part indexes. Either form must reach the same
+proofs, or replay is refused as for any broken reference. The check is
+remembered per receipt and chain, so an unchanged send reads no part.
+
 Reopen, transfer, inherited copies and summary evidence use the same
 projection. Fork and Rewind take the last receipt at the retained cutoff.
 After selection or rotation use retained skill content, not unlinked
@@ -243,7 +252,8 @@ Native checkpoints bind a transcript epoch to the latest published receipt
 on either engine. Within that epoch the verified receipt must match: losing
 the newest edit cannot revive an earlier selection. Use the source address's
 segment number for the epoch. Any forward root rotation, even a blank Plan
-handoff, retires the old requirement. A child needs both a newer archive
+handoff, retires the old requirement. A seal keeps the segment number
+and therefore the epoch. A child needs both a newer archive
 number and a producer-owned summary. Fork and Rewind keep the boundary at
 the cutoff; a future segment cannot authorize an earlier transcript.
 

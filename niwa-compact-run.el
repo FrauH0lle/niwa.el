@@ -101,6 +101,12 @@
 ;; `niwa-transcript'
 (autoload 'niwa-transcript-without-state "niwa-transcript")
 
+;; `niwa-selection-address'
+(defvar niwa-selection-sealed)
+
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-tool-use-ids "niwa-session-seal")
+
 ;; `niwa-view-stream'
 (declare-function niwa-view-stream-end-progress
                   "niwa-view-stream" (view))
@@ -497,11 +503,13 @@ The audit can follow post-edit work, beyond the last covered source."
                           (buffer-substring limit (point-max))))
          (archived-tool-use-ids
           (delete-dups
-           (mapcan
-            (lambda (range)
-              (niwa-compact-evidence-archived-tool-use-ids
-               (car range) (cdr range)))
-            history-regions))))
+           (append
+            (and niwa-selection-sealed (niwa-session-seal-tool-use-ids))
+            (mapcan
+             (lambda (range)
+               (niwa-compact-evidence-archived-tool-use-ids
+                (car range) (cdr range)))
+             history-regions)))))
     (setf
      (niwa-compact-run--state-archived-tool-use-ids state)
      archived-tool-use-ids

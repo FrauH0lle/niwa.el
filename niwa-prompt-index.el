@@ -14,6 +14,8 @@
 (require 'niwa-structs)
 (require 'niwa-utilities)
 
+(defvar niwa-selection-sealed)
+
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-read-segment "niwa-session-artifacts" (session number))
 (declare-function niwa-session-artifacts-segment-summary-bounds "niwa-session-artifacts" ())
@@ -625,12 +627,48 @@ attach to the replacement answer."
                 ((equal id (plist-get prompt :exchange-id))))
       (plist-put prompt :continuation nil))))
 
+(defun niwa-prompt-index-seal (session part limit shift)
+  "Move SESSION's current-segment entries before LIMIT into sealed PART.
+Their positions, and those of a turn continued into the segment, move by
+SHIFT into PART's own buffer.  Changed entries are copies; return the
+previous index, which a failed seal reinstates."
+  (let ((segment (or (niwa-session-current-segment session) 1))
+        (old (niwa-session-prompt-index session)))
+    (cl-flet ((seal (entry key)
+                (if (or (plist-get entry :part) (not (integerp (plist-get entry key)))
+                        (>= (plist-get entry key) limit))
+                    entry
+                  (let ((copy (copy-sequence entry)))
+                    (dolist (field (list key :transcript-cutoff))
+                      (when (integerp (plist-get copy field))
+                        (plist-put copy field (+ (plist-get copy field) shift))))
+                    (plist-put copy :part part)))))
+      (setf (niwa-session-prompt-index session)
+            (mapcar
+             (lambda (cell)
+               (cons (car cell)
+                     (mapcar (lambda (prompt)
+                               (let ((continuation (plist-get prompt :continuation)))
+                                 (cond
+                                  ((eql (car cell) segment) (seal prompt :pos))
+                                  ((eql (plist-get continuation :segment) segment)
+                                   (let ((sealed (seal continuation :start)))
+                                     (if (eq sealed continuation) prompt
+                                       (plist-put (copy-sequence prompt) :continuation sealed))))
+                                  (t prompt))))
+                             (cdr cell))))
+             old)))
+    old))
+
 (defun niwa-session-artifacts-update-prompt-index (session buffer)
   "Refresh the live segment's prompt list in SESSION from BUFFER's contents.
 
 Operates only on the current segment; previous (finalized) segments
 keep their pre-recorded entries.  Idempotent -- safe to call on every
 save.
+
+Entries marked `:part' live in a sealed part and are kept as they are;
+BUFFER's prompts are numbered after them.
 
 Each prompt plist gets a `:cum-turn' field equal to the prompt's
 sequence number across the entire session.  Prompts copied forward as
@@ -642,6 +680,13 @@ that prompt's model turn."
   (let* ((current-seg (or (niwa-session-current-segment session) 1))
          (index       (niwa-session-prompt-index session))
          (cell        (assoc current-seg index))
+         ;; Only parts BUFFER still seals keep their entries; Rewind can unseal later ones.
+         (parts       (mapcar (lambda (part) (plist-get part :logical))
+                              (plist-get (with-current-buffer buffer
+                                           (bound-and-true-p niwa-selection-sealed))
+                                         :parts)))
+         (sealed      (cl-remove-if-not (lambda (prompt) (member (plist-get prompt :part) parts))
+                                        (cdr cell)))
          (offset
           (cl-loop for (seg . prompts) in index
                    when (< seg current-seg)
@@ -652,6 +697,9 @@ that prompt's model turn."
                         (niwa-session-artifacts--segment-tail-prompt-count)))
          (skip-count  (min tail-count (length raw-all)))
          (raw         (nthcdr skip-count raw-all))
+         ;; The first part holds the copied tail, so sealed prompts count from it.
+         (file-offset (if sealed (- (plist-get (car (last sealed)) :file-turn) (length sealed))
+                        skip-count))
          (fork-points (cdr derived))
          (fork-vector (vconcat fork-points))
          (attachments (make-hash-table :test #'equal))
@@ -670,12 +718,12 @@ that prompt's model turn."
                                for p = (car remaining)
                                for next-position =
                                (plist-get (cadr remaining) :pos)
-                               for turn from 1
+                               for turn from (1+ (length sealed))
                                collect
                                (let ((copy (copy-sequence p)))
                                  (plist-put copy :turn turn)
                                  (plist-put copy :file-turn
-                                            (+ skip-count turn))
+                                            (+ file-offset turn))
                                  (plist-put copy :cum-turn (+ offset turn))
                                  (when-let* ((fork-point
                                               (niwa-session-artifacts--prompt-fork-point
@@ -699,10 +747,10 @@ that prompt's model turn."
           (setq records (cl-union (niwa-request-attachments request) records :test #'equal)))
         (plist-put prompt :attachments records)))
     (if cell
-        (setcdr cell with-cum)
+        (setcdr cell (append sealed with-cum))
       (setf (niwa-session-prompt-index session)
             (cons (cons current-seg with-cum) index)))
-    (unless with-cum
+    (unless (or sealed with-cum)
       (niwa-session-artifacts--record-continuation
        session buffer fork-points))))
 

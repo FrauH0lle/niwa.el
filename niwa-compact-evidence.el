@@ -413,8 +413,10 @@ reconstructed into a child conversation."
     ('all (niwa-transcript-without-state (niwa-selection-project (point-min) (point-max))))
     ((pred (lambda (value) (and (integerp value) (> value 0))))
      (let ((resolved (niwa-working-context-resolve)) (invocation niwa--agent-invocation))
-       (if (not (plist-get resolved :project)) (niwa-compact-evidence--recent context invocation)
-         ;; Count turns after projection: the selection may reorder them.
+       (if (not (or (plist-get resolved :project) niwa-selection-sealed))
+           (niwa-compact-evidence--recent context invocation)
+         ;; Count turns after projection: the selection may reorder them,
+         ;; and sealed turns exist only there.
          (let ((text (niwa-selection-project (point-min) (point-max) resolved)))
            (with-temp-buffer
              (niwa--transcript-org-mode)
@@ -436,25 +438,29 @@ retained media.  Resolve selection before filtering the delegating call."
                (when (and (not (plist-get resolved :record)) session (niwa-session-invoked-skills session)
                           (not (if niwa--agent-invocation
                                    (niwa-compact-evidence-agent-summary-bounds)
-                                 (niwa-session-artifacts-segment-summary-bounds))))
+                                 (or (niwa-session-artifacts-segment-summary-bounds)
+                                     (niwa-selection-sealed-summary)))))
                  (niwa-compact-evidence--skill-provenance session turns path)))))
-    (if (not (plist-get resolved :project))
-        (if exclude
+    (cl-flet ((verbatim (regions)
+                (if exclude
+                    (apply #'niwa-transcript-project-segments
+                           (niwa-compact-evidence--without-call
+                            (niwa-transcript-segments (point-min) (point-max)) exclude)
+                           options)
+                  (apply #'niwa-transcript-project-evidence regions options))))
+      (cond
+       ((plist-get resolved :project)
+        (let ((text (string-join (niwa-selection-project-regions regions resolved #'identity) "\n")))
+          (with-temp-buffer
+            (niwa--transcript-org-mode)
+            (insert text)
             (apply #'niwa-transcript-project-segments
                    (niwa-compact-evidence--without-call
-                    (niwa-transcript-segments (point-min) (point-max)) exclude)
-                   options)
-          (apply #'niwa-transcript-project-evidence regions options))
-      (let ((text (mapconcat (lambda (region)
-                               (niwa-selection-project (car region) (cdr region) resolved))
-                             regions "\n")))
-        (with-temp-buffer
-          (niwa--transcript-org-mode)
-          (insert text)
-          (apply #'niwa-transcript-project-segments
-                 (niwa-compact-evidence--without-call
-                  (niwa-selection-segments (point-min) (point-max)) exclude)
-                 options))))))
+                    (niwa-selection-segments (point-min) (point-max)) exclude)
+                   options))))
+       ;; Without a projection need the sealed prefix joins verbatim.
+       (niwa-selection-sealed (niwa-selection-call-projected regions resolved #'verbatim))
+       (t (verbatim regions))))))
 
 (defun niwa-compact-evidence--without-call (segments id)
   "Return SEGMENTS without the delegating tool call ID."
@@ -473,8 +479,15 @@ retained media.  Resolve selection before filtering the delegating call."
    0 (niwa-session-tool-results-directory niwa--session) tool-use-id))
 
 (defun niwa-compact-evidence--regions-without-isolated-turns (regions)
-  "Return REGIONS with shared-item turns removed."
-  (let ((isolated (niwa-shared-conversation-ranges))
+  "Return REGIONS with shared-item turns removed.
+A sealed turn removes only its live rest here; the sealed prefix is split
+by `niwa-selection-project-regions'."
+  (let ((isolated (let ((body (niwa-session-artifacts-content-start (current-buffer)))
+                        (base (niwa-selection-base)))
+                    (nconc (cl-loop for range in (niwa-shared-conversation-sealed-ranges)
+                                    when (> (plist-get range :end) base)
+                                    collect (list :start body :end (+ body (- (plist-get range :end) base))))
+                           (niwa-shared-conversation-ranges))))
         result)
     (dolist (region regions)
       (let ((cursor (car region))
@@ -595,15 +608,14 @@ compaction was in flight remain in place."
 
 (defun niwa-compact-evidence-previous-summary (&optional resolved)
   "Return the leading compaction summary body, or nil, using RESOLVED."
-  (when-let* ((bounds (niwa-session-artifacts-segment-summary-bounds))
+  (when-let* ((body (if-let* ((bounds (niwa-session-artifacts-segment-summary-bounds)))
+                        (buffer-substring (plist-get bounds :body-begin) (plist-get bounds :body-end))
+                      (car (niwa-selection-sealed-summary))))
               ((not (niwa-compact-evidence-cleared-through
                      (or resolved (niwa-working-context-resolve))))))
     (niwa-session-artifacts-strip-summary-handoff-prefix
      (string-trim
-      (niwa--strip-hook-audit-blocks
-       (buffer-substring
-        (plist-get bounds :body-begin)
-        (plist-get bounds :body-end)))))))
+      (niwa--strip-hook-audit-blocks body)))))
 
 (defun niwa-compact-evidence-body-start ()
   "Return the position after the leading summary block, if present."

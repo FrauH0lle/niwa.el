@@ -14,6 +14,9 @@
 (require 'niwa-view-pair)
 (require 'niwa-view-zone)
 
+;; `niwa-view-redraw'
+(autoload 'niwa-view-render-source-offset "niwa-view-redraw")
+
 ;; `niwa-transcript'
 (declare-function niwa-transcript--tool-id-in-range
                   "niwa-transcript" (start end))
@@ -158,8 +161,9 @@ compound children sharing source coordinates.  Their content hash or
 in-flight token is not part of reader identity: it can change as the
 section grows or settles."
   (when-let* ((source (get-text-property pos 'niwa-view-source))
-              (start (niwa-view-disclosure-source-start source)))
-    (let* ((key (get-text-property pos 'niwa-view-source-key))
+              (raw (niwa-view-disclosure-source-start source)))
+    (let* ((start (+ raw (niwa-view-render-source-offset source)))
+           (key (get-text-property pos 'niwa-view-source-key))
            (identity (if (eq (car-safe key) 'source)
                          (list start (cadr key) (nthcdr 4 key))
                        (list start (get-text-property pos 'niwa-view-type) nil))))
@@ -403,7 +407,8 @@ STRICT, also return nil instead of clamping a lost offset."
                   (<= (car current) (+ (car identity) offset))
                   ;; A completed paragraph can absorb a live one including
                   ;; its terminal newline.  A page cut belongs to the next slice.
-                  (let ((end (cdr (get-text-property pos 'niwa-view-source))))
+                  (let* ((source (get-text-property pos 'niwa-view-source))
+                         (end (+ (cdr source) (niwa-view-render-source-offset source))))
                     (if-let* ((run (get-text-property pos 'niwa-view-response-run)))
                         (or (< (+ (car identity) offset) end)
                             (= (+ (car identity) offset) end (plist-get run :end)))
@@ -439,11 +444,13 @@ Search rendered runs from ORIGIN, default `point-min', before LIMIT."
                        pos 'niwa-view-source nil limit)
                       limit)))
         (when-let* (((consp source))
-                    (start (niwa-view-disclosure-source-start source))
+                    (raw (niwa-view-disclosure-source-start source))
+                    (shift (niwa-view-render-source-offset source))
+                    (start (+ raw shift))
                     (end (and (integer-or-marker-p (cdr source))
-                              (if (markerp (cdr source))
-                                  (marker-position (cdr source))
-                                (cdr source))))
+                              (+ shift (if (markerp (cdr source))
+                                           (marker-position (cdr source))
+                                         (cdr source)))))
                     ((<= start source-start))
                     ((< source-start end))
                     ((or (null best-size) (< (- end start) best-size))))
@@ -711,7 +718,8 @@ found without scanning the rest of the buffer."
     (positions-preserved region follow-output)
   "Return a one-shot restoration of the current view's browsing state.
 POSITIONS-PRESERVED, REGION and FOLLOW-OUTPUT are as in
-`niwa-view--call-preserving-window-state'."
+`niwa-view--call-preserving-window-state'.  The restoration takes an
+optional SHIFT by which the redraw moved every displayed source coordinate."
   (let* ((region (and region (cons (copy-marker (car region))
                                    (copy-marker (cdr region) t))))
          (old-end (point-max))
@@ -732,11 +740,20 @@ POSITIONS-PRESERVED, REGION and FOLLOW-OUTPUT are as in
                             (list window wp ws (car wp-all) (car ws-all)
                                   (cdr wp-all) (cdr ws-all))))
                         (car snapshot))))
-    (lambda ()
+    (lambda (&optional shift)
       ;; Restoration can fail too; detach this call's markers anyway.
       (unwind-protect
           (when (buffer-live-p buffer)
             (with-current-buffer buffer
+              (when shift
+                (dolist (anchor (append (list point-anchor mark-anchor)
+                                        (mapcan (lambda (entry)
+                                                  (append (list (nth 3 entry) (nth 4 entry))
+                                                          (mapcar #'cdr (cdr (nth 5 entry)))
+                                                          (mapcar #'cdr (cdr (nth 6 entry)))))
+                                                saved)))
+                  (when (eq (car-safe anchor) 'source)
+                    (setcar (cadr anchor) (+ (car (cadr anchor)) shift)))))
               (niwa-view-pair-refresh-turn-rule)
               (unless positions-preserved
                 (goto-char (min (point-max) (or (niwa-view--render-anchor-position point-anchor)

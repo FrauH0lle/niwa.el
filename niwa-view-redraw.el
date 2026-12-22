@@ -14,6 +14,15 @@
 (require 'text-property-search)
 (eval-when-compile (require 'cl-lib))
 
+;; `niwa-selection-address'
+(autoload 'niwa-selection-base "niwa-selection-address")
+(defvar niwa-selection-sealed)
+
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-part-text "niwa-session-seal")
+(defvar org-element-use-cache)
+(defvar org-agenda-file-menu-enabled)
+
 ;; `cl-extra'
 (declare-function cl-subseq "cl-extra" (seq start &optional end))
 
@@ -100,6 +109,7 @@
 (declare-function niwa-view-segments-chats-line
                   "niwa-view-segments" ())
 (declare-function niwa-view-segments-page-address "niwa-view-segments" (data begin end))
+(declare-function niwa-view-segments--session "niwa-view-segments" ())
 
 ;; `niwa-view-stream'
 (declare-function niwa-view--ensure-request-progress
@@ -145,6 +155,72 @@
 (defvar niwa-view-render--page-readers nil
   "Reader addresses captured before reset, or `all' in a scratch turn.")
 
+(defvar-local niwa-view-render--parts nil
+  "Displayed sealed parts as (PART BUFFER PAGES TRANSFORMS BUDGET TURNS).")
+
+(defvar-local niwa-view-render--sealed-tail nil
+  "In a sealed part's source buffer, the live transcript it precedes.")
+
+(defvar-local niwa-view-render--sealed-part nil
+  "In a sealed part's source buffer, the part's manifest entry.")
+
+(defvar-local niwa-view-render--fork-points nil
+  "In a sealed part's source buffer, its fork points in source order.")
+
+(defvar-local niwa-view-render--summary nil
+  "In a sealed part's source buffer, (SOURCE AUDITS FIRST) of its leading summary.
+FIRST is the start of the part's first turn.")
+
+(defun niwa-view-render-origin (buffer)
+  "Return the position of BUFFER's logical character zero, possibly before it."
+  (with-current-buffer buffer
+    (- (niwa-session-artifacts-content-start buffer) (niwa-selection-base))))
+
+(defun niwa-view-render-source-shift (buffer)
+  "Return what moves BUFFER's positions into the displayed transcript's order.
+Sealed parts count from the live tail's origin, so their rows precede it
+in one integer order; live positions stay unchanged."
+  (if-let* ((tail (and (buffer-live-p buffer)
+                       (buffer-local-value 'niwa-view-render--sealed-tail buffer))))
+      (- (niwa-view-render-origin tail) (niwa-view-render-origin buffer))
+    0))
+
+(defun niwa-view-render-source-offset (source)
+  "Return the shift of rendered SOURCE coordinates into the displayed order."
+  (if (markerp (car-safe source)) (niwa-view-render-source-shift (marker-buffer (car source))) 0))
+
+(defun niwa-view-render-source-part (buffer)
+  "Return the sealed part whose text BUFFER holds, or nil for a transcript."
+  (and (buffer-live-p buffer) (buffer-local-value 'niwa-view-render--sealed-part buffer)))
+
+(defun niwa-view-render-source-transcript (buffer)
+  "Return the transcript whose rows BUFFER's text renders."
+  (or (and (buffer-live-p buffer) (buffer-local-value 'niwa-view-render--sealed-tail buffer))
+      buffer))
+
+(defun niwa-view-render-sealed-position (logical position &optional shown)
+  "Return POSITION of sealed part LOGICAL's file text in the displayed order.
+A nil LOGICAL names a live POSITION.  SHOWN reads no part: an undisplayed
+part's positions all order as its start, after every row before it and
+before every row after it.  Return nil when the transcript has no such part."
+  (if (null logical) position
+    (let* ((data (niwa-view-segments-display-buffer))
+           (part (cl-find logical (plist-get (buffer-local-value 'niwa-selection-sealed data) :parts)
+                          :key (lambda (part) (plist-get part :logical)) :test #'equal))
+           (entry (and part (if shown (niwa-view-render--shown-part data part)
+                              (niwa-view-render--part niwa-view-render--pages part)))))
+      (cond (entry (+ position (niwa-view-render-source-shift (nth 1 entry))))
+            (part (+ (niwa-view-render-origin data) (plist-get part :begin)))))))
+
+(defun niwa-view-render--unit-shift (unit)
+  "Return the shift of page UNIT's positions into the displayed order."
+  (niwa-view-render-source-shift (plist-get (or (plist-get unit :owner) unit) :data)))
+
+(defun niwa-view-render-address-position (address)
+  "Return the reader position of logical page ADDRESS in this view.
+A sealed address precedes the live buffer: a page target, not a position."
+  (+ (niwa-view-render-origin (niwa-view-segments-display-buffer)) (plist-get address :begin)))
+
 (defun niwa-view-render--page-end (start end)
   "Return a line boundary at most one page after START, capped at END.
 A single giant line breaks at a character boundary."
@@ -166,7 +242,7 @@ until the run is decorated or evicted.  Plain text stays in the source."
          (text (niwa-view--visible-response-text (string-trim raw)))
          (offset (string-search text raw))
          (run (list :start start :end end :offset offset :clean (unless offset text)
-                    :size (length text) :map nil :text nil :style nil
+                    :size (length text) :map nil :text nil :style nil :data (current-buffer)
                     :key (list 'source 'response start (md5 raw))))
          (size (length text)) cuts)
     (push run niwa-view-render--transforms)
@@ -224,55 +300,186 @@ stay with their owners.  Only the renderer emits a turn or its header."
   "Return the prompt enclosing UNIT, inheriting PREVIOUS for non-user rows."
   (if (eq (plist-get unit :role) 'user) unit previous))
 
+(defun niwa-view-render--index-pages (data turns live scope)
+  "Return DATA's TURNS as ordered pages of transcript SCOPE, never splitting LIVE.
+Each page records its enclosing prompt even if that prompt precedes it."
+  (let ((origin (niwa-view-render-origin data)) pages prompt owner start end pending)
+    (with-current-buffer data
+      (cl-labels ((flush ()
+                    (when pending
+                      (let ((address (copy-sequence scope)))
+                        (setf (plist-get address :begin) (- start origin)
+                              (plist-get address :end) (- end origin))
+                        (push (list :address address :prompt owner
+                                    :turns (nreverse pending)) pages))
+                      (setq pending nil))))
+        (dolist (turn turns)
+          (dolist (unit (niwa-view-render--turn-units turn (eq turn live)))
+            (when (and pending
+                       (> (- (position-bytes (plist-get unit :end))
+                             (position-bytes start)) niwa-view-render-page-bytes))
+              (flush))
+            (setq prompt (niwa-view-render--page-prompt unit prompt))
+            (unless pending (setq start (plist-get unit :start) owner prompt))
+            (push unit pending)
+            (setq end (plist-get unit :end))))
+        (flush)))
+    (nreverse pages)))
+
+(defun niwa-view-render--sealed-page (part origin scope)
+  "Return the unread page of sealed PART in SCOPE, placed by ORIGIN."
+  (let ((address (copy-sequence scope)))
+    (setf (plist-get address :begin) (plist-get part :begin)
+          (plist-get address :end) (plist-get part :end))
+    (list :address address :prompt nil :sealed part
+          :turns (list (list :role 'sealed :start (+ origin (plist-get part :begin))
+                             :end (+ origin (plist-get part :end)))))))
+
 (defun niwa-view-render--page-index (data turns)
   "Address canonical TURNS in DATA as ordered logical source ranges.
-Each page records its enclosing prompt even if that prompt precedes it.
-The current source is one displayed data buffer; addresses are local to it."
-  (when (niwa-view-render--oversize-p data)
-    (let* ((first (or (plist-get (car turns) :start) 1))
-           (scope (niwa-view-segments-page-address data first first))
-           (origin (- first (plist-get scope :begin)))
-           (live (and (eq data niwa--data-buffer)
-                      (niwa-view-stream-in-flight-turn-start-position)
-                      (car (last turns))))
-           niwa-view-render--transforms pages prompt owner start end pending)
-      (with-current-buffer data
-        (cl-labels ((flush ()
-                      (when pending
-                        (let ((address (copy-sequence scope)))
-                          (setf (plist-get address :begin) (- start origin)
-                                (plist-get address :end) (- end origin))
-                          (push (list :address address :prompt owner
-                                      :turns (nreverse pending)) pages))
-                        (setq pending nil))))
-          (dolist (turn turns)
-            (dolist (unit (niwa-view-render--turn-units turn (eq turn live)))
-              (when (and pending
-                         (> (- (position-bytes (plist-get unit :end))
-                               (position-bytes start)) niwa-view-render-page-bytes))
-                (flush))
-              (setq prompt (niwa-view-render--page-prompt unit prompt))
-              (unless pending (setq start (plist-get unit :start) owner prompt))
-              (push unit pending)
-              (setq end (plist-get unit :end))))
-          (flush))
+Sealed parts of DATA's transcript stand first, each as one unread page
+whose positions continue DATA's order backward from its origin."
+  (let ((sealed (plist-get (buffer-local-value 'niwa-selection-sealed data) :parts)))
+    (when (or sealed (niwa-view-render--oversize-p data))
+      (let* ((origin (niwa-view-render-origin data))
+             (scope (niwa-view-segments-page-address data 1 1))
+             (live (and (eq data niwa--data-buffer)
+                        (niwa-view-stream-in-flight-turn-start-position)
+                        (car (last turns))))
+             niwa-view-render--transforms
+             (pages (append (mapcar (lambda (part) (niwa-view-render--sealed-page part origin scope))
+                                    sealed)
+                            (niwa-view-render--index-pages data turns live scope))))
         (when pages
-          (list :data data :tick (buffer-modified-tick) :budget niwa-view-render-page-bytes
-                :live (and live t) :origin origin :turns turns :transforms niwa-view-render--transforms
-                :demand nil :ranges (nreverse pages)))))))
+          (list :data data :tick (buffer-modified-tick data) :budget niwa-view-render-page-bytes
+                :live (and live t) :origin origin :scope scope :turns turns
+                :transforms niwa-view-render--transforms :demand nil :ranges pages))))))
+
+(defun niwa-view-render--read-part (index part)
+  "Return the displayed entry of sealed PART of INDEX's transcript.
+Decode the part into a read-only source buffer parsed like the live one."
+  (let* ((tail (plist-get index :data)) (view (current-buffer))
+         (session (niwa-view-segments--session))
+         ;; An archived segment's buffer carries no session of its own.
+         (text (with-current-buffer tail
+                 (let ((niwa--session (or niwa--session session)))
+                   (niwa-session-seal-part-text part))))
+         (buffer (generate-new-buffer (format " *niwa sealed %s*" (plist-get part :logical))))
+         niwa-view-render--transforms)
+    (add-hook 'kill-buffer-hook #'niwa-view-render--drop-parts nil t)
+    (with-current-buffer buffer
+      (insert text)
+      (let ((org-element-use-cache nil) (org-agenda-file-menu-enabled nil))
+        (niwa--transcript-org-mode))
+      (setq-local niwa-selection-sealed (list :base (plist-get part :begin))
+                  niwa-view-render--sealed-tail tail
+                  niwa-view-render--sealed-part part
+                  niwa--view-buffer view
+                  default-directory (buffer-local-value 'default-directory tail)
+                  buffer-read-only t)
+      (let ((bounds (niwa-view-render--plan-bounds buffer view)))
+        (narrow-to-region (plist-get bounds :start) (plist-get bounds :end))
+        (setq-local niwa-view-render--fork-points
+                    (vconcat (niwa-session-artifacts-fork-point-spans buffer)))
+        (let ((turns (mapcar (lambda (turn) (append turn (list :data buffer)))
+                             (niwa-view--group-into-turns
+                              (niwa-view-render--without-summary
+                               (niwa-transcript-segments (point-min) (point-max))
+                               (plist-get bounds :summary-source))
+                              buffer))))
+          (when-let* ((summary (plist-get bounds :summary-source)))
+            (setq-local niwa-view-render--summary
+                        (list summary (plist-get bounds :summary-audits) (plist-get (car turns) :start))))
+          (list part buffer (niwa-view-render--index-pages buffer turns nil (plist-get index :scope))
+                niwa-view-render--transforms niwa-view-render-page-bytes turns))))))
+
+(defun niwa-view-render--shown-part (data part)
+  "Return the displayed entry of DATA's sealed PART, or nil."
+  (cl-find-if (lambda (entry)
+                (and (equal (plist-get (car entry) :logical) (plist-get part :logical))
+                     (equal (plist-get (car entry) :sha256) (plist-get part :sha256))
+                     (eq data (niwa-view-render-source-transcript (nth 1 entry)))))
+              niwa-view-render--parts))
+
+(defun niwa-view-render--part (index part)
+  "Return sealed PART's displayed entry for INDEX, reading it only if not shown."
+  (let ((entry (niwa-view-render--shown-part (plist-get index :data) part)))
+    (unless (and entry (buffer-live-p (nth 1 entry)) (eql (nth 4 entry) niwa-view-render-page-bytes))
+      (when entry (niwa-view-render--drop-part entry))
+      (setq entry (niwa-view-render--read-part index part))
+      (push entry niwa-view-render--parts))
+    entry))
+
+(defun niwa-view-render--drop-part (entry)
+  "Forget displayed sealed part ENTRY and kill its source buffer."
+  (setq niwa-view-render--parts (delq entry niwa-view-render--parts))
+  (when (buffer-live-p (nth 1 entry))
+    (kill-buffer (nth 1 entry))))
+
+(defun niwa-view-render--drop-parts (&optional index)
+  "Drop displayed sealed parts that INDEX no longer shows; all without INDEX."
+  (let ((shown (make-hash-table :test #'eq)))
+    (dolist (page (plist-get index :ranges))
+      (when-let* ((buffer (niwa-view-render--page-source page)))
+        (puthash buffer t shown)))
+    (dolist (entry niwa-view-render--parts)
+      (unless (gethash (nth 1 entry) shown)
+        (niwa-view-render--drop-part entry)))))
+
+(defun niwa-view-render--page-source (page)
+  "Return the sealed part buffer holding PAGE, or nil for the live source."
+  (let ((unit (car (plist-get page :turns))))
+    (plist-get (or (plist-get unit :owner) unit) :data)))
+
+(defun niwa-view-render--expand-parts (index needed)
+  "Replace INDEX's NEEDED unread sealed pages with their pages.
+Return non-nil if any page was replaced."
+  (let (expanded)
+    (setf (plist-get index :ranges)
+          (cl-loop for page in (plist-get index :ranges)
+                   for part = (plist-get page :sealed)
+                   if (and part (gethash page needed))
+                   append (let ((entry (niwa-view-render--part index part)))
+                            (setq expanded t)
+                            (setf (plist-get index :transforms)
+                                  (append (nth 3 entry) (plist-get index :transforms)))
+                            (nth 2 entry))
+                   else collect page))
+    expanded))
+
+(defun niwa-view-render--collapse-parts (index needed)
+  "Return INDEX's sealed parts without NEEDED pages to unread pages."
+  (let ((shown (make-hash-table :test #'eq)) hidden)
+    (dolist (page (plist-get index :ranges))
+      (when-let* ((buffer (niwa-view-render--page-source page)))
+        (if (gethash page needed) (puthash buffer t shown) (push buffer hidden))))
+    (when-let* ((hidden (cl-remove-if (lambda (buffer) (gethash buffer shown)) hidden)))
+      (setf (plist-get index :transforms)
+            (cl-remove-if (lambda (run) (memq (plist-get run :data) hidden))
+                          (plist-get index :transforms))
+            (plist-get index :ranges)
+            (cl-loop with last for page in (plist-get index :ranges)
+                     for buffer = (niwa-view-render--page-source page)
+                     if (not (memq buffer hidden)) collect page
+                     else unless (eq buffer last)
+                     collect (niwa-view-render--sealed-page
+                              (car (cl-find buffer niwa-view-render--parts :key #'cadr))
+                              (plist-get index :origin) (plist-get index :scope))
+                     and do (setq last buffer))))))
 
 (defun niwa-view-render--reader-address (pos limit)
   "Return the source interval or disclosure address at POS before LIMIT."
   (or (get-text-property pos 'niwa-view-body-address)
       (when-let* ((source (get-text-property pos 'niwa-view-source))
-                  (start (niwa-view-disclosure-source-start source)))
-        (if (and (eq 'response (get-text-property pos 'niwa-view-type))
-                 (not (get-text-property pos 'niwa-view-collapsed)))
-            (let* ((begin (previous-single-property-change (1+ pos) 'niwa-view-source nil (point-min)))
-                   (offset (niwa-view-response-offset begin pos))
-                   (end (1- (cdr source))))
-              (list (min end (+ start offset)) 'through (min end (+ start (niwa-view-response-offset begin (1- limit))))))
-          (list start)))))
+                  (raw (niwa-view-disclosure-source-start source)))
+        (let* ((shift (niwa-view-render-source-offset source)) (start (+ raw shift)))
+          (if (and (eq 'response (get-text-property pos 'niwa-view-type))
+                   (not (get-text-property pos 'niwa-view-collapsed)))
+              (let* ((begin (previous-single-property-change (1+ pos) 'niwa-view-source nil (point-min)))
+                     (offset (niwa-view-response-offset begin pos))
+                     (end (+ shift (1- (cdr source)))))
+                (list (min end (+ start offset)) 'through (min end (+ start (niwa-view-response-offset begin (1- limit))))))
+            (list start))))))
 
 (defun niwa-view-render--reader-addresses ()
   "Return source addresses for each viewport and one screen of margin.
@@ -315,6 +522,31 @@ Collect only materialized rows, not the intervening gaps."
     (niwa-view--full-rerender))
   (plist-get niwa-view-render--pages :turns))
 
+(defun niwa-view-render-find-turn (edge backward predicate)
+  "Return PREDICATE's first non-nil value on turns from displayed EDGE.
+Walk BACKWARD or forward in displayed order, calling PREDICATE with each
+canonical TURN, its source buffer and its displayed start.  Read a sealed
+part only when the walk reaches it."
+  (let* ((turns (niwa-view-render-index-turns)) (index niwa-view-render--pages)
+         (origin (plist-get index :origin))
+         (sources (append (plist-get (buffer-local-value 'niwa-selection-sealed (plist-get index :data))
+                                     :parts)
+                          (list nil))))
+    (prog1
+        (cl-loop
+         for part in (if backward (reverse sources) sources)
+         thereis
+         (unless (and part (if backward (> (+ origin (plist-get part :begin)) edge)
+                             (<= (+ origin (plist-get part :end)) edge)))
+           (let* ((entry (and part (niwa-view-render--part index part)))
+                  (data (if entry (nth 1 entry) (plist-get index :data)))
+                  (shift (niwa-view-render-source-shift data)))
+             (cl-loop for turn in (if backward (reverse (if entry (nth 5 entry) turns))
+                                    (if entry (nth 5 entry) turns))
+                      thereis (funcall predicate turn data (+ shift (plist-get turn :start)))))))
+      ;; Parts the walk passed without a hit hold no reader page.
+      (niwa-view-render--drop-parts niwa-view-render--pages))))
+
 (defun niwa-view-render-ensure-source (position &optional owned)
   "Materialize source POSITION, preserving other readers.
 OWNED means the caller already holds projection ownership."
@@ -333,7 +565,8 @@ No scratch markers, parser jobs or whole-turn text survive the call."
          (view (current-buffer))
          (cache (and niwa-view--tool-rendering-cache (copy-hash-table niwa-view--tool-rendering-cache))))
     (dolist (run (plist-get niwa-view-render--pages :transforms))
-      (puthash (plist-get run :start) (copy-sequence run) runs))
+      (when (eq (plist-get run :data) data)
+        (puthash (plist-get run :start) (copy-sequence run) runs)))
     (setf (plist-get turn :segments)
           (mapcar (lambda (segment)
                     (if-let* (((eq (car segment) 'response)) (run (gethash (cadr segment) runs)))
@@ -365,7 +598,12 @@ No scratch markers, parser jobs or whole-turn text survive the call."
   "Project every visible slice of response KEY with the same COLLAPSED state."
   (let ((on-row (equal key (get-text-property (point) 'niwa-view-response-key))))
     (niwa-view-disclosure-record-state-for-key key collapsed)
-    (niwa-view-render-ensure-source (nth 2 key) t)
+    (niwa-view-render-ensure-source
+     (+ (nth 2 key) (niwa-view-render-source-shift
+                     (plist-get (cl-find key (plist-get niwa-view-render--pages :transforms)
+                                         :key (lambda (run) (plist-get run :key)) :test #'equal)
+                                :data)))
+     t)
     (when on-row
       (save-restriction
         (goto-char (point-min))
@@ -433,7 +671,7 @@ PREPARED tracks shared response descriptors across changes of page bounds."
                       ((eq (car seg) 'response)) (run (nth 5 seg))
                       ((not (gethash run prepared)))
                       ((not (niwa-view-render--folded-run unit))))
-            (niwa-view-render--decorate-response run (plist-get index :data))
+            (niwa-view-render--decorate-response run (plist-get run :data))
             (puthash run t prepared)
             (setq changed t)))))
     changed))
@@ -444,17 +682,22 @@ PREPARED tracks shared response descriptors across changes of page bounds."
     (setf (plist-get index :ranges)
           (cl-loop for page in (plist-get index :ranges)
                    for units = (delq nil (mapcar #'niwa-view-render--legal-unit (plist-get page :turns)))
+                   for shift = (niwa-view-render--unit-shift (car units))
                    when units collect
-                   (let ((address (copy-sequence (plist-get page :address))))
-                     (setf (plist-get address :begin) (- (plist-get (car units) :start) origin)
-                           (plist-get address :end) (- (plist-get (car (last units)) :end) origin))
-                     (list :address address
-                           :prompt (niwa-view-render--page-prompt (car units) (plist-get page :prompt))
-                           :turns units))))))
+                   (let ((address (copy-sequence (plist-get page :address)))
+                         (copy (copy-sequence page)))
+                     (setf (plist-get address :begin) (- (+ shift (plist-get (car units) :start)) origin)
+                           (plist-get address :end) (- (+ shift (plist-get (car (last units)) :end)) origin)
+                           (plist-get copy :address) address
+                           (plist-get copy :prompt)
+                           (niwa-view-render--page-prompt (car units) (plist-get page :prompt))
+                           (plist-get copy :turns) units)
+                     copy)))))
 
 (defun niwa-view-render--materialize (index needed)
-  "Select NEEDED windows from INDEX, keeping one row per canonical turn."
-  (let (result owner parts seen gap last)
+  "Select NEEDED windows from INDEX, keeping one row per canonical turn.
+Gaps take the displayed order, since they can span sealed parts."
+  (let (result owner parts seen gap last shift)
     (cl-labels
         ((finish ()
            (when owner
@@ -467,14 +710,16 @@ PREPARED tracks shared response descriptors across changes of page bounds."
                            (let ((view (copy-sequence owner)))
                              (setf (plist-get view :segments) (nreverse parts))
                              (plist-put view :canonical owner))) result))
-               (setq gap (or gap (plist-get owner :start)) last (plist-get owner :end))))
+               (setq gap (or gap (+ shift (plist-get owner :start))) last (+ shift (plist-get owner :end)))))
            (setq seen nil parts nil)))
       (dolist (page (plist-get index :ranges))
         (dolist (unit (plist-get page :turns))
           (let* ((turn (or (plist-get unit :owner) unit))
                  (fold (niwa-view-render--folded-run unit))
                  (wanted (or (gethash page needed) (gethash turn needed))))
-            (unless (eq owner turn) (finish) (setq owner turn))
+            (unless (eq owner turn)
+              (finish)
+              (setq owner turn shift (niwa-view-render--unit-shift turn)))
             (cond
              (wanted
               (setq seen unit)
@@ -487,8 +732,9 @@ PREPARED tracks shared response descriptors across changes of page bounds."
              ((and fold (not (cdr (plist-get unit :segments))))
               (unless (eq (nth 3 (car parts)) fold)
                 (push (list 'response-fold (plist-get fold :start) (plist-get fold :end) fold) parts)))
-             ((eq (caar parts) 'gap) (setf (caddar parts) (plist-get unit :end)))
-             (t (push (list 'gap (plist-get unit :start) (plist-get unit :end)) parts))))))
+             ((eq (caar parts) 'gap) (setf (caddar parts) (+ shift (plist-get unit :end))))
+             (t (push (list 'gap (+ shift (plist-get unit :start)) (+ shift (plist-get unit :end)))
+                      parts))))))
       (finish))
     (nreverse result)))
 
@@ -514,15 +760,21 @@ per omitted turn."
                        (if (eq pos 'first) (eq page (car pages))
                          (and (< pos end)
                               (<= start (if (eq (cadr address) 'through) (nth 2 address) pos))
-                              (not (and (gethash tail needed) (>= pos (plist-get tail :start))))))))
+                              (not (and (gethash tail needed)
+                                        (>= pos (+ (niwa-view-render--unit-shift tail)
+                                                   (plist-get tail :start)))))))))
                    readers)))
         (puthash page t needed)
         (puthash (plist-get page :prompt) t needed)))
     needed))
 
 (defun niwa-view-render--page-turns (index readers)
-  "Prepare INDEX for READERS before publishing the resulting turns."
+  "Prepare INDEX for READERS before publishing the resulting turns.
+Read a sealed part only for a page a reader needs; return unneeded parts
+to unread pages."
   (let ((needed (niwa-view-render--page-demand index readers)))
+    (while (niwa-view-render--expand-parts index needed)
+      (setq needed (niwa-view-render--page-demand index readers)))
     (when (plist-get index :transforms)
       ;; Moving a block to its first page can expose another tentative tail.
       ;; Each pass prepares at least one previously unseen response.
@@ -530,6 +782,7 @@ per omitted turn."
         (while (niwa-view-render--prepare-runs index needed prepared)
           (niwa-view-render--legal-pages index)
           (setq needed (niwa-view-render--page-demand index readers)))))
+    (niwa-view-render--collapse-parts index needed)
     (setf (plist-get index :demand) needed)
     (niwa-view-render--materialize index needed)))
 
@@ -661,8 +914,9 @@ Resume at the newly loaded source, not a possibly unrelated separator."
     (while (and (< pos (point-max)) (not found))
       (let* ((context (get-text-property pos 'niwa-view-turn-context))
              (turn (plist-get context :turn))
+             (shift (niwa-view-render-source-shift (plist-get context :data)))
              (next (next-single-property-change pos 'niwa-view-turn-context nil (point-max))))
-        (when (and turn (<= (plist-get turn :start) source) (< source (plist-get turn :end)))
+        (when (and turn (<= (+ shift (plist-get turn :start)) source) (< source (+ shift (plist-get turn :end))))
           (setq found (if backward next pos)))
         (setq pos next)))
     (when found (goto-char found))))
@@ -728,6 +982,7 @@ Resume at the newly loaded source, not a possibly unrelated separator."
 (defun niwa-view-render--publish-pages (plan)
   "Adopt the page addresses and reader ranges of installed PLAN."
   (setq niwa-view-render--pages (plist-get plan :pages))
+  (niwa-view-render--drop-parts niwa-view-render--pages)
   (niwa-view-render-sweep-bodies)
   (niwa-view-render-sweep-responses)
   (when niwa-view-render--pages
@@ -899,6 +1154,17 @@ summary the model received.  HOOK-AUDITS are audit records attached to it."
                  start (point) 'compaction-summary))
             (set-marker-insertion-type (niwa-view-transcript-tail-marker) tail-type)))))))
 
+(defun niwa-view-render--insert-summary (view data plan)
+  "Insert the compaction row of PLAN's projection of DATA into VIEW.
+A summary sealed into the first part shows once that part's first turn does."
+  (if-let* ((summary (plist-get plan :summary-source)))
+      (niwa-view--insert-compaction-indicator view data summary (plist-get plan :summary-audits))
+    (when-let* ((turn (car (plist-get plan :turns)))
+                (source (plist-get turn :data))
+                (sealed (buffer-local-value 'niwa-view-render--summary source))
+                ((eql (plist-get turn :start) (nth 2 sealed))))
+      (niwa-view--insert-compaction-indicator view source (car sealed) (nth 1 sealed)))))
+
 (defun niwa-view--summary-hook-audits (data-buf start end)
   "Return hook audit records stored in DATA-BUF summary START..END."
   (when (and data-buf (buffer-live-p data-buf) (< start end))
@@ -1000,7 +1266,8 @@ overlap prompt or whitespace segments; retain their portions on either side."
                                    (or (plist-get plan :end) (point-max)))
                  (niwa-session-artifacts-fork-point-spans data-buf))))))
          (variants
-          (when (and (> (length fork-points) 0)
+          (when (and (or (> (length fork-points) 0)
+                         (plist-get (buffer-local-value 'niwa-selection-sealed data-buf) :parts))
                      (niwa-session-workspace session))
             ;; Settled buttons use the last live listing; activation enumerates
             ;; live instead of requiring a target round trip per rendered turn.
@@ -1046,18 +1313,20 @@ bounded persistent response cache as well as JOB's publication table."
                   (plist-get job :fontify-key) nil))))
     (let ((turns (plist-get job :fontify-turns))
           (segments (plist-get job :fontify-segments))
+          (source (or (plist-get job :fontify-source) (plist-get job :data)))
           (count 0))
       (while (and (< count 24) (not (plist-get job :fontify))
                   (or segments turns))
         (unless segments
           (setq segments (plist-get (car turns) :segments)
+                source (or (plist-get (car turns) :data) (plist-get job :data))
                 turns (cdr turns)))
         (when-let* ((segment (pop segments))
                     ((eq (car segment) 'response))
                     ((not (nth 5 segment)))
                     ((and niwa-view-fontify-responses
                           (niwa-view--markdown-fontify-mode)))
-                    (text (with-current-buffer (plist-get job :data)
+                    (text (with-current-buffer source
                             (niwa-view-render-response-text segment)))
                     ((not (string-empty-p text))))
           (let ((key (list :response niwa-view-fontify-responses
@@ -1074,7 +1343,8 @@ bounded persistent response cache as well as JOB's publication table."
                       (niwa-view--markdown-fontify-job-start text))))))
         (let ((inhibit-quit t))
           (setf (plist-get job :fontify-turns) turns
-                (plist-get job :fontify-segments) segments))
+                (plist-get job :fontify-segments) segments
+                (plist-get job :fontify-source) source))
         (setq count (1+ count)))
       (unless (or turns segments (plist-get job :fontify))
         (let ((states (niwa-view-disclosure-state-snapshot)))
@@ -1093,31 +1363,34 @@ The same cache is used when projecting the canonical run.  The source and
 the reader's disclosure state are checked again before publication."
   (let ((turns (plist-get job :tools-turns))
         (segments (plist-get job :tools-segments))
+        (source (plist-get job :tools-source))
         (data (plist-get job :data))
         (plan (plist-get job :plan))
         (count 0)
         (niwa-view--activity-entry-cache (plist-get job :tool-cache)))
     (while (and (< count 4) (or segments turns))
       (unless segments
-        (setq segments
-              (with-current-buffer data
-                (save-restriction
-                  (narrow-to-region (plist-get plan :start) (plist-get plan :end))
-                  (cl-remove-if-not
-                   (lambda (segment)
-                     (niwa-view--tool-activity-tool-segment-p segment data))
-                   (niwa-view--merge-tool-hook-audit-segments
-                    (plist-get (car turns) :segments) data))))
+        (setq source (plist-get (car turns) :data)
+              segments
+              (niwa-view-render--in-source
+               (car turns) data plan
+               (lambda (buffer)
+                 (cl-remove-if-not
+                  (lambda (segment)
+                    (niwa-view--tool-activity-tool-segment-p segment buffer))
+                  (niwa-view--merge-tool-hook-audit-segments
+                   (plist-get (car turns) :segments) buffer))))
               turns (cdr turns))
         (let ((inhibit-quit t))
           (setf (plist-get job :tools-turns) turns
-                (plist-get job :tools-segments) segments)))
+                (plist-get job :tools-segments) segments
+                (plist-get job :tools-source) source)))
       (when-let* ((segment (car segments)))
-        (with-current-buffer data
-          (save-restriction
-            (narrow-to-region (plist-get plan :start) (plist-get plan :end))
-            (with-current-buffer (plist-get job :view)
-              (niwa-view--tool-segment-entry segment data))))
+        (niwa-view-render--in-source
+         (list :data source) data plan
+         (lambda (buffer)
+           (with-current-buffer (plist-get job :view)
+             (niwa-view--tool-segment-entry segment buffer))))
         ;; Commit each normalized entry independently.  An interrupted callback
         ;; may repeat the current entry, never the earlier entries in its group.
         (setq segments (cdr segments))
@@ -1227,6 +1500,20 @@ remains intact; no unclassified placeholder can acquire a wrong prompt."
 (defvar niwa-view-render--prepared-plan nil
   "Plan captured before the synchronous reset, while readers still have rows.")
 
+(defun niwa-view-render--in-source (turn data plan function)
+  "Call FUNCTION with TURN's source buffer, current and restricted.
+DATA is restricted to PLAN's range; a sealed part keeps its own range
+and fork points."
+  (let* ((source (or (plist-get turn :data) data))
+         (niwa-view--conversation-fork-points
+          (if (eq source data) niwa-view--conversation-fork-points
+            (buffer-local-value 'niwa-view-render--fork-points source))))
+    (with-current-buffer source
+      (save-restriction
+        (when (eq source data)
+          (narrow-to-region (plist-get plan :start) (plist-get plan :end)))
+        (funcall function source)))))
+
 (defun niwa-view--full-rerender-project
     (data-buf session-data-buf render-view-buf
               agent-transcript-p data-turn-start-pos saved-states)
@@ -1248,16 +1535,11 @@ matching disclosure state."
          last-assistant-turn-start last-assistant-turn-end
          last-assistant-turn-data-start last-current-assistant-turn-start
          last-current-assistant-turn-data-start last-turn-role)
-    (when-let* ((summary-source (plist-get plan :summary-source)))
-      (niwa-view--insert-compaction-indicator
-       view-buf data-buf summary-source (plist-get plan :summary-audits)))
-    (with-current-buffer data-buf
-      (save-restriction
-        (narrow-to-region (plist-get plan :start) (plist-get plan :end))
-        (with-current-buffer view-buf
-          (dolist (turn (plist-get plan :turns))
-            (setq last-turn-role (plist-get turn :role))
-            (when (eq last-turn-role 'assistant)
+    (niwa-view-render--insert-summary view-buf data-buf plan)
+    (with-current-buffer view-buf
+      (dolist (turn (plist-get plan :turns))
+        (setq last-turn-role (plist-get turn :role))
+        (when (and (eq last-turn-role 'assistant) (not (plist-get turn :data)))
               (let ((view-turn-start
                      (copy-marker (niwa-view-transcript-tail-marker) nil)))
                 (setq last-assistant-turn-start view-turn-start
@@ -1266,13 +1548,17 @@ matching disclosure state."
                            (> (plist-get turn :end) data-turn-start-pos))
                   (setq last-current-assistant-turn-start view-turn-start
                         last-current-assistant-turn-data-start (plist-get turn :start)))))
-            (niwa-view--render-turn turn data-buf t (plist-get plan :session))
-            (when (eq last-turn-role 'assistant)
-              (setq last-assistant-turn-end
-                    (copy-marker (niwa-view-transcript-tail-marker) nil))))
-          (when saved-states
-            (niwa-view-disclosure-restore-state
-             (point-min) (niwa-view-transcript-tail-marker) saved-states)))))
+        (niwa-view-render--in-source
+         turn data-buf plan
+         (lambda (source)
+           (with-current-buffer view-buf
+             (niwa-view--render-turn turn source t (plist-get plan :session)))))
+        (when (and (eq last-turn-role 'assistant) (not (plist-get turn :data)))
+          (setq last-assistant-turn-end
+                (copy-marker (niwa-view-transcript-tail-marker) nil))))
+      (when saved-states
+        (niwa-view-disclosure-restore-state
+         (point-min) (niwa-view-transcript-tail-marker) saved-states)))
     (list :view-buffer view-buf
           :last-assistant-turn-start last-assistant-turn-start
           :last-assistant-turn-end last-assistant-turn-end
@@ -1407,11 +1693,11 @@ turns may follow in callbacks."
           (set-marker-insertion-type start nil)
           (set-marker-insertion-type end t)
           (delete-region start end)
-          (with-current-buffer data
-            (save-restriction
-              (narrow-to-region (plist-get plan :start) (plist-get plan :end))
-              (with-current-buffer view
-                (niwa-view--render-turn (car entry) data t (plist-get plan :session)))))
+          (niwa-view-render--in-source
+           (car entry) data plan
+           (lambda (source)
+             (with-current-buffer view
+               (niwa-view--render-turn (car entry) source t (plist-get plan :session)))))
           (niwa-view-disclosure-restore-state
            start end (plist-get job :states)))
       (set-marker insertion nil)
@@ -1967,9 +2253,7 @@ Until the complete plan is ready, keep the previous view in place."
                (atomic-change-group
                  (let ((inhibit-read-only t))
                    (niwa-view--full-rerender-reset data live-data historical agent)
-                   (when-let* ((summary (plist-get plan :summary-source)))
-                     (niwa-view--insert-compaction-indicator
-                      view data summary (plist-get plan :summary-audits)))
+                   (niwa-view-render--insert-summary view data plan)
                    (dolist (turn (plist-get plan :turns))
                      (goto-char (niwa-view-transcript-tail-marker))
                      (let ((start (copy-marker (point) nil)))
@@ -2156,6 +2440,41 @@ TRANSCRIPT-BUFFER selects the transcript; SOURCE-CHANGED-P drops old fold state.
    (lambda ()
      (niwa-view-render--full-now transcript-buffer source-changed-p))
    source-changed-p))
+
+(declare-function niwa-view--capture-window-restoration "niwa-view-viewport"
+                  (positions-preserved region follow-output))
+
+(defun niwa-view-render-sealing (data)
+  "Return a function that rebases DATA's view once its prefix is sealed, or nil.
+Call this before the prefix leaves DATA: the view's source markers there
+collapse with it.  Sealing moves every displayed coordinate by the change
+of DATA's origin, so the rebase renders the readers' captured addresses
+and restores point and window starts moved by that change.  A rolled-back
+seal moves nothing and still repairs the collapsed markers."
+  (when-let* ((view (buffer-local-value 'niwa--view-buffer data))
+              ((buffer-live-p view))
+              ((with-current-buffer view (eq (niwa-view-segments-display-buffer) data))))
+    (let ((origin (niwa-view-render-origin data))
+          (readers (with-current-buffer view (niwa-view-render--reader-addresses)))
+          (restore (with-current-buffer view (niwa-view--capture-window-restoration nil nil nil))))
+      (lambda ()
+        ;; The seal's outcome stands whatever the view does.
+        (with-demoted-errors "Rebasing the view after a seal: %S"
+         (when (buffer-live-p view)
+          (with-current-buffer view
+            (niwa-view-render-mutate
+             'full
+             (lambda ()
+               (let ((delta (- (niwa-view-render-origin data) origin)))
+                 (unwind-protect
+                     (let ((niwa-view-render--search-pages
+                            (mapcar (lambda (address)
+                                      (if (eq (cadr address) 'through)
+                                          (list (+ (car address) delta) 'through (+ (nth 2 address) delta))
+                                        (cons (+ (car address) delta) (cdr address))))
+                                    readers)))
+                       (niwa-view-render--full-now))
+                   (funcall restore delta))))))))))))
 
 (defun niwa-view-render--full-now (&optional transcript-buffer source-changed-p)
   "Re-render the view from TRANSCRIPT-BUFFER or its displayed transcript.

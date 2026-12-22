@@ -13,6 +13,12 @@
 (require 'niwa-prompt-index)
 (require 'niwa-view)
 (require 'niwa-session-catalog)
+(require 'niwa-session-seal)
+(require 'niwa-session-test-support
+         (file-name-concat
+          (file-name-directory
+           (or buffer-file-name load-file-name byte-compile-current-file))
+          "niwa-session-test-support"))
 (require 'niwa-view-markdown)
 (require 'niwa-view-redraw)
 (require 'niwa-view-render)
@@ -2251,6 +2257,367 @@ projection."
                 (if (eq ,mode 'once) (should (= calls 1))
                   (should (string-search "Replaced" (buffer-string)))))))))))
   (mode) 'cancel 'once 'stale)
+
+(defun niwa-batch-test--sealed-turns (from to)
+  "Append settled multibyte turns FROM below TO to the current buffer."
+  (goto-char (point-max))
+  (cl-loop for i from from below to do
+           (insert (format "Frage %02d ü日本\n" i)
+                   (propertize (format "Antwort %02d — 語ä %s\n" i (make-string 40 ?x))
+                               'gptel 'response)
+                   (niwa--format-hook-audit-record
+                    (list :type 'fork-point :fork-point-id (format "fork-%02d" i))))))
+
+(defmacro niwa-batch-test--with-sealable (&rest body)
+  "Run BODY in VIEW-BUF over DATA-BUF, a saved SESSION of nine paged turns."
+  (declare (indent 0))
+  `(cl-destructuring-bind (session . tempdir)
+       (test-niwa-session-persistence--make-materialized-session)
+     (let ((data-buf (get-buffer "*test-data-buf*"))
+           (view-buf (generate-new-buffer " *test-view*"))
+           (niwa-user-dir (file-name-as-directory (make-temp-file "niwa-view-user-" t)))
+           (niwa-session-seal-threshold most-positive-fixnum) (niwa-view-render-page-bytes 160))
+       (unwind-protect
+           (progn
+             (with-current-buffer data-buf
+               (setq-local niwa--session session)
+               (setq-local gptel-response-separator "\n\n")
+               (setq-local niwa-view--abort-function #'niwa-view-test--abort-interactions)
+               (delete-region (niwa-session-artifacts-content-start data-buf) (point-max))
+               (niwa-batch-test--sealed-turns 0 9)
+               (niwa-session-artifacts-save session data-buf t))
+             (niwa-view--setup view-buf data-buf)
+             (cl-letf (((symbol-function 'niwa-recovery-save) #'ignore)
+                       ((symbol-function 'niwa-view--position-screen-y)
+                        #'niwa-view-test--position-screen-y))
+               (with-current-buffer view-buf ,@body)))
+         (kill-buffer view-buf)
+         (test-niwa-session-persistence--cleanup tempdir)
+         (delete-directory niwa-user-dir t)))))
+
+(defun niwa-batch-test--render-all (length)
+  "Show every page of a segment of LENGTH characters; return its text."
+  (let* ((origin (plist-get niwa-view-render--pages :origin))
+         (niwa-view-render--search-pages
+          (mapcar (lambda (offset) (list (+ origin offset)))
+                  (number-sequence 0 (1- length) 8))))
+    (niwa-view--full-rerender)
+    (should-not (text-property-not-all (point-min) (point-max) 'niwa-view-page-gap nil))
+    (buffer-substring-no-properties
+     (text-property-not-all (point-min) (point-max) 'niwa-view-turn-context nil)
+     (niwa-view-transcript-tail))))
+
+(defun niwa-batch-test--page-text (page data)
+  "Return PAGE's source text, from its sealed part or live DATA."
+  (let* ((units (plist-get page :turns))
+         (owner (or (plist-get (car units) :owner) (car units))))
+    (with-current-buffer (or (plist-get owner :data) data)
+      (buffer-substring-no-properties (plist-get (car units) :start)
+                                      (plist-get (car (last units)) :end)))))
+
+(niwa-deftest niwa-view-render--page-index/sealed ()
+  ,test
+  (test)
+  :doc "sealed parts page as the uncut segment did and are read only when shown"
+  (niwa-batch-test--with-sealable
+    (goto-char (point-max))
+    (niwa-view--full-rerender)
+    (let* ((body (with-current-buffer data-buf
+                   (buffer-substring-no-properties
+                    (niwa-session-artifacts-content-start data-buf) (point-max))))
+           (uncut (niwa-batch-test--render-all (length body)))
+           (address (cl-loop for page in (plist-get niwa-view-render--pages :ranges)
+                             for address = (plist-get page :address)
+                             when (string-search "Frage 01" (substring body (plist-get address :begin)
+                                                                       (plist-get address :end)))
+                             return address))
+           reads)
+      (should address)
+      (with-current-buffer data-buf
+        (should-not niwa-selection-sealed)
+        (let ((cut (save-excursion (goto-char (point-min)) (search-forward "Frage 05")
+                                   (match-beginning 0)))
+              (niwa-session-seal-threshold 10))
+          (cl-letf (((symbol-function 'niwa-session-seal--cut) (lambda (_) cut)))
+            (should (niwa-session-seal-turn session data-buf)))
+          (should (niwa-session-seal-turn session data-buf)))
+        (should (= 2 (length (plist-get niwa-selection-sealed :parts))))
+        (should (string-prefix-p "Frage 08" (buffer-substring-no-properties
+                                             (niwa-session-artifacts-content-start data-buf)
+                                             (point-max)))))
+      :doc "after sealing, the tail renders without reading a part"
+      (setq reads niwa-session-seal-reads)
+      (goto-char (point-max))
+      (niwa-view--full-rerender)
+      (should (= reads niwa-session-seal-reads))
+      (should (string-search "Frage 08" (buffer-string)))
+      (should-not (string-search "Frage 07" (buffer-string)))
+      (should (text-property-not-all (point-min) (point-max) 'niwa-view-page-gap nil))
+      :doc "sealed and tail turns render in order exactly like the uncut segment"
+      (should (equal uncut (niwa-batch-test--render-all (length body))))
+      (should (= (+ reads 2) niwa-session-seal-reads))
+      :doc "sealed page addresses count characters of the logical segment within a byte budget"
+      (let ((pages (plist-get niwa-view-render--pages :ranges)) multibyte)
+        (should (cl-every (lambda (page) (plist-get page :turns)) pages))
+        (dolist (page pages)
+          (let ((text (niwa-batch-test--page-text page data-buf))
+                (range (plist-get page :address)))
+            (should (equal text (substring body (plist-get range :begin) (plist-get range :end))))
+            (when (cdr (plist-get page :turns))
+              (should (<= (string-bytes text) niwa-view-render-page-bytes)))
+            (when (and (< (plist-get range :begin)
+                          (plist-get (buffer-local-value 'niwa-selection-sealed data-buf) :base))
+                       (> (string-bytes text) (length text)))
+              (setq multibyte t))))
+        (should multibyte))
+      :doc "leaving sealed pages releases their source buffers"
+      (goto-char (point-max))
+      (niwa-view--full-rerender)
+      (should-not niwa-view-render--parts)
+      (should-not (string-search "Frage 00" (buffer-string)))
+      :doc "a page address captured before sealing shows the same text"
+      (niwa-view-render-ensure-source (niwa-view-render-address-position address))
+      (should (string-search "Frage 01 ü日本" (buffer-string)))
+      :doc "scrolling and re-rendering a changed tail read no part"
+      (goto-char (point-max))
+      (niwa-view--full-rerender)
+      (setq reads niwa-session-seal-reads)
+      (with-current-buffer data-buf (niwa-batch-test--sealed-turns 9 10))
+      (niwa-view--full-rerender)
+      (search-backward "Frage 09")
+      (niwa-view-render-page-update view-buf)
+      (niwa-view--full-rerender)
+      (should (string-search "Frage 09" (buffer-string)))
+      (should (= reads niwa-session-seal-reads))
+      :doc "the first page reads exactly the first part"
+      (let ((niwa-view-render-page-target '(first)))
+        (niwa-view--full-rerender))
+      (should (= (1+ reads) niwa-session-seal-reads))
+      (should (= 1 (length niwa-view-render--parts)))
+      (should (string-search "Frage 00" (buffer-string)))
+      (should-not (string-search "Frage 06" (buffer-string)))
+      :doc "search crosses into sealed parts"
+      (goto-char (point-max))
+      (niwa-view--full-rerender)
+      (let ((isearch-forward nil))
+        (should (isearch-search-string "Frage 03" nil t))
+        (should (looking-at "Frage 03"))))))
+
+(niwa-deftest niwa-view-render--page-index/sealed-targets ()
+  ,test
+  (test)
+  :doc "sealed prompt-index targets resolve through paging"
+  (niwa-batch-test--with-sealable
+    (with-current-buffer data-buf
+      (let ((niwa-session-seal-threshold 10))
+        (should (niwa-session-seal-turn session data-buf))))
+    (goto-char (point-max))
+    (niwa-view--full-rerender)
+    (let ((entry (cl-find "fork-01" (cdr (assoc 1 (niwa-session-prompt-index session)))
+                          :key (lambda (prompt) (plist-get prompt :fork-point-id)) :test #'equal))
+          (id (niwa-session-session-id session))
+          target)
+      (should (plist-get entry :part))
+      (should-not (string-search "Antwort 01" (buffer-string)))
+      :doc "a variant switch target in a sealed part loads its page and button"
+      (cl-letf (((symbol-function 'niwa-session-persistence-conversation-variants)
+                 (lambda (_session _id &optional _sessions)
+                   `((:variant-origin source :summary (:session-id ,id))
+                     (:variant-origin conversation :summary (:session-id "child"))))))
+        (niwa-view-goto-conversation-variant "fork-01"))
+      (should (string-search "Antwort 01" (buffer-substring (point) (point-max))))
+      :doc "the settled response there is the prompt index's sealed fork target"
+      (setq target (niwa-view-fork-point-at-point))
+      (should (equal "fork-01" (plist-get target :fork-point-id)))
+      (should (equal (plist-get entry :part) (plist-get target :part)))
+      (should (= (plist-get entry :transcript-cutoff) (plist-get target :transcript-cutoff)))
+      :doc "an armed fork there dims only rows after its response"
+      (setq-local niwa-view--armed-session-fork target)
+      (unwind-protect
+          (progn
+            (niwa-view--dim-unforked-turns)
+            (should (< (save-excursion (goto-char (point-min)) (search-forward "Antwort 01"))
+                       (overlay-start niwa-view--armed-session-fork-overlay))))
+        (setq-local niwa-view--armed-session-fork nil)
+        (niwa-view--dim-unforked-turns))
+      :doc "an archived sealed segment leads with its first part"
+      (let ((head (niwa-view--segment-head session 1)))
+        (unwind-protect
+            (should (string-search "Frage 00" (with-current-buffer head (buffer-string))))
+          (kill-buffer head)))
+      :doc "a jump to an archived sealed prompt shows that prompt"
+      (save-window-excursion
+        (set-window-buffer (selected-window) view-buf)
+        (setf (niwa-session-current-segment session) 2)
+        (should-error (niwa-view-segments-jump-to-prompt
+                       1 (1+ (plist-get entry :pos)) nil (plist-get entry :part))
+                      :type 'user-error)
+        (should-not (niwa-view-historical-segment-p))
+        (niwa-view-segments-jump-to-prompt
+         1 (plist-get entry :pos) (selected-window) (plist-get entry :part))
+        (should (niwa-view-historical-segment-p))
+        (forward-line 1)
+        (should (looking-at "Frage 01"))))))
+
+
+(defun niwa-batch-test--rows ()
+  "Return the rendered transcript's text and its runs as (TEXT PROPERTIES).
+Keep property names, with values only when they are symbols or strings;
+turn ids are fresh per render."
+  (let ((pos (or (text-property-any (point-min) (point-max) 'niwa-view-type 'compaction-summary)
+                 (text-property-not-all (point-min) (point-max) 'niwa-view-turn-context nil)))
+        (limit (niwa-view-transcript-tail)) runs)
+    (while (< pos limit)
+      (let ((next (next-property-change pos nil limit)))
+        (push (list (buffer-substring-no-properties pos next)
+                    (sort (cl-loop for (key value) on (text-properties-at pos) by #'cddr
+                                   collect (if (and (or (symbolp value) (stringp value))
+                                                    (not (eq key 'niwa-view-turn-id)))
+                                               (list key value)
+                                             (list key)))
+                          (lambda (a b) (string< (car a) (car b)))))
+              runs)
+        (setq pos next)))
+    (list (buffer-substring-no-properties (point-min) limit) (nreverse runs)
+          (mapcar (lambda (overlay) (overlay-properties overlay)) (overlays-in (point-min) limit)))))
+
+(niwa-deftest niwa-view-render--page-index/sealed-rows ()
+  ,test
+  (test)
+  :doc "sealed turns render the uncut segment's rows, buttons and compaction row"
+  (niwa-batch-test--with-sealable
+    (cl-letf (((symbol-function 'niwa-session-persistence-conversation-variants)
+               (lambda (_session _id &optional _sessions)
+                 `((:variant-origin source :summary (:session-id ,(niwa-session-session-id session)))
+                   (:variant-origin conversation :summary (:session-id "child"))))))
+      (with-current-buffer data-buf
+        (goto-char (niwa-session-artifacts-content-start data-buf))
+        (insert (niwa-session-artifacts-summary-block "Earlier work.") "\n")
+        (niwa-session-artifacts-save session data-buf t))
+      (goto-char (point-max))
+      (niwa-view--full-rerender)
+      (let* ((length (with-current-buffer data-buf
+                       (- (point-max) (niwa-session-artifacts-content-start data-buf))))
+             (uncut (progn (niwa-batch-test--render-all length) (niwa-batch-test--rows)))
+             reads header)
+        (should (string-search "conversation compacted" (car uncut)))
+        (should (= 9 (cl-count-if (lambda (run) (assq 'niwa-view-variant-fork-point-id (cadr run)))
+                                  (cadr uncut))))
+        (with-current-buffer data-buf
+          (let ((niwa-session-seal-threshold 10))
+            (should (niwa-session-seal-turn session data-buf)))
+          (should (string-search "#+begin_summary"
+                                 (niwa-session-seal-part-text
+                                  (car (plist-get niwa-selection-sealed :parts))))))
+        :doc "the tail alone shows no sealed row"
+        (goto-char (point-max))
+        (niwa-view--full-rerender)
+        (should-not (string-search "conversation compacted" (buffer-string)))
+        :doc "every sealed row carries the uncut row's text, properties and overlays"
+        (niwa-batch-test--render-all length)
+        (should (equal uncut (niwa-batch-test--rows)))
+        :doc "previous-query within the tail reads no part"
+        (with-current-buffer data-buf (niwa-batch-test--sealed-turns 9 11))
+        (goto-char (point-max))
+        (niwa-view--full-rerender)
+        (setq reads niwa-session-seal-reads
+              header (niwa-view-segments-prompt-header
+                      data-buf (with-current-buffer data-buf
+                                 (goto-char (point-max)) (search-backward "Frage 10"))))
+        (goto-char header)
+        (niwa-view-previous-user-query)
+        (should (equal "Frage 09" (save-excursion (forward-line 1) (buffer-substring-no-properties (point) (+ (point) 8)))))
+        (should (= reads niwa-session-seal-reads))
+        (niwa-view-previous-user-query)
+        (should (equal "Frage 08" (save-excursion (forward-line 1) (buffer-substring-no-properties (point) (+ (point) 8)))))
+        (should (= reads niwa-session-seal-reads))
+        :doc "previous-query from the tail's first prompt reads only the last sealed part"
+        (niwa-view-previous-user-query)
+        (should (equal "Frage 07" (save-excursion (forward-line 1) (buffer-substring-no-properties (point) (+ (point) 8)))))
+        (should (= (1+ reads) niwa-session-seal-reads))
+        (should (= 1 (length niwa-view-render--parts)))
+        :doc "next-query returns to the tail without reading again"
+        (niwa-view-next-user-query)
+        (should (equal "Frage 08" (save-excursion (forward-line 1) (buffer-substring-no-properties (point) (+ (point) 8)))))
+        (should (= (1+ reads) niwa-session-seal-reads))))))
+
+(defun niwa-batch-test--seal-at (session data text)
+  "Seal SESSION's DATA before the turn starting with TEXT.
+Return the parts read outside the seal's own projection."
+  (with-current-buffer data
+    (let ((cut (save-excursion (goto-char (point-min)) (search-forward text) (match-beginning 0)))
+          (niwa-session-seal-threshold 10) (reads niwa-session-seal-reads) (prepare 0)
+          (projection (symbol-function 'niwa-session-seal-prepare)))
+      (cl-letf (((symbol-function 'niwa-session-seal--cut) (lambda (_) cut))
+                ((symbol-function 'niwa-session-seal-prepare)
+                 (lambda (&rest args)
+                   (let ((before niwa-session-seal-reads))
+                     (prog1 (apply projection args)
+                       (cl-incf prepare (- niwa-session-seal-reads before)))))))
+        (should (niwa-session-seal-turn session data)))
+      (- niwa-session-seal-reads reads prepare))))
+
+(defun niwa-batch-test--shown (window)
+  "Return the text at WINDOW's start and at its point."
+  (mapcar (lambda (pos) (buffer-substring-no-properties pos (min (point-max) (+ pos 24))))
+          (list (window-start window) (window-point window))))
+
+(niwa-deftest niwa-view-render--page-index/sealed-rebase ()
+  ,test
+  (test)
+  :doc "sealing keeps every reader on its text and reads only the parts readers show"
+  (niwa-batch-test--with-sealable
+    (with-current-buffer data-buf
+      (niwa-batch-test--sealed-turns 9 30)
+      (niwa-session-artifacts-save session data-buf t))
+    (goto-char (point-max))
+    (niwa-view--full-rerender)
+    (let* ((length (with-current-buffer data-buf
+                     (- (point-max) (niwa-session-artifacts-content-start data-buf))))
+           (uncut (niwa-batch-test--render-all length))
+           reads before restored)
+      (save-window-excursion
+        (delete-other-windows)
+        (set-window-buffer (selected-window) view-buf)
+        (let ((top (selected-window)) (bottom (split-window)))
+          (set-window-buffer bottom view-buf)
+          (dolist (place `((,bottom "Frage 28") (,top "Frage 10")))
+            (goto-char (point-min))
+            (search-forward (cadr place))
+            (set-window-start (car place) (line-beginning-position) t)
+            (set-window-point (car place) (- (point) 3)))
+          (setq before (mapcar #'niwa-batch-test--shown (list top bottom))
+                reads (niwa-batch-test--seal-at session data-buf "Frage 20"))
+          (should (equal before (mapcar #'niwa-batch-test--shown (list top bottom))))
+          (should (equal (cadr (car before)) (buffer-substring-no-properties (point) (+ (point) 24))))
+          (should (niwa-view-render-source-part
+                   (marker-buffer (car (get-text-property (window-point top) 'niwa-view-source)))))
+          (niwa-view--full-rerender)
+          (should (equal before (mapcar #'niwa-batch-test--shown (list top bottom))))
+          :doc "only the part under the reader in the sealed prefix is read"
+          (should (= 1 reads))
+          (should (= 1 (length niwa-view-render--parts)))
+          :doc "a second seal outside every reader's pages reads no part"
+          (should (= 0 (niwa-batch-test--seal-at session data-buf "Frage 22")))
+          (should (= 2 (length (plist-get (buffer-local-value 'niwa-selection-sealed data-buf) :parts))))
+          (should (equal before (mapcar #'niwa-batch-test--shown (list top bottom))))))
+      :doc "a cold reopen renders the sealed segment from its frame like the uncut one"
+      (let ((directory (niwa-session-save-path session)))
+        (test-niwa-session-persistence--release-and-kill data-buf session)
+        (unwind-protect
+            (let ((view (generate-new-buffer " *test-reopened-view*")))
+              (setq restored (niwa-session-persistence-restore
+                              directory nil nil (niwa-session-workspace session)))
+              (should (= 2 (length (plist-get (buffer-local-value 'niwa-selection-sealed restored) :parts))))
+              (niwa-view--setup view restored)
+              (unwind-protect
+                  (with-current-buffer view
+                    (goto-char (point-max))
+                    (niwa-view--full-rerender)
+                    (should (equal uncut (niwa-batch-test--render-all length))))
+                (kill-buffer view)))
+          (test-niwa-session-persistence--release-and-kill
+           restored (and (buffer-live-p restored) (buffer-local-value 'niwa--session restored))))))))
 
 (provide 'test-niwa-view-render-batch)
 ;;; test-niwa-view-render-batch.el ends here

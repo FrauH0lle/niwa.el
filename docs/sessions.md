@@ -622,6 +622,8 @@ Layout:
   segment-0001.chat.org              ; logical name: finalized at compact #1
   segment-0002.chat.org              ; logical name: finalized at compact #2
   segment-0003.chat.org              ; logical name: current/live
+  segment-0003.p0001.sealed.org      ; logical name: sealed prefix of segment 3
+  segment-0003.p0001.index.eld       ; logical name: proofs and facts for p0001
   hook-log.eld                        ; one hook execution plist per line
   repair-log.eld                      ; redacted tool-input validation telemetry
   segment-repair-backups.eld          ; closed-segment text before a resume repair
@@ -651,6 +653,44 @@ sessions use the same lease and publication tree.  A session directory
 containing both a `.lock` and a lease, or a persisted authority profile that
 disagrees with its workspace category, is rejected rather than guessed.
 A `.lock` or plain sidecar without a lease is not supported.
+
+### Sealed transcript parts
+
+After a settled save whose root buffer body exceeds 2 MiB of encoded text, the
+settled prefix before the newest turn's prompt moves into an immutable sealed
+part and its index ([ADR 0119](adr/0119-keep-views-reconstructable-and-rendering-bounded.md#seal-source-without-summarizing-it)).
+The segment keeps its number; the data buffer and every later save hold only
+the tail. Manifest ranges tile the segment in logical characters: each part
+and the tail record their `:begin`, and the tail's `:begin` is the base of the
+buffer body. Selection addresses, receipts and page addresses count from the
+segment body start, so they stay valid across a seal.
+
+The part, its index, the rebased tail and the sidecar publish in one batch
+under the guarded head. Before commit the removed prefix is restored to the
+buffer; a committed or pending publication keeps the tail installed. Each index carries cumulative facts so that
+mail deduplication, guidance versions, execution
+completions and the transcript size estimate need no part. Prompt-index
+entries before the cut gain `:part`, and their `:pos` and `:transcript-cutoff`
+then count in that part's file; turn numbers continue in the tail. Reopen
+reads the manifest, the tail and the newest index only. The view pages sealed turns in
+from their parts on demand; see [ADR 0119](adr/0119-keep-views-reconstructable-and-rendering-bounded.md#move-the-rendered-window-not-the-reader). Parts are decoded on
+demand into a cache bounded at 8 MiB of decoded text. A seal that would change the
+tail's sources or model projection is skipped and recorded as
+`transcript-seal-skipped` telemetry; a new reason appears once in the
+diagnostics, and the next settled turn tries again.
+After a seal the view redraws once and keeps every window on the same text;
+a cold reopen renders the sealed segment exactly like the uncut transcript.
+
+Rewinding to a prompt in a sealed part turns that part and every later part
+back into the live tail and keeps the earlier parts sealed; a Rewind within
+the tail reads no part. Redo republishes the earlier head with its parts
+unchanged. A Conversation or Worktree Fork copies the parts before its cutoff
+unchanged, so the child keeps the whole conversation up to the cutoff and
+stays sealed; a cutoff inside a part moves that part's remaining text into
+the child's tail. Save As copies every part and index, so the copy reopens
+with the same sealed state. Parts are publication artifacts only, never
+fixed files, and are retained and collected with the head that references
+them.
 
 Resume marks stale running executions in the restored and all older segments as
 lost or archived and republishes those segments; Fork applies the same repair to its copy. An

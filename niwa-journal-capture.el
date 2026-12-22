@@ -443,6 +443,7 @@ work before the compaction."
                         :segment (if continuation
                                      (plist-get continuation :segment)
                                    (car segment))
+                        :part (plist-get source :part)
                         :start (plist-get (if continuation continuation prompt)
                                           (if continuation :start :pos))
                         :end (plist-get source :transcript-cutoff))

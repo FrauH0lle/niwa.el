@@ -277,7 +277,13 @@ and the :marker after RECEIPT where the replacement's estimate belongs."
 (defun niwa-claude-code-history--evidence (ranges directory resolved emit)
   "Project RANGES using RESOLVED evidence and media DIRECTORY via EMIT."
   (if (not (plist-get resolved :project))
-      (niwa-transcript-project-evidence ranges :omit-state t :tool-results-dir directory)
+      (if (not niwa-selection-sealed)
+          (niwa-transcript-project-evidence ranges :omit-state t :tool-results-dir directory)
+        ;; Without a projection need the sealed prefix joins verbatim.
+        (niwa-selection-call-projected
+         ranges resolved
+         (lambda (ranges)
+           (niwa-transcript-project-evidence ranges :omit-state t :tool-results-dir directory))))
     (let ((selected (plist-get resolved :record)))
       (cl-labels
           ((format-parts (text)
@@ -296,10 +302,9 @@ and the :marker after RECEIPT where the replacement's estimate belongs."
              (format-parts preceding)
              (funcall emit (if (eq (plist-get record :type) 'summary) "compaction-summary" "user")
                       (plist-get record :text) (plist-get record :images))))
-        (mapconcat (lambda (range)
-                     (format-parts (niwa-selection-project (car range) (cdr range) resolved
-                                                           (and selected #'dispatch))))
-                   ranges "\n\n")))))
+        (string-join (niwa-selection-project-regions ranges resolved #'format-parts
+                                                     (and selected #'dispatch))
+                     "\n\n")))))
 
 (defun niwa-claude-code-history-assemble (session child end history finish)
   "Build SESSION's seed through END and call FINISH with it and its receipt.
@@ -327,6 +332,7 @@ Reading images and preparing the final prompt can both yield to edits."
         (let ((current (niwa-working-context-resolve)))
           (unless (and (= chars (buffer-chars-modified-tick))
                        (equal receipt (plist-get current :record))
+                       (equal (plist-get resolved :sealed) (plist-get current :sealed))
                        (equal (plist-get resolved :sources) (plist-get current :sources)))
             (error "Claude history changed while preparing input")))))))
 
@@ -340,6 +346,9 @@ Without an edit, keep the bounded excerpt.  Reuse RESOLVED if supplied."
          (bounds (if child (niwa-compact-evidence-agent-summary-bounds)
                    (niwa-session-artifacts-segment-summary-bounds)))
          (bounds (and (not record) bounds (<= (plist-get bounds :end) end) bounds))
+         ;; A sealed summary leads the first part; project the rest after it.
+         (sealed (and (not record) (not bounds) (niwa-selection-sealed-summary)))
+         (resolved (niwa-selection-after-sealed-summary resolved sealed))
          (ranges (if bounds
                      (list (cons (point-min) (plist-get bounds :begin))
                            (cons (plist-get bounds :end) end))
@@ -355,19 +364,23 @@ Without an edit, keep the bounded excerpt.  Reuse RESOLVED if supplied."
                                (data . ,(plist-get image :data))) parts)))
                    "")))
          ;; The view scanner omits leading summaries, including edited bodies.
-         (summary (when bounds
+         (summary (when (or bounds sealed)
                     (niwa-session-artifacts-strip-summary-handoff-prefix
                      (string-trim
                       (niwa--strip-hook-audit-blocks
-                       (niwa-selection-project (plist-get bounds :body-begin)
-                                               (plist-get bounds :body-end) resolved))))))
+                       (if bounds
+                           (niwa-selection-project (plist-get bounds :body-begin)
+                                                   (plist-get bounds :body-end) resolved)
+                         (car sealed)))))))
          (evidence
           (string-join
            (delq nil
                  (list (when (and summary (not (string-blank-p summary)))
                          (funcall emit "compaction-summary" summary))
                        (niwa-claude-code-history--evidence
-                        (if child ranges (niwa-compact-evidence--regions-without-isolated-turns ranges))
+                        (let ((ranges (if child ranges (niwa-compact-evidence--regions-without-isolated-turns ranges))))
+                          ;; An empty range stands for the drawer the uncut summary split off.
+                          (if sealed (cons (cons (point-min) (point-min)) ranges) ranges))
                         (niwa-session-tool-results-directory session) resolved emit)))
            "\n\n")))
     (cond

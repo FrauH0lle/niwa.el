@@ -26,6 +26,8 @@
 (declare-function niwa-session-artifacts-read-artifact
                   "niwa-session-artifacts" (session logical &optional committed-only))
 (autoload 'niwa-session-artifacts-read-artifact "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-artifact-present-p "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-part-name "niwa-session-artifacts")
 
 ;; `niwa-tool-fs-read'
 (declare-function niwa-tool-fs-read--binary-extension-p "niwa-tool-fs-read" (filename))
@@ -155,6 +157,24 @@ Missing roots contribute nothing."
             (visit root root "")))))
     result))
 
+(defun niwa-journal-evidence--logical (turn)
+  "Return the committed artifact holding TURN: its sealed part or its segment."
+  (or (plist-get turn :part) (format "segment-%04d.chat.org" (plist-get turn :segment))))
+
+(defun niwa-journal-evidence--summary (session segment logical bytes)
+  "Return SEGMENT's inherited summary from SESSION, given LOGICAL's BYTES.
+A sealed segment keeps its leading summary in its first part."
+  (let* ((first (niwa-session-artifacts-part-name segment 1))
+         (source (cond ((equal logical first) bytes)
+                       ((niwa-session-artifacts-artifact-present-p session first t)
+                        (niwa-session-artifacts-read-artifact session first t))
+                       (t bytes))))
+    (with-temp-buffer
+      (insert (decode-coding-string source 'utf-8-unix))
+      (niwa--transcript-org-mode)
+      (niwa-transcript-restore-properties)
+      (niwa-compact-evidence-previous-summary))))
+
 (defun niwa-journal-evidence-turns (session turns)
   "Freeze completed TURNS from SESSION's committed segment artifacts.
 Each turn has :number, :segment, :start, :end, and :fork-point fields.
@@ -167,18 +187,21 @@ transcript audits, reminders and reasoning stay out of the projection.
 Inherited summaries are labelled as prior context.  Dialogue has a 64 KiB
 allowance and supporting evidence a separate 32 KiB allowance; omissions
 are explicit.  Request-time admission also applies the model input budget."
-  (let ((text "") (supporting "") sources unavailable)
-    (dolist (group (seq-group-by (lambda (turn) (plist-get turn :segment)) turns))
-      (let* ((logical (format "segment-%04d.chat.org" (car group)))
+  (let ((text "") (supporting "") sources unavailable summarized)
+    (dolist (group (seq-group-by #'niwa-journal-evidence--logical turns))
+      (let* ((logical (car group))
              (bytes (niwa-session-artifacts-read-artifact session logical t)))
         (push (list :logical logical :sha256 (secure-hash 'sha256 bytes)) sources)
+        (when-let* ((segment (plist-get (cadr group) :segment))
+                    ((not (memq segment summarized)))
+                    (summary (niwa-journal-evidence--summary session segment logical bytes)))
+          (push segment summarized)
+          (setq text (concat text "\nInherited summary: prior context, not independent evidence.\n"
+                             summary "\n")))
         (with-temp-buffer
           (insert (decode-coding-string bytes 'utf-8-unix))
           (niwa--transcript-org-mode)
           (niwa-transcript-restore-properties)
-          (when-let* ((summary (niwa-compact-evidence-previous-summary)))
-            (setq text (concat text "\nInherited summary: prior context, not independent evidence.\n"
-                               summary "\n")))
           (dolist (turn (cdr group))
             (let ((start (plist-get turn :start)) (end (plist-get turn :end)))
               (if (not (and (integerp start) (integerp end)

@@ -17,6 +17,18 @@
 
 ;; `niwa-session-artifacts'
 (autoload 'niwa-session-artifacts-segment-number "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-part-number "niwa-session-artifacts")
+
+(defvar-local niwa-selection-sealed nil
+  "Sealed prefix of this transcript, or nil while it is wholly in the buffer.
+A plist: :base is the logical character where the buffer body starts, :count
+the number of sealed dialogue sources, :chains the (COUNT . DIGEST) proof
+chain after each part, :parts their manifest entries, :receipt and :project
+the latest working context and projection need found in them.")
+
+(defun niwa-selection-base ()
+  "Return the logical position of the current buffer's first body character."
+  (or (plist-get niwa-selection-sealed :base) 0))
 
 (defun niwa-selection--archive (logical)
   "Return the child conversation and epoch for a canonical archive LOGICAL."
@@ -48,7 +60,8 @@ NAMES lists logical artifacts or is their `niwa-selection-epochs' index."
             (niwa-selection--archive logical)
           (let ((epochs (if (hash-table-p names) names (and names (niwa-selection-epochs names)))))
             (cons logical (if epochs (gethash logical epochs 1) 1))))
-      (when-let* ((number (niwa-session-artifacts-segment-number logical)))
+      (when-let* ((number (or (niwa-session-artifacts-segment-number logical)
+                              (car (niwa-session-artifacts-part-number logical)))))
         (cons "root" number)))))
 
 (defun niwa-selection--artifact-names (session)
@@ -77,7 +90,8 @@ transcript name.  A fileless agent has no durable address."
                      (niwa-selection-identity name (niwa-selection--artifact-names session)))))
                 (start (niwa-session-artifacts-content-start (current-buffer))))
       (list :conversation (car identity) :segment (cdr identity)
-            :begin (max 0 (- begin start)) :end (max 0 (- end start))))))
+            :begin (+ (niwa-selection-base) (max 0 (- begin start)))
+            :end (+ (niwa-selection-base) (max 0 (- end start)))))))
 
 (provide 'niwa-selection-address)
 ;;; niwa-selection-address.el ends here

@@ -38,6 +38,9 @@
 (autoload 'niwa-session-artifacts-source-length "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-source-range "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-valid-range-p "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-part-name "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-part-number "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-segment-number "niwa-session-artifacts")
 (declare-function niwa-session-artifacts-recover-working-directory "niwa-session-artifacts" (session))
 (declare-function niwa-session-artifacts--sidecar-artifact "niwa-session-artifacts" (session buffer &optional checkpoint))
 (autoload 'niwa-session-artifacts-recover-working-directory "niwa-session-artifacts")
@@ -1348,7 +1351,44 @@ a payload."
         (when (and (plist-member (cdr entry) :range)
                    (not (niwa-session-artifacts-valid-range-p (car entry) (cdr entry) nil epochs)))
           (error "Invalid transcript range: %s" (car entry)))))
+    (unless (niwa-session-publication--tiled-p artifacts)
+      (error "Invalid sealed transcript parts: %s" path))
     manifest))
+
+(defun niwa-session-publication--tiled-p (artifacts)
+  "Return non-nil when ARTIFACTS' sealed parts tile each root segment.
+Parts number from one without gaps, start at zero, each has an index, and
+the segment's tail begins where its last part ends."
+  (let ((ranges (make-hash-table :test #'equal)) (counts (make-hash-table)) (ok t))
+    (dolist (entry artifacts)
+      (let ((name (car entry)))
+        (when-let* ((part (niwa-session-artifacts-part-number name)))
+          (unless (and (plist-get (cdr entry) :range)
+                       (assoc (niwa-session-artifacts-part-name (car part) (cdr part) t) artifacts))
+            (setq ok nil))
+          (puthash part (plist-get (cdr entry) :range) ranges)
+          (cl-incf (gethash (car part) counts 0)))
+        (when (and (string-match "\\`segment-\\([0-9]+\\)\\.p\\([0-9]+\\)\\.index\\.eld\\'" name)
+                   (not (assoc (concat (substring name 0 (match-end 2)) ".sealed.org") artifacts)))
+          (setq ok nil))))
+    (maphash
+     (lambda (segment count)
+       (let ((at 0) (tail (assoc (format "segment-%04d.chat.org" segment) artifacts)))
+         (dotimes (index count)
+           (let ((range (gethash (cons segment (1+ index)) ranges)))
+             (if (and range (= at (plist-get range :begin)))
+                 (setq at (plist-get range :end))
+               (setq ok nil))))
+         (unless (and tail (eql at (plist-get (plist-get (cdr tail) :range) :begin)))
+           (setq ok nil))))
+     counts)
+    ;; An unsealed segment's tail is the whole transcript.
+    (dolist (entry artifacts)
+      (when-let* ((segment (niwa-session-artifacts-segment-number (car entry)))
+                  ((not (gethash segment counts)))
+                  (range (plist-get (cdr entry) :range)))
+        (unless (eql 0 (plist-get range :begin)) (setq ok nil))))
+    ok))
 
 (defun niwa-session-publication--read-publication-raw
     (session-dir &optional head names)
@@ -2260,15 +2300,26 @@ another name."
     (let ((epochs (niwa-selection-epochs (mapcar #'car overlaid))))
       (dolist (entry overlaid)
         (when-let* ((name (car entry))
-                    (range (niwa-session-artifacts-source-range name 0 (gethash name epochs))))
-          (let ((artifact (gethash name changed)))
-            (setf (plist-get range :end)
-                  (if artifact
-                      (or (plist-get artifact :body-length)
-                          (niwa-session-artifacts-source-length
-                           (niwa-session-artifacts-read-file-raw (plist-get artifact :source))))
-                    (plist-get (plist-get (cdr entry) :range) :end))
-                  (plist-get (cdr entry) :range) range)))))
+                    (artifact (gethash name changed))
+                    ;; A tail rewrite keeps its committed base unless a seal moves it.
+                    (range (niwa-session-artifacts-source-range
+                            name 0 (gethash name epochs)
+                            (if (plist-member artifact :begin) (plist-get artifact :begin)
+                              (plist-get (plist-get (cdr (assoc name entries)) :range) :begin)))))
+          (setf (plist-get range :end)
+                (+ (plist-get range :begin)
+                   (or (plist-get artifact :body-length)
+                       (niwa-session-artifacts-source-length
+                        (niwa-session-artifacts-read-file-raw (plist-get artifact :source)))))
+                (plist-get (cdr entry) :range) range))
+        ;; Unchanged transcripts keep their extent; an archive can still move their epoch.
+        (when-let* ((name (car entry))
+                    ((not (gethash name changed)))
+                    (range (niwa-session-artifacts-source-range
+                            name 0 (gethash name epochs)
+                            (plist-get (plist-get (cdr entry) :range) :begin))))
+          (setf (plist-get range :end) (plist-get (plist-get (cdr entry) :range) :end)
+                (plist-get (cdr entry) :range) range))))
     (niwa-session-publication--validate-manifest manifest manifest-path)
     (list directory overlaid
           (append
@@ -2547,7 +2598,7 @@ component and retries once."
 (defun niwa-session-publication--fixed-artifact-p (artifact)
   "Return non-nil when ARTIFACT is also written to its fixed target file.
 
-Transcripts and file history are read through the
+Transcripts, their sealed parts and file history are read through the
 immutable publication (or owned staging before its marker), never fixed
 files.  The small discovery sidecar and ordinary artifact files keep their
 fixed path."
@@ -2555,7 +2606,7 @@ fixed path."
            (when-let* ((logical (plist-get artifact :logical)))
              (or (string-prefix-p "file-history/" logical)
                  (and (string-match-p
-                       "\\`\\(?:segment-[0-9]+\\|agents/.+\\)\\.chat\\.org\\'"
+                       "\\`\\(?:\\(?:segment-[0-9]+\\|agents/.+\\)\\.chat\\.org\\|segment-[0-9]+\\.p[0-9]+\\.\\(?:sealed\\.org\\|index\\.eld\\)\\)\\'"
                        logical)
                       ;; Numbered archives are crash recovery files
                       ;; written before the live compaction rewrite.

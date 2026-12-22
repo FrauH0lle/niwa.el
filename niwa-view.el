@@ -99,12 +99,15 @@
                   "niwa-session-artifacts" (buffer &optional preview-length))
 (declare-function niwa-session-artifacts-read-segment
                   "niwa-session-artifacts" (session number))
+(declare-function niwa-session-artifacts-read-transcript-segment
+                  "niwa-session-artifacts" (session descriptor))
 (declare-function niwa-session-artifacts-segment-summary-bounds
                   "niwa-session-artifacts" ())
 (autoload 'niwa-session-artifacts--segment-tail-prompt-count
   "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-collect-prompts "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-read-segment "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-read-transcript-segment "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-segment-summary-bounds
   "niwa-session-artifacts")
 (declare-function niwa-session-artifacts-fork-point-at-source
@@ -217,6 +220,7 @@
 (declare-function niwa-view-render-batched-full "niwa-view-redraw" ())
 (declare-function niwa-view-render-ensure-source "niwa-view-redraw" (position &optional owned))
 (declare-function niwa-view-render-index-turns "niwa-view-redraw" ())
+(declare-function niwa-view-render-find-turn "niwa-view-redraw" (edge backward predicate))
 (declare-function niwa-view-render-page-notify "niwa-view-redraw" ())
 (declare-function niwa-view-render-resume-batch "niwa-view-redraw" ())
 
@@ -243,8 +247,20 @@
 (declare-function niwa-view-historical-segment-p
                   "niwa-view-segments" ())
 (declare-function niwa-view-segments-jump-to-prompt
-                  "niwa-view-segments" (segment source-pos &optional window))
-(declare-function niwa-view-segments-prompt-header "niwa-view-segments" (buffer source-pos))
+                  "niwa-view-segments" (segment source-pos &optional window part))
+(declare-function niwa-view-segments-prompt-header "niwa-view-segments" (buffer position))
+(declare-function niwa-view-segments-current-number "niwa-view-segments" ())
+;; `niwa-view-redraw'
+(declare-function niwa-view-render-sealed-position "niwa-view-redraw" (logical position &optional shown))
+(declare-function niwa-view-render-source-part "niwa-view-redraw" (buffer))
+(autoload 'niwa-view-render-sealed-position "niwa-view-redraw")
+(autoload 'niwa-view-render-source-part "niwa-view-redraw")
+(declare-function niwa-session-artifacts-part-name "niwa-session-artifacts" (segment part &optional index))
+(declare-function niwa-session-artifacts-artifact-present-p "niwa-session-artifacts"
+                  (session logical &optional committed-only))
+(autoload 'niwa-session-artifacts-part-name "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-artifact-present-p "niwa-session-artifacts")
+(defvar niwa-selection-sealed)
 (declare-function niwa-view-go-to-segment
                   "niwa-view-segments" (&optional number))
 (declare-function niwa-view-return-to-latest-segment
@@ -596,7 +612,9 @@ preview overlays render against this marker.")
 (declare-function niwa-coordination-workspace-chat "niwa-coordination" (&optional workspace))
 
 (defvar-local niwa-view--continuation-prompt-cache nil
-  "Cached (SESSION SEGMENT SUMMARY-P PROMPT) for the live segment.")
+  "Cached (SESSION SEGMENT SEALED LEAD PROMPT) for the live segment.
+SEALED is the first sealed part's hash; otherwise LEAD is the live
+segment's (SUMMARY-P . TAIL-COUNT).")
 
 (defconst niwa-view--status-task-collapse-key '(status tasks)
   "Stable fragment collapse key for the task status block.")
@@ -1176,9 +1194,11 @@ redisplay, as Neomacs's layout engine does."
 
 (defun niwa-view--archived-prompt (session segment entry)
   "Return the source-backed ENTRY in SESSION's archived SEGMENT.
-An unreadable or stale segment cannot supply a clickable prompt."
+An unreadable or stale segment cannot supply a clickable prompt.  A sealed
+ENTRY is read from its part."
   (let ((archive (condition-case nil
-                     (niwa-session-artifacts-read-segment session segment)
+                     (niwa-session-artifacts-read-transcript-segment
+                      session (list :number segment :logical (plist-get entry :part)))
                    (error nil)))
         result)
     (when archive
@@ -1207,7 +1227,7 @@ An unreadable or stale segment cannot supply a clickable prompt."
                                    (niwa-view--prompt-preview text nil))))
                 (when preview
                   (setq result (list :segment segment :pos position
-                                     :preview preview))))))
+                                     :part (plist-get entry :part) :preview preview))))))
         (kill-buffer archive)))
     result))
 
@@ -1231,24 +1251,46 @@ kept."
             (and (>= (length text) (min 60 (length trigger)))
                  (string-prefix-p text trigger)))))))
 
+(defun niwa-view--segment-lead (buffer)
+  "Return (SUMMARY-P . TAIL-COUNT) of the segment text leading BUFFER."
+  (with-current-buffer buffer
+    (cons (and (niwa-session-artifacts-segment-summary-bounds) t)
+          (niwa-session-artifacts--segment-tail-prompt-count))))
+
+(defun niwa-view--segment-head (session segment)
+  "Return a disposable buffer of SESSION's SEGMENT leading text.
+A sealed segment's summary and copied prompts lead its first part."
+  (let ((first (niwa-session-artifacts-part-name segment 1)))
+    (if (niwa-session-artifacts-artifact-present-p session first t)
+        (niwa-session-artifacts-read-transcript-segment
+         session (list :number segment :logical first))
+      (niwa-session-artifacts-read-segment session segment))))
+
 (defun niwa-view--refresh-continuation-prompt (data-buffer historical-p)
   "Cache the prompt governing DATA-BUFFER's compacted live segment.
-Resolve archives only on source projection, never during header redisplay."
+Resolve archives only on source projection, never during header redisplay.
+A sealed segment's lead is read once per first part."
   (unless historical-p
     (let* ((session (and (buffer-live-p data-buffer)
                          (buffer-local-value 'niwa--session data-buffer)))
            (segment (and session (niwa-session-current-segment session)))
-           (summary-p (and session (with-current-buffer data-buffer
-                                     (niwa-session-artifacts-segment-summary-bounds))))
-           (tail-count (and session (with-current-buffer data-buffer
-                                      (niwa-session-artifacts--segment-tail-prompt-count))))
+           (sealed (and session (plist-get (car (plist-get (buffer-local-value 'niwa-selection-sealed
+                                                                                data-buffer)
+                                                           :parts))
+                                           :sha256)))
+           (lead (and session (not sealed) (niwa-view--segment-lead data-buffer)))
            (cached niwa-view--continuation-prompt-cache))
       (unless (and (eq session (nth 0 cached))
                    (eql segment (nth 1 cached))
-                   (eq (and summary-p t) (nth 2 cached))
-                   (eql tail-count (nth 3 cached))
+                   (equal sealed (nth 2 cached))
+                   (equal lead (nth 3 cached))
                    cached)
-        (let ((prompt
+        (let* ((head (and sealed (niwa-view--segment-head session segment)))
+               (current (if head (unwind-protect (niwa-view--segment-lead head) (kill-buffer head))
+                          lead))
+               (summary-p (car current))
+               (tail-count (cdr current))
+               (prompt
                (when (and summary-p (integerp segment) (> segment 1))
                  ;; Copied tail prompts are indexed in earlier segments.  The
                  ;; summary precedes them, so its governing prompt is the
@@ -1282,8 +1324,7 @@ Resolve archives only on source projection, never during header redisplay."
                             ;; /clear even after later compactions.
                             (let ((archive
                                    (condition-case nil
-                                       (niwa-session-artifacts-read-segment
-                                        session previous)
+                                       (niwa-view--segment-head session previous)
                                      (error nil))))
                               (unless archive (throw 'found nil))
                               (unwind-protect
@@ -1292,7 +1333,7 @@ Resolve archives only on source projection, never during header redisplay."
                                     (throw 'found nil))
                                 (kill-buffer archive)))))))))
           (setq niwa-view--continuation-prompt-cache
-                (list session segment (and summary-p t) tail-count prompt)))))))
+                (list session segment sealed lead prompt)))))))
 
 (defun niwa-view--continuation-prompt ()
   "Return this live view's resolved archived prompt, if any."
@@ -1397,8 +1438,8 @@ preview and the header line allocates no keymap per redisplay."
      ((null target))
      ((car target)
       (niwa-view-segments-jump-to-prompt
-       (car target) (cdr target) (posn-window posn)))
-     (t (niwa-view--jump-to-pinned-prompt (cdr target) event)))))
+       (car target) (cadr target) (posn-window posn) (nth 2 target)))
+     (t (niwa-view--jump-to-pinned-prompt (cadr target) event)))))
 
 (defvar niwa-view--pinned-prompt-map
   (let ((map (make-sparse-keymap)))
@@ -1406,9 +1447,10 @@ preview and the header line allocates no keymap per redisplay."
     map)
   "Header-line map shared by every pinned prompt preview.")
 
-(defun niwa-view--pinned-prompt-button (preview position width &optional archive)
+(defun niwa-view--pinned-prompt-button (preview position width &optional archive part)
   "Return a clickable PREVIEW at POSITION fitted to WIDTH columns.
-When ARCHIVE is non-nil, POSITION is a source position in that segment."
+When ARCHIVE is non-nil, POSITION is a source position in that segment, or
+in its sealed PART's file text."
   (if (<= width 0)
       ""
     (let ((text (truncate-string-to-width preview width 0 nil "…")))
@@ -1420,7 +1462,7 @@ When ARCHIVE is non-nil, POSITION is a source position in that segment."
        ;; highlights under the mouse.
        'mouse-face 'highlight
        'help-echo "Jump to this prompt"
-       'niwa-view-pinned-target (cons archive position)
+       'niwa-view-pinned-target (list archive position part)
        'local-map niwa-view--pinned-prompt-map))))
 
 (defun niwa-view--prompt-on-screen-p (window)
@@ -1514,7 +1556,8 @@ the window showed does not apply."
                  (if local (cdr pinned) (plist-get pinned :preview))
                  (if local (car pinned) (plist-get pinned :pos))
                  (- width (string-width label))
-                 (and archived (plist-get pinned :segment))))))))
+                 (and archived (plist-get pinned :segment))
+                 (and archived (plist-get pinned :part))))))))
 
 (defun niwa-view--status-strip ()
   "Return a niwa-owned clickable status strip for the view buffer.
@@ -2304,17 +2347,17 @@ With DISPLAY, stop at intervening navigatable fragments too."
     (when (consp target)
       ;; A gap may contain only assistant text.  Continue in source order
       ;; until a query actually renders a header, not a mailbox notice.
-      (let ((turns (niwa-view-render-index-turns))
-            (data (niwa-view-segments-display-buffer))
+      (let ((transcript (niwa-view-segments-display-buffer))
             (edge (car target)))
         (setq target
-              (cl-loop for turn in (if backward (reverse turns) turns)
-                       for start = (plist-get turn :start)
-                       thereis (and (eq (plist-get turn :role) 'user)
-                                    (if backward (<= start edge) (>= start edge))
-                                    (niwa-view-render-user-visible-p turn data)
-                                    (progn (niwa-view-render-ensure-source start)
-                                           (niwa-view-segments-prompt-header data start)))))))
+              (niwa-view-render-find-turn
+               edge backward
+               (lambda (turn data start)
+                 (and (eq (plist-get turn :role) 'user)
+                      (if backward (<= start edge) (>= start edge))
+                      (niwa-view-render-user-visible-p turn data)
+                      (progn (niwa-view-render-ensure-source start)
+                             (niwa-view-segments-prompt-header transcript start))))))))
     (when target (goto-char target))))
 
 (defun niwa-view-next-user-query ()
@@ -2365,7 +2408,9 @@ With DISPLAY, stop at intervening navigatable fragments too."
 ;;; Conversation variant, fork and rewind commands
 
 (defun niwa-view--settled-response-at-point ()
-  "Return the stable settled response target at point."
+  "Return the stable settled response target at point.
+A sealed response's target names its part with `:part'; its positions
+count in that part's file text."
   (let* ((bounds (niwa-view-disclosure-section-bounds
                   'niwa-view-turn-id))
          (role (and bounds
@@ -2373,14 +2418,17 @@ With DISPLAY, stop at intervening navigatable fragments too."
                      (car bounds) 'niwa-view-turn-role)))
          (source (and bounds
                       (get-text-property (car bounds) 'niwa-view-source)))
-         (data-buffer (niwa-view-segments-display-buffer)))
+         (data-buffer (if (markerp (car-safe source)) (marker-buffer (car source))
+                        (niwa-view-segments-display-buffer)))
+         (part (niwa-view-render-source-part data-buffer)))
     (unless (and (eq role 'assistant)
                  (consp source)
                  (buffer-live-p data-buffer))
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Point is not on an assistant response"))
-    (or (niwa-session-artifacts-fork-point-at-source
-         data-buffer (car source) (cdr source))
-        (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Assistant response is not a settled fork point"))))
+    (let ((target (or (niwa-session-artifacts-fork-point-at-source
+                       data-buffer (car source) (cdr source))
+                      (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Assistant response is not a settled fork point"))))
+      (if part (append target (list :part (plist-get part :logical))) target))))
 
 (defun niwa-view-fork-point-at-point ()
   "Return the stable assistant fork point at point."
@@ -2388,17 +2436,28 @@ With DISPLAY, stop at intervening navigatable fragments too."
 
 (defun niwa-view-goto-conversation-variant (fork-point-id)
   "Move point to the assistant header for FORK-POINT-ID."
-  (when-let* ((turns (niwa-view-render-index-turns))
-              (data (niwa-view-segments-display-buffer))
-              (record (cl-find fork-point-id (niwa-session-artifacts-fork-point-spans data)
-                               :key (lambda (span) (plist-get span :fork-point-id)) :test #'equal))
-              (turn (cl-find-if
-                     (lambda (turn)
-                       (and (eq (plist-get turn :role) 'assistant)
-                            (<= (plist-get turn :start) (plist-get record :record-start))
-                            (<= (plist-get record :transcript-cutoff) (plist-get turn :end))))
-                     turns)))
-    (niwa-view-render-ensure-source (plist-get turn :start)))
+  (let* ((session (buffer-local-value 'niwa--session niwa--data-buffer))
+         (sealed (cl-find-if
+                  (lambda (prompt) (and (plist-get prompt :part)
+                                        (equal fork-point-id (plist-get prompt :fork-point-id))))
+                  (cdr (assoc (or (niwa-view-segments-current-number)
+                                  (niwa-session-current-segment session) 1)
+                              (niwa-session-prompt-index session))))))
+    (if sealed
+        (when-let* ((cutoff (niwa-view-render-sealed-position
+                             (plist-get sealed :part) (plist-get sealed :transcript-cutoff))))
+          (niwa-view-render-ensure-source (1- cutoff)))
+      (when-let* ((turns (niwa-view-render-index-turns))
+                  (data (niwa-view-segments-display-buffer))
+                  (record (cl-find fork-point-id (niwa-session-artifacts-fork-point-spans data)
+                                   :key (lambda (span) (plist-get span :fork-point-id)) :test #'equal))
+                  (turn (cl-find-if
+                         (lambda (turn)
+                           (and (eq (plist-get turn :role) 'assistant)
+                                (<= (plist-get turn :start) (plist-get record :record-start))
+                                (<= (plist-get record :transcript-cutoff) (plist-get turn :end))))
+                         turns)))
+        (niwa-view-render-ensure-source (plist-get turn :start)))))
   (let ((limit (or (niwa-view-transcript-tail) (point-max)))
         (pos (point-min))
         found)

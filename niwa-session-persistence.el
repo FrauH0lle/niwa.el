@@ -249,6 +249,9 @@
   "niwa-transcript-restore")
 (autoload 'niwa-transcript-restore-properties "niwa-transcript-restore")
 
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-restore "niwa-session-seal")
+
 ;; `niwa-utilities'
 (autoload 'niwa--call-with-bare-transcript-mode "niwa-utilities")
 (autoload 'niwa--forget-place "niwa-utilities")
@@ -1690,6 +1693,8 @@ mentions-shown reset to empty hash tables on load."
                    (lambda (ids) (setq settled-ids ids))))
                 (with-current-buffer buf
                   (niwa-session-set-root-buffer session buf)
+                  (unless live
+                    (niwa-session-seal-restore session))
                   (unless (equal (buffer-name) buf-name)
                     (rename-buffer buf-name t))
                   (unless (and buffer-file-name

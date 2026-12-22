@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (require 'gptel-request)
 (require 'niwa-transcript)
+(require 'niwa-selection-address)
 
 ;; `gptel'
 (declare-function gptel-fsm-info "ext:gptel-request" (cl-x) t)
@@ -20,14 +21,18 @@
                   "niwa-session-artifacts" (session number))
 (autoload 'niwa-session-artifacts-read-segment "niwa-session-artifacts")
 
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-text "niwa-session-seal")
+
 (defconst niwa-shared-conversation--history-limit 128000
   "Maximum characters of previous item turns included in a request.")
 
 (defun niwa-shared-conversation-ranges ()
-  "Return trusted shared-item turn ranges in the current transcript.
+  "Return trusted shared-item turn ranges in the current transcript buffer.
 Each range carries :start, :end and the host-authored :shared attribution.
 :last-user identifies attribution to the final canonical user prompt.
-A turn ends before the next canonical user prompt."
+A turn ends before the next canonical user prompt.  Turns in a sealed
+prefix are `niwa-shared-conversation-sealed-ranges'."
   ;; Most requests have no item attribution. Avoid classifying their transcript.
   (when-let* ((attributions
                (cl-remove-if-not
@@ -53,6 +58,13 @@ A turn ends before the next canonical user prompt."
                 ranges)))
       (nreverse ranges))))
 
+(defun niwa-shared-conversation-sealed-ranges ()
+  "Return the shared-item turn ranges of the current transcript's sealed prefix.
+Like `niwa-shared-conversation-ranges', oldest first, but :start and :end are
+logical addresses and none is :last-user.  The last one may end after the
+buffer's first body character.  Read no part."
+  (plist-get niwa-selection-sealed :shared))
+
 (cl-defun niwa-shared-conversation-history
     (session item-id &key live-buffer limit exclude-question)
   "Return prior canonical turns for ITEM-ID in SESSION, newest first.
@@ -67,8 +79,8 @@ an older turn. Stop reading archives once that omission is established."
     (when exclude-question (puthash exclude-question t seen))
     (catch 'full
       (cl-labels
-          ((collect ()
-             (dolist (range (reverse (niwa-shared-conversation-ranges)))
+          ((collect (ranges text)
+             (dolist (range (reverse ranges))
                (let* ((shared (plist-get range :shared))
                       (id (plist-get shared :questionId)))
                  (when (and (equal item-id (plist-get shared :itemId))
@@ -80,28 +92,37 @@ an older turn. Stop reading archives once that omission is established."
                        (throw 'full nil))
                      (when limit (cl-decf remaining size))
                      (push (list :shared shared
-                                 :text (buffer-substring (plist-get range :start)
-                                                         (plist-get range :end)))
+                                 :text (funcall text (plist-get range :start)
+                                                (plist-get range :end)))
                            entries)))))))
         (when (buffer-live-p live-buffer)
-          (with-current-buffer live-buffer (collect)))
+          (with-current-buffer live-buffer
+            (collect (niwa-shared-conversation-ranges) #'buffer-substring)
+            (collect (niwa-shared-conversation-sealed-ranges) #'niwa-session-seal-text)))
         (cl-loop for number downfrom (1- (or (niwa-session-current-segment session) 1))
                  to 1 do
                  (let ((buffer (niwa-session-artifacts-read-segment session number)))
                    (unwind-protect
-                       (with-current-buffer buffer (collect))
+                       (with-current-buffer buffer
+                         (collect (niwa-shared-conversation-ranges) #'buffer-substring))
                      (kill-buffer buffer))))))
     (list :turns (nreverse entries) :truncated truncated)))
 
 (defun niwa-shared-conversation-archived-question-p (session item-id question-id)
-  "Return non-nil when an archived segment of SESSION holds QUESTION-ID.
+  "Return non-nil when SESSION's sealed or archived history holds QUESTION-ID.
 The question must be attributed to ITEM-ID.  Newest archives are read first
 and reading stops at the first match.  A match in a readable archive
 settles the question even when another archive is unreadable; without one,
 an unreadable archive leaves delivery unknown, so signal a `user-error'
 naming it rather than answer that the question was never delivered."
-  (let (unreadable)
-    (or (cl-loop
+  (let ((root (niwa-session-root-buffer session)) unreadable)
+    (or (and (buffer-live-p root)
+             (cl-some (lambda (range)
+                        (let ((shared (plist-get range :shared)))
+                          (and (equal (plist-get shared :itemId) item-id)
+                               (equal (plist-get shared :questionId) question-id))))
+                      (with-current-buffer root (niwa-shared-conversation-sealed-ranges))))
+        (cl-loop
          for number downfrom (1- (or (niwa-session-current-segment session) 1)) to 1
          thereis
          (let ((buffer (condition-case err

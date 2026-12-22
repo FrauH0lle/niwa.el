@@ -42,6 +42,10 @@
 ;; `niwa-session-artifacts'
 (autoload 'niwa-session-artifacts-valid-range-p "niwa-session-artifacts")
 
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-join "niwa-session-seal")
+(autoload 'niwa-session-seal-transcript-text "niwa-session-seal")
+
 ;; `niwa-session-publication'
 (declare-function niwa-session-publication--valid-published-path-p
                   "niwa-session-publication" (path))
@@ -187,7 +191,24 @@ Only compare recorded provenance; never open a path taken from PROOF."
 
 (defun niwa-history-search-restore-artifact (publication logical)
   "Restore verified LOGICAL from PUBLICATION into the empty current buffer."
-  (niwa-history-search--restore (niwa-history-search--bytes publication logical)))
+  (niwa-history-search--restore-segment
+   publication logical (niwa-history-search--bytes publication logical)))
+
+(defun niwa-history-search--restore-segment (publication logical bytes)
+  "Restore LOGICAL's verified BYTES, after its sealed parts in PUBLICATION.
+A sealed root segment is restored uncut, as it was before sealing."
+  (let* ((number (niwa-session-artifacts-segment-number logical))
+         (parts (and number
+                     (cl-loop for (name . _) in (plist-get publication :artifacts)
+                              for part = (niwa-session-artifacts-part-number name)
+                              when (eql (car part) number) collect (cons (cdr part) name)))))
+    (if (not parts) (niwa-history-search--restore bytes)
+      (cl-flet ((text (bytes) (with-temp-buffer (niwa-history-search--restore bytes) (buffer-string))))
+        (niwa--transcript-org-mode)
+        (insert (niwa-session-seal-join
+                 (mapcar (lambda (part) (text (niwa-history-search--bytes publication (cdr part))))
+                         (sort parts :key #'car))
+                 (text bytes)))))))
 
 (defun niwa-history-search--private-start (data number)
   "Find the first position in segment NUMBER owned by the session in DATA.
@@ -408,11 +429,12 @@ For grep, project verified segments into DIRECTORY and yield their maps."
                     (unwind-protect
                         (progn
                           (with-current-buffer buffer
-                            (niwa-history-search--restore bytes))
+                            (niwa-history-search--restore-segment publication logical bytes))
                           (iter-yield 'projection)
                           (with-current-buffer buffer
                             (push (niwa-history-search--turn-parts number data (and owner caller) t t) parts))
-                          (unless (or owner (string-search niwa-tool-media--data-open bytes))
+                          (unless (or owner (with-current-buffer buffer
+                                              (string-search niwa-tool-media--data-open (buffer-string))))
                             (niwa-history-search--remember key proof (car parts))))
                       (kill-buffer buffer)))))
                 (when (and (not (equal damaged-sid sid)) (= number (plist-get data :current-segment)))
@@ -509,6 +531,15 @@ the same ID in PUBLICATION's LOGICAL segment, never search by text."
           (push (list id :incomplete) parts))))
     parts))
 
+(defun niwa-history-search--call-live (buffer caller function)
+  "Call FUNCTION in CALLER's live root BUFFER, restored uncut when sealed."
+  (if (not (buffer-local-value 'niwa-selection-sealed buffer))
+      (with-current-buffer buffer (funcall function))
+    (with-temp-buffer
+      (niwa--transcript-org-mode)
+      (insert (niwa-session-seal-transcript-text caller))
+      (funcall function))))
+
 (iter-defun niwa-history-search--root-document (root parts)
   "Map visible lines of PARTS to ROOT and their verified exchanges."
   (let ((bad (make-hash-table :test #'equal))
@@ -582,10 +613,10 @@ segment's index may change in DATA without invalidating the prefix."
       (iter-yield 'restoration)
       (let ((bytes (niwa-history-search--bytes publication logical)))
         (unless hit
-          ;; Media references resolve against a separate, mutable store.
-          (when (and proof (string-search niwa-tool-media--data-open bytes)) (setq proof nil))
           (with-temp-buffer
-            (niwa-history-search--restore bytes)
+            (niwa-history-search--restore-segment publication logical bytes)
+            ;; Media references resolve against a separate, mutable store.
+            (when (and proof (string-search niwa-tool-media--data-open (buffer-string))) (setq proof nil))
             (push (niwa-history-search--turn-parts
                    (niwa-session-artifacts-segment-number logical) data caller t t) parts))
           (cl-incf size (niwa-history-search--payload-size (car parts))))))
@@ -654,10 +685,12 @@ An agent or queue save republishes the sidecar even between read steps."
                            (setq live-proof (niwa-history-search--live-proof caller))
                            (unless (eql last (cadr live-proof))
                              (error "Live root conversation changed or unavailable"))
-                           (with-current-buffer (car live-proof)
-                             (if (eq operation 'grep)
-                                 (niwa-history-search--live-parts publication logical project)
-                               (funcall project))))
+                           (niwa-history-search--call-live
+                            (car live-proof) caller
+                            (lambda ()
+                              (if (eq operation 'grep)
+                                  (niwa-history-search--live-parts publication logical project)
+                                (funcall project)))))
                        (with-temp-buffer
                          (niwa-history-search-restore-artifact publication logical)
                          (funcall project)))))

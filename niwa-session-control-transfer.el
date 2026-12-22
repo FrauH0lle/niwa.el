@@ -79,6 +79,9 @@
 (autoload 'niwa-session-artifacts-segment-path
   "niwa-session-artifacts")
 
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-restore "niwa-session-seal")
+
 ;; `niwa-session-codec'
 (declare-function niwa-session-codec-deserialize
                   "niwa-session-codec" (plist workspace))
@@ -565,6 +568,7 @@ owner's side repoints the visited file here too."
          (decode-coding-string
           content (or buffer-file-coding-system 'utf-8-unix))))
       (niwa-transcript-restore-gptel-state)
+      (niwa-session-seal-restore session)
       (set-buffer-modified-p nil)
       (set-visited-file-modtime))))
 
