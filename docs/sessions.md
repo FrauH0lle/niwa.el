@@ -699,7 +699,10 @@ delay a seal.
 
 A running execution does, also one started by an eval call. Its row is rewritten or gets a completion
 record when it finishes, and a restart marks it lost, so its turn and every later one stay in
-the tail until then. Migration follows the same rule. While one execution leaves no cut at all, later settled turns skip the
+the tail until then. Migration follows the same rule. The row of a call that polled an execution keeps the
+state it saw, so an execution counts as running only while no row, completion record or breadcrumb, sealed
+ones included, says it ended. The repair on reopen reads the same evidence. A poll row that is already sealed keeps `running`
+where a reopen marks an unsealed one `archived`; only its label differs, and compaction archives both alike. While one execution leaves no cut at all, later settled turns skip the
 search until it finishes. Sealing the row anyway would save little, because commands rarely outlast a few turns,
 and a restart would then have to repair a lost command inside a sealed part. A running agent does not
 delay a seal. Its start row is sealed as it is and never rewritten there; the Emacs view and the browser
@@ -747,8 +750,8 @@ them.
 
 Resume marks stale running executions in the restored and all older segments as
 lost or archived and republishes those segments; Fork applies the same repair to its copy. An
-execution that a later segment records, in its tail or in its sealed index, or
-that any row or record says ended, is archived, not lost, also as a nested call; `queued` and `stopping` count as
+execution that a later segment records, that any segment holds sealed, or that
+any row or record says ended, is archived, not lost, also as a nested call; `queued` and `stopping` count as
 stale like `running`. Rows already saved as `lost` are not corrected. Repair
 still reads the segment text, but skips restoring transcript properties when
 the text contains neither an execution ID or live-execution field nor the

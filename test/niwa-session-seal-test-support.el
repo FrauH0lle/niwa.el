@@ -3,7 +3,8 @@
 ;;; Commentary:
 
 ;; Receipt and request helpers shared by the seal tests, which compare a
-;; sealed transcript's request bytes and receipts with its uncut control.
+;; sealed transcript's request bytes and receipts with its uncut control, and
+;; the execution transcripts that the lost-execution repair's tests also use.
 
 ;;; Code:
 
@@ -18,7 +19,11 @@
 (require 'niwa-selection)
 (require 'niwa-session-seal)
 (require 'niwa-shared-conversation)
+(require 'niwa-tool-render-data)
 (require 'niwa-working-context)
+(require 'niwa-session-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-session-test-support"))
 
 (defun test-niwa-session-seal--forget ()
   "Drop everything decoded from the current transcript's sealed parts.
@@ -111,6 +116,73 @@ CHILD becomes its empty, configured conversation buffer."
                 :parts (mapcar (lambda (part)
                                  (niwa-session-seal--plist 'niwa-sealed-part niwa-session-seal--part-slots part))
                                (niwa-sealed-frame-parts frame)))))
+
+(defun test-niwa-session-seal-executions--row (id facts)
+  "Return a tool row ID holding render data FACTS."
+  (propertize (concat "#+begin_tool (bash :command \"true\")\n(:name \"bash\" :args (:command \"true\"))\n\nok ü\n"
+                      (niwa-tool-render-data-format facts id) "#+end_tool\n")
+              'gptel (cons 'tool id)))
+
+(defun test-niwa-session-seal-executions--turns (from to)
+  "Append settled turns FROM below TO, each with its fork point.
+One turn precedes turn 0."
+  (goto-char (point-max))
+  (cl-loop for i from from below to do
+           (niwa--insert-user-turn (format "Frage %d — ü日本" i))
+           (insert (propertize (format "Antwort %d — ä語\n" i) 'gptel 'response)
+                   (niwa--format-hook-audit-record
+                    (list :type 'fork-point :fork-point-id (format "fork-%d" i) :cum-turn (+ i 2))))))
+
+(defun test-niwa-session-seal-executions--with-root (function)
+  "Call FUNCTION with a saved session and its emptied root buffer."
+  (cl-destructuring-bind (session . tempdir) (test-niwa-session-persistence--make-materialized-session)
+    (unwind-protect
+        (let ((buffer (get-buffer "*test-data-buf*")) (niwa-session-seal-threshold most-positive-fixnum)
+              (niwa-session-seal--cache nil))
+          (with-current-buffer buffer
+            (setq-local niwa--session session)
+            (niwa-session-set-root-buffer session buffer)
+            (delete-region (niwa-session-artifacts-content-start buffer) (point-max))
+            (funcall function session buffer)))
+      (test-niwa-session-persistence--cleanup tempdir))))
+
+(defun test-niwa-session-seal-executions--settle (session buffer &optional seal)
+  "Save SESSION's root BUFFER, sealing its settled turns when SEAL.
+The sealed part is then not decoded, as after a reopen."
+  ;; gptel's save hook writes the bounds a reload restores records from.
+  (niwa-session-artifacts-stabilize-gptel-bounds)
+  (niwa-session-artifacts-save session buffer t)
+  (when seal
+    (let ((niwa-session-seal-threshold 10)) (should (niwa-session-seal-turn session buffer)))
+    (test-niwa-session-seal--forget)))
+
+(defun test-niwa-session-seal-executions--succeeded (session buffer &optional seal nested)
+  "Fill SESSION's BUFFER with a monitor of segment 1 that finishes in segment 2.
+Seal the completion when SEAL.  With NESTED, eval calls started the monitor
+and polled its end."
+  (niwa--insert-user-turn "Überwache — ü")
+  (insert (test-niwa-session-seal-executions--row
+           "t0" (let ((facts '(:kind monitor :execution-id "x0" :state running :live-execution-p t)))
+                  (if nested (list :kind 'eval :calls (list (list :id "t0/1" :render-data facts))) facts)))
+          (propertize "Läuft\n" 'gptel 'response))
+  (setf (niwa-session-turn-count session) 1)
+  (test-niwa-session-seal-executions--settle session buffer nil)
+  (should (niwa-session-artifacts-rotate-segment session buffer "Zusammenfassung — ü"))
+  (test-niwa-session-seal-executions--turns 0 2)
+  (let ((facts '(:kind monitor :execution-id "x0" :state completed)))
+    (insert (if nested
+                (test-niwa-session-seal-executions--row
+                 "t1" (list :kind 'eval :calls (list (list :id "t1/1" :render-data facts))))
+              (niwa--format-hook-audit-record
+               (list :type 'execution-completion :tool-use-id "t0" :render-data facts)))))
+  (test-niwa-session-seal-executions--turns 2 7)
+  (setf (niwa-session-turn-count session) 8)
+  (test-niwa-session-seal-executions--settle session buffer seal)
+  (should (eq seal (and (niwa-selection-sealed-parts) (not (string-search "completed" (buffer-string)))))))
+
+(defun test-niwa-session-seal-executions--state (text)
+  "Return the monitor's state recorded in segment TEXT."
+  (and (string-match ":state \\([a-z]+\\)" text) (match-string 1 text)))
 
 (provide 'niwa-session-seal-test-support)
 ;;; niwa-session-seal-test-support.el ends here

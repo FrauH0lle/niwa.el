@@ -508,11 +508,28 @@ A child epoch's tail is its archive once EXISTS returns non-nil for that name."
 
 (defun niwa-session-seal-execution-ids (frame)
   "Return the ids of the executions sealed in FRAME, reading no part.
-A nil FRAME seals none."
+All have ended, as no cut passes a running one.  A nil FRAME seals none."
   (cl-loop for (_ _ . stub) in (and frame (niwa-sealed-frame-executions frame))
-           when (and (memq (plist-get stub :type) '(tool nested execution-archive execution-completion))
-                     (plist-get stub :execution-id))
-           collect it))
+           when (plist-get stub :execution-id) collect it))
+
+(defun niwa-session-seal-executions (start end)
+  "Return (POSITION ID . STATE) for each execution named from START to END.
+Rows and execution records name them, with STATE and nested calls as in
+`niwa-tool-render-data-executions'.  A row that polled an execution keeps
+the state it saw, so only all of an id's entries together tell if it runs."
+  (cl-flet ((entries (at data)
+              (mapcar (lambda (execution) (cons at execution)) (niwa-tool-render-data-executions data))))
+    (nconc
+     (cl-loop for (at . data) in (niwa-session-seal--row-facts start end)
+              nconc (entries at data))
+     (cl-loop for span in (niwa-transcript-audit-buffer-spans nil start end)
+              for record = (plist-get span :record)
+              nconc (pcase (plist-get record :type)
+                      ((or 'execution-archive 'execution-completion)
+                       (entries (plist-get span :start) (plist-get record :render-data)))
+                      ;; Written only for a finished execution.
+                      ('execution-breadcrumb
+                       (list (cl-list* (plist-get span :start) (plist-get record :execution-id) 'settled))))))))
 
 (defun niwa-session-seal-restore (session &optional segment)
   "Install SEGMENT's sealed frame from SESSION's published head.
@@ -558,24 +575,19 @@ tail starts where the last part ends.  Child epochs are staged in agents/."
   "Return (POSITION . ID) of the first execution from START to END that runs.
 A late completion rewrites the row, or a reopen marks it lost, so it must
 stay in the tail until then.  A nested call's row is not rewritten but gets
-a record, so an execution runs only while no row or record says it settled.
+a record, and a poll's row never changes, so an execution runs only while no
+row or record, sealed ones included, says it settled.
 An agent's start row need not stay: its current status is saved separately."
-  (let ((settled (make-hash-table :test #'equal)) live)
-    (cl-flet ((note (at data)
-                (pcase-dolist (`(,id . ,state) (niwa-tool-render-data-executions data))
-                  (pcase state
-                    ('live (push (cons id at) live))
-                    ('settled (puthash id t settled))))))
-      (pcase-dolist (`(,at . ,data) (niwa-session-seal--row-facts start (point-max)))
-        (note at data))
-      (dolist (span (niwa-transcript-audit-buffer-spans nil start (point-max)))
-        (when (memq (plist-get (plist-get span :record) :type) '(execution-archive execution-completion))
-          (note (plist-get span :start) (plist-get (plist-get span :record) :render-data)))))
-    (let (first)
-      (pcase-dolist (`(,id . ,at) live)
-        (unless (or (gethash id settled) (and first (< (car first) at)))
-          (setq first (cons at id))))
-      (and first (< (car first) end) first))))
+  (let ((settled (make-hash-table :test #'equal))
+        (executions (niwa-session-seal-executions start (point-max))) first)
+    (dolist (id (niwa-session-seal-execution-ids niwa-selection-sealed))
+      (puthash id t settled))
+    (pcase-dolist (`(,_ ,id . ,state) executions)
+      (when (eq state 'settled) (puthash id t settled)))
+    (pcase-dolist (`(,at ,id . ,state) executions)
+      (when (and (eq state 'live) (not (gethash id settled)) (or (null first) (< at (car first))))
+        (setq first (cons at id))))
+    (and first (< (car first) end) first)))
 
 (defun niwa-session-seal--blocked-p (session)
   "Return non-nil while the execution that left SESSION's buffer no cut runs."

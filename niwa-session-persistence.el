@@ -232,14 +232,8 @@
 ;; `niwa-tool-render-data'
 (defvar niwa-tool-render-data-close)
 (defvar niwa-tool-render-data-open)
-(autoload 'niwa-tool-render-data-blocks "niwa-tool-render-data")
-(autoload 'niwa-tool-render-data-call-range-p "niwa-tool-render-data")
 (autoload 'niwa-tool-render-data-reconcile-lost-executions
   "niwa-tool-render-data")
-(autoload 'niwa-tool-render-data-executions "niwa-tool-render-data")
-
-;; `niwa-transcript-audit'
-(autoload 'niwa-transcript-audit-records "niwa-transcript-audit")
 
 ;; `niwa-transcript-restore'
 (declare-function niwa-transcript-restore-gptel-state "niwa-transcript-restore" nil)
@@ -250,6 +244,7 @@
 
 ;; `niwa-session-seal'
 (autoload 'niwa-session-seal-execution-ids "niwa-session-seal")
+(autoload 'niwa-session-seal-executions "niwa-session-seal")
 (autoload 'niwa-session-seal-restore "niwa-session-seal")
 (autoload 'niwa-session-seal-segment-frame "niwa-session-seal")
 
@@ -340,41 +335,19 @@ Restoring a transcript is slow, so this looks only for the spellings."
 
 (defun niwa-session-persistence--execution-ids (text &optional frame)
   "Return (IDS . SETTLED) for the structured executions in transcript TEXT.
-IDS are those a row or record holds as a fact, or that the segment's sealed
-FRAME indexes.  SETTLED are those one of them says ended."
-  (let ((ids (niwa-session-seal-execution-ids frame))
-        settled)
+IDS are those a row or record holds as a fact.  SETTLED are those one of
+them says ended, and those in the segment's sealed FRAME."
+  (let ((settled (niwa-session-seal-execution-ids frame)) ids)
     (when (and text (niwa-session-persistence--execution-ids-p text))
       (with-temp-buffer
         (insert text)
         (delay-mode-hooks (org-mode))
         (niwa-transcript-restore-properties)
-        ;; Nested calls too, as deep as the repair descends.
-        (cl-flet ((collect (data)
-                    (pcase-dolist (`(,id . ,state) (niwa-tool-render-data-executions data))
-                      (when id
-                        (cl-pushnew id ids :test #'equal)
-                        (when (eq state 'settled)
-                          (cl-pushnew id settled :test #'equal))))))
-          (dolist (record
-                   (niwa-transcript-audit-records
-                    (buffer-string)))
-            (pcase (plist-get record :type)
-              ((or 'execution-archive 'execution-completion)
-               (collect (plist-get record :render-data)))
-              ;; Written only for a finished execution.
-              ('execution-breadcrumb
-               (when-let* ((id (plist-get record :execution-id)))
-                 (cl-pushnew id settled :test #'equal)))))
-          (dolist (block
-                   (niwa-tool-render-data-blocks
-                    (buffer-substring-no-properties (point-min) (point-max))))
-            (when-let* ((stored (caddr block))
-                        (begin (+ (point-min) (car block)))
-                        (end (+ (point-min) (cadr block)))
-                        ((niwa-tool-render-data-call-range-p
-                          stored begin end)))
-              (collect stored))))))
+        (pcase-dolist (`(,_ ,id . ,state) (niwa-session-seal-executions (point-min) (point-max)))
+          (when id
+            (cl-pushnew id ids :test #'equal)
+            (when (eq state 'settled)
+              (cl-pushnew id settled :test #'equal))))))
     (cons ids settled)))
 
 (defconst niwa-session-persistence--segment-backup-max-bytes

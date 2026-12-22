@@ -13,7 +13,9 @@
 (require 'niwa-chat)
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-projection)
+(require 'niwa-compact-evidence)
 (require 'niwa-execution)
+(require 'niwa-execution-transcript)
 (require 'niwa-history-search)
 (require 'niwa-models)
 (require 'niwa-prompt-index)
@@ -32,73 +34,6 @@
 (require 'niwa-session-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-session-test-support"))
-
-(defun test-niwa-session-seal-executions--row (id facts)
-  "Return a tool row ID holding render data FACTS."
-  (propertize (concat "#+begin_tool (bash :command \"true\")\n(:name \"bash\" :args (:command \"true\"))\n\nok ü\n"
-                      (niwa-tool-render-data-format facts id) "#+end_tool\n")
-              'gptel (cons 'tool id)))
-
-(defun test-niwa-session-seal-executions--turns (from to)
-  "Append settled turns FROM below TO, each with its fork point.
-One turn precedes turn 0."
-  (goto-char (point-max))
-  (cl-loop for i from from below to do
-           (niwa--insert-user-turn (format "Frage %d — ü日本" i))
-           (insert (propertize (format "Antwort %d — ä語\n" i) 'gptel 'response)
-                   (niwa--format-hook-audit-record
-                    (list :type 'fork-point :fork-point-id (format "fork-%d" i) :cum-turn (+ i 2))))))
-
-(defun test-niwa-session-seal-executions--with-root (function)
-  "Call FUNCTION with a saved session and its emptied root buffer."
-  (cl-destructuring-bind (session . tempdir) (test-niwa-session-persistence--make-materialized-session)
-    (unwind-protect
-        (let ((buffer (get-buffer "*test-data-buf*")) (niwa-session-seal-threshold most-positive-fixnum)
-              (niwa-session-seal--cache nil))
-          (with-current-buffer buffer
-            (setq-local niwa--session session)
-            (niwa-session-set-root-buffer session buffer)
-            (delete-region (niwa-session-artifacts-content-start buffer) (point-max))
-            (funcall function session buffer)))
-      (test-niwa-session-persistence--cleanup tempdir))))
-
-(defun test-niwa-session-seal-executions--settle (session buffer seal)
-  "Save SESSION's root BUFFER, sealing its settled turns when SEAL.
-The sealed part is then not decoded, as after a reopen."
-  ;; gptel's save hook writes the bounds a reload restores records from.
-  (niwa-session-artifacts-stabilize-gptel-bounds)
-  (niwa-session-artifacts-save session buffer t)
-  (when seal
-    (let ((niwa-session-seal-threshold 10)) (should (niwa-session-seal-turn session buffer)))
-    (test-niwa-session-seal--forget)))
-
-(defun test-niwa-session-seal-executions--succeeded (session buffer seal &optional nested)
-  "Fill SESSION's BUFFER with a monitor of segment 1 that finishes in segment 2.
-Seal the completion when SEAL.  With NESTED, eval calls started the monitor
-and polled its end."
-  (niwa--insert-user-turn "Überwache — ü")
-  (insert (test-niwa-session-seal-executions--row
-           "t0" (let ((facts '(:kind monitor :execution-id "x0" :state running :live-execution-p t)))
-                  (if nested (list :kind 'eval :calls (list (list :id "t0/1" :render-data facts))) facts)))
-          (propertize "Läuft\n" 'gptel 'response))
-  (setf (niwa-session-turn-count session) 1)
-  (test-niwa-session-seal-executions--settle session buffer nil)
-  (should (niwa-session-artifacts-rotate-segment session buffer "Zusammenfassung — ü"))
-  (test-niwa-session-seal-executions--turns 0 2)
-  (let ((facts '(:kind monitor :execution-id "x0" :state completed)))
-    (insert (if nested
-                (test-niwa-session-seal-executions--row
-                 "t1" (list :kind 'eval :calls (list (list :id "t1/1" :render-data facts))))
-              (niwa--format-hook-audit-record
-               (list :type 'execution-completion :tool-use-id "t0" :render-data facts)))))
-  (test-niwa-session-seal-executions--turns 2 7)
-  (setf (niwa-session-turn-count session) 8)
-  (test-niwa-session-seal-executions--settle session buffer seal)
-  (should (eq seal (and (niwa-selection-sealed-parts) (not (string-search "completed" (buffer-string)))))))
-
-(defun test-niwa-session-seal-executions--state (text)
-  "Return the monitor's state recorded in segment TEXT."
-  (and (string-match ":state \\([a-z]+\\)" text) (match-string 1 text)))
 
 (niwa-deftest niwa-session-persistence-reconcile-lost-execution-segments/sealed (:quiet t)
   (pcase-dolist (`(,seal ,nested) '((nil nil) (t nil) (nil t) (t t)))
@@ -316,80 +251,146 @@ and polled its end."
 
 ;; An execution running at the cut, in its own row or below an eval, then
 ;; lost with Emacs or settled late: the sealed transcript reads as the uncut.
-(defun test-niwa-session-seal-executions--running (seal nested settled)
+(defun test-niwa-session-seal-executions--running (seal nested settled &optional poll)
   "Return what readers say of an execution running at a cut, made when SEAL.
 NESTED puts it below an eval call.  With SETTLED it finishes and a second
-seal may pass it, else the reopen loses it."
-  (let ((id (if nested "s1/1" "s1")) result)
+seal may pass it, else the reopen loses it; with `row' nothing but its start
+row says so.  A poll sees it running first:
+with POLL `sealed' its row precedes the second cut, with `tail' it stays
+behind it, and with `resealed' a third seal passes it."
+  (let ((id (if nested "s1/1" "s1")) (turn 3) result)
     (test-niwa-session-seal-executions--with-root
      (lambda (session buffer)
-       (let ((facts '(:kind monitor :execution-id "x1" :state running :live-execution-p t))
-             (restore-monitors (symbol-function 'niwa-agent-control-restore-lost-monitors))
-             (directory (niwa-session-save-path session)) restored lost)
-         (test-niwa-session-seal-executions--turns 0 2)
-         (niwa--insert-user-turn "Starte — ü")
-         (insert (test-niwa-session-seal-executions--row
-                  "s1" (if nested (list :kind 'eval :calls (list (list :id id :tool "monitor" :render-data facts)))
-                         facts))
-                 (propertize "Gestartet\n" 'gptel 'response))
-         (test-niwa-session-seal-executions--turns 3 8)
-         (setf (niwa-session-turn-count session) 9)
-         (test-niwa-session-seal-executions--settle session buffer seal)
-         (when seal
-           (should (= 1 (length (niwa-selection-sealed-parts))))
-           (should (string-search "Starte" (buffer-string))))
-         (when settled
-           (niwa-execution-transcript-handle-event
-            (list :type 'terminal :session session :data-buffer buffer :tool-use-id id
-                  :facts '(:kind monitor :execution-id "x1" :state completed :outcome success)
-                  :whole-output "fertig — 語"))
-           (test-niwa-session-seal-executions--turns 8 12)
-           (setf (niwa-session-turn-count session) 13)
+       (cl-flet ((turns (count)
+                   (test-niwa-session-seal-executions--turns turn (cl-incf turn count))
+                   (setf (niwa-session-turn-count session) (1+ turn)))
+                 (poll ()
+                   (goto-char (point-max))
+                   (niwa--insert-user-turn "Nachfrage — ü")
+                   (insert (test-niwa-session-seal-executions--row
+                            "p1" '(:kind monitor :execution-id "x1" :state running
+                                   :execution-control poll :control-succeeded-p t))
+                           (propertize "Läuft noch\n" 'gptel 'response))
+                   (setf (niwa-session-turn-count session) (1+ (cl-incf turn)))))
+         (let ((facts '(:kind monitor :execution-id "x1" :state running :live-execution-p t))
+               (restore-monitors (symbol-function 'niwa-agent-control-restore-lost-monitors))
+               (directory (niwa-session-save-path session)) restored lost)
+           (test-niwa-session-seal-executions--turns 0 2)
+           (niwa--insert-user-turn "Starte — ü")
+           (insert (test-niwa-session-seal-executions--row
+                    "s1" (if nested (list :kind 'eval :calls (list (list :id id :tool "monitor" :render-data facts)))
+                           facts))
+                   (propertize "Gestartet\n" 'gptel 'response))
+           (when (eq poll 'sealed) (poll))
+           (turns 5)
            (test-niwa-session-seal-executions--settle session buffer seal)
            (when seal
-             (should (= 2 (length (niwa-selection-sealed-parts))))
-             (should-not (string-search "Starte" (buffer-string)))))
-         (test-niwa-session-persistence--release-and-kill buffer session)
-         (cl-letf (((symbol-function 'niwa-agent-control-restore-lost-monitors)
-                    (lambda (session monitors &rest rest)
-                      (setq lost (mapcar (lambda (facts) (plist-get facts :execution-id)) monitors))
-                      (apply restore-monitors session monitors rest))))
-           (unwind-protect
-               (progn
-                 (setq restored (niwa-session-persistence-restore directory))
-                 (with-current-buffer restored
-                   (let ((text (niwa-session-seal-transcript-text niwa--session restored)))
+             (should (= 1 (length (niwa-selection-sealed-parts))))
+             (should (string-search "Starte" (buffer-string))))
+           (when (memq poll '(tail resealed)) (poll))
+           (when settled
+             (if (eq settled 'row)
+                 (should (niwa-tool-render-data-update buffer "s1" '(:state completed :live-execution-p nil)))
+               (niwa-execution-transcript-handle-event
+                (list :type 'terminal :session session :data-buffer buffer :tool-use-id id
+                      :facts '(:kind monitor :execution-id "x1" :state completed :outcome success)
+                      :whole-output "fertig — 語")))
+             (turns (if (memq poll '(tail resealed)) 1 4))
+             (test-niwa-session-seal-executions--settle session buffer seal)
+             (when seal
+               (should (= 2 (length (niwa-selection-sealed-parts))))
+               (should-not (string-search "Starte" (buffer-string)))
+               (should (eq (and (memq poll '(tail resealed)) t)
+                           (and (string-search "Nachfrage" (buffer-string)) t))))
+             (when (eq poll 'resealed)
+               (turns 4)
+               (test-niwa-session-seal-executions--settle session buffer seal)
+               (when seal
+                 (should (= 3 (length (niwa-selection-sealed-parts))))
+                 (should-not (string-search "Nachfrage" (buffer-string))))))
+           (test-niwa-session-persistence--release-and-kill buffer session)
+           (cl-letf (((symbol-function 'niwa-agent-control-restore-lost-monitors)
+                      (lambda (session monitors &rest rest)
+                        (setq lost (mapcar (lambda (facts) (plist-get facts :execution-id)) monitors))
+                        (apply restore-monitors session monitors rest))))
+             (unwind-protect
+                 (progn
+                   (setq restored (niwa-session-persistence-restore directory))
+                   (with-current-buffer restored
+                     (let ((text (niwa-session-seal-transcript-text niwa--session restored)))
+                       (setq result
+                             (list :lost lost
+                                   :states (let ((at 0) states)
+                                             (while (string-match ":state \\([a-z]+\\)" text at)
+                                               (push (match-string 1 text) states)
+                                               (setq at (match-end 0)))
+                                             states)
+                                   :browser (cl-loop for record in (niwa-collaboration--canonical-records restored)
+                                                     when (equal "tool" (plist-get record :kind))
+                                                     collect (list (plist-get record :id) (plist-get record :status)
+                                                                   (plist-get record :result))))))
+                     ;; What a compaction carries into the next segment.
                      (setq result
-                           (list :lost lost
-                                 :states (let ((at 0) states)
-                                           (while (string-match ":state \\([a-z]+\\)" text at)
-                                             (push (match-string 1 text) states)
-                                             (setq at (match-end 0)))
-                                           states)
-                                 :browser (cl-loop for record in (niwa-collaboration--canonical-records restored)
-                                                   when (equal "tool" (plist-get record :kind))
-                                                   collect (list (plist-get record :id) (plist-get record :status)
-                                                                 (plist-get record :result))))))
-                   (should (niwa-session-artifacts-rotate-segment niwa--session restored "Zusammenfassung — ü"))
-                   (setq result
-                         (append result
-                                 (list :archived
-                                       (car (niwa-session-persistence--execution-ids
-                                             (with-current-buffer restored (buffer-string)))))))))
-             (test-niwa-session-persistence--release-and-kill
-              restored (and restored (buffer-local-value 'niwa--session restored))))))))
+                           (append result
+                                   (cl-loop for (kind entries) on
+                                            (niwa-execution-transcript-prepare-archive
+                                             restored
+                                             (append (niwa-transcript-audit-facts 'archived)
+                                                     (niwa-compact-evidence-archived-tool-use-ids
+                                                      (point-min) (point-max))))
+                                            by #'cddr
+                                            append (list kind (cl-loop for (id . data) in (cl-sort entries #'string< :key #'car)
+                                                                       collect (list id (plist-get data :execution-id)
+                                                                                     (plist-get data :state)))))))))
+               (test-niwa-session-persistence--release-and-kill
+                restored (and restored (buffer-local-value 'niwa--session restored)))))))))
     result))
 
 (niwa-deftest niwa-session-seal--live-limit/matrix (:quiet t)
-  (let ((control (test-niwa-session-seal-executions--running nil ,nested ,settled)))
-    (should (equal ',expected (list (plist-get control :lost) (car (plist-get control :states)))))
+  (let ((control (test-niwa-session-seal-executions--running nil ,nested ',settled ',poll))
+        (sealed (test-niwa-session-seal-executions--running t ,nested ',settled ',poll)))
+    (should (equal ',expected (list (plist-get control :lost) (plist-get control :states))))
     (should (assoc "tool-s1" (plist-get control :browser)))
-    (should (equal control (test-niwa-session-seal-executions--running t ,nested ,settled))))
-  (nested settled expected)
-  nil nil (("x1") "lost")
-  t nil (("x1") "lost")
-  nil t (nil "completed")
-  t t (nil "completed"))
+    ;; A reopen archives a finished execution's poll row.  One in an
+    ;; immutable part keeps the state it saw; no other reading differs.
+    (when (and ',settled (memq ',poll '(sealed resealed)))
+      (should (equal "running" (car (plist-get sealed :states))))
+      (setcar (plist-get sealed :states) "archived"))
+    (should (equal control sealed)))
+  (nested settled poll expected)
+  nil nil nil (("x1") ("lost"))
+  t nil nil (("x1") ("lost"))
+  nil t nil (nil ("completed"))
+  t t nil (nil ("completed"))
+  nil nil sealed (("x1" "x1") ("lost" "lost"))
+  nil t sealed (nil ("archived" "completed"))
+  nil t tail (nil ("archived" "completed"))
+  nil t resealed (nil ("archived" "completed"))
+  nil row sealed (nil ("archived" "completed"))
+  nil row tail (nil ("archived" "completed"))
+  nil row resealed (nil ("archived" "completed"))
+  t t sealed (nil ("archived" "completed"))
+  t t tail (nil ("archived" "completed"))
+  t t resealed (nil ("archived" "completed")))
+
+;; Uncut and not reopened, where the poll row still says `running'.
+(niwa-deftest niwa-execution-transcript-prepare-archive/ended-poll (:quiet t)
+  (test-niwa-session-seal-executions--with-root
+   (lambda (_session buffer)
+     (cl-flet ((row (id &rest facts)
+                 (insert (test-niwa-session-seal-executions--row id (append facts '(:state running)))))
+               (ids (kind) (mapcar #'car (plist-get (niwa-execution-transcript-prepare-archive buffer '("p1" "p2"))
+                                                    kind))))
+       (niwa--insert-user-turn "Überwache — ü")
+       (row "p1" :kind 'monitor :execution-id "x1" :execution-control 'poll)
+       (row "p2" :kind 'monitor :execution-id "x2" :execution-control 'poll)
+       (should (equal '("p1" "p2") (ids :live)))
+       ;; An eval call started it, so only a record of its nested call ends it.
+       (insert (niwa--format-hook-audit-record
+                '(:type execution-completion :tool-use-id "s1/1"
+                  :render-data (:kind monitor :execution-id "x1" :state completed))))
+       (should (equal '("p2") (ids :live)))
+       (should (equal '("p1") (ids :completed)))))))
 
 (niwa-deftest niwa-session-artifacts--live-sidecar/fork-first-prompt (:quiet t)
   (pcase-dolist (`(,seal ,rotate) '((nil nil) (t nil) (nil t) (t t)))

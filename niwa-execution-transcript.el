@@ -67,6 +67,13 @@
 (autoload 'niwa-session-persistence-checkpoints-active-p
   "niwa-session-persistence")
 
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-execution-ids "niwa-session-seal")
+(autoload 'niwa-session-seal-executions "niwa-session-seal")
+
+;; `niwa-structs'
+(defvar niwa-selection-sealed)
+
 ;; `niwa-transcript-restore'
 (declare-function niwa-transcript-restore-properties
                   "niwa-transcript-restore" (&optional only-if-missing))
@@ -418,7 +425,9 @@ TOKEN belongs to the current publication preparation."
 (defun niwa-execution-transcript-prepare-archive
     (data-buffer tool-use-ids)
   "Return a compaction plan for TOOL-USE-IDS removed from DATA-BUFFER.
-Inspect archived records once per call, only when a live row is missing."
+Inspect archived records once per call, only when a live row is missing.
+A row that polled an execution keeps `running' after it ended; archive it as
+a reopen would, since nothing will settle it."
   (niwa-execution-transcript-retry-pending-terminals data-buffer)
   (let (archived live completed)
     (dolist (tool-use-id tool-use-ids)
@@ -455,6 +464,20 @@ Inspect archived records once per call, only when a live row is missing."
         (if (memq (plist-get render-data :state) '(queued running stopping))
             (push (cons tool-use-id render-data) live)
           (push (cons tool-use-id render-data) completed))))
+    (when live
+      (with-current-buffer data-buffer
+        (save-restriction
+          (widen)
+          (let ((ended (append (niwa-session-seal-execution-ids niwa-selection-sealed)
+                               (cl-loop for (_ id . state) in (niwa-session-seal-executions (point-min) (point-max))
+                                        when (eq state 'settled) collect id))))
+            (dolist (entry live)
+              (when (member (plist-get (cdr entry) :execution-id) ended)
+                (setq live (remq entry live))
+                (push (cons (car entry)
+                            (plist-put (plist-put (copy-sequence (cdr entry)) :state 'archived)
+                                       :live-execution-p nil))
+                      completed)))))))
     (list :live (nreverse live) :completed (nreverse completed))))
 
 (defun niwa-execution-transcript-archive-text (plan)

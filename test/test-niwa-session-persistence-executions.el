@@ -19,64 +19,12 @@
 (require 'niwa-tool-render-data)
 (require 'niwa-tools)
 (require 'niwa-view-stream)
+(require 'niwa-session-seal-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-session-seal-test-support"))
 (require 'niwa-session-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-session-test-support"))
-
-(defun test-niwa-session-seal-executions--row (id facts)
-  "Return a tool row ID holding render data FACTS."
-  (propertize (concat "#+begin_tool (bash :command \"true\")\n(:name \"bash\" :args (:command \"true\"))\n\nok ü\n"
-                      (niwa-tool-render-data-format facts id) "#+end_tool\n")
-              'gptel (cons 'tool id)))
-
-(defun test-niwa-session-seal-executions--turns (from to)
-  "Append settled turns FROM below TO, each with its fork point.
-One turn precedes turn 0."
-  (goto-char (point-max))
-  (cl-loop for i from from below to do
-           (niwa--insert-user-turn (format "Frage %d — ü日本" i))
-           (insert (propertize (format "Antwort %d — ä語\n" i) 'gptel 'response)
-                   (niwa--format-hook-audit-record
-                    (list :type 'fork-point :fork-point-id (format "fork-%d" i) :cum-turn (+ i 2))))))
-
-(defun test-niwa-session-seal-executions--with-root (function)
-  "Call FUNCTION with a saved session and its emptied root buffer."
-  (cl-destructuring-bind (session . tempdir) (test-niwa-session-persistence--make-materialized-session)
-    (unwind-protect
-        (let ((buffer (get-buffer "*test-data-buf*")))
-          (with-current-buffer buffer
-            (setq-local niwa--session session)
-            (niwa-session-set-root-buffer session buffer)
-            (delete-region (niwa-session-artifacts-content-start buffer) (point-max))
-            (funcall function session buffer)))
-      (test-niwa-session-persistence--cleanup tempdir))))
-
-(defun test-niwa-session-seal-executions--settle (session buffer)
-  "Save SESSION's root BUFFER."
-  ;; gptel's save hook writes the bounds a reload restores records from.
-  (niwa-session-artifacts-stabilize-gptel-bounds)
-  (niwa-session-artifacts-save session buffer t))
-
-(defun test-niwa-session-seal-executions--succeeded (session buffer)
-  "Fill SESSION's BUFFER with a monitor of segment 1 that finishes in segment 2."
-  (niwa--insert-user-turn "Überwache — ü")
-  (insert (test-niwa-session-seal-executions--row
-           "t0" '(:kind monitor :execution-id "x0" :state running :live-execution-p t))
-          (propertize "Läuft\n" 'gptel 'response))
-  (setf (niwa-session-turn-count session) 1)
-  (test-niwa-session-seal-executions--settle session buffer)
-  (should (niwa-session-artifacts-rotate-segment session buffer "Zusammenfassung — ü"))
-  (test-niwa-session-seal-executions--turns 0 2)
-  (insert (niwa--format-hook-audit-record
-           '(:type execution-completion :tool-use-id "t0"
-             :render-data (:kind monitor :execution-id "x0" :state completed))))
-  (test-niwa-session-seal-executions--turns 2 7)
-  (setf (niwa-session-turn-count session) 8)
-  (test-niwa-session-seal-executions--settle session buffer))
-
-(defun test-niwa-session-seal-executions--state (text)
-  "Return the monitor's state recorded in segment TEXT."
-  (and (string-match ":state \\([a-z]+\\)" text) (match-string 1 text)))
 
 (defun test-niwa-session-seal-executions--repair (session)
   "Repair SESSION's older segments as reopening does.
