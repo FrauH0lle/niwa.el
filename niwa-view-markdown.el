@@ -11,6 +11,7 @@
 (declare-function browse-url "browse-url" (url &optional new-window))
 
 ;; `eieio'
+(declare-function eieio-object-p "eieio-core" (obj))
 (declare-function find-class "eieio-core" (symbol &optional errorp))
 (declare-function object-of-class-p "eieio" (obj class))
 
@@ -473,15 +474,17 @@ Resolution waits for the click, so a redraw does no note lookup."
   "Modes, and their derivatives, that would replace a preview's text.")
 
 (defun niwa-view--polymode-p (mode)
-  "Return non-nil when MODE has a polymode config, found like `pm--config-name'.
-That is a `pm-polymode' object in MODE, `poly-ROOT-polymode' or the legacy
-`pm-poly/ROOT'."
-  (when (and (fboundp 'find-class) (find-class 'pm-polymode))
-    (let ((root (replace-regexp-in-string "pm-poly/\\|poly-\\|-mode\\|-polymode\\|-minor-mode" ""
-                                          (symbol-name mode))))
-      (cl-some (lambda (symbol)
-                 (and (boundp symbol) (object-of-class-p (symbol-value symbol) 'pm-polymode)))
-               (list mode (intern (concat "poly-" root "-polymode")) (intern (concat "pm-poly/" root)))))))
+  "Return non-nil when MODE was made by `define-polymode'.
+That macro also defines MODE as a variable and names its config object as
+`pm--config-name' does, `poly-ROOT-polymode'.  A host mode such as
+`markdown-mode' maps to the same config name but is no variable."
+  (when (and (boundp mode) (fboundp 'find-class) (find-class 'pm-polymode))
+    (let ((config (intern (concat "poly-"
+                                  (replace-regexp-in-string
+                                   "pm-poly/\\|poly-\\|-mode\\|-polymode\\|-minor-mode" "" (symbol-name mode))
+                                  "-polymode"))))
+      (and (boundp config) (eieio-object-p (symbol-value config))
+           (object-of-class-p (symbol-value config) 'pm-polymode)))))
 
 (defun niwa-view--preview-mode (address)
   "Return the first mode `auto-mode-alist' gives ADDRESS that keeps its text.
