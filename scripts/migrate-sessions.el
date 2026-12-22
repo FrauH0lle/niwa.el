@@ -1003,6 +1003,9 @@ Return the new extent, anchors and digest for all manifests sharing PATH."
         (let ((start (niwa-session-artifacts-content-start (current-buffer))))
           (list :end (if changes (- (point-max) start) length)
                 :edits changes :old-end length
+                :selection (when-let* (changes
+                                       (span (car (last (niwa-transcript-audit-buffer-spans 'working-context)))))
+                             (niwa-selection-digest (plist-get span :record)))
                 :prompts (and changes (not child) (vconcat (niwa-session-artifacts-collect-prompts (current-buffer))))
                 :points (and changes (not child) (niwa-session-artifacts-fork-point-spans (current-buffer)))
                 :continuation (and changes (not child) (niwa-session-artifacts--continuation-start (current-buffer)))
@@ -1045,6 +1048,9 @@ Do not descend into opaque tool, attachment, or user payloads."
           (when (plist-get child :task-offset) (add name :task-offset child))))
       (pcase-dolist (`(,scope . ,history) (plist-get data :external-conversations))
         (check history '(:engine :state :host :directory :id :start-failed :input-boundary :boundaries))
+        (when-let* ((answer (car (last (plist-get history :boundaries))))
+                    (name (if (equal scope "root") (root (plist-get data :current-segment)) (gethash scope agents))))
+          (add name :selection answer))
         (dolist (record (cons history (plist-get history :boundaries)))
           (unless (eq record history)
             (check record '(:turn :detached :id :host :directory :message-id :input-boundary)))
@@ -1081,8 +1087,8 @@ Old absolute offsets can already be stale after a drawer or render change."
           (error "Cannot verify migrated prompt in segment %d" number))
         (setf (plist-get item :pos) (plist-get actual :pos))))))
 
-(defun niwa-migrate-session--reindex (refs number layout)
-  "Rebase REFS through one verified transcript LAYOUT for segment NUMBER."
+(defun niwa-migrate-session--reindex (refs number layout epoch)
+  "Rebase REFS through verified LAYOUT for root NUMBER or child at EPOCH."
   (pcase-dolist (`(,type ,item ,prompt) refs)
     (pcase-exhaustive type
       (:history-copy-boundary (setf (caddr item) (plist-get layout :new-proof)))
@@ -1090,6 +1096,9 @@ Old absolute offsets can already be stale after a drawer or render change."
       (:task-offset
        (setf (plist-get item :task-offset)
              (niwa-migrate-session--offset (plist-get item :task-offset) (plist-get layout :edits))))
+      (:selection
+       (when-let* ((digest (plist-get layout :selection)))
+         (nconc item (list :selection (list epoch digest)))))
       (:input-boundary
        (let ((input (plist-get item :input-boundary)))
          (unless (<= (cdr input) (plist-get layout :old-end)) (error "Native input outside transcript"))
@@ -1101,7 +1110,8 @@ Old absolute offsets can already be stale after a drawer or render change."
   (let* ((name (car entry)) (props (cdr entry))
          (path (file-name-concat directory (plist-get props :published)))
          (number (niwa-session-artifacts-segment-number name))
-         (conversation (car (niwa-selection-identity name epochs)))
+         (identity (niwa-selection-identity name epochs))
+         (conversation (car identity))
          (task (gethash (cons conversation (plist-get props :sha256)) tasks))
          (offset (car task)) (agent (cadr task))
          (proof (caddr (cadr (assq :history-copy-boundary refs))))
@@ -1118,7 +1128,7 @@ Old absolute offsets can already be stale after a drawer or render change."
         (error "Ambiguous ownership of migrated transcript: %s" name))
       (setf (plist-get (cdr entry) :migrated-from-sha256) (plist-get props :sha256)
             (plist-get (cdr entry) :sha256) digest)
-      (niwa-migrate-session--reindex refs number layout))))
+      (niwa-migrate-session--reindex refs number layout (cdr identity)))))
 
 (defun niwa-migrate-session--v0.13.0-backfill (directory legacy)
   "Convert LEGACY publications in DIRECTORY after all earlier steps.
@@ -1378,6 +1388,13 @@ older backups: the new one is a later state of the same session."
                 (not (file-directory-p old)))
       (delete-directory old t))))
 
+(defun niwa-migrate-session--without-receipt (staged)
+  "Count latest native boundaries with no verified receipt in STAGED."
+  (let ((data (niwa-migrate-session--authoritative-data staged (niwa-migrate-session--closed staged))))
+    (cl-loop for (_ . history) in (plist-get data :external-conversations)
+             for answer = (car (last (plist-get history :boundaries)))
+             count (and answer (not (plist-get answer :selection))))))
+
 (defun niwa-migrate-session--one (source)
   "Migrate one closed SOURCE and return its status plist.
 A SOURCE in an older layout is first copied and converted by the steps'
@@ -1426,7 +1443,7 @@ The caller owns serialization and reports ordinary failures per session."
                 (if (and (not relayout)
                          (equal (plist-get data :version) niwa-session-codec-format-version))
                     (list :status 'current)
-                  (list :status 'migrated
+                  (list :status 'migrated :without-receipt (niwa-migrate-session--without-receipt staged)
                         :backup (niwa-migrate-session--install source staged)))))))
         (when (file-directory-p container)
           (delete-directory container t))))))
@@ -1434,7 +1451,7 @@ The caller owns serialization and reports ordinary failures per session."
 (defun niwa-migrate-sessions (directory)
   "Migrate supported sessions under local DIRECTORY to the current format.
 DIRECTORY is a session, project, or `.niwa/sessions' directory.  Return
-rows (NAME :status STATUS :backup PATH :reason TEXT), where
+rows with :status, :backup, :without-receipt count or :reason, where
 STATUS is migrated, current, empty, or failed.  Failed sessions stay in place;
 independent sessions continue.  Unsafe ownership aborts before any writes."
   (let* ((directories (niwa-migrate-session--directories directory))
@@ -1842,7 +1859,8 @@ Return the session rows of `niwa-migrate-sessions', followed by a
                            (pcase status
                              ('migrated
                               (if (plist-get result :backup)
-                                  (format " (backup: %s)" (plist-get result :backup))
+                                  (format " (backup: %s; %d current native boundaries without receipt)"
+                                          (plist-get result :backup) (or (plist-get result :without-receipt) 0))
                                 (format " (%d files renamed%s%s%s%s)" (plist-get result :files)
                                         (if (plist-get result :expiry)
                                             (format ", %d expiry records rewritten"

@@ -474,19 +474,35 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
             (should (string-search "Selected conversation" text))
             (should-not (string-search "SENTINEL-KEPT" text)))))))
 
-  :doc "a cleared root rotates without a summary"
-  (niwa-claude-code-rollover-test--with
-      (list (cons "original" niwa-claude-code-rollover-test--stopping)
-            '("replacement") '("returned"))
-    (send "QUESTION-Q1 work")
-    (niwa-claude-code-recover-history)
-    (should (niwa-session-artifacts-start-fresh-segment session buffer :clear t))
-    (should-not (niwa-working-context-record))
-    (should-not (niwa-session-artifacts-segment-summary-bounds))
-    (send "QUESTION-Q3")
-    (let ((text (car (niwa-claude-code-rollover-test--prompts trace "returned"))))
-      (should text)
-      (should-not (string-search "SENTINEL-KEPT" text))))
+  :doc "every forward rotation retires the receipt on attached and recovered sends"
+  (dolist (producer '(handoff clear native))
+    (dolist (recover '(nil t))
+      (ert-info ((format "%s recover=%s" producer recover))
+        (niwa-claude-code-rollover-test--with
+            (delq nil
+                  (list (cons "original" niwa-claude-code-rollover-test--stopping)
+                        '("replacement")
+                        (when (eq producer 'native)
+                          '("replacement"
+                            (compactionEvents . [((sessionUpdate . "compaction_update") (compactionId . "c1")
+                                                  (status . "completed")
+                                                  (summary . [((type . "text") (text . "NATIVE-SUMMARY"))]))])))
+                        (list (if recover "returned" "replacement"))))
+          (send "QUESTION-Q1 work")
+          (should (niwa-working-context-record))
+          (if (eq producer 'native)
+              (send "Compact.")
+            (should (niwa-session-artifacts-start-fresh-segment session buffer :clear (eq producer 'clear)))
+            (should-not (niwa-session-artifacts-segment-summary-bounds)))
+          (should (= 2 (niwa-session-current-segment session)))
+          (should-not (niwa-working-context-record))
+          (when recover (niwa-claude-code-recover-history))
+          (send "QUESTION-Q3")
+          (let ((text (car (last (niwa-claude-code-rollover-test--prompts
+                                  trace (if recover "returned" "replacement"))))))
+            (should text)
+            (should (string-search "QUESTION-Q3" text))
+            (should-not (string-search "SENTINEL-KEPT" text)))))))
 
   :doc "interruption after detachment preserves the new engine's later receipts"
   (dolist (cleanup '(niwa-session-artifacts-save-instructions

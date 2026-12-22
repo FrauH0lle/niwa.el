@@ -30,6 +30,10 @@
   "Refuse replay without changing the saved selection."
   (user-error "Cannot verify working context; restore the original transcript and use the full topic without a region, or clear the conversation"))
 
+(defun niwa-selection-digest (receipt)
+  "Return the durable identity of a working-context RECEIPT."
+  (secure-hash 'sha256 (niwa--format-hook-audit-record receipt)))
+
 (defun niwa-selection-groups (begin end)
   "Return complete tool groups between BEGIN and END, relative to BEGIN.
 A provider batch owns all its parallel results.  Other tools are native."

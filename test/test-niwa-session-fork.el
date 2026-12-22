@@ -1324,9 +1324,17 @@
                      (insert (niwa--format-hook-audit-record
                               (test-niwa-compact--receipt :groups groups :replace-first note))
                              (propertize (format "Answer %d.\n" turn) 'gptel 'response)))
-                   (setf (niwa-session-turn-count session) turn)
+                   (setf (niwa-session-turn-count session) turn
+                         (alist-get "root" (niwa-session-external-conversations session) nil nil #'equal)
+                         (niwa-claude-code-history-detached
+                          (cdr (assoc "root" (niwa-session-external-conversations session))) turn
+                          (niwa-claude-code-history-requirement session nil (niwa-working-context-record))))
                    (niwa-session-artifacts-save session source t))
                  (check (expected rejected)
+                   (let* ((history (cdr (assoc "root" (niwa-session-external-conversations niwa--session))))
+                          (boundary (car (last (plist-get history :boundaries)))))
+                     (should (equal 2 (car (plist-get boundary :selection))))
+                     (should (niwa-claude-code-history-assemble niwa--session nil nil history (lambda (&rest _) t))))
                    (let* ((span (car (niwa-transcript-audit-buffer-spans 'transformed-dispatch)))
                           (id (car (plist-get (plist-get span :record) :images))))
                      (should id)

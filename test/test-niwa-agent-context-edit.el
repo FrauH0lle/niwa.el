@@ -253,7 +253,20 @@
        (lambda (histories failure _) (should-not failure) (setq fork (cdar histories))))
       (should (niwa-working-context-record))
       (should (niwa-claude-code-history-assemble niwa--session t nil fork (lambda (&rest _) t)))
-      (should (equal (car (plist-get prior :boundaries)) (car (plist-get fork :boundaries))))))
+      (should (equal (car (plist-get prior :boundaries)) (car (plist-get fork :boundaries))))
+      ;; A new summary alone cannot make an earlier archive current.
+      (goto-char (point-min))
+      (search-forward ":END:\n")
+      (let ((inhibit-read-only t))
+        (delete-region (point) (point-max))
+        (insert (niwa-session-artifacts-summary-block "Child summary")))
+      (dolist (epoch '(1 2))
+        (setf (niwa-session-publication niwa--session)
+              (and (= epoch 2) '(:artifacts (("agents/fixture.compact-0001.chat.org")))))
+        (if (= epoch 2)
+            (should (niwa-claude-code-history-assemble niwa--session t nil fork (lambda (&rest _) t)))
+          (should-error (niwa-claude-code-history-assemble niwa--session t nil fork #'ignore)
+                        :type 'user-error)))))
   :doc "a stale edit blocks summary instead of reviving omitted evidence"
   (with-temp-buffer
     (let* ((fsm (niwa-agent-context-test--start "/root/a")) (info (gptel-fsm-info fsm))

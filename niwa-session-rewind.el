@@ -777,7 +777,8 @@ COMPLETE, asynchronous failures are reported in SESSION's diagnostic scope."
   "Check SESSION and BUFFER for Fork and detach foreign answers at TARGET.
 Check the selected answers, not the current installation of the tip."
   (niwa-session-rewind-assert-stable-source session buffer "forking" t)
-  (when (niwa-engine-external-history-p session)
+  (when (niwa-session-external-conversations session)
+    ;; Detached boundaries still own the required selection at the cutoff.
     ;; Reject edits before projection can drop the evidence.  Legacy histories
     ;; without coordinates retain their original local-history restriction.
     (cl-loop for (_ . record) in (niwa-session-external-conversations session)

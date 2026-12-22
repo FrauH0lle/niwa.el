@@ -55,21 +55,15 @@ That is when it was refused as edited or foreign, or failed to start."
            (plist-get record :start-failed))))
 
 (defun niwa-claude-code-history-epoch (session child)
-  "Identify the current selection epoch of SESSION's root or CHILD.
-Root segments rotate.  A retained child rewrites its canonical file in
-place, so only a new anchored summary proves that its epoch changed."
-  (secure-hash 'sha256
-               (if child
-                   (if-let* ((start (niwa-compact-evidence-agent-task-heading))
-                             (source (car (niwa-transcript-summary-source start t))))
-                       (niwa-transcript-summary-body source)
-                     "")
-                 (format "segment:%s" (niwa-session-current-segment session)))))
+  "Return SESSION's active root or CHILD transcript number."
+  (when (and child (not niwa--agent-invocation)) (niwa-selection-fail))
+  (or (plist-get (niwa-selection-address session (and child niwa--agent-invocation)
+                                         (point-min) (point-max)) :segment)
+      (niwa-selection-fail)))
 
 (defun niwa-claude-code-history-requirement (session child receipt)
   "Bind SESSION's published RECEIPT to its root or CHILD epoch."
-  (list (niwa-claude-code-history-epoch session child)
-        (secure-hash 'sha256 (niwa--format-hook-audit-record receipt))))
+  (list (niwa-claude-code-history-epoch session child) (niwa-selection-digest receipt)))
 
 (defun niwa-claude-code-history--required (history)
   "Return the required (EPOCH DIGEST) at HISTORY's latest native boundary."
@@ -295,14 +289,12 @@ Reading images and preparing the final prompt can both yield to edits."
          (receipt (plist-get resolved :record)))
     (when required
       (let ((epoch (niwa-claude-code-history-epoch session child)))
-        (unless (if (equal (car required) epoch)
-                    (and receipt (equal required (niwa-claude-code-history-requirement session child receipt)))
-                  (if child
-                      (when-let* ((start (niwa-compact-evidence-agent-task-heading)))
-                        (car (niwa-transcript-summary-source start t)))
-                    (or (niwa-session-artifacts-segment-summary-bounds)
-                        (equal (plist-get (car (last (niwa-session-chapters session))) :segment)
-                               (1- (niwa-session-current-segment session))))))
+        (unless (or (and (= (car required) epoch) receipt
+                         (equal (cadr required) (niwa-selection-digest receipt)))
+                    (and (< (car required) epoch)
+                         (or (not child)
+                             (when-let* ((start (niwa-compact-evidence-agent-task-heading)))
+                               (car (niwa-transcript-summary-source start t))))))
           (user-error "Claude history lost its published working selection"))))
     (prog1 (funcall finish (and end (niwa-claude-code-history-content session child end resolved))
                     (and end receipt))

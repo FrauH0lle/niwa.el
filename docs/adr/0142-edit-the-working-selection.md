@@ -238,9 +238,15 @@ the native ID and after prompt assembly before recording dispatch.
 
 Native checkpoints bind a transcript epoch to the latest published receipt
 on either engine. Within that epoch the verified receipt must match: losing
-the newest edit cannot revive an earlier selection. A root rotation with a
-summary, a clear that closed the preceding chapter, or a child rewrite with
-a new producer-owned summary retires the earlier requirement.
+the newest edit cannot revive an earlier selection. Use the source address's
+segment number for the epoch. Any forward root rotation, even a blank Plan
+handoff, retires the old requirement. A child needs both a newer archive
+number and a producer-owned summary. Fork and Rewind keep the boundary at
+the cutoff; a future segment cannot authorize an earlier transcript.
+
+The 0.13 → 0.14 conversion binds only the newest existing native boundary
+to the verified selection in its active file. It reports the number of
+current native boundaries without a receipt and invents no earlier proofs.
 
 The replacement receives fresh state followed by the selected sequence,
 subsequent work and a neutral continuation cue. Historical roles are quoted
