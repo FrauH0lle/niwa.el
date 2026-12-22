@@ -146,7 +146,9 @@ the user's Claude settings is reset to `default': niwa owns permissions."
           (user-error "Claude model is unavailable; select an available provider before continuing"))
         (setq model replacement recovered t)))
     (unless (equal model (alist-get 'currentValue row))
-      (unless recovered
+      ;; The adapter lists the running model as `default' when that alias
+      ;; resolves to it, so pin the requested model explicitly.
+      (unless (or recovered (equal (alist-get 'currentValue row) "default"))
         (user-error "Claude selected %s instead of %s; select an available model and retry"
                     (alist-get 'currentValue row) model))
       (niwa-acp--send
@@ -158,7 +160,7 @@ the user's Claude settings is reset to `default': niwa owns permissions."
              (progn
                (setf (alist-get 'configOptions session) (alist-get 'configOptions response))
                (niwa-claude-code--prepare-session backend model effort buffer connection session ready))
-           (niwa-acp--fail connection "Claude did not acknowledge the fallback model"))))
+           (niwa-acp--fail connection "Claude did not acknowledge the selected model"))))
       (cl-return-from niwa-claude-code--prepare-session nil)))
   (let* ((option (niwa-claude-code--check-model backend session))
          (mode (niwa-claude-code--option session "mode"))

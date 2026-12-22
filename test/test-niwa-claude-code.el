@@ -537,7 +537,10 @@
 (niwa-deftest niwa-acp-text-request/claude-model-validation (:quiet t)
   (pcase-dolist (`(,model ,effort ,reported ,levels ,diagnostic)
                 '(("missing" nil "sonnet" ["low"] "unavailable")
-                  ("sonnet" nil "opus" ["low"] "instead of")))
+                  ("sonnet" nil "opus" ["low"] "instead of")
+                  ;; The adapter lists the running model as `default' when
+                  ;; that alias resolves to it; niwa pins the requested model.
+                  ("opus" nil "default" ["default" "low"] nil)))
     (niwa-claude-code-test--with-cli
       (let* ((gptel--known-backends nil)
              (backend (niwa-claude-code-register))
@@ -552,22 +555,26 @@
         (plist-put launch :meta
                    `((sessionInfo .
                       ((configOptions .
-                        [((category . "model") (type . "select")
+                        [((id . "model") (category . "model") (type . "select")
                           (currentValue . ,reported)
-                          (options . [((value . "sonnet") (name . "Sonnet"))
+                          (options . [((value . "default") (name . "Default"))
+                                      ((value . "sonnet") (name . "Sonnet"))
                                       ((value . "opus") (name . "Opus"))]))
-                         ((category . "thought_level") (type . "select")
+                         ((id . "effort") (category . "thought_level") (type . "select")
                           (currentValue . "high")
                           (options . ,(vconcat (mapcar (lambda (value) `((value . ,value))) levels))))])))))
         (unwind-protect
             (progn
               (setq cancel (niwa-acp-text-request
-                            launch "This prompt must never reach the model"
+                            launch (if diagnostic "This prompt must never reach the model"
+                                     "report-effort")
                             (lambda (result metadata)
                               (setq done t response result info metadata))))
               (niwa-test--await 5 "Model validation did not settle" done)
-              (should-not response)
-              (should (string-search diagnostic (plist-get info :error))))
+              (if (not diagnostic)
+                  (progn (should response) (should-not (plist-get info :error)))
+                (should-not response)
+                (should (string-search diagnostic (plist-get info :error)))))
           (when cancel (funcall cancel)))))))
 
 (niwa-deftest niwa-claude-code--prepare-session (:quiet t)
