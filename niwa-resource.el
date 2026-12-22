@@ -1273,14 +1273,24 @@ Each element is (RELATIVE . ACCESSES), ACCESSES being (SESSION . TIME) rows."
         (cons (niwa-resource--safe-path save (if plans '("local" "plans") '("local")))
               (cddr parts))))))
 
+(defun niwa-resource--plan-state (owner)
+  "Return OWNER's plan publication, metadata and published logical paths."
+  (let* ((live (niwa-session-p owner))
+         (publication (if live (niwa-session-publication owner) (plist-get owner :publication)))
+         (metadata (if live (niwa-session-plan-metadata owner)
+                     (plist-get (niwa-session-persistence-load-sidecar
+                                 (plist-get publication :sidecar)) :plan-metadata))))
+    (list publication metadata
+          (append (mapcar #'car (plist-get publication :artifacts))
+                  (delq nil (list (plist-get metadata :path) (plist-get metadata :accepted-path)))))))
+
 (defun niwa-resource--plans (data)
   "List plan state or inspect authorized draft and publication bytes for DATA."
   (let* ((owner (plist-get data :plan-owner))
          (live (niwa-session-p owner))
-         (publication (if live (niwa-session-publication owner) (plist-get owner :publication)))
-         (metadata (if live (niwa-session-plan-metadata owner)
-                     (plist-get (niwa-session-persistence-load-sidecar
-                                 (plist-get publication :sidecar)) :plan-metadata)))
+         (state (niwa-resource--plan-state owner))
+         (publication (nth 0 state))
+         (metadata (nth 1 state))
          (operation (plist-get data :operation))
          (address (plist-get data :address))
          (relative (cddr (plist-get data :components)))
@@ -1288,8 +1298,7 @@ Each element is (RELATIVE . ACCESSES), ACCESSES being (SESSION . TIME) rows."
          (directory (or (not relative) (and path (file-directory-p path))))
          (prefix (concat "local/plans/" (when (and relative directory)
                                            (concat (string-join relative "/") "/"))))
-         (published (append (mapcar #'car (plist-get publication :artifacts))
-                            (delq nil (list (plist-get metadata :path) (plist-get metadata :accepted-path)))))
+         (published (nth 2 state))
          (files (if directory
                     (sort (delete-dups
                            (append (niwa-resource--file-list path nil (plist-get (plist-get data :context) :preview-limit))
@@ -1984,7 +1993,7 @@ the union index read, which already tolerates missing roots."
              :history-caller session :history-root (plist-get data :address)))
       ((and 'sessions (guard (equal (cadr components) "history")))
        (let ((result (niwa-resource--session-history
-                      session components operation (or async (plist-get context :inspect-output)))))
+                      session components operation (or async (plist-get context :visit)))))
          (if (and (listp result) (plist-get result :history-caller)
                   (niwa-resource-root-caller-p context))
              (plist-put result :attachment-links t)
@@ -2431,7 +2440,13 @@ errors before any content or handler is reached."
           (setq root owner
                 physical (niwa-resource--safe-path owner relative)
                 logical-p (or (null relative)
-                              (and (eq working 'plans) (not (eq operation 'apply-patch))))))
+                              (and (eq working 'plans) (not (eq operation 'apply-patch))
+                                   ;; A visit opens a draft whose bytes Read would take from disk.
+                                   (not (and (eq operation 'read) (plist-get context :visit)
+                                             physical (file-regular-p physical)
+                                             (not (member (concat "local/plans/" (string-join relative "/"))
+                                                          (nth 2 (niwa-resource--plan-state
+                                                                  (plist-get data :plan-owner)))))))))))
         ;; A named shared file touched by a session's tool is in use; folder
         ;; listings and searches are not.  Sub-agents carry their parent session.
         (when (and (eq working 'shared) (cdr components) physical
@@ -2640,7 +2655,7 @@ authorized as an edit like artifact-edit's, not as a local file."
          (limit (plist-get context :preview-limit))
          (handle (and (plist-get data :output-p) (string-join (nthcdr 3 (plist-get data :components)) "/")))
          (target (if handle (niwa-session-output-resolve (plist-get data :session) handle path async
-                                                         (plist-get context :inspect-output))
+                                                         (plist-get context :visit))
                    path)))
     (if (or (consp target)
             (and limit (or handle (eq (plist-get data :working) 'private))
@@ -2656,8 +2671,9 @@ authorized as an edit like artifact-edit's, not as a local file."
   "Execute authorized opaque ATTEMPT.
 
 For file-backed resources, EXECUTOR receives the private physical path and
-authored address.  With :inspect-output in the prepared context, published
-remote output delivers its read-only inspection buffer instead.  For virtual
+authored address.  With :visit in the prepared context (an Emacs visit),
+published remote output delivers its read-only inspection buffer instead and
+an unpublished plan draft is file-backed.  For virtual
 resources, EXECUTOR receives a result descriptor and authored address; the
 descriptor has `:virtual', `:result', `:address', and `:scheme'.  Without an
 EXECUTOR, virtual resources return that descriptor.  OPTIONS replaces the

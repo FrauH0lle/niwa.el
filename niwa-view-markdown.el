@@ -40,9 +40,11 @@
 
 ;; `niwa-resource'
 (declare-function niwa-resource-execute "niwa-resource" (attempt &optional executor options))
+(declare-function niwa-resource-encode-component "niwa-resource" (value))
 (declare-function niwa-resource-parse-address "niwa-resource" (address))
 (declare-function niwa-resource-prepare "niwa-resource" (operation address context))
 (autoload 'niwa-resource-caller-context "niwa-resource")
+(autoload 'niwa-resource-encode-component "niwa-resource")
 (autoload 'niwa-resource-execute "niwa-resource")
 (autoload 'niwa-resource-error-message "niwa-resource")
 (autoload 'niwa-resource-parse-address "niwa-resource")
@@ -380,7 +382,12 @@ Trailing sentence punctuation is not part of the address.")
   "Return the file buffer for PATH and canonical ADDRESS."
   (unless (file-exists-p path)
     (error "Nothing to open for %s" address))
-  (let* ((editable (string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\|memory://\\)" address))
+  (let* ((id (and niwa--session (niwa-session-session-id niwa--session)))
+         (plans (and id (format "sessions://%s/plans/" (niwa-resource-encode-component id))))
+         (editable (or (string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\|memory://\\)" address)
+                       ;; The caller's own drafts; accepted snapshots are immutable.
+                       (and plans (string-prefix-p plans address)
+                            (not (string-prefix-p (concat plans "accepted-") address)))))
          (read-only (not (or editable (find-buffer-visiting path))))
          (buffer (find-file-noselect path)))
     (when read-only (with-current-buffer buffer (read-only-mode 1)))
@@ -445,11 +452,16 @@ Resolution waits for the click, so a redraw does no note lookup."
          (workspace (niwa-view-resource-workspace address))
          (scope (niwa-diagnostic-scope (or workspace origin))) preview)
     (cl-labels ((open-preview ()
-                  (setq preview (generate-new-buffer (format "*%s*" address)))
+                  (setq preview (get-buffer-create (format "*%s*" address)))
                   (with-current-buffer preview
-                    (insert "Loading...\n")
+                    (let ((mode (assoc-default address auto-mode-alist #'string-match-p)))
+                      ;; (REGEXP MODE t) and (REGEXP nil HANDLER) entries are lists.
+                      (funcall (or (car-safe mode) (and (functionp mode) mode) #'special-mode)))
+                    (let ((inhibit-read-only t))
+                      (erase-buffer)
+                      (insert "Loading...\n"))
                     (goto-char (point-min))
-                    (special-mode)
+                    (setq buffer-read-only t)
                     (setq-local niwa-view--catalog-origin origin)
                     (set-buffer-modified-p nil))
                   (display-buffer preview '(nil (inhibit-same-window . t))))
@@ -491,7 +503,7 @@ Resolution waits for the click, so a redraw does no note lookup."
       (condition-case err
           (pcase-let* ((context (append (niwa-resource-caller-context)
                                         (list :session niwa--session :buffer origin :workspace workspace
-                                              :inspect-output t :preview-limit 1000)))
+                                              :visit t :preview-limit 1000)))
                        ;; Bound discovery and remote verification, not native file hooks.
                        (`(,target . ,canonical)
                         (with-timeout (5 (error "Resource lookup timed out: %s" address))

@@ -9,7 +9,9 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+(require 'orderless)
 (require 'niwa-find-file)
+(require 'niwa-journal-store)
 (require 'niwa-view-markdown)
 (require 'niwa-workspace)
 
@@ -30,6 +32,7 @@
         (save-window-excursion
           (make-directory (file-name-directory file) t)
           (with-temp-file file (insert ";; first\n;; second\n"))
+          (write-region "" nil (file-name-concat root ".niwa" "shared" "other.el") nil 'silent)
           (unless installed (advice-add 'find-file :around #'niwa-find-file-around))
           (dolist (prefill '(t nil))
             (with-temp-buffer
@@ -45,6 +48,12 @@
                           (should (test-completion completed table #'file-exists-p))
                           (should-not (test-completion (concat completed "x") table #'file-exists-p))
                           (should (equal (all-completions partial table) '("two%20words.el")))
+                          ;; Orderless, as under vertico, filters through `completion-regexp-list'.
+                          (let* ((completion-styles '(orderless))
+                                 (completion-category-overrides nil)
+                                 (all (completion-all-completions partial table #'file-exists-p (length partial))))
+                            (setcdr (last all) nil)
+                            (should (equal (mapcar #'substring-no-properties all) '("two%20words.el"))))
                           (should-not (find-file-name-handler "https://example.invalid/" 'file-name-completion))
                           (should-not (find-buffer-visiting file))
                           (should (zerop (hash-table-count niwa-workspace--registry)))
@@ -143,6 +152,55 @@
             (should (string-search "workspace://work/nested/a%20b.md" (buffer-string)))
             (should (string-search "heading=Heading" (buffer-string)))))
       (when (buffer-live-p shown) (kill-buffer shown))
+      (delete-directory root t)))
+  :doc "plan drafts visit their file in its mode, editable by their owner, reusing the buffer"
+  (let* ((root (make-temp-file "niwa-find-plan-" t))
+         (plan (file-name-concat root "local" "plans" "plan.org"))
+         (session (niwa-session--create :workspace (niwa-workspace--create :root root)
+                                        :session-id "owner" :save-path root))
+         buffer)
+    (unwind-protect
+        (save-window-excursion
+          (make-directory (file-name-directory plan) t)
+          (with-temp-file plan (insert "* Plan\n"))
+          (with-temp-buffer
+            (setq-local niwa--session session)
+            (let ((origin (current-buffer)))
+              (setq buffer (niwa-find-file-around #'find-file "sessions://current/plans/plan.org"))
+              (should (equal (buffer-file-name buffer) plan))
+              (should (eq 'org-mode (buffer-local-value 'major-mode buffer)))
+              (should-not (buffer-local-value 'buffer-read-only buffer))
+              (with-current-buffer origin
+                (should (eq buffer (niwa-view--visit-resource "sessions://owner/plans/plan.org")))))))
+      (when (buffer-live-p buffer) (kill-buffer buffer))
+      (delete-directory root t)))
+  :doc "virtual previews stay read-only in the mode their name selects and reuse their buffer"
+  (let* ((root (make-temp-file "niwa-find-journal-" t))
+         (niwa-journal-max-age-days nil)
+         (auto-mode-alist (cons '("\\.md\\'" . text-mode) auto-mode-alist))
+         (file (plist-get (niwa-journal-store-publish-digest
+                           root (list :capture-id (make-string 64 ?a) :session "source-session"
+                                      :session-name "Source" :workspace (make-string 64 ?b)
+                                      :trigger 'session-end :segment 1 :source-revision (make-string 64 ?c)
+                                      :turns '(1) :turn-ids (list (make-string 64 ?d))
+                                      :created "2026-09-07T12:00:00Z" :model "provider:model")
+                           "## Done\n- Observed: The journal preview opened (turn 1).\n\n## Learned\n- none\n\n## Surprised\n- none\n\n## Unfinished\n- none")
+                          :file))
+         (address (concat "memory://journal/" (niwa-resource-encode-component file)))
+         (name (format "*%s*" address))
+         preview)
+    (unwind-protect
+        (save-window-excursion
+          (with-temp-buffer
+            (setq-local niwa--workspace (niwa-workspace--create :type 'project :id root :root root :name "journal"))
+            (dotimes (_ 2) (niwa-find-file-around #'find-file address))
+            (setq preview (get-buffer name))
+            (should-not (get-buffer (concat name "<2>")))
+            (with-current-buffer preview
+              (should (eq 'text-mode major-mode))
+              (should buffer-read-only)
+              (should (string-search "The journal preview opened" (buffer-string))))))
+      (when (buffer-live-p preview) (kill-buffer preview))
       (delete-directory root t)))
   :doc "remote completion retains static workspace choices without detecting a remote project"
   (with-temp-buffer

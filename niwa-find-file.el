@@ -56,9 +56,10 @@
            (let ((candidates
                   (mapcar (lambda (entry) (string-remove-prefix prefix (car entry)))
                           niwa-find-file--candidates)))
+             ;; Both honor `completion-regexp-list', which orderless filters through.
              (if (eq operation 'file-name-completion)
                  (try-completion name candidates)
-               candidates))))))))
+               (all-completions name candidates)))))))))
 
 (put 'niwa-find-file--handler 'operations
      '(substitute-in-file-name expand-file-name file-exists-p file-name-completion file-name-all-completions))

@@ -982,10 +982,12 @@ restores ordinary Find File behavior.
 
 Find File and [transcript buttons](view.md) use the same read resolution
 and containment checks. Rendering does not resolve addresses. Physical
-files open in normal visiting buffers. Directories display resource listings,
+files, including the calling session's plan drafts, open in normal visiting
+buffers; drafts and working files are editable. Directories display resource listings,
 not Dired. Recursive private work, plan and local output previews stop at
 1,000 filesystem entries; use a narrower address or Read for larger trees.
-Virtual results such as history, catalogs and published plans remain previews.
+Virtual results such as history, catalogs and published plans remain read-only
+previews in the major mode their name selects; opening one again reuses its buffer.
 Find File previews `artifact://ID` without launching the browser. Image
 views display inline on graphical displays with the corresponding image support.
 A citation such as `:42`,
