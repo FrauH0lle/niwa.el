@@ -84,9 +84,11 @@
 
 ;; `niwa-utilities'
 (declare-function niwa--plain-data-p "niwa-utilities" (value))
-(declare-function niwa-instruction-moved-roots "niwa-utilities" (roots from to))
+(declare-function niwa-instruction-file-name "niwa-utilities" (file))
+(declare-function niwa-instruction-moved-roots "niwa-utilities" (roots from to &optional known))
 (declare-function niwa-instruction-retained-path "niwa-utilities" (directory roots file))
 (autoload 'niwa--plain-data-p "niwa-utilities")
+(autoload 'niwa-instruction-file-name "niwa-utilities")
 (autoload 'niwa-instruction-moved-roots "niwa-utilities")
 (autoload 'niwa-instruction-retained-path "niwa-utilities")
 
@@ -450,6 +452,8 @@ The resulting plist is round-trippable via
           (niwa-session-authority-mode-for-session session))
          (target-incarnation
           (niwa-execution-target-incarnation execution-target))
+         (cwd (or (niwa-session-working-directory session)
+                  (niwa-workspace-root (niwa-session-workspace session))))
         (workspace-plist
          (niwa-session-codec--workspace-to-plist
           (niwa-session-workspace session))))
@@ -469,10 +473,12 @@ The resulting plist is round-trippable via
    :workspace              workspace-plist
    :authority-mode         authority-mode
    :working-directory
-   (niwa-execution-target-native-path
-    execution-target
-    (or (niwa-session-working-directory session)
-        (niwa-workspace-root (niwa-session-workspace session))))
+   (niwa-execution-target-native-path execution-target cwd)
+   ;; Kept while knowable, so a later resume can still match learned paths
+   ;; after a symlinked checkout is gone.  Remote names stay unresolved.
+   :canonical-working-directory
+   (and (not (file-remote-p cwd)) (file-directory-p cwd)
+        (file-name-as-directory (niwa-instruction-file-name cwd)))
    :target-incarnation     target-incarnation
    :created-at             (niwa-session-created-at session)
    :updated-at             (niwa-session-updated-at session)
@@ -626,6 +632,11 @@ it had then, or nil, and when it closed."
                                       (equal root (file-name-as-directory (expand-file-name root "/")))
                                       (not (member root rest)))))
       (error "Invalid ancestor checkout roots")))
+  (let ((canonical (plist-get plist :canonical-working-directory)))
+    (unless (or (null canonical)
+                (and (stringp canonical) (not (file-remote-p canonical))
+                     (equal canonical (file-name-as-directory (expand-file-name canonical "/")))))
+      (error "Invalid canonical working directory")))
   (when-let* ((goal (plist-get plist :goal))
               ((listp goal))
               (policy (plist-get goal :implementation-policy)))
@@ -849,7 +860,8 @@ owners is dropped."
              (plist-get plist :ancestor-checkout-roots)
              (niwa-execution-target-expand-path
               execution-target (file-name-as-directory (expand-file-name raw-directory)))
-             working-directory)))
+             working-directory
+             (plist-get plist :canonical-working-directory))))
          (instruction-hashes
           (cl-loop for (key . hash) in (niwa-session-codec--sanitize-workspace-instruction-hashes
                                         (plist-get plist :workspace-instruction-hashes))

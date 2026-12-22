@@ -2891,6 +2891,9 @@ directory, and with `--user` the user-level state. The session chain is
 
 The `v0.14.0` step seeds `:ancestor-checkout-roots` from the saved
 `:worktree-source-root`, or leaves the list empty if none was recorded.
+It records `:canonical-working-directory` only for a local session whose
+directory lies inside the saved workspace root and whose checkout still
+exists; otherwise the field stays absent.
 It indexes each retained publication, verifies each old
 working-context edit against that conversation's tool groups, merges native
 and gptel choices in transcript order and converts the hidden records into

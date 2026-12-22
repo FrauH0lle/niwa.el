@@ -393,14 +393,30 @@ Only note settings and session metadata used the NOTE marker."
                                          "A request over the limit gets one automatic summary as a last resort and stops before sending if it still does not fit."
                                          (substring prompt start))))))))))
 
+(defvar niwa-migrate-session--directory nil
+  "Session directory being migrated, which names its execution target.")
+
 (defun niwa-migrate-session--v0.13.0-sidecar (data)
-  "Seed checkout ancestry, reset delivery bases and index DATA by publication."
+  "Seed checkout ancestry, reset delivery bases and index DATA by publication.
+Record the canonical working directory only while a local checkout exists."
   (dolist (entry (plist-get data :agent-registry))
     (niwa-migrate-session--v0.13.0-guidance (plist-get entry :configuration)))
   (dolist (entry (plist-get data :workspace-instruction-hashes)) (setcdr entry nil))
   (setf (plist-get data :ancestor-checkout-roots)
         (when-let* ((source (plist-get data :worktree-source-root)))
           (list (file-name-as-directory (or (file-remote-p source 'localname 'never) source)))))
+  ;; A local session directory inside the saved root proves a local checkout;
+  ;; an absolute sessions directory may hold a remote workspace's sessions.
+  (when-let* ((directory niwa-migrate-session--directory)
+              ((not (file-remote-p directory)))
+              (root (plist-get (plist-get data :workspace) :target-native-root))
+              ((string-prefix-p (file-name-as-directory (expand-file-name root))
+                                (expand-file-name directory)))
+              (cwd (plist-get data :working-directory))
+              ((stringp cwd))
+              ((file-directory-p cwd)))
+    (setq data (plist-put data :canonical-working-directory
+                          (file-name-as-directory (file-truename cwd)))))
   (plist-put data :source-index 'manifest))
 
 (defconst niwa-migrate-session--steps
@@ -553,7 +569,8 @@ guessing a path."
     (dolist (step steps)
       (unless (equal (plist-get data :version) (car step))
         (error "Disconnected migration chain at %s" (car step)))
-      (setq data (funcall (nth 2 step) data))
+      (setq data (let ((niwa-migrate-session--directory directory))
+                   (funcall (nth 2 step) data)))
       (when (and manifests (nth 4 step))
         (funcall (nth 4 step) data directory manifests))
       (setq data (plist-put data :version (cadr step)))))
@@ -1027,7 +1044,8 @@ Do not descend into opaque tool, attachment, or user payloads."
       (check data (append niwa-session-codec--required-sidecar-keys
                           '(:history-copy-boundary :output-bindings :last-outcome :last-turn-trigger
                             :last-user-turn-at :untracked-effects :origin :note-conversation :latest-late-delivery
-                            :coordination-receipts :permission-mode :permission-rules :resource-grants)))
+                            :coordination-receipts :permission-mode :permission-rules :resource-grants
+                            :canonical-working-directory)))
       (when-let* ((proof (plist-get data :history-copy-boundary)))
         (add (root (cadr proof)) :history-copy-boundary proof))
       (pcase-dolist (`(,segment . ,prompts) (plist-get data :prompt-index))

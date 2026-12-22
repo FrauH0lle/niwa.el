@@ -156,11 +156,34 @@ Native auto-compaction can still occur."))
           (should (eq (plist-get configuration :context-editing) (not (eq kind 'disabled)))))))))
 
 (niwa-deftest niwa-migrate-session--v0.13.0-sidecar (:quiet t)
+  ,test
+  (test)
+  :doc "seeds checkout ancestry from the worktree source"
   (dolist (source '(nil "/repo" "/ssh:example:/repo/"))
     (let ((data (niwa-migrate-session--v0.13.0-sidecar (list :worktree-source-root source))))
       (should (plist-member data :ancestor-checkout-roots))
       (should (equal (and source '("/repo/")) (plist-get data :ancestor-checkout-roots)))
-      (should (equal source (plist-get data :worktree-source-root))))))
+      (should (equal source (plist-get data :worktree-source-root)))))
+  :doc "records the canonical working directory only for an existing local checkout"
+  (let* ((base (file-name-as-directory (file-truename (make-temp-file "niwa-migrate-cwd-" t))))
+         (link (file-name-as-directory (file-name-concat base "link"))))
+    (unwind-protect
+        (progn
+          (make-directory (file-name-concat base "real"))
+          (make-symbolic-link (file-name-concat base "real") (directory-file-name link))
+          (pcase-dolist (`(,directory ,cwd ,expected)
+                         `((,(file-name-concat base ".niwa/sessions/s/") ,link ,(file-name-concat base "real/"))
+                           (,(file-name-concat base ".niwa/sessions/s/") ,(file-name-concat base "gone/") nil)
+                           ;; An absolute sessions directory may hold a remote workspace's sessions.
+                           ("/var/niwa-sessions/s/" ,link nil)
+                           ("/ssh:example:/sessions/" ,link nil)
+                           (nil ,link nil)))
+            (let* ((niwa-migrate-session--directory directory)
+                   (data (niwa-migrate-session--v0.13.0-sidecar
+                          (list :workspace (list :target-native-root base) :working-directory cwd))))
+              (should (equal expected (plist-get data :canonical-working-directory)))
+              (should (eq (and expected t) (and (plist-member data :canonical-working-directory) t))))))
+      (delete-directory base t))))
 
 (defun niwa-migration-test--backfill (case)
   "Migrate a publication containing mixed edits for CASE."

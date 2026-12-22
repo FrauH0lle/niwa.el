@@ -463,8 +463,11 @@ selection changes explicit invocation rules.
   remote paths keep their expanded form, so recovery never connects. Fork and
   rewind recover paths from retained deliveries under the canonical working
   directory or an earlier checkout, so a symlinked directory keeps its scopes.
-  Reopening a relocated checkout records the old working directory, stored and
-  canonical, as an earlier checkout and maps learned paths through it.
+  Saving a local session records its canonical working directory while it is
+  knowable. Reopening a relocated checkout records the old working directory,
+  stored and canonical (saved, or resolved if still present), as an earlier
+  checkout and maps learned paths through it, even after a symlinked checkout
+  and its link are gone.
   Save As carries learned paths but not acknowledgements. An unreadable path
   stops dispatch with a visible error, not a withdrawal. Local compaction, rewind, and
   cold resume reset the relevant local-history delivery acknowledgements.

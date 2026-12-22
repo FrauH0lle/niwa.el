@@ -1056,11 +1056,13 @@ Receipts learned below either form belong to that checkout."
    (mapcar (lambda (name) (file-name-as-directory (or (file-remote-p name 'localname 'never) name)))
            (list (expand-file-name directory) (niwa-instruction-file-name directory)))))
 
-(defun niwa-instruction-moved-roots (roots from to)
-  "Return ancestor checkout ROOTS after moving from directory FROM to TO."
+(defun niwa-instruction-moved-roots (roots from to &optional known)
+  "Return ancestor checkout ROOTS after moving from directory FROM to TO.
+KNOWN is FROM's canonical target-native form recorded while it existed."
   (let ((current (niwa-instruction--root-forms to)))
     (append roots (cl-remove-if (lambda (form) (or (member form roots) (member form current)))
-                                (niwa-instruction--root-forms from)))))
+                                (delete-dups (append (niwa-instruction--root-forms from)
+                                                     (and known (list known))))))))
 
 (defun niwa-instruction-retained-path (directory roots file)
   "Return learned FILE's canonical name below working DIRECTORY, or nil.

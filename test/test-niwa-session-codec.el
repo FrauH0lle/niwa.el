@@ -1057,7 +1057,7 @@
     (should (equal "Legacy" (niwa-session-name session)))
     (dolist (key '(:permission-mode :permission-rules :resource-grants))
       (should-not (plist-member saved key))))
-  :doc "relocates the working directory and learned paths from a symlinked root, also for Rewind and Fork"
+  :doc "relocates learned paths from a symlinked root deleted before resume, also for Rewind and Fork"
   (let* ((base (file-name-as-directory (file-truename (make-temp-file "niwa-relocate-" t))))
          (old-root (file-name-concat base "link-old"))
          (new-root (file-name-concat base "new"))
@@ -1083,16 +1083,27 @@
             (copy-file
              (file-name-concat old-root ".niwa" "workspace-id")
              (file-name-concat new-root ".niwa" "workspace-id"))
-            (niwa-workspace-clear-registry)
+            (let ((sidecar
+                   (niwa-session-codec-serialize
+                    (plist-get
+                     (niwa-session-codec-deserialize
+                      (test-niwa-session-persistence--complete-sidecar
+                       (list :workspace saved-plist
+                             :working-directory old-cwd
+                             :workspace-instruction-hashes
+                             `((("/root" ,old-file)) (("/root/a" "/elsewhere/AGENTS.md") . nil))))
+                      saved-workspace)
+                     :session))))
+              ;; Saving records the canonical directory while it is still knowable.
+              (should (equal (file-name-concat base "real-old/packages/api/")
+                             (plist-get sidecar :canonical-working-directory)))
+              ;; The checkout and its symlink are both gone at resume.
+              (delete-file old-root)
+              (delete-directory (file-name-concat base "real-old") t)
+              (niwa-workspace-clear-registry)
             (let* ((opened-workspace
                     (niwa-workspace-get-or-create
                      'project new-root new-root "relocated-proj"))
-                   (sidecar
-                    (test-niwa-session-persistence--complete-sidecar
-                     (list :workspace saved-plist
-                           :working-directory old-cwd
-                           :workspace-instruction-hashes
-                           `((("/root" ,old-file)) (("/root/a" "/elsewhere/AGENTS.md") . nil)))))
                    (session
                     (plist-get
                      (niwa-session-codec-deserialize
@@ -1117,7 +1128,7 @@
                   (niwa-session-rewind-retain-path-scopes session rewound 1)
                   (should (equal expected (niwa-session-workspace-instruction-hashes rewound)))
                   (niwa-session-rewind-retain-path-scopes session child 1)
-                  (should (equal expected (niwa-session-workspace-instruction-hashes child))))))))
+                  (should (equal expected (niwa-session-workspace-instruction-hashes child)))))))))
       (niwa-workspace-clear-registry)
       (delete-directory base t)))
 
