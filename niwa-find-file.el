@@ -19,7 +19,6 @@
 (autoload 'niwa-view--visit-resource "niwa-view-markdown")
 
 (defvar niwa-find-file--origin nil)
-(defvar niwa-find-file--directory nil)
 (defvar niwa-find-file--workspace nil)
 (defvar niwa-find-file--candidates nil)
 
@@ -34,9 +33,9 @@
   "Completed roots that have descendants, offered with a slash like directories.")
 
 (defun niwa-find-file--address (name)
-  "Strip the prefill from NAME and normalize just its scheme."
+  "Strip the directory before NAME's scheme and normalize just the scheme."
   (replace-regexp-in-string "\\`[^:]+://" #'downcase
-                            (string-remove-prefix niwa-find-file--directory name) t t))
+                            (substring name (string-match niwa-find-file--scheme-regexp name)) t t))
 
 (defun niwa-find-file--handler (operation name &optional directory _predicate)
   "Handle filename OPERATION for resource NAME in DIRECTORY during Find File."
@@ -72,17 +71,33 @@
 (put 'niwa-find-file--handler 'operations
      '(substitute-in-file-name expand-file-name file-exists-p file-name-completion file-name-all-completions))
 
+(defun niwa-find-file--roots (operation &rest args)
+  "Add scheme roots to OPERATION on ARGS in `/', as TRAMP adds methods."
+  (if (eq operation 'file-name-completion)
+      (try-completion (car args) (file-name-all-completions (car args) (cadr args)))
+    (append (all-completions (car args) (mapcar (lambda (scheme) (concat (symbol-name scheme) "://"))
+                                                niwa-resource-supported-schemes))
+            (let ((inhibit-file-name-handlers
+                   (cons #'niwa-find-file--roots
+                         (and (eq inhibit-file-name-operation operation) inhibit-file-name-handlers)))
+                  (inhibit-file-name-operation operation))
+              (apply operation args)))))
+
+(put 'niwa-find-file--roots 'operations '(file-name-completion file-name-all-completions))
+
 (defun niwa-find-file--read ()
   "Read Find File arguments, accepting addresses with or without the prefill."
   (let* ((niwa-find-file--origin (current-buffer))
-         (niwa-find-file--directory
-          (if insert-default-directory
-              (minibuffer-maybe-quote-filename (abbreviate-file-name default-directory)) ""))
+         (directory (if insert-default-directory
+                        (minibuffer-maybe-quote-filename (abbreviate-file-name default-directory)) ""))
          (niwa-find-file--workspace nil)
          (niwa-find-file--candidates nil)
-         (regexp (concat "\\`\\(?:" (regexp-quote niwa-find-file--directory) "\\)?"
+         ;; After the prefill, at `/', or after a `//' that restarts the name there.
+         (regexp (concat "\\`\\(?:" (regexp-quote directory) "\\|\\(?:[^:]*/\\)?/\\)?"
                          niwa-find-file--scheme-regexp))
-         (file-name-handler-alist (cons (cons regexp #'niwa-find-file--handler) file-name-handler-alist)))
+         (file-name-handler-alist (append (list (cons regexp #'niwa-find-file--handler)
+                                                (cons "\\`/\\'" #'niwa-find-file--roots))
+                                          file-name-handler-alist)))
     (find-file-read-args "Find file: " (confirm-nonexistent-file-or-buffer))))
 
 (defun niwa-find-file-around (original filename &optional wildcards)

@@ -971,6 +971,8 @@ bare prefix remains usable until an explicit resource operation resolves it.
 After `niwa-install`, Emacs Find File (`C-x C-f`) accepts addresses in any
 buffer, with or without the suggested directory. Type the scheme including
 `://` and press `TAB` to complete from the same metadata as the composer.
+At `/`, or after a `//` that restarts the name there, the scheme roots are
+completion candidates beside TRAMP methods and files.
 Session, artifact, Info and MCP roots complete with a trailing slash, like
 directories, and still open the root.
 The scheme is case-insensitive; the rest of the address keeps its case.
