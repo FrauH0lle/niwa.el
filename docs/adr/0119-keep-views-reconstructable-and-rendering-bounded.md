@@ -824,6 +824,14 @@ in the idle save, and still lost a recent turn after a long sealed task. Compact
 now finds both in the whole segment. It reads parts from the newest backwards
 until the preserved tail's budget is covered, and only when it runs.
 
+An 8 MiB child turn of 64 batches was measured with and without these cuts
+(compiled, synthetic, December 2026). The live tail stayed at 256 KiB (median) and
+385 KiB (maximum) instead of growing to 8.0 MiB. A save took 61 instead of 88 ms
+(median) and at most 88 instead of 130 ms. Each of the 21 seals took 96 ms
+(median) and at most 125 ms; without them one seal after the turn took 0.6 s.
+Scrolling and typing in batch matched master `2d392ba5` to within 0.01 ms at the
+95th percentile.
+
 ### December 2026: stop after the reader pages
 
 The staged renderer used to fill the whole transcript, including every prompt,

@@ -76,7 +76,14 @@ def child(build, load_path, variant, counting, sizes, every, threshold):
     form = (f'(niwa-session-seal-bench {json.dumps(str(build / "compiled"))} '
             f'{json.dumps(str(ROOT / "test"))} "{variant}" {"t" if counting else "nil"} '
             f"'({' '.join(map(str, sizes))}) {every} {threshold} {json.dumps(str(output))})")
-    command = bench.emacs_command(load_path, DRIVER.stem, form)
+    return batch(build, load_path, DRIVER, form, output, variant)
+
+
+def batch(build, load_path, driver, form, output, variant):
+    """Run one isolated benchmark process and consume its JSON record."""
+    command = bench.emacs_command(load_path, driver.stem,
+                                  f'(let (print-length print-level) {form})')
+    command[-1] = f'(let ((print-length 8) (print-level 4)) {command[-1]})'
     command.insert(1, '--batch')
     result = subprocess.run(command, cwd=build, capture_output=True, text=True, timeout=1800,
                             env=child_env(build))

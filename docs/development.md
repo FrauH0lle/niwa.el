@@ -931,6 +931,23 @@ ERT covers counter arithmetic and path guards, not absolute budgets.
 synthetic multibyte transcript; `--threshold-kib` tries another size, and
 `--counts-only` reports bytes, counts and sizes without timings. It counts local file operations, not remote round trips.
 
+For one retained child turn, run the two parts separately (append `--smoke` for small fixtures):
+
+```sh
+systemd-run --user --scope --quiet -p MemoryMax=4G -p MemorySwapMax=0 -- timeout -k 5 300 python3 benchmark/long_turn_bench.py A
+systemd-run --user --scope --quiet -p MemoryMax=4G -p MemorySwapMax=0 -- timeout -k 5 300 python3 benchmark/long_turn_bench.py B
+```
+
+A drives the idle save callback after each of 64 synthetic 128 KiB tool results, with and without
+in-turn seals. Save excludes the seal pause; tail size follows both. Both runs try the normal seal
+after settlement and must reconstruct identical text and gptel bounds. No provider or view runs in A.
+
+B pools two runs per build in branch/master/master/branch order against an export of `2d392ba5`.
+It checks matching rendered text and times one-row motion, window-start updates and scroll hooks,
+then single-character inserts with command hooks. Child views are read-only, so typing uses the
+parent composer with the child beside it. These batch timings exclude event queuing, deferred work,
+page loads and painting; they are not keystroke-to-screen latencies.
+
 ### Minimal-edit twin report
 
 ```bash
