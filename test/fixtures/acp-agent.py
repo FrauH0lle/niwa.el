@@ -20,9 +20,9 @@ def ask(method, params):
     return json.loads(sys.stdin.readline())
 
 
-def chunk(text, session=None):
+def chunk(text, session=None, kind="agent_message_chunk"):
     session = session or session_id
-    update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
+    update = {"sessionUpdate": kind, "content": {"type": "text", "text": text}}
     if response_message_id:
         update["messageId"] = response_message_id
     print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {
@@ -35,6 +35,39 @@ def announce(tool_id):
     print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {
         "sessionId": session_id, "update": {"sessionUpdate": "tool_call",
                                             "toolCallId": tool_id}}}), flush=True)
+
+
+def live_batches(prefix):
+    """Yield the tool batches a test scripts while the prompt runs.
+
+    PREFIX-N-ready asks for step N, a JSON file PREFIX-N: a "thought" or "text"
+    to stream, raw "updates", the "tools" to call, or "end" to finish the prompt,
+    as "cancelled" if so.
+    """
+    global live_step, prompt_response
+    while True:
+        live_step += 1
+        step = Path("%s-%d" % (prefix, live_step))
+        Path("%s-ready" % step).touch()
+        deadline = time.monotonic() + 30
+        while not step.exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Step %s unavailable" % step)
+            time.sleep(0.001)
+        script = json.loads(step.read_text(encoding="utf-8"))
+        if "thought" in script:
+            chunk(script["thought"], kind="agent_thought_chunk")
+        if "text" in script:
+            chunk(script["text"])
+        for update in script.get("updates", []):
+            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": session_id, "update": update}}), flush=True)
+        if "tools" in script:
+            yield script["tools"]
+        if "cancelled" in script:
+            prompt_response = cancel_response
+        if "end" in script:
+            return
 
 
 def terminal_result(reason):
@@ -78,6 +111,8 @@ response_text = None
 response_message_id = None
 echo_all_text = False
 tool_batches = []
+live_steps = None
+live_step = 0
 hook_acknowledgement = True
 after_hook_tool = None
 prompt_acknowledgement = True
@@ -184,6 +219,8 @@ for line in sys.stdin:
                 response_message_id = params.get("_meta", {}).get("responseMessageId")
                 echo_all_text = params.get("_meta", {}).get("echoAllText", False)
                 tool_batches = params.get("_meta", {}).get("toolBatches", [])
+                # A path prefix: the test scripts each step while the prompt runs.
+                live_steps = params.get("_meta", {}).get("liveSteps")
                 roster_log = params.get("_meta", {}).get("rosterLog")
                 sdk_before_batches = params.get("_meta", {}).get("sdkBeforeBatches", [])
                 sdk_after_batches = params.get("_meta", {}).get("sdkAfterBatches", [])
@@ -287,6 +324,8 @@ for line in sys.stdin:
                 prompt_response = script.get("promptResponse", {"stopReason": "end_turn"})
                 response_text = script.get("responseText", "continued after full context")
             prompt_number += 1
+            if live_steps:
+                tool_batches = live_batches(live_steps)
             if prompt == "buffered-after-response":
                 terminal = {"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}}
                 stale = {"jsonrpc": "2.0", "method": "session/update", "params": {
@@ -487,7 +526,7 @@ for line in sys.stdin:
                     stopped = False
                     for batch_index, batch in enumerate(tool_batches):
                         sdk_messages(sdk_before_batches, batch_index)
-                        if batch_index:
+                        if batch_index and not live_steps:
                             chunk("Continuing to the next batch.\n")
                         if compaction_before_batch == batch_index:
                             compact()
@@ -623,7 +662,7 @@ for line in sys.stdin:
                                 break
                     bridge.stdin.close()
                     bridge.wait(timeout=5)
-                if not (stopped and suppress_response_on_stop):
+                if not live_steps and not (stopped and suppress_response_on_stop):
                     chunk(response_text or "workload complete")
                 if terminal_reasons:
                     terminal_result("hook_stopped" if stopped else "completed")

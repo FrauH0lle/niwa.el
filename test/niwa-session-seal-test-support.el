@@ -184,5 +184,89 @@ and polled its end."
   "Return the monitor's state recorded in segment TEXT."
   (and (string-match ":state \\([a-z]+\\)" text) (match-string 1 text)))
 
+(defun test-niwa-seal-matrix--save (session inv)
+  "Save the current transcript of SESSION's root or INV without sealing it."
+  (let ((niwa-session-seal-threshold most-positive-fixnum))
+    (if inv (should (niwa-agent-conversation-save inv))
+      (niwa-session-artifacts-save session (current-buffer) t))))
+
+(defun test-niwa-seal-matrix--compact (inv summary &optional aggressive)
+  "Compact the current root or INV with the fixed SUMMARY.
+AGGRESSIVE keeps no tail."
+  (let (outcome)
+    (niwa-compact-run-start :target (and inv (niwa-compact-target-agent-target inv))
+                            :aggressive aggressive :prepared-summary (copy-sequence summary)
+                            :callback (lambda (err) (setq outcome (list err))))
+    (should (equal '(nil) outcome))))
+
+(defun test-niwa-seal-matrix--observe (inv &optional aggressive)
+  "Return what readers of the current root or INV answer, compacting it last.
+AGGRESSIVE lets that compaction keep no tail.
+Each starts without decoded parts, as after a reopen.  One that signals
+answers with its error, so the others still compare."
+  (cl-labels ((target () (if inv (niwa-compact-target-agent-target inv) (niwa-compact-target-main-target)))
+              (evidence (target aggressive)
+                (plist-get (niwa-compact-evidence-select target (point-max) aggressive) :content))
+              (answer (reader function)
+                (test-niwa-session-seal--forget)
+                (cons reader (condition-case err (funcall function)
+                               (error (format "ERROR %S" err)))))
+              (request () (decode-coding-string (if inv (car (test-niwa-session-seal-child--request inv))
+                                                  (test-niwa-seal-request--wire))
+                                                'utf-8)))
+    (list
+     (answer 'request #'request)
+     ;; Reading must not change what the next request sends.
+     (answer 'repeated-request #'request)
+     (answer 'seed
+             (lambda () (prin1-to-string (niwa-claude-code-history-content niwa--session inv (point-max)))))
+     (answer 'evidence (lambda () (evidence (target) nil)))
+     (answer 'whole-evidence (lambda () (evidence (target) t)))
+     (answer 'previous-summary
+             (lambda () (let ((target (target)))
+                          (niwa-compact-evidence-resolution target)
+                          (plist-get target :previous-summary))))
+     (answer 'successor
+             (lambda ()
+               (test-niwa-seal-matrix--compact inv "Zusammenfassung — ü要約" aggressive)
+               (should-not niwa-selection-sealed)
+               (buffer-substring (niwa-session-artifacts-content-start (current-buffer)) (point-max)))))))
+
+(defun test-niwa-seal-matrix--differences (control sealed)
+  "Return how SEALED readings differ from CONTROL, as (READER . CHANGES).
+CHANGES list each differing line as (LINE EXPECTED-COUNT ACTUAL-COUNT), or
+the propertized texts around the first difference when every line matches."
+  (cl-flet ((lines (text) (split-string (or text "") "\n\\|\\\\n\\|},{" t))
+            (around (text at) (substring text (max 0 (- at 20)) (min (length text) (+ at 20)))))
+    (cl-loop
+     for (reader . expected) in control
+     for actual = (alist-get reader sealed)
+     unless (niwa-session-seal--same-text-p expected actual)
+     collect (cons reader
+                   (or (cl-loop with old = (lines expected) with new = (lines actual)
+                                for line in (seq-uniq (append old new))
+                                for counts = (list (cl-count line old :test #'equal)
+                                                   (cl-count line new :test #'equal))
+                                unless (apply #'= counts)
+                                collect (cons (substring-no-properties line) counts))
+                       (let ((at (or (cl-loop for at below (min (length expected) (length actual))
+                                              unless (niwa-session-seal--same-text-p
+                                                      (substring expected at (1+ at)) (substring actual at (1+ at)))
+                                              return at)
+                                     (min (length expected) (length actual)))))
+                         (list 'expected (around expected at) 'actual (around actual at))))))))
+
+(defun test-niwa-session-seal-child--render-all (length)
+  "Show every page of the current child view's LENGTH characters; return its text."
+  (goto-char (point-max))
+  (niwa-view--full-rerender)
+  (let* ((origin (plist-get niwa-view-render--pages :origin))
+         (niwa-view-render--search-pages
+          (mapcar (lambda (offset) (list (+ origin offset)))
+                  (number-sequence 0 (1- length) 8))))
+    (niwa-view--full-rerender)
+    (should-not (text-property-not-all (point-min) (point-max) 'niwa-view-page-gap nil))
+    (buffer-substring-no-properties (point-min) (point-max))))
+
 (provide 'niwa-session-seal-test-support)
 ;;; niwa-session-seal-test-support.el ends here

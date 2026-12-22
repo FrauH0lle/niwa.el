@@ -778,18 +778,6 @@ SETUP is called with the child's invocation in its buffer."
 ;; `niwa-view'
 (require 'niwa-view)
 
-(defun test-niwa-session-seal-child--render-all (length)
-  "Show every page of the current child view's LENGTH characters; return its text."
-  (goto-char (point-max))
-  (niwa-view--full-rerender)
-  (let* ((origin (plist-get niwa-view-render--pages :origin))
-         (niwa-view-render--search-pages
-          (mapcar (lambda (offset) (list (+ origin offset)))
-                  (number-sequence 0 (1- length) 8))))
-    (niwa-view--full-rerender)
-    (should-not (text-property-not-all (point-min) (point-max) 'niwa-view-page-gap nil))
-    (buffer-substring-no-properties (point-min) (point-max))))
-
 (niwa-deftest niwa-session-seal-child-view (:quiet t)
   ,test
   (test)
