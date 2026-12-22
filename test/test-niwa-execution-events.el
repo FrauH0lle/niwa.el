@@ -866,9 +866,11 @@
                   (push event events)
                   'rerender-timer)))
               (niwa-execution-mailbox-delivery-function
-               (lambda (_event _context ack)
+               (lambda (event _context ack)
                  (setq live-during-delivery
-                       (niwa-execution-session-live-p session))
+                       (and (niwa-execution-session-live-p session)
+                            (niwa-execution-live-p
+                             session (plist-get (plist-get event :facts) :execution-id))))
                  (funcall ack nil "Rejected")
                  nil)))
           (setq initial
@@ -893,6 +895,7 @@
           ;; A rejected result is still owner-claimable, but no delivery work
           ;; remains.  User controls cannot recover it for a missing owner.
           (should-not (niwa-execution-session-live-p session))
+          (should-not (niwa-execution-live-p session id))
           (should live-during-delivery)
           (should-not (niwa-execution-list-user session))
           (should (= 0 (niwa-execution-stop-all-user session)))

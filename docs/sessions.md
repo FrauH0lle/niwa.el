@@ -699,7 +699,8 @@ delay a seal.
 
 A running execution does, also one started by an eval call. Its row is rewritten or gets a completion
 record when it finishes, and a restart marks it lost, so its turn and every later one stay in
-the tail until then. Migration follows the same rule. Sealing the row anyway would save little, because commands rarely outlast a few turns,
+the tail until then. Migration follows the same rule. While one execution leaves no cut at all, later settled turns skip the
+search until it finishes. Sealing the row anyway would save little, because commands rarely outlast a few turns,
 and a restart would then have to repair a lost command inside a sealed part. A running agent does not
 delay a seal. Its start row is sealed as it is and never rewritten there; the Emacs view and the browser
 take the status of every `agent-start` row, direct or started from Lisp, from the session's saved

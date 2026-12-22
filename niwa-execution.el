@@ -2425,6 +2425,12 @@ not active work and cannot keep session transfer or history changes blocked."
               (niwa-execution--state-record-list
                (and session (niwa-session-execution-state session)))))
 
+(defun niwa-execution-live-p (session execution-id)
+  "Return non-nil while SESSION's EXECUTION-ID runs or its result is undelivered."
+  (and (cl-find execution-id (niwa-execution--live-records session)
+                :key #'niwa-execution--record-execution-id :test #'equal)
+       t))
+
 (defun niwa-execution--live-monitor-p (record)
   "Return non-nil when RECORD is a monitor the owner can stop."
   (and (eq (niwa-execution--record-kind record) 'monitor)

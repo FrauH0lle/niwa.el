@@ -19,6 +19,9 @@
 (eval-when-compile
   (require 'niwa-session-durability))
 
+;; `niwa-execution'
+(autoload 'niwa-execution-live-p "niwa-execution")
+
 ;; `niwa-working-context'
 (autoload 'niwa-working-context-record "niwa-working-context")
 (autoload 'niwa-working-context--begin "niwa-working-context")
@@ -42,6 +45,8 @@
 (autoload 'niwa-shared-conversation-ranges "niwa-shared-conversation")
 
 ;; `niwa-tool-render-data'
+(autoload 'niwa-tool-render-data-blocks "niwa-tool-render-data")
+(autoload 'niwa-tool-render-data-call-range-p "niwa-tool-render-data")
 (autoload 'niwa-tool-render-data-executions "niwa-tool-render-data")
 (autoload 'niwa-tool-render-data-for-tool "niwa-tool-render-data")
 
@@ -204,6 +209,13 @@ They serve readers of the whole transcript without reading a part.")
            for key = (intern (format ":%s" slot))
            append (list key (plist-get plist key))))
 
+(defun niwa-session-seal--row-facts (start end)
+  "Return (POSITION . DATA) for each tool row with hidden facts in START..END.
+Read in one pass: looking up each row by id would search from the start."
+  (cl-loop for (from to data) in (niwa-tool-render-data-blocks (buffer-substring-no-properties start end))
+           when (niwa-tool-render-data-call-range-p data (+ start from) (+ start to))
+           collect (cons (+ start from) data)))
+
 (defun niwa-session-seal--nested-executions (part at tool-use-id data)
   "Return PART's entries at AT for executions nested in TOOL-USE-ID's DATA."
   (cl-loop for (id) in (niwa-tool-render-data-executions data)
@@ -219,11 +231,13 @@ An execution nested in such a row or record has an identity of type `nested'.
 Shared-item turn ranges are logical and oldest first."
   (let* ((receipt (niwa-sealed-frame-receipt frame)) (project (niwa-sealed-frame-project frame))
          (logical (let ((base (niwa-selection-base))) (lambda (pos) (+ base (- pos start)))))
-         mail guidance executions)
+         (rows (make-hash-table :test #'equal)) mail guidance executions)
+    (pcase-dolist (`(,_ . ,data) (nreverse (niwa-session-seal--row-facts start end)))
+      (puthash (plist-get data :niwa-tool-use-id) data rows))
     (pcase-dolist (`(,kind ,from ,to) (niwa-transcript-segments start end))
       (when-let* (((eq kind 'tool))
                   (id (niwa-transcript--tool-id-in-range from to))
-                  (data (niwa-tool-render-data-for-tool (current-buffer) id)))
+                  (data (gethash id rows)))
         (setq executions (nconc (niwa-session-seal--nested-executions part (funcall logical from) id data)
                                 executions))
         (when-let* ((execution (plist-get data :execution-id)))
@@ -418,6 +432,11 @@ naming why the tail would not reproduce the uncut sources and projection."
 Checking costs a full projection, so the same cut is not checked again;
 a settled turn moves the cut.")
 
+(defvar-local niwa-session-seal--blocked nil
+  "(ID . MARKER) of the running execution that left the last seal no cut.
+Until it settles or its row at MARKER leaves the tail, looking again cannot
+find a cut.")
+
 (defvar-local niwa-session-seal--pending nil
   "The seal whose publication went pending, until reconciled.
 A plist of its part's :part logical name and :sha256, and the prefix :text,
@@ -536,7 +555,7 @@ tail starts where the last part ends.  Child epochs are staged in agents/."
     begins))
 
 (defun niwa-session-seal--live-limit (start end)
-  "Return the first position from START to END of a row whose execution runs.
+  "Return (POSITION . ID) of the first execution from START to END that runs.
 A late completion rewrites the row, or a reopen marks it lost, so it must
 stay in the tail until then.  A nested call's row is not rewritten but gets
 a record, so an execution runs only while no row or record says it settled.
@@ -547,15 +566,27 @@ An agent's start row need not stay: its current status is saved separately."
                   (pcase state
                     ('live (push (cons id at) live))
                     ('settled (puthash id t settled))))))
-      (pcase-dolist (`(,kind ,from ,to) (niwa-transcript-segments start (point-max)))
-        (when-let* (((eq kind 'tool)) (id (niwa-transcript--tool-id-in-range from to)))
-          (note from (niwa-tool-render-data-for-tool (current-buffer) id))))
+      (pcase-dolist (`(,at . ,data) (niwa-session-seal--row-facts start (point-max)))
+        (note at data))
       (dolist (span (niwa-transcript-audit-buffer-spans nil start (point-max)))
         (when (memq (plist-get (plist-get span :record) :type) '(execution-archive execution-completion))
           (note (plist-get span :start) (plist-get (plist-get span :record) :render-data)))))
-    (cl-loop for (id . at) in live
-             unless (gethash id settled) minimize at into limit
-             finally return (and limit (< limit end) limit))))
+    (let (first)
+      (pcase-dolist (`(,id . ,at) live)
+        (unless (or (gethash id settled) (and first (< (car first) at)))
+          (setq first (cons at id))))
+      (and first (< (car first) end) first))))
+
+(defun niwa-session-seal--blocked-p (session)
+  "Return non-nil while the execution that left SESSION's buffer no cut runs."
+  (pcase-let ((`(,id . ,at) niwa-session-seal--blocked))
+    (and id
+         ;; Text removed by a rotation leaves its marker at the body's start.
+         (< (niwa-session-artifacts-content-start (current-buffer)) at)
+         (niwa-execution-live-p session id))))
+
+(defconst niwa-session-seal--running "a running execution precedes every settled prompt"
+  "Reason for a seal without a cut before a running execution.")
 
 (defun niwa-session-seal--cut (buffer &optional after)
   "Return the prompt start in BUFFER that may begin its tail, or a reason.
@@ -574,10 +605,12 @@ Prompts up to AFTER, a child's inherited copy, task and summary, are sealed."
            (starts (cl-loop for prompt in (cdr (butlast owned (1- (max 1 niwa-compact-evidence-tail-turns))))
                             collect (plist-get prompt :pos)))
            (newest (car (last starts)))
-           (limit (and newest (niwa-session-seal--live-limit start newest))))
-      (or (car (last (if limit (cl-remove-if (lambda (at) (> at limit)) starts) starts)))
-          (if newest "a running execution precedes every settled prompt"
-            "no settled turn precedes the preserved tail")))))
+           (limit (and newest (niwa-session-seal--live-limit start newest)))
+           (cut (car (last (if limit (cl-remove-if (lambda (at) (> at (car limit))) starts) starts)))))
+      (setq niwa-session-seal--blocked
+            (and limit (not cut) (cons (cdr limit) (copy-marker (car limit)))))
+      (cond (cut) (limit niwa-session-seal--running)
+            (t "no settled turn precedes the preserved tail")))))
 
 (defun niwa-session-seal-turn (session buffer &optional invocation)
   "Seal SESSION's BUFFER prefix after a settled save of an oversized tail.
@@ -596,6 +629,7 @@ Return the new part's logical name, or nil when nothing was sealed."
                (cut (cond ((or (niwa-session-pending-publication session)
                                (bound-and-true-p niwa--current-request))
                            "the session is busy")
+                          ((niwa-session-seal--blocked-p session) niwa-session-seal--running)
                           ((and invocation (not task)) "the agent task heading is missing")
                           (t (niwa-session-seal--cut
                               buffer
