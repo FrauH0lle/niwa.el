@@ -443,7 +443,7 @@ retained media.  Resolve selection before filtering the delegating call."
                     (apply #'niwa-transcript-project-segments
                            (niwa-compact-evidence--without-call
                             (niwa-transcript-segments (point-min) (point-max)) exclude)
-                           options)
+                           :hide-render-data 'facts options)
                   (apply #'niwa-transcript-project-evidence regions options))))
       (cond
        ((plist-get resolved :project)
@@ -454,7 +454,7 @@ retained media.  Resolve selection before filtering the delegating call."
             (apply #'niwa-transcript-project-segments
                    (niwa-compact-evidence--without-call
                     (niwa-selection-segments (point-min) (point-max)) exclude)
-                   options))))
+                   :hide-render-data 'facts options))))
        ;; Without a projection need the sealed prefix joins verbatim.
        (niwa-selection-sealed (niwa-selection-call-projected regions resolved #'verbatim))
        (t (verbatim regions))))))

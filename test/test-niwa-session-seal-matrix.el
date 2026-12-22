@@ -346,5 +346,43 @@ inherits from.  The value lists (PATH CELL . READINGS), a nested child first."
   ;; The inner child inherits its parent's shared turn.
   (:owner child :parts 1 :shared (1) :nested (:owner child :parts 1)))
 
+;; Settling rewrites a row's hidden facts.  Only the successor may tell: it
+;; archives a running execution and completes a settled one.
+(niwa-deftest niwa-transcript-project-evidence/settled-row (:quiet t)
+  (cl-flet ((readings (running settled receipt)
+              (niwa-test-journal-capture--with-portable-session
+               (lambda (session root)
+                 (let ((niwa-journal-enabled nil) (ids 0))
+                   (cl-letf (((symbol-function 'niwa-prompt-index-new-id)
+                              (lambda (&rest _) (format "id-%d" (cl-incf ids)))))
+                     (with-current-buffer root
+                       (test-niwa-seal-matrix--prompt nil "Starte — ü")
+                       (insert (propertize
+                                (concat "#+begin_tool (bash :command \"true\")\n(:name \"bash\" :args (:command \"true\"))\n\nok ü\n"
+                                        (niwa-tool-render-data-format running "s1") "#+end_tool\n")
+                                'gptel '(tool . "s1"))
+                               (propertize "Gestartet\n" 'gptel 'response))
+                       (dotimes (i 6)
+                         (test-niwa-seal-matrix--prompt nil (format "Frage %d — ü" i))
+                         (insert (propertize (format "Antwort %d\n" i) 'gptel 'response))
+                         (when (and receipt (= i 2)) (test-niwa-seal-matrix--select)))
+                       (when settled (should (niwa-tool-render-data-update root "s1" settled)))
+                       (test-niwa-seal-matrix--save session nil)
+                       (assq-delete-all 'successor (test-niwa-seal-matrix--observe nil)))))))))
+    (let* ((running ',running) (settled ',settled)
+           (control (readings running nil ,receipt)))
+      (should (string-search "Starte — ü" (alist-get 'whole-evidence control)))
+      (should-not (string-search ":kind" (alist-get 'whole-evidence control)))
+      (should (equal control (readings running settled ,receipt)))))
+  (running settled receipt)
+  (:kind bash :execution-id "x1" :state running :live-execution-p t)
+  (:state completed :live-execution-p nil :execution-output "fertig ü") nil
+  (:kind bash :execution-id "x1" :state running :live-execution-p t)
+  (:state completed :live-execution-p nil :execution-output "fertig ü") t
+  (:kind collaboration-event :event started :path "/root/a1" :agent-id "a1" :status running)
+  (:status completed :calls 7 :elapsed 12.5) nil
+  (:kind collaboration-event :event started :path "/root/a1" :agent-id "a1" :status running)
+  (:status completed :calls 7 :elapsed 12.5) t)
+
 (provide 'test-niwa-session-seal-matrix)
 ;;; test-niwa-session-seal-matrix.el ends here

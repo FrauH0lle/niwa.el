@@ -688,7 +688,9 @@
           (should-not (string-search hidden text))
           (should-not (string-search hidden hits)))
         (let ((ordinary (niwa-transcript-project-evidence (list (cons (point-min) (point-max))))))
-          (should (string-search "Hidden accounting" ordinary))
+          (should-not (string-search "Hidden accounting" ordinary))
+          (should-not (string-search "tool output truncated" ordinary))
+          (should (string-search "Literal marker" ordinary))
           (should (string-search "diagram]private.png" ordinary)))))))
 
 (niwa-deftest niwa-history-session-private-tools

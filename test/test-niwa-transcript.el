@@ -2194,6 +2194,14 @@ TOOL-PROP."
                 100 nil nil)))
     (should (string-match-p "Read" call))
     (should (equal "result" result)))
+  :doc "owned metadata does not use up the cap, and `facts' keeps media paths"
+  (let ((text (concat "(:name \"Read\" :args nil)\n\nresult"
+                      (niwa-tool-render-data-format '(:kind file :status success) "call"))))
+    (cl-letf (((symbol-function 'niwa-tool-media-extract)
+               (lambda (text &rest _) (cons text '((:kind image :mime "image/png" :path "plot.png"))))))
+      (cl-flet ((result (hide) (cadr (niwa-transcript--summary-tool-parts text 6 nil "call" hide))))
+        (should (equal "result\n[media: image; MIME image/png; path plot.png]" (result 'facts)))
+        (should (equal "result\n[media: image; MIME image/png]" (result t))))))
   :doc "only the Eval result's own receipt can extend its evidence cap"
   (dolist (owner '(nil "foreign" "call"))
     (let* ((text (concat "(:name \"eval\" :args nil)\n\nSkill body\n\nordinary text"

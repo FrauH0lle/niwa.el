@@ -2500,7 +2500,8 @@ assistant turn."
     (text cap tool-results-dir tool-id &optional hide-render-data project)
   "Return neutral call/result evidence parts for tool TEXT.
 CAP bounds ordinary result characters; Skill instruction results stay complete.
-HIDE-RENDER-DATA omits metadata owned by TOOL-ID before applying CAP.
+HIDE-RENDER-DATA omits metadata owned by TOOL-ID before applying CAP, and
+media paths unless it is `facts'.
 PROJECT receives those facts before removal.
 TOOL-RESULTS-DIR and TOOL-ID resolve
 trusted native media metadata without returning payload bytes."
@@ -2557,7 +2558,10 @@ trusted native media metadata without returning payload bytes."
       (delq nil
             (append
              (and result (not (string-empty-p result)) (list result))
-             (mapcar (lambda (item) (niwa-transcript--summary-media-placeholder item hide-render-data)) media)))
+             (mapcar (lambda (item)
+                       (niwa-transcript--summary-media-placeholder
+                        item (and hide-render-data (not (eq hide-render-data 'facts)))))
+                     media)))
       "\n"))))
 
 (defun niwa-transcript--summary-evidence-item (provenance text)
@@ -2594,7 +2598,8 @@ retain their complete instruction text as evidence.  TOOL-RESULTS-DIR
 allows native media references to resolve to textual kind, MIME, and path
 placeholders.  SKILL-PROVENANCE is the already selected list of prior skill
 invocation descriptions.  OMIT-STATE excludes trusted current-state items
-when generating a new model context."
+when generating a new model context.  A tool's hidden render metadata is
+omitted: no model saw it, and it changes when an execution settles."
   (unless (and (listp ranges)
                (seq-every-p
                 (lambda (range)
@@ -2612,6 +2617,7 @@ when generating a new model context."
    :tool-output-max tool-output-max
    :tool-results-dir tool-results-dir
    :omit-state omit-state
+   :hide-render-data 'facts
    :skill-provenance skill-provenance))
 
 (cl-defun niwa-transcript-project-segments
@@ -2625,7 +2631,8 @@ this function never classifies them again. TOOL-OUTPUT-MAX bounds ordinary
 tool results, TOOL-RESULTS-DIR resolves media, and SKILL-PROVENANCE records
 previously selected skill invocations. These options have the same meaning
 as in `niwa-transcript-project-evidence'.  HIDE-RENDER-DATA excludes
-owned tool render metadata from conversation history.  OUTPUT-LINKS may
+owned tool render metadata from conversation history, and media paths
+unless it is `facts'.  OUTPUT-LINKS may
 project retained destinations from a tool's start, ID and owned facts.
 OMIT-REMINDERS lists transient reminder types replaced by the caller.
 OMIT-STATE excludes trusted current-state items, not visible quotations.
