@@ -1061,6 +1061,7 @@
         (insert "Question 4\n" (propertize "Answer 4\n" 'gptel 'response))
         (let ((snapshot (niwa-compact-evidence-context-snapshot 2)))
           (should (string-search "Question 3" snapshot))
+          (when (cadr case) (should (string-search "#+end_summary\n" snapshot)))
           (should (string-search "Answer 4" snapshot))
           (should-not (string-search "Question 2" snapshot))
           (should (eq (cadr case) (and (string-search "Old turns summarized." snapshot) t)))

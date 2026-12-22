@@ -245,8 +245,10 @@ number and a producer-owned summary. Fork and Rewind keep the boundary at
 the cutoff; a future segment cannot authorize an earlier transcript.
 
 The 0.13 → 0.14 conversion binds only the newest existing native boundary
-to the verified selection in its active file. It reports the number of
-current native boundaries without a receipt and invents no earlier proofs.
+to the verified selection in its active file and invents no earlier proofs.
+The report counts unedited histories separately. It warns if no child file
+can be identified or an applied edit has no receipt. Invalid receipts still
+stop the conversion.
 
 The replacement receives fresh state followed by the selected sequence,
 subsequent work and a neutral continuation cue. Historical roles are quoted

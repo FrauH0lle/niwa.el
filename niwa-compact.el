@@ -462,10 +462,7 @@ set already stored on FSM's info plist."
                   (setq-local gptel-use-tools (and tools t))))
               (plist-put info :data prompt-buffer)
               (plist-put info :dry-run t)
-              ;; Input staged for the replaced request no longer describes it.
-              (plist-put info :niwa-dispatch-input nil)
-              (when (plist-get info :niwa-media-submission)
-                (with-current-buffer prompt-buffer (niwa-history-stage-input fsm)))
+              (with-current-buffer prompt-buffer (niwa-history-stage-input fsm t))
               (gptel--realize-query fsm)
               (niwa-history-resume-media info))
           (when (buffer-live-p prompt-buffer)

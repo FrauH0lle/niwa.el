@@ -156,10 +156,24 @@ TEXT holds the source.  Return nil when no such start exists."
 (defvar-local niwa-history--input nil
   "Original user input and pre-transform text in a disposable prompt copy.")
 
-(defun niwa-history-stage-input (fsm)
-  "Associate FSM with this prompt's authored input through serialization."
-  (when niwa-history--input
-    (plist-put (gptel-fsm-info fsm) :niwa-dispatch-input niwa-history--input)))
+(defun niwa-history-stage-input (fsm &optional rebuild)
+  "Associate FSM with this prompt's authored input through serialization.
+On REBUILD restore the unsent transformation without rerunning hooks.
+Media submissions already retain the entire serialized message."
+  (let* ((info (gptel-fsm-info fsm))
+         (old (and rebuild (plist-get info :niwa-dispatch-input)))
+         (sent (plist-get old :sent)))
+    (when (and sent (not (plist-get info :niwa-media-submission)))
+      (unless (and niwa-history--input
+                   (equal (plist-get old :original) (plist-get niwa-history--input :original)))
+        (user-error "Cannot identify the retained question for transformed input"))
+      (let ((begin (niwa-transcript-prompt-transform-start)))
+        (delete-region begin (next-single-property-change begin 'gptel nil (point-max)))
+        (goto-char begin)
+        (insert sent)
+        (goto-char (point-max))))
+    (when (or rebuild niwa-history--input)
+      (plist-put info :niwa-dispatch-input niwa-history--input))))
 
 (defun niwa-history--media-id (prompt)
   "Identify the exact user PROMPT including submitted bytes."

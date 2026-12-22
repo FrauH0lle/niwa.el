@@ -19,6 +19,7 @@
 (require 'niwa-claude-code-context)
 (require 'niwa-claude-code-session)
 (require 'niwa-compact-run)
+(require 'niwa-compact-target)
 (require 'niwa-file-state)
 (require 'niwa-gptel-retry)
 (require 'niwa-meter-pricing)
@@ -1209,6 +1210,45 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
             (should-not (plist-get (niwa-engine-info invocation) :niwa-native-eval))
             (should-not (string-search "niwa-context-buffer"
                                        (car (niwa-claude-code-rollover-test--prompts trace "restricted")))))
+        (niwa-agent-control-teardown-session session)))))
+
+(niwa-deftest niwa-agent-control-send-message/after-child-compaction (:quiet t)
+  (niwa-claude-code-rollover-test--with
+      (list '("parent") (cons "child-old" niwa-claude-code-rollover-test--child-stop)
+            '("cancelled") '("fresh" (responseText . "RECOVERED")))
+    (send "Parent task")
+    (let ((path "/root/edit") (prompt (symbol-function 'niwa-claude-code-context-prompt))
+          record interrupted outcome)
+      (unwind-protect
+          (cl-letf (((default-value 'niwa-compaction) t)
+                    ((symbol-function 'niwa-claude-code-context-prompt)
+                     (lambda (owner content history)
+                       (prog1 (funcall prompt owner content history)
+                         (when (and (not interrupted) (eq 'unstarted (plist-get history :state)))
+                           (with-current-buffer buffer
+                             (setq interrupted (niwa-agent-control-interrupt session path))))))))
+            (setq record (niwa-claude-code-rollover-test--child session))
+            (niwa-test--await 15 "Interrupted agent did not settle"
+              (not (niwa-agent-control-active-turn-p session)))
+            (should interrupted)
+            (with-current-buffer (niwa-agent-record-conversation-buffer record)
+              (should (niwa-working-context-record))
+              (let ((target (niwa-compact-target-agent-target niwa--agent-invocation)))
+                (should target)
+                (niwa-compact-run-start :target target :aggressive t :prepared-summary "CHILD-SUMMARY"
+                                        :callback (lambda (err) (setq outcome (or err 'success))))
+                (niwa-test--await 10 "Compaction did not settle" outcome)
+                (should (eq outcome 'success))
+                (should-not (niwa-working-context-record))))
+            (niwa-agent-control-send-message session path "CONTINUE")
+            (niwa-test--await 10 "Agent did not settle"
+              (not (niwa-agent-control-active-turn-p session)))
+            (let ((text (car (niwa-claude-code-rollover-test--prompts trace "fresh"))))
+              (should text)
+              (should (string-search "CHILD-SUMMARY" text))
+              (should (string-search "CONTINUE" text))
+              (should-not (string-search "SENTINEL-DROPPED" text)))
+            (should (string-suffix-p "RECOVERED" (niwa-agent-record-settled-result record))))
         (niwa-agent-control-teardown-session session)))))
 
 (niwa-deftest niwa-agent-control-interrupt/claude-context-recovery (:quiet t)

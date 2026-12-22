@@ -407,23 +407,35 @@ Native auto-compaction can still occur."))
           (should-error (niwa-session-codec-validate-current-sidecar data)))))))
 
 (niwa-deftest niwa-migrate-sessions/no-receipt (:quiet t)
-  (niwa-migration-test--with-source "v0.13.0"
-    (let* ((file (file-name-concat source head))
-           (manifest (niwa-migrate-session--read file))
-           (meta (car (plist-get manifest :artifacts)))
-           (sidecar (file-name-concat source (plist-get (cdr meta) :published))))
-      (setf (plist-get old :current-segment) 1
-            (plist-get old :prompt-index) nil
-            (plist-get old :external-conversations)
-            '(("root" :engine claude-code :state unstarted :boundaries ((:turn 1 :detached t)))))
-      (niwa-migrate-session--write sidecar old)
-      (setf (plist-get (cdr meta) :sha256) (niwa-migrate-session--hash sidecar))
-      (niwa-migrate-session--write file manifest)
-      (let ((result (cdar (niwa-migrate-sessions source))))
-        (should (eq 'migrated (plist-get result :status)))
-        (should (equal 1 (plist-get result :without-receipt)))
-        (should (equal (plist-get old :external-conversations)
-                       (plist-get (niwa-migrate-session--read sidecar) :external-conversations)))))))
+  (dolist (orphan '(nil t))
+    (niwa-migration-test--with-source "v0.13.0"
+      (let* ((file (file-name-concat source head))
+             (manifest (niwa-migrate-session--read file))
+             (meta (car (plist-get manifest :artifacts)))
+             (sidecar (file-name-concat source (plist-get (cdr meta) :published))))
+        (setf (plist-get old :current-segment) 1
+              (plist-get old :prompt-index) nil
+              (plist-get old :external-conversations)
+              '(("root" :engine claude-code :state unstarted :boundaries ((:turn 1 :detached t)))
+                ("/root/absent" :engine claude-code :state unstarted :boundaries ((:turn 1 :detached t)))))
+        (when orphan
+          (let* ((chat (cadr (plist-get manifest :artifacts)))
+                 (path (file-name-concat source (plist-get (cdr chat) :published))))
+            (with-temp-buffer
+              (niwa--transcript-org-mode)
+              (insert "Input" (niwa--format-hook-audit-record '(:type working-context-edit :status applied)))
+              (niwa-session-artifacts-stabilize-gptel-bounds)
+              (write-region (point-min) (point-max) path nil 'silent))
+            (setf (plist-get (cdr chat) :sha256) (niwa-migrate-session--hash path))))
+        (niwa-migrate-session--write sidecar old)
+        (setf (plist-get (cdr meta) :sha256) (niwa-migrate-session--hash sidecar))
+        (niwa-migrate-session--write file manifest)
+        (let ((result (cdar (niwa-migrate-sessions source))))
+          (should (eq 'migrated (plist-get result :status)))
+          (should (equal (if orphan 0 1) (plist-get result :no-selection)))
+          (should (equal (if orphan 2 1) (plist-get result :unverifiable)))
+          (should (equal (plist-get old :external-conversations)
+                         (plist-get (niwa-migrate-session--read sidecar) :external-conversations))))))))
 
 (niwa-deftest niwa-migrate-session-copy (:quiet t)
   ,test

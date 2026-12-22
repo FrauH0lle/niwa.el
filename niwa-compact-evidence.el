@@ -394,6 +394,8 @@ new turn.  BODY-START defaults to the main-session body start."
          (tail (if (<= (length starts) context) body-start (car (last starts context)))))
     (niwa-transcript-without-state
      (concat (and summary (buffer-substring (point-min) body-start))
+             (and summary (< body-start tail) (eq (char-after body-start) ?\n)
+                  (buffer-substring body-start (1+ body-start)))
              (buffer-substring tail (point-max))))))
 
 (defun niwa-compact-evidence-context-snapshot (context)

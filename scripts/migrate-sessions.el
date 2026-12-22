@@ -999,7 +999,7 @@ Return the new extent, anchors and digest for all manifests sharing PATH."
              (fork (and proof (- (niwa-history-search--prefix-end proof) origin)))
              (inherited (and (niwa-transcript-leading-property "NIWA_INHERITED")
                              (- (niwa-history-search-inherited-end) origin)))
-             changes)
+             changes applied)
         (when (and child (or (niwa-transcript-audit-buffer-spans 'native-selection)
                              (niwa-transcript-audit-buffer-spans 'working-context)))
           (unless (and task agent (<= origin task (point-max))
@@ -1010,7 +1010,9 @@ Return the new extent, anchors and digest for all manifests sharing PATH."
         (let* ((prefix (and task (niwa-migrate-session--inherit origin task inherited)))
                (begin (if task (+ origin (niwa-migrate-session--offset offset prefix)) (point-min)))
                (base (if task (- begin offset) origin)))
-          (setq changes (append prefix (niwa-migrate-session--receipts begin (point-max) base))))
+          (setq applied (cl-some (lambda (span) (eq 'applied (plist-get (plist-get span :record) :status)))
+                                 (niwa-transcript-audit-buffer-spans 'working-context-edit begin (point-max)))
+                changes (append prefix (niwa-migrate-session--receipts begin (point-max) base))))
         (when changes
           (when inherited
             (niwa-session-artifacts--property-put-direct
@@ -1020,6 +1022,7 @@ Return the new extent, anchors and digest for all manifests sharing PATH."
         (let ((start (niwa-session-artifacts-content-start (current-buffer))))
           (list :end (if changes (- (point-max) start) length)
                 :edits changes :old-end length
+                :applied applied
                 :selection (when-let* (changes
                                        (span (car (last (niwa-transcript-audit-buffer-spans 'working-context)))))
                              (niwa-selection-digest (plist-get span :record)))
@@ -1124,7 +1127,8 @@ Old absolute offsets can already be stale after a drawer or render change."
                (cons (car input) (niwa-migrate-session--offset (cdr input) (plist-get layout :edits)))))))))
 
 (defun niwa-migrate-session--index-transcript (refs directory entry epochs tasks)
-  "Index ENTRY in DIRECTORY using EPOCHS and TASKS, updating REFS."
+  "Index ENTRY in DIRECTORY using EPOCHS and TASKS, updating REFS.
+Return non-nil for a native answer with neither a receipt nor an edit."
   (let* ((name (car entry)) (props (cdr entry))
          (path (file-name-concat directory (plist-get props :published)))
          (number (niwa-session-artifacts-segment-number name))
@@ -1146,10 +1150,12 @@ Old absolute offsets can already be stale after a drawer or render change."
         (error "Ambiguous ownership of migrated transcript: %s" name))
       (setf (plist-get (cdr entry) :migrated-from-sha256) (plist-get props :sha256)
             (plist-get (cdr entry) :sha256) digest)
-      (niwa-migrate-session--reindex refs number layout (cdr identity)))))
+      (niwa-migrate-session--reindex refs number layout (cdr identity)))
+    (and (assq :selection refs) (not (or (plist-get layout :selection) (plist-get layout :applied))))))
 
-(defun niwa-migrate-session--v0.13.0-backfill (directory legacy)
+(defun niwa-migrate-session--v0.13.0-backfill (directory legacy &optional head report)
   "Convert LEGACY publications in DIRECTORY after all earlier steps.
+Count missing native selections in REPORT for the authoritative HEAD.
 Archives keep the canonical child's original bytes but not necessarily its
 current task offset.  Only use an offset proved for those very bytes."
   (let ((tasks (make-hash-table :test #'equal)))
@@ -1168,21 +1174,29 @@ current task offset.  Only use an offset proved for those very bytes."
           (let* ((entries (plist-get manifest :artifacts))
                  (epochs (niwa-selection-epochs (mapcar #'car entries)))
                  (data (niwa-migrate-session--read file))
-                 (refs (niwa-migrate-session--coordinates data)))
+                 (refs (niwa-migrate-session--coordinates data)) (plain 0))
             (dolist (entry entries)
               (when (niwa-selection-identity (car entry) epochs)
-                (niwa-migrate-session--index-transcript (gethash (car entry) refs) directory entry epochs tasks)
+                (when (niwa-migrate-session--index-transcript (gethash (car entry) refs) directory entry epochs tasks)
+                  (cl-incf plain))
                 (remhash (car entry) refs)))
             (unless (zerop (hash-table-count refs)) (error "Missing referenced transcript"))
+            (when (and report (eq manifest head))
+              (let ((missing (cl-loop for (_ . history) in (plist-get data :external-conversations)
+                                      for answer = (car (last (plist-get history :boundaries)))
+                                      count (and answer (not (plist-get answer :selection))))))
+                (setf (plist-get report :no-selection) plain
+                      (plist-get report :unverifiable) (- missing plain))))
             (niwa-session-publication--validate-manifest manifest file)
             (when (and converted (not (equal data converted)))
               (error "Conflicting transcript positions for shared sidecar: %s" file))
             (setq converted data)))
         (niwa-migrate-session--write file (niwa-session-codec-validate-current-sidecar converted))))))
 
-(defun niwa-migrate-session-copy (source destination)
+(defun niwa-migrate-session-copy (source destination &optional report)
   "Copy closed local SOURCE to new DESTINATION and convert its metadata.
 Retain session identity, transcripts, artifacts and every publication head.
+When supplied, update REPORT with the active native selection counts.
 Return the count of distinct converted sidecar files.  Failure removes only
 the new copy.  The caller must keep SOURCE closed throughout conversion."
   (setq source (directory-file-name (expand-file-name source))
@@ -1278,8 +1292,8 @@ the new copy.  The caller must keep SOURCE closed throughout conversion."
                                                    :key #'car :test #'equal))))
                     (push file dropped)))))
              sidecars)
-            (dolist (file dropped) (remhash file sidecars)))
-          (niwa-migrate-session--v0.13.0-backfill destination legacy)
+            (dolist (file dropped) (remhash file sidecars))
+            (niwa-migrate-session--v0.13.0-backfill destination legacy (cdr (assoc head manifests)) report))
           (clrhash hashes)
           (dolist (row manifests)
             (dolist (entry (plist-get (cdr row) :artifacts))
@@ -1406,13 +1420,6 @@ older backups: the new one is a later state of the same session."
                 (not (file-directory-p old)))
       (delete-directory old t))))
 
-(defun niwa-migrate-session--without-receipt (staged)
-  "Count latest native boundaries with no verified receipt in STAGED."
-  (let ((data (niwa-migrate-session--authoritative-data staged (niwa-migrate-session--closed staged))))
-    (cl-loop for (_ . history) in (plist-get data :external-conversations)
-             for answer = (car (last (plist-get history :boundaries)))
-             count (and answer (not (plist-get answer :selection))))))
-
 (defun niwa-migrate-session--one (source)
   "Migrate one closed SOURCE and return its status plist.
 A SOURCE in an older layout is first copied and converted by the steps'
@@ -1425,6 +1432,7 @@ The caller owns serialization and reports ordinary failures per session."
          (container (make-temp-file
                      (file-name-concat (file-name-directory source) ".migration-stage-") t))
          (staged (file-name-concat container "session"))
+         (report (list :status 'migrated :no-selection 0 :unverifiable 0))
          (work source))
     (cl-flet ((unchanged ()
                 (unless (and (equal before (niwa-migrate-session--snapshot source))
@@ -1456,20 +1464,19 @@ The caller owns serialization and reports ordinary failures per session."
                 (list :status 'migrated :backup (niwa-migrate-session--install source work)))
                (t
                 (niwa-migrate-session--sidecar data)
-                (niwa-migrate-session-copy work staged)
+                (niwa-migrate-session-copy work staged report)
                 (unchanged)
                 (if (and (not relayout)
                          (equal (plist-get data :version) niwa-session-codec-format-version))
                     (list :status 'current)
-                  (list :status 'migrated :without-receipt (niwa-migrate-session--without-receipt staged)
-                        :backup (niwa-migrate-session--install source staged)))))))
+                  (plist-put report :backup (niwa-migrate-session--install source staged)))))))
         (when (file-directory-p container)
           (delete-directory container t))))))
 
 (defun niwa-migrate-sessions (directory)
   "Migrate supported sessions under local DIRECTORY to the current format.
 DIRECTORY is a session, project, or `.niwa/sessions' directory.  Return
-rows with :status, :backup, :without-receipt count or :reason, where
+rows with :status, :backup, :no-selection and :unverifiable counts or :reason.
 STATUS is migrated, current, empty, or failed.  Failed sessions stay in place;
 independent sessions continue.  Unsafe ownership aborts before any writes."
   (let* ((directories (niwa-migrate-session--directories directory))
@@ -1877,8 +1884,11 @@ Return the session rows of `niwa-migrate-sessions', followed by a
                            (pcase status
                              ('migrated
                               (if (plist-get result :backup)
-                                  (format " (backup: %s; %d current native boundaries without receipt)"
-                                          (plist-get result :backup) (or (plist-get result :without-receipt) 0))
+                                  (format " (backup: %s; %d native histories with no selection%s)"
+                                          (plist-get result :backup) (or (plist-get result :no-selection) 0)
+                                          (if (zerop (or (plist-get result :unverifiable) 0)) ""
+                                            (format "; WARNING: %d unverifiable native histories"
+                                                    (plist-get result :unverifiable))))
                                 (format " (%d files renamed%s%s%s%s)" (plist-get result :files)
                                         (if (plist-get result :expiry)
                                             (format ", %d expiry records rewritten"
