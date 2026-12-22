@@ -75,6 +75,28 @@ class GraphicalBenchTests(unittest.TestCase):
             graphical_bench.report(data, [('candidate', 'base')])
         self.assertIn('latency (run median): 3.00 vs 4.00 ms', output.getvalue())
 
+    def test_inventory_reads_print_circle_labels(self):
+        # Migration prints with print-circle: a shared logical name is labelled
+        # at its first key and back-referenced afterwards, as the Lisp reader sees it.
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = Path(directory)
+            (snapshot / '.lease').mkdir()
+            (snapshot / '.lease' / ('0' * 19 + '1.eld')).write_text(
+                '(:status released :publication-head #1=".publications/g/manifest.eld")\n')
+            (snapshot / '.publications/g').mkdir(parents=True)
+            (snapshot / '.publications/g/manifest.eld').write_text(
+                '(:head ".publications/g/manifest.eld" :sidecar "session.meta.eld" :artifacts'
+                ' ((#1="agents/a.chat.org" :sha256 "x" :parent #2="agents/b.chat.org")'
+                ' (#3="agents/a.compact-0001.chat.org" :of #1#)'
+                ' ("agents/a.compact-0000.chat.org" :sha256 "x")'
+                ' ("agents/a.compact-1.chat.org" :sha256 "x")'
+                ' ("agents/c.compact-0002.chat.org" :sha256 "x")'
+                ' (#2# :sha256 "x") (#3# :sha256 "x")'
+                ' ("agents/../d.chat.org" :sha256 "x") ("tool-results/x.chat.org" :sha256 "x")))\n')
+            counts = session_replay.inventory(snapshot)
+        # Only a positive, canonical %04d number of an existing transcript is an archive.
+        self.assertEqual((counts['transcripts'], counts['archives'], counts['children']), (5, 1, 6))
+
     def test_native_cache_verifies_build_and_tracks_revision_and_sources(self):
         builds = []
 

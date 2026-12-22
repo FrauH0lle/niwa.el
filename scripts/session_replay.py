@@ -35,12 +35,17 @@ def inventory(snapshot):
     if not latest:
         raise ValueError('missing lease generation')
     lease = latest.read_text()
-    head = re.search(r':publication-head "(\.publications/[\w-]+/manifest\.eld)"', lease)
+    # Migration prints with print-circle: shared strings carry #N= labels and #N# references.
+    head = re.search(r':publication-head (?:#[0-9]+=)?"(\.publications/[\w-]+/manifest\.eld)"', lease)
     if not head or not re.search(r':status released\b', lease):
         raise ValueError('expected a released snapshot with a publication head')
     manifest = (snapshot / head[1]).read_bytes()
-    paths = re.findall(r'\("(agents/[^"]*\.chat\.org)" :', manifest.decode())
-    children = {name for name in paths if '..' not in Path(name).parts}
+    text = manifest.decode()
+    labels = dict(re.findall(r'#([0-9]+)="([^"]*)"', text))
+    paths = [name or labels.get(label, '')
+             for name, label in re.findall(r'\((?:(?:#[0-9]+=)?"([^"]*)"|#([0-9]+)#) :', text)]
+    children = {name for name in paths if re.fullmatch(r'agents/[^"]*\.chat\.org', name)
+                and '..' not in Path(name).parts}
     # Mirror niwa-session-artifacts-transcript-segments: positive, canonical %04d.
     archives = sum(1 for name in children
                    if (match := re.fullmatch(r'(.+)\.compact-([0-9]+)\.chat\.org', name))
