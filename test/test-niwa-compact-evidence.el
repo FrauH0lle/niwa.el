@@ -1042,6 +1042,26 @@
                               (mapconcat (lambda (block) (or (plist-get block :text) "")) content "")))))
       (kill-buffer prompt))))
 
+(niwa-deftest niwa-compact-evidence-context-snapshot/unselected ()
+  ,test
+  (test)
+  :doc "a numeric cut preserves the closing summary line even without an edit"
+  (dolist (child '(nil t))
+    (dolist (separator '("\n" "\n\n"))
+      (with-temp-buffer
+        (niwa--transcript-org-mode)
+        (setq-local niwa--session (niwa-session--create :name "main"))
+        (when child
+          (setq-local niwa--agent-invocation (niwa-agent-invocation--create :path "/root/child"))
+          (test-niwa-compact--insert-agent-task niwa--agent-invocation "child" "Task."))
+        (insert (string-trim-right (niwa-session-artifacts-summary-block "Prior work.")) separator)
+        (dolist (n '(1 2 3))
+          (insert (format "Question %d\n" n) (propertize (format "Answer %d\n" n) 'gptel 'response)))
+        (let ((snapshot (niwa-compact-evidence-context-snapshot 1)))
+          (should (string-search "#+end_summary\n" snapshot))
+          (should (string-search "Question 3" snapshot))
+          (should-not (string-search "Question 2" snapshot)))))))
+
 (niwa-deftest niwa-compact-evidence-context-snapshot/edited ()
   ,test
   (test)

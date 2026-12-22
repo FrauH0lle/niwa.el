@@ -183,7 +183,7 @@
             (with-current-buffer buffer
               (let* ((policy (niwa-compact-estimation-target-policy info))
                      (usable (niwa-model-usable-input-tokens policy))
-                     (estimate (niwa-compact-estimation-estimate-data-tokens data)))
+                     (estimate (niwa-compact-estimation-estimate-data-tokens data info)))
                 (when (> estimate usable)
                   (signal 'niwa-context-too-large (list estimate usable))))))))
     (condition-case err

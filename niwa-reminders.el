@@ -707,6 +707,15 @@ before any transcript receipt or consumption is committed."
                   (progn
                     (setq state (niwa-reminders--inject-record backend data record base))
                     (when validate (funcall validate data))
+                    (when (eq (plist-get info :niwa-refresh-context) 'spliced)
+                      (with-current-buffer buffer
+                        (niwa-working-context-measure
+                         info previous
+                         (lambda (before)
+                           (let* ((old (niwa-context-delivery--previous nil before owner))
+                                  (updates (niwa-context-delivery-updates coalesced old)))
+                             (niwa-reminders--inject-record
+                              backend before (niwa-reminders--injection-record updates phase) nil))))))
                     (when entries
                       (niwa-reminders--write-injection-record info buffer entries phase record))
                     (when prefix

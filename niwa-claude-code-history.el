@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'niwa-claude-code-backend)
+(autoload 'niwa-claude-code-usage-input "niwa-claude-code-usage")
 (require 'niwa-engine)
 (require 'niwa-selection)
 (require 'niwa-session-artifacts)
@@ -136,6 +137,15 @@ If prompt preparation failed after opening RECORD, restore the prior history."
     (unless (eq 'diverged (plist-get record :state))
       (plist-put record :state
                  (if (eq 'success (plist-get outcome :status)) 'ready 'uncertain)))
+    (when-let* ((info (niwa-engine-info owner))
+                (row (plist-get info :niwa-replacement-audit))
+                ((eq 'success (plist-get outcome :status)))
+                (buffer (plist-get info :buffer)) ((buffer-live-p buffer)))
+      (plist-put info :niwa-replacement-audit nil)
+      (with-current-buffer buffer
+        (when (equal (plist-get row :edit-id)
+                     (plist-get (plist-get (niwa-working-context-record) :native-edit) :edit-id))
+          (niwa-working-context-insert-audit row))))
     (when-let* (((eq 'success (plist-get outcome :status)))
                 (id (plist-get (niwa-engine-info owner) :niwa-native-message-id)))
       (let ((turn (if (niwa-request-p owner) (niwa-request-turn owner)
@@ -243,12 +253,16 @@ other input commitments installed by mention expansion."
            ;; Stream insertion can advance even the copied marker past Eval.
            (current (seq-take all (length groups)))
            (next (nth (length groups) all)))
-      (let ((receipt (plist-get (niwa-working-context-revalidate
-                      tx (if next (min limit (+ begin (cadr next))) limit) current) :record)))
-        (save-excursion
-          (goto-char (point-max))
-          (insert (niwa--format-hook-audit-record receipt)
-                  (niwa--format-hook-audit-record (plist-get tx :audit))))
+      (let* ((end (if next (min limit (+ begin (cadr next))) limit))
+             (receipt (plist-get (niwa-working-context-revalidate tx end current) :record))
+             (input (niwa-claude-code-usage-input info))
+             (work (and input (niwa-transcript-project-evidence
+                               (list (cons end (point-max))) :omit-state t)))
+             (edit (append (plist-get tx :audit)
+                           (list :edit-id (plist-get (plist-get tx :start) :id)
+                                 :before-tokens (and input (+ input (/ (length work) 4)))))))
+        (plist-put receipt :native-edit edit)
+        (niwa-working-context-insert-audit receipt)
         receipt))))
 
 (defun niwa-claude-code-history--evidence (ranges directory resolved emit)

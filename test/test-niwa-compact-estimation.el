@@ -167,6 +167,19 @@
                                   :content "abcdefgh"))))
              3))
 
+  :doc "a saved gate size counts only new media, headers and live ciphertext"
+  (let* ((info (list :model 'fixture))
+         (old [(:role "user" :content "a") (:type "reasoning" :encrypted_content "long ciphertext")])
+         (data (list :instructions "old" :input old)))
+    (niwa-compact-estimation-estimate-data-tokens data info)
+    (dolist (tail '([(:type "function_call_output" :output "ok")]
+                    [(:role "user" :content [(:type "input_image" :image_url "data:image/png;base64,abc")])
+                     (:type "reasoning" :encrypted_content "new")]))
+      (let ((whole (list :instructions "a different header" :input (vconcat old tail)))
+            (delta (list :instructions "a different header" :input tail)))
+        (should (= (niwa-compact-estimation-estimate-data-tokens whole)
+                   (niwa-compact-estimation-estimate-data-tokens delta nil (plist-get info :niwa-gate-size)))))))
+
   :doc "charges Responses reasoning ciphertext only in the current tool chain"
   (should (= (niwa-compact-estimation-estimate-data-tokens
               (list :input

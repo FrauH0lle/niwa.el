@@ -774,6 +774,10 @@ Claude already acknowledged is no longer pending and stays delivered."
   ;; Accounting consumes the SDK terminal reason, even without a hook receipt.
   (let ((hook-stopped (plist-get (niwa-engine-info owner) :niwa-claude-hook-stopped))
         (outcome (niwa-claude-code-usage-complete owner outcome)))
+    (when-let* ((info (niwa-engine-info owner))
+                (row (plist-get info :niwa-replacement-audit))
+                ((not (plist-member row :actual-input))))
+      (plist-put row :actual-input (niwa-claude-code-usage-input info t)))
     (when (niwa-agent-invocation-p owner)
       (niwa-goal-charge-agent-progress owner))
     (when (eq 'success (plist-get outcome :status))

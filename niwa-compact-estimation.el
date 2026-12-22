@@ -531,13 +531,17 @@ run."
       (niwa-compact-estimation--anthropic-image-block-estimate block)
       (niwa-compact-estimation--bedrock-image-block-estimate block)))
 
-(defun niwa-compact-estimation-estimate-data-tokens (data)
+(defun niwa-compact-estimation-estimate-data-tokens (data &optional info prior)
   "Return a token estimate for realized request DATA.
 Text is still estimated with chars/4.  Native image payloads are counted
 as model-visible images instead of raw base64 text.  Replayed Responses
 reasoning `:encrypted_content' counts only after the last user item: the
-provider drops reasoning of earlier turns."
-  (let ((chars 0)
+provider drops reasoning of earlier turns.
+With INFO save the gate size of the conversation vector, excluding headers.
+With PRIOR add that saved size to DATA containing only the new tail and
+current headers.  Keep unrounded units and retire old ciphertext separately."
+  (let ((chars (or (plist-get prior :chars) 0)) (cipher 0) message-chars
+        (messages (and info (or (plist-get data :input) (plist-get data :messages))))
         (media-tokens 0))
     (cl-labels
         ((walk (value)
@@ -545,7 +549,10 @@ provider drops reasoning of earlier turns."
             ((stringp value)
              (cl-incf chars (length value)))
             ((vectorp value)
-             (mapc #'walk value))
+             (if (not (eq value messages)) (mapc #'walk value)
+               (let ((start (+ chars (* 4 media-tokens))))
+                 (mapc #'walk value)
+                 (setq message-chars (- (+ chars (* 4 media-tokens)) start)))))
             ((consp value)
              (if (eq (car value) :encrypted_content)
                  (walk (cddr value))
@@ -562,12 +569,17 @@ provider drops reasoning of earlier turns."
         (let ((last-user (cl-position "user" input :from-end t :test #'equal
                                       :key (lambda (item)
                                              (and (consp item) (plist-get item :role))))))
+          (unless last-user (setq cipher (or (plist-get prior :cipher) 0)))
           (seq-doseq (item (seq-drop input (1+ (or last-user -1))))
             (when-let* (((consp item))
-                        (cipher (plist-get item :encrypted_content))
-                        ((stringp cipher)))
-              (cl-incf chars (length cipher)))))))
-    (+ (/ chars 4) media-tokens)))
+                        (text (plist-get item :encrypted_content))
+                        ((stringp text)))
+              (cl-incf cipher (length text)))))))
+    (let ((tokens (+ (/ (+ chars cipher) 4) media-tokens)))
+      (when info
+        (plist-put info :niwa-gate-size
+                   (and message-chars (list :chars message-chars :cipher cipher :tokens tokens))))
+      tokens)))
 
 
 (provide 'niwa-compact-estimation)

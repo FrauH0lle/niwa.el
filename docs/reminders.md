@@ -294,14 +294,25 @@ excludes part of it, Niwa stops rather than sending unselected history.
 Retry from the full transcript without a region or branch, restore the
 original transcript, or clear the conversation.
 
-Each edit leaves one collapsed row in the chat view, for roots and retained
-agents on both engines: `✂ context edited: 29 exchanges removed · ~173k → ~98k
-tokens`, with `· fresh Claude conversation` on Claude Code. Counts and sizes
-compare the working context just before and after this edit, so exchanges and
-notes from earlier edits are not counted again. Expanding it shows kept and
-removed exchanges, new or changed notes and the estimated size (characters / 4)
-of the editable exchanges before and after. An edit that does not apply shows
-`✂ context edit not applied: <reason>`. The row is a hidden `working-context-edit`
+When the next request succeeds, its collapsed row shows the effect of this
+edit: `✂ context edited · request ~331k → ~92k tokens`. Claude Code adds
+`· fresh Claude conversation`. Expand the row for kept and removed parts,
+new notes and the measured input for that request, when available. Older
+rows still report the size of the editable exchanges, not the request.
+
+On gptel the estimates compare the previous selection and reminder chain
+with the edited selection and consolidated state. Both include the same
+new work, instructions, schemas, media accounting and staged deliveries.
+Claude's before estimate starts at the last matching SDK input and adds
+new work. The after estimate counts the assembled prompt, images and known
+system and tool overhead, not hidden SDK instructions. Missing usage is
+`unknown`. Measured input includes cache reads and writes, not output or
+cumulative usage across requests.
+
+An edit that does not apply shows `✂ context edit not applied: <reason>`.
+A summary, failed request or unsent replacement gets no success row. On
+Claude the selection itself survives a failed replacement: a successful
+Retry can still acknowledge it. The row is a hidden `working-context-edit`
 audit record: it survives save and reload and is never sent to a provider.
 
 The gptel prompt says a request over the limit gets one automatic summary as

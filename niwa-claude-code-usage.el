@@ -62,6 +62,17 @@ Isolated native workloads never participate."
          (prog1 (progn ,@body)
            (setq niwa-claude-code-usage--meter meter))))))
 
+(defun niwa-claude-code-usage-input (info &optional first)
+  "Return INFO's latest matched SDK input, or its FIRST on a replacement.
+Each SDK message accounts for one request.  Never use the turn total."
+  (let* ((id (plist-get (plist-get info :niwa-claude-history) :id))
+         (rows (plist-get info :niwa-claude-sample-usage))
+         (row (cdr (and id (cl-find id rows :key #'caar :test #'equal :from-end first)))))
+    (when-let* ((input (alist-get 'input_tokens row))
+                (read (alist-get 'cache_read_input_tokens row))
+                (write (alist-get 'cache_creation_input_tokens row)))
+      (+ input read write))))
+
 (defun niwa-claude-code-usage--sample-cost (row)
   "Price the latest cumulative SDK counters in ROW, or return nil."
   (when-let* ((rates (alist-get 'rates row))

@@ -284,28 +284,34 @@ When EXPANDED is non-nil, include each reminder's full body."
 (defun niwa-view--format-working-context-edit-audit (record expanded)
   "Return the row for working-context edit RECORD, with details when EXPANDED."
   (let* ((claude (eq (plist-get record :engine) 'claude-code))
-         (size (lambda (n) (if (>= n 1000) (format "~%dk" (round n 1000.0)) (format "~%d" n))))
-         (removed (plist-get record :removed)))
+         (request (eq (plist-get record :scope) 'request))
+         (size (lambda (n) (cond ((not (natnump n)) "unknown")
+                                 ((>= n 1000) (format "~%dk" (round n 1000.0)))
+                                 (t (format "~%d" n)))))
+         (removed (plist-get record :removed))
+         (estimate (format "%s → %s tokens"
+                           (funcall size (plist-get record :before-tokens))
+                           (funcall size (plist-get record :after-tokens))))
+         (actual (plist-get record :actual-input)))
     (if (eq (plist-get record :status) 'failed)
         (let ((reason (replace-regexp-in-string "[\n\r]+" " " (or (plist-get record :reason) "unknown"))))
           (concat (format "  ✂ context edit not applied: %s\n" reason)
                   (when expanded
                     (niwa-view-disclosure-indent-text "Context is unchanged.\n" 4))))
       (concat
-       (format "  ✂ context edited: %d exchange%s removed · %s → %s tokens%s\n"
-               removed (if (= removed 1) "" "s")
-               (funcall size (plist-get record :before-tokens))
-               (funcall size (plist-get record :after-tokens))
-               (if claude " · fresh Claude conversation" ""))
+       (if request "  ✂ context edited · request "
+         (format "  ✂ context edited: %d exchange%s removed · " removed (if (= removed 1) "" "s")))
+       estimate (if claude " · fresh Claude conversation\n" "\n")
        (when expanded
          (niwa-view-disclosure-indent-text
-          (format "Kept: %d · Removed: %d · Notes added: %d\nEstimated size: %s → %s tokens\n%s\n"
-                  (plist-get record :kept) removed
-                  (plist-get record :notes)
-                  (funcall size (plist-get record :before-tokens))
-                  (funcall size (plist-get record :after-tokens))
-                  (if claude "Continues in a fresh Claude conversation after the confirmed stop."
-                    "Applies to the next request."))
+          (concat (format "Kept: %d · Removed: %d · Notes added: %d\n"
+                          (plist-get record :kept) removed (plist-get record :notes))
+                  (if request
+                      (format "Estimated request: %s\nMeasured input: %s\n" estimate
+                              (if (natnump actual) (format "%d tokens" actual) "unknown"))
+                    (format "Estimated editor size: %s\n" estimate))
+                  (if claude "Continues in a fresh Claude conversation after the confirmed stop.\n"
+                    "Applies to the next request.\n"))
           4))))))
 
 (defun niwa-view--format-hook-audit-block (record expanded)

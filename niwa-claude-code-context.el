@@ -23,6 +23,8 @@
 (require 'niwa-engine)
 (require 'niwa-claude-code-usage)
 (require 'niwa-claude-code-history)
+(require 'niwa-compact-estimation)
+(autoload 'niwa-mcp-tools-schemas "niwa-mcp-tools")
 (require 'niwa-selection)
 (require 'niwa-context-delivery)
 (require 'niwa-gptel-stream-bridge)
@@ -179,10 +181,12 @@ observations that conversation already received."
          (and resumed
               (with-current-buffer (plist-get (niwa-engine-info owner) :buffer)
                 (niwa-context-delivery-native resumed)))))
-  (string-join (append (when (eq 'system (plist-get selected :mode))
-                         (list (or (plist-get selected :text) "")))
-                       (list (or system "")))
-               "\n\n"))
+  (let ((prompt (string-join (append (when (eq 'system (plist-get selected :mode))
+                                       (list (or (plist-get selected :text) "")))
+                                     (list (or system ""))) "\n\n")))
+    (setf (niwa-engine-info owner)
+          (plist-put (niwa-engine-info owner) :niwa-system-chars (length prompt)))
+    prompt))
 
 (defun niwa-claude-code-context--workspace-context (owner &optional previous)
   "Prepare the path instructions learned by OWNER's conversation.
@@ -627,6 +631,28 @@ underlying events remain queued."
             (plist-put (cdr delivery) :content content))
           content)))))
 
+(defun niwa-claude-code-context--measure (owner edit content)
+  "Stage EDIT's request audit with OWNER's exact CONTENT acknowledgement."
+  (let* ((info (niwa-engine-info owner))
+         (pending (or (plist-get info :niwa-claude-input-pending)
+                      (list :content content :commit #'ignore)))
+         (commit (plist-get pending :commit))
+         (chars (or (plist-get info :niwa-system-chars) 0))
+         (images 0))
+    (seq-doseq (part content)
+      (if (equal (alist-get 'type part) "image") (cl-incf images)
+        (cl-incf chars (length (alist-get 'text part)))))
+    (let* ((schema (niwa-mcp-tools-schemas (plist-get info :tools)))
+           (after (+ (/ chars 4) (* images niwa-compact-estimation-image-token-estimate)
+                     (niwa-compact-estimation-estimate-data-tokens schema)))
+           (row (niwa-working-context-request-audit edit (plist-get edit :before-tokens) after)))
+      (plist-put pending :commit
+                 (lambda ()
+                   (funcall commit)
+                   (setf (niwa-engine-info owner)
+                         (plist-put (niwa-engine-info owner) :niwa-replacement-audit row))))
+      (setf (niwa-engine-info owner) (plist-put info :niwa-claude-input-pending pending)))))
+
 (defun niwa-claude-code-context-assemble (owner input history end)
   "Assemble OWNER's INPUT for HISTORY, with verified evidence through END."
   (let ((child (niwa-agent-invocation-p owner)))
@@ -635,6 +661,12 @@ underlying events remain queued."
      (lambda (prefix receipt)
        (let* ((blocks (vconcat prefix input))
               (content (niwa-claude-code-context-prompt owner blocks history)))
+         (when-let* ((edit (plist-get receipt :native-edit))
+                     ((not (cl-find (plist-get edit :edit-id)
+                                    (niwa-transcript-audit-buffer-spans 'working-context-edit)
+                                    :key (lambda (span) (plist-get (plist-get span :record) :edit-id))
+                                    :test #'equal))))
+           (niwa-claude-code-context--measure owner edit content))
          (unless child
            (let ((info (niwa-engine-info owner)))
              (setq info (plist-put info :niwa-retry-input (copy-tree blocks t)))

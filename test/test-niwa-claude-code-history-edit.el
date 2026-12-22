@@ -207,12 +207,11 @@
         (should-not (plist-member receipt :slots)))
       ;; A saved selection applies even without the editor on the next send.
       (setq-local niwa-compaction 'legacy)
-      (let* ((rows (lambda () (mapcar (lambda (span) (plist-get span :record))
-                                      (niwa-transcript-audit-buffer-spans 'working-context-edit))))
-             (row (car (funcall rows))))
-        (should (equal (list 'applied 'claude-code 1 2)
-                       (mapcar (lambda (key) (plist-get row key)) '(:status :engine :removed :kept))))
-        (should (string-suffix-p "· fresh Claude conversation\n" (niwa-view--format-hook-audit-block row nil)))
+      ;; Publishing a selection is not evidence that a replacement was sent.
+      (should-not (niwa-transcript-audit-buffer-spans 'working-context-edit))
+      (let ((row (plist-get (niwa-working-context-record) :native-edit)))
+        (should (equal (list 'claude-code 1 2)
+                       (mapcar (lambda (key) (plist-get row key)) '(:engine :removed :kept))))
         (should-not (string-search (niwa--hook-audit-record-payload row) (funcall excerpt))))
       ;; No independent user prompt is prepended to selected history.
       (let ((parts (niwa-claude-code-history-content session nil (point-max))))

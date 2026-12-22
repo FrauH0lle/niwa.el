@@ -42,6 +42,9 @@
 (autoload 'niwa-claude-code-history-note-selection "niwa-claude-code-history")
 (autoload 'niwa-claude-code-history-editable-p "niwa-claude-code-history")
 
+(autoload 'niwa-compact-estimation-estimate-data-tokens "niwa-compact-estimation")
+(autoload 'niwa-compact-estimation--token-usage-input "niwa-compact-estimation")
+
 ;; `niwa-compact-evidence'
 (autoload 'niwa-compact-evidence-agent-task-heading "niwa-compact-evidence")
 
@@ -90,8 +93,10 @@ live Eval or a supported gptel payload keep automatic summaries."
   "Live Eval transaction, bound only in its owning worker.")
 
 (defvar-local niwa-working-context--pending nil
-  "Provisional (OWNER MARKER RECORD AUDIT) until the next successful response.
-RECORD is nil when only a failed edit's AUDIT row is pending.")
+  "Pending (OWNER MARKER RECORD AUDIT PRIOR COUNT SIZE) until the next response.
+RECORD is nil when only a failed edit's AUDIT row is pending.
+PRIOR holds the original messages until admission; COUNT is the number of
+messages after splicing, before late deliveries.  SIZE is the prior gate size.")
 
 (defun niwa-working-context--begin ()
   "Return the start of owned history, never an inherited transcript."
@@ -345,21 +350,45 @@ through the last dispatch.  Both copies expire when this Eval finishes."
   result)
 
 (defun niwa-working-context--audit (tx)
-  "Return the row describing TX's accepted edit, measured from its :visible text.
-Counts and sizes compare the selection before this edit, not the full history."
-  (let* ((visible (plist-get tx :visible))
-         (old (plist-get tx :old))
+  "Count the parts affected by TX, relative to the preceding selection."
+  (let* ((old (plist-get tx :old))
          (items (plist-get tx :new))
-         (kept (cl-remove-if-not #'integerp items))
-         (size (lambda (items)
-                 (/ (apply #'+ (mapcar (lambda (i) (length (if (integerp i) (aref visible i) i))) items)) 4))))
+         (kept (cl-remove-if-not #'integerp items)))
     (list :type 'working-context-edit :status 'applied
           :engine (if (plist-get tx :native) 'claude-code 'gptel)
           :kept (length kept)
           :removed (cl-count-if (lambda (i) (and (integerp i) (not (memq i kept)))) old)
-          :notes (cl-count-if (lambda (i) (and (stringp i) (not (member i old)))) items)
-          :before-tokens (funcall size old)
-          :after-tokens (funcall size items))))
+          :notes (cl-count-if (lambda (i) (and (stringp i) (not (member i old)))) items))))
+
+(defun niwa-working-context-request-audit (row before after)
+  "Describe the request for ROW, separately from later measured input.
+BEFORE and AFTER are complete payloads, token counts or nil when unknown."
+  (let ((size (lambda (value)
+                (if (consp value) (niwa-compact-estimation-estimate-data-tokens value) value))))
+    (setq row (copy-sequence row))
+    (dolist (field '(:before-tokens :after-tokens)) (cl-remf row field))
+    (append row (list :scope 'request :before-tokens (funcall size before)
+                      :after-tokens (funcall size after)))))
+
+(defun niwa-working-context-measure (info &optional previous inject)
+  "Estimate INFO's edit from the two payloads, before any provider reply.
+PREVIOUS is the payload before final reminder injection.  INJECT reproduces
+that delivery against the old state chain using already staged observations."
+  (when-let* ((pending niwa-working-context--pending)
+              ((eq (car pending) (niwa-working-context--owner info)))
+              (prior (nth 4 pending)))
+    (let* ((after (plist-get info :data)) (before (copy-sequence (or previous after)))
+           (key (niwa-history--message-key before))
+           (extra (seq-drop (plist-get before key) (nth 5 pending))))
+      (plist-put before key (vconcat prior extra))
+      (when inject (funcall inject before))
+      (when-let* ((size (nth 6 pending)))
+        ;; Only the appended batch and new deliveries have not passed the gate.
+        (plist-put before key (seq-drop (plist-get before key) (plist-get info :niwa-history-count)))
+        (setq before (niwa-compact-estimation-estimate-data-tokens before nil size)))
+      (setf (nth 3 pending) (niwa-working-context-request-audit
+                             (nth 3 pending) before (or (plist-get (plist-get info :niwa-gate-size) :tokens) after))
+            (nth 4 pending) nil))))
 
 (defun niwa-working-context-failed-audit (reason &optional native)
   "Return the row saying an edit on the NATIVE or gptel engine failed for REASON."
@@ -432,7 +461,10 @@ RESOLVED is the revalidated selection, ending just before the Eval batch."
           (setq niwa-working-context--pending
                 (list (or niwa--agent-invocation niwa--current-request) (copy-marker end nil)
                       (plist-get resolved :record)
-                      (plist-get tx :audit)))
+                      (plist-get tx :audit)
+                      (plist-get (plist-get info :data) (car replacement)) (length (cdr replacement))
+                      (plist-get info :niwa-gate-size)))
+          (plist-put info :niwa-gate-size nil)
           (plist-put (plist-get info :data) (car replacement) (cdr replacement))
           (plist-put info :niwa-refresh-context 'spliced))
       (error
@@ -479,7 +511,12 @@ An agent callback can settle with TERMINAL status before gptel enters DONE."
           (goto-char marker)
           (let ((inhibit-read-only t))
             (when selection (insert-before-markers (niwa--format-hook-audit-record selection)))
-            (insert-before-markers (niwa--format-hook-audit-record (nth 3 pending)))))
+            (let ((row (nth 3 pending)))
+              (when-let* (selection (usage (plist-get info :tokens))
+                          (input (niwa-compact-estimation--token-usage-input usage))
+                          ((> input 0)))
+                (plist-put row :actual-input input))
+              (insert-before-markers (niwa--format-hook-audit-record row)))))
         (when (and selection (niwa-session-external-conversations niwa--session))
           (niwa-claude-code-history-note-selection niwa--session niwa--agent-invocation selection))
         (unless (or niwa--agent-invocation (not selection))
