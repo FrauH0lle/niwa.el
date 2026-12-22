@@ -681,10 +681,7 @@ that prompt's model turn."
          (index       (niwa-session-prompt-index session))
          (cell        (assoc current-seg index))
          ;; Only parts BUFFER still seals keep their entries; Rewind can unseal later ones.
-         (parts       (mapcar (lambda (part) (plist-get part :logical))
-                              (plist-get (with-current-buffer buffer
-                                           (bound-and-true-p niwa-selection-sealed))
-                                         :parts)))
+         (parts       (mapcar #'niwa-sealed-part-logical (niwa-selection-sealed-parts buffer)))
          (sealed      (cl-remove-if-not (lambda (prompt) (member (plist-get prompt :part) parts))
                                         (cdr cell)))
          (offset

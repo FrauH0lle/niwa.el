@@ -35,7 +35,6 @@
 (eval-when-compile (require 'cl-lib))
 (require 'subr-x)
 (require 'niwa-reminders)
-(require 'niwa-selection-address)
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
 (require 'niwa-transcript-audit)
@@ -112,20 +111,9 @@
 Inbox stamps its mail receipt when the engine takes the mail; queued reminder
 blocks enter the transcript only at the next model input boundary."
   (save-match-data
-    (or (cl-loop for span in (nreverse (niwa-transcript-audit-buffer-spans))
-                 for record = (plist-get span :record)
-                 thereis
-                 (pcase (plist-get record :type)
-                   ('reply-guidance
-                    (when (equal connection (plist-get record :connection))
-                      (plist-get record :version)))
-                   ('injected-reminders
-                    (cl-loop for entry in (reverse (plist-get record :items))
-                             when (equal key (plist-get entry :type))
-                             return (secure-hash 'sha256 (plist-get entry :body))))))
-        (cl-loop for (kind id version) in (plist-get niwa-selection-sealed :guidance)
-                 when (equal id (if (eq kind 'reply-guidance) connection key))
-                 return version))))
+    (cl-loop for (kind id version) in (niwa-transcript-audit-facts 'guidance)
+             when (equal id (if (eq kind 'reply-guidance) connection key))
+             return version)))
 
 (defun niwa-tool-outbox--check-guidance (workspace connection)
   "Return updated guidance for CONNECTION in WORKSPACE if not yet delivered."

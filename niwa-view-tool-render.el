@@ -108,7 +108,6 @@
 (defvar niwa-view-render--page-readers)
 (autoload 'niwa-view-render--gap "niwa-view-redraw")
 (autoload 'niwa-view-render--page-end "niwa-view-redraw")
-(autoload 'niwa-view-render-source-offset "niwa-view-redraw")
 
 ;; `niwa-view-render'
 (declare-function niwa-view-render-decoration "niwa-view-render" (text &optional inset))
@@ -152,6 +151,9 @@
 (defvar niwa-view--tool-rendering-cache)
 (defvar niwa-view-mailbox-collapse-line-threshold)
 
+;; `niwa-view-sealed-pages'
+(autoload 'niwa-view-render-source-offset "niwa-view-sealed-pages")
+
 ;; `niwa-view-segments'
 (declare-function niwa-view-segments-display-buffer
                   "niwa-view-segments" ())
@@ -168,7 +170,6 @@
 (declare-function niwa-view-response-cut "niwa-view-viewport" (map offset text))
 (declare-function niwa-view-response-translate "niwa-view-viewport" (map offset &optional to-source))
 (declare-function niwa-view-transcript-tail "niwa-view-viewport" ())
-
 
 ;;
 ;;; Renderer plist interpreter

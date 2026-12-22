@@ -8,6 +8,12 @@
 ;;; Code:
 
 (eval-when-compile (require 'cl-lib))
+(require 'niwa-structs)
+
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-records "niwa-session-seal")
+(autoload 'niwa-session-seal-render-data "niwa-session-seal")
+(autoload 'niwa-session-seal-tool-use-ids "niwa-session-seal")
 
 ;; `niwa-utilities'
 (defvar niwa--hook-audit-close)
@@ -483,6 +489,77 @@ without copying it."
                 (throw 'visible nil))
               (setq found t)))
           found)))))
+
+;;; Facts of the whole transcript
+
+(defun niwa-transcript-audit-execution-stub (record)
+  "Return the identity of execution audit RECORD that readers search by."
+  (list :type (plist-get record :type) :tool-use-id (plist-get record :tool-use-id)
+        :owner (plist-get record :owner)
+        :execution-id (or (plist-get record :execution-id)
+                          (plist-get (plist-get record :render-data) :execution-id))))
+
+(defun niwa-transcript-audit-facts (kind &optional arg)
+  "Return the current transcript's audit facts of KIND, sealed parts included.
+Joined kinds cover the whole transcript:
+  `mail'        mailbox receipts as (ID . START), oldest first, START being
+                the buffer position or nil before the buffer's body.
+  `guidance'    delivered guidance as (`reply-guidance' CONNECTION VERSION)
+                or (`injected-reminders' TYPE VERSION), newest first.
+  `executions'  execution audit records whose
+                `niwa-transcript-audit-execution-stub' satisfies predicate
+                ARG, newest first.
+The other kinds describe only what precedes the buffer's body:
+  `receipt'     the latest working-context record.
+  `project'     non-nil when a projection need precedes it.
+  `task'        a child's task heading there, as (LOGICAL . PATH).
+  `shared'      shared-item turn ranges with logical :start and :end,
+                oldest first, as `niwa-shared-conversation-ranges'.
+  `chars'       the model-visible characters.
+  `archived'    the tool-use ids a rotation archives, oldest first.
+  `render-data' tool-use id ARG's execution render data.
+  `earlier-executions' as `executions', but only earlier records.
+Joined kinds scan the buffer; the others read no part, except
+`render-data' and the executions kinds, which read only the parts that
+hold a match."
+  (let ((frame niwa-selection-sealed))
+    (pcase kind
+      ('mail
+       (nconc (mapcar #'list (and frame (reverse (niwa-sealed-frame-mail frame))))
+              (cl-loop for span in (niwa-transcript-audit-buffer-spans 'mailbox-receipt)
+                       collect (cons (plist-get (plist-get span :record) :id) (plist-get span :start)))))
+      ('guidance
+       (append
+        (cl-loop for span in (nreverse (niwa-transcript-audit-buffer-spans))
+                 for record = (plist-get span :record)
+                 nconc (pcase (plist-get record :type)
+                         ('reply-guidance
+                          (list (list 'reply-guidance (plist-get record :connection)
+                                      (plist-get record :version))))
+                         ('injected-reminders
+                          (cl-loop for item in (reverse (plist-get record :items))
+                                   when (stringp (plist-get item :body))
+                                   collect (list 'injected-reminders (plist-get item :type)
+                                                 (secure-hash 'sha256 (plist-get item :body)))))))
+        (and frame (niwa-sealed-frame-guidance frame))))
+      ('executions
+       (append
+        (cl-loop for span in (nreverse (niwa-transcript-audit-buffer-spans))
+                 for record = (plist-get span :record)
+                 when (and (memq (plist-get record :type)
+                                 '(execution-completion execution-archive execution-breadcrumb))
+                           (funcall arg (niwa-transcript-audit-execution-stub record)))
+                 collect record)
+        (and frame (niwa-session-seal-records arg))))
+      ('earlier-executions (and frame (niwa-session-seal-records arg)))
+      ('receipt (and frame (niwa-sealed-frame-receipt frame)))
+      ('project (and frame (niwa-sealed-frame-project frame)))
+      ('task (and frame (niwa-sealed-frame-task frame)))
+      ('shared (and frame (niwa-sealed-frame-shared frame)))
+      ('chars (or (and frame (niwa-sealed-frame-chars frame)) 0))
+      ('archived (and frame (niwa-session-seal-tool-use-ids)))
+      ('render-data (and frame (niwa-session-seal-render-data arg)))
+      (_ (error "Unknown transcript fact kind: %S" kind)))))
 
 (provide 'niwa-transcript-audit)
 

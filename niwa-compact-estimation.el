@@ -13,7 +13,6 @@
 (require 'cl-lib)
 (require 'niwa-meter-pricing)
 (require 'niwa-models)
-(require 'niwa-selection-address)
 (require 'niwa-structs)
 (require 'niwa-telemetry)
 (require 'niwa-telemetry-usage)
@@ -345,7 +344,7 @@ excludes file-local variables block."
 (defun niwa-compact-estimation-transcript-chars ()
   "Return the current transcript's model-visible characters, sealed parts included.
 The leading drawer is metadata, not model input."
-  (+ (or (plist-get niwa-selection-sealed :chars) 0)
+  (+ (niwa-transcript-audit-facts 'chars)
      (save-restriction
        (narrow-to-region (max (point-min) (niwa-session-artifacts-content-start (current-buffer)))
                          (point-max))

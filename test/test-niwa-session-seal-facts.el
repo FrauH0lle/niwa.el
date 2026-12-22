@@ -131,7 +131,9 @@
     (niwa-transcript-restore-properties)
     (setq-local niwa-selection-sealed (plist-get plan :frame))
     ;; A committed seal leaves its part decoded; tests have no published copy.
-    (niwa-session-seal-part-text (append (list :text (plist-get plan :part)) (plist-get plan :entry)))))
+    (let ((part (copy-sequence (plist-get plan :entry))))
+      (setf (niwa-sealed-part-text part) (plist-get plan :part))
+      (niwa-session-seal-part-text part))))
 
 (niwa-deftest niwa-session-seal-facts ()
   ,test
@@ -185,7 +187,7 @@
                 (niwa-session-artifacts-save session buf t))
               (let ((steady (test-niwa-session-seal-facts--steady)))
                 (should (niwa-session-seal-turn session buf))
-                (should (plist-get niwa-selection-sealed :mail))
+                (should (niwa-sealed-frame-mail niwa-selection-sealed))
                 (let ((tail (buffer-string)) (frame niwa-selection-sealed))
                   (with-temp-buffer
                     (org-mode)
@@ -194,7 +196,8 @@
                     (niwa-transcript-restore-properties)
                     (niwa-session-seal-restore session)
                     (dolist (key niwa-session-seal--facts)
-                      (should (equal (plist-get frame key) (plist-get niwa-selection-sealed key))))
+                      (should (equal (cl-struct-slot-value 'niwa-sealed-frame key frame)
+                                     (cl-struct-slot-value 'niwa-sealed-frame key niwa-selection-sealed))))
                     (let ((reads niwa-session-seal-reads))
                       (should (equal steady (test-niwa-session-seal-facts--steady)))
                       (should (= reads niwa-session-seal-reads))))))))
@@ -223,7 +226,7 @@
     (org-mode)
     (insert ":PROPERTIES:\n:END:\n\nHallo\n")
     (insert (niwa--format-hook-audit-record '(:type mailbox-receipt :id "request:r")))
-    (setq-local niwa-selection-sealed '(:base 10 :mail ("request:r")))
+    (setq-local niwa-selection-sealed (niwa-sealed-frame-create :base 10 :mail '("request:r")))
     (should-error (niwa-workspace-resource--received "request:r" 'REQUEST "s" "t" "r" 1))))
 
 (defun test-niwa-session-seal-facts--item-turns ()
@@ -266,7 +269,7 @@
     (cl-flet ((plain (range) (list (plist-get range :start) (plist-get range :end)
                                    (plist-get range :shared))))
       (list
-       :ranges (append (mapcar #'plain (niwa-shared-conversation-sealed-ranges))
+       :ranges (append (mapcar #'plain (niwa-transcript-audit-facts 'shared))
                        (mapcar (lambda (range)
                                  (list (+ base (- (plist-get range :start) start))
                                        (+ base (- (plist-get range :end) start))
@@ -289,7 +292,7 @@
 (defun test-niwa-session-seal-facts--archive ()
   "Return the sorted execution archive plan a rotation of the current buffer takes."
   (let* ((start (niwa-session-artifacts-content-start (current-buffer)))
-         (ids (append (and niwa-selection-sealed (niwa-session-seal-tool-use-ids))
+         (ids (append (niwa-transcript-audit-facts 'archived)
                       (mapcan (lambda (region)
                                 (niwa-compact-evidence-archived-tool-use-ids (car region) (cdr region)))
                               (niwa-compact-evidence--regions-without-isolated-turns
@@ -319,7 +322,7 @@
               :doc "a room request and a delivery check read no part"
               (let ((reads niwa-session-seal-reads))
                 (niwa-shared-conversation-ranges)
-                (niwa-shared-conversation-sealed-ranges)
+                (niwa-transcript-audit-facts 'shared)
                 (niwa-shared-conversation-archived-question-p session "doc" "q9")
                 (niwa-shared-conversation-history session "board" :live-buffer (current-buffer))
                 (should (= reads niwa-session-seal-reads))))))))

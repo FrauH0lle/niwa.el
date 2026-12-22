@@ -568,7 +568,7 @@ so backend parsers read its call metadata once and retain the entire result."
            (end (or (car arguments) (point)))
            (resolved (save-excursion (save-restriction (widen) (niwa-working-context-resolve))))
            ;; A sealed task heading leaves its inherited copy in the sealed prefix.
-           (task (car (plist-get niwa-selection-sealed :task)))
+           (task (car (niwa-transcript-audit-facts 'task)))
            (ancestor (and niwa--agent-invocation (not task)
                           (min end (or (niwa-working-context--begin) end))))
            ;; gptel would drop the sealed prefix; a region or narrowing excludes it anyway.

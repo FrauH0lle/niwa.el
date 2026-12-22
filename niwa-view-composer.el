@@ -53,7 +53,6 @@
 ;; `niwa-agents'
 (declare-function niwa-agent-invocation-p "niwa-agents" (cl-x))
 
-
 ;; `niwa-chat'
 (declare-function niwa-abort "niwa-chat" (&optional buf))
 (declare-function niwa--dispatch-request "niwa-chat" (model-input local-send &optional native-input))
@@ -342,6 +341,12 @@
                         prompt-summary-source hook-audits attribution user-source))
 (autoload 'niwa-view--append-request-summary "niwa-view-render")
 (defvar niwa-view--display-map)
+
+;; `niwa-view-sealed-pages'
+(declare-function niwa-view-render-sealed-position "niwa-view-sealed-pages" (logical position &optional shown))
+(declare-function niwa-view-render-source-offset "niwa-view-sealed-pages" (source))
+(autoload 'niwa-view-render-sealed-position "niwa-view-sealed-pages")
+(autoload 'niwa-view-render-source-offset "niwa-view-sealed-pages")
 
 ;; `niwa-view-segments'
 (declare-function niwa-view-historical-segment-p
@@ -1009,12 +1014,6 @@ VIEW defaults to the current buffer.  This does not display the composer."
          ((buffer-live-p niwa-view--composer-buffer)
           niwa-view--composer-buffer)
          ((buffer-live-p niwa-composer--view) view))))))
-
-;; `niwa-view-redraw'
-(declare-function niwa-view-render-sealed-position "niwa-view-redraw" (logical position &optional shown))
-(declare-function niwa-view-render-source-offset "niwa-view-redraw" (source))
-(autoload 'niwa-view-render-sealed-position "niwa-view-redraw")
-(autoload 'niwa-view-render-source-offset "niwa-view-redraw")
 
 (defvar-local niwa-view--armed-session-fork nil
   "Stable fork-point target armed for the next model-bound submission.")

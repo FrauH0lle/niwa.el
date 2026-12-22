@@ -66,12 +66,6 @@
 
 ;; `niwa-view-redraw'
 (declare-function niwa-view-render-ensure-source "niwa-view-redraw" (position &optional owned))
-(declare-function niwa-view-render-origin "niwa-view-redraw" (buffer))
-(declare-function niwa-view-render-source-shift "niwa-view-redraw" (buffer))
-(declare-function niwa-view-render-source-transcript "niwa-view-redraw" (buffer))
-(autoload 'niwa-view-render-origin "niwa-view-redraw")
-(autoload 'niwa-view-render-source-shift "niwa-view-redraw")
-(autoload 'niwa-view-render-source-transcript "niwa-view-redraw")
 (defvar niwa-view-render-page-target)
 
 ;; `niwa-session-seal'
@@ -81,7 +75,6 @@
 (autoload 'niwa-session-seal-restore "niwa-session-seal")
 (declare-function niwa--transcript-org-mode "niwa-transcript" ())
 (declare-function niwa-session-artifacts-content-start "niwa-session-artifacts" (buffer))
-(defvar niwa-selection-sealed)
 
 ;; `niwa-view-render'
 (declare-function niwa-view-render-capture-segment-state
@@ -96,9 +89,16 @@
 (autoload 'niwa-view-render-capture-segment-state "niwa-view-render")
 (autoload 'niwa-view-render-project-segment "niwa-view-render")
 
+;; `niwa-view-sealed-pages'
+(declare-function niwa-view-render-origin "niwa-view-sealed-pages" (buffer))
+(declare-function niwa-view-render-source-transcript "niwa-view-sealed-pages" (buffer))
+(declare-function niwa-view-render-turn-covers-p "niwa-view-sealed-pages" (context position))
+(autoload 'niwa-view-render-origin "niwa-view-sealed-pages")
+(autoload 'niwa-view-render-source-transcript "niwa-view-sealed-pages")
+(autoload 'niwa-view-render-turn-covers-p "niwa-view-sealed-pages")
+
 ;; `niwa-view-viewport'
 (declare-function niwa-view-transcript-tail "niwa-view-viewport" ())
-
 
 ;;
 ;;; State
@@ -232,8 +232,8 @@ which is read to verify the prompt."
                             :key (lambda (entry) (plist-get entry :pos))))))
     (or (if (not part)
             (and (prompt-p buffer) source-pos)
-          (when-let* ((entry (cl-find part (plist-get (buffer-local-value 'niwa-selection-sealed buffer) :parts)
-                                      :key (lambda (entry) (plist-get entry :logical)) :test #'equal))
+          (when-let* ((entry (cl-find part (niwa-selection-sealed-parts buffer)
+                                      :key #'niwa-sealed-part-logical :test #'equal))
                       (session (niwa-view-segments--session))
                       (text (with-current-buffer buffer
                               (let ((niwa--session (or niwa--session session)))
@@ -242,7 +242,7 @@ which is read to verify the prompt."
               (insert text)
               (niwa--transcript-org-mode)
               (and (prompt-p (current-buffer))
-                   (+ (niwa-view-render-origin buffer) (plist-get entry :begin)
+                   (+ (niwa-view-render-origin buffer) (niwa-sealed-part-begin entry)
                       (- source-pos (niwa-session-artifacts-content-start (current-buffer))))))))
         (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "No user prompt at source position %s" source-pos))))
 
@@ -327,13 +327,10 @@ A sealed part's rows count from BUFFER's origin."
         found)
     (while (and (< pos limit) (not found))
       (let* ((context (get-text-property pos 'niwa-view-turn-context))
-             (turn (plist-get context :turn))
-             (data (plist-get context :data))
-             (shift (and turn (niwa-view-render-source-shift data))))
-        (when (and turn (eq (niwa-view-render-source-transcript data) buffer)
+             (turn (plist-get context :turn)))
+        (when (and turn (eq (niwa-view-render-source-transcript (plist-get context :data)) buffer)
                    (eq (plist-get turn :role) 'user)
-                   (<= (+ shift (plist-get turn :start)) position)
-                   (< position (+ shift (plist-get turn :end)))
+                   (niwa-view-render-turn-covers-p context position)
                    (memq (get-text-property pos 'niwa-view-type)
                          '(turn-header turn-summary)))
           (setq found pos)))

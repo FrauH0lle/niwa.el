@@ -19,16 +19,9 @@
 (autoload 'niwa-session-artifacts-segment-number "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-part-number "niwa-session-artifacts")
 
-(defvar-local niwa-selection-sealed nil
-  "Sealed prefix of this transcript, or nil while it is wholly in the buffer.
-A plist: :base is the logical character where the buffer body starts, :count
-the number of sealed dialogue sources, :chains the (COUNT . DIGEST) proof
-chain after each part, :parts their manifest entries, :receipt and :project
-the latest working context and projection need found in them.")
-
 (defun niwa-selection-base ()
   "Return the logical position of the current buffer's first body character."
-  (or (plist-get niwa-selection-sealed :base) 0))
+  (if niwa-selection-sealed (niwa-sealed-frame-base niwa-selection-sealed) 0))
 
 (defun niwa-selection--archive (logical)
   "Return the child conversation and epoch for a canonical archive LOGICAL."

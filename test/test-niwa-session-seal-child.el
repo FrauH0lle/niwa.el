@@ -24,6 +24,7 @@
 (require 'niwa-compact-target)
 (require 'niwa-session-fork)
 (require 'niwa-session-rewind)
+(require 'niwa-session-save-as)
 
 (defun test-niwa-session-seal-child--path (inv)
   "Return INV's live transcript name."
@@ -46,6 +47,41 @@
   (let ((niwa-session-seal-threshold most-positive-fixnum))
     (niwa-agent-conversation-save inv)))
 
+(defun test-niwa-session-seal-child--spawn (session parent name turn child)
+  "Return child NAME of SESSION's PARENT, spawned in TURN, saved in CHILD.
+CHILD holds inherited history, the task and four turns."
+  (let ((inv (niwa-agent-invocation--create
+              :agent (niwa-agent--create :name "default")
+              :agent-id (concat "default--" name) :path (concat "/root/" name)
+              :parent-session session :parent-data-buffer parent
+              :buffer child :parent-turn turn)))
+    (setf (niwa-agent-invocation-frozen-configuration inv)
+          (with-current-buffer parent
+            (niwa-agent-exec-freeze-configuration
+             "default" inv (list :backend gptel-backend :model gptel-model))))
+    (with-current-buffer child
+      (org-mode)
+      (setq-local niwa--session session niwa--agent-invocation inv)
+      (niwa-agent-conversation-configure inv child)
+      (niwa-agent-runtime--setup-transcript inv child)
+      (goto-char (point-max))
+      ;; Inherited history precedes the child's own task.
+      (insert "Inherited prompt\n" (propertize "Inherited answer\n" 'gptel 'response)
+              (niwa-agent-conversation-task-anchor inv) "Seal the prefix\n")
+      (test-niwa-session-seal-child--turns child 0 4)
+      (test-niwa-session-seal-child--save inv))
+    inv))
+
+(defun test-niwa-session-seal-child--kill (inv child)
+  "Stop INV's saves and kill its conversation buffer CHILD unsaved."
+  (when inv (niwa-agent-conversation--cancel-save inv))
+  ;; A view or a Rewind over the child can kill it first.
+  (when (buffer-live-p child)
+    (with-current-buffer child
+      (setq-local kill-buffer-hook nil)
+      (set-buffer-modified-p nil))
+    (kill-buffer child)))
+
 (defun test-niwa-session-seal-child--with-agent (function)
   "Call FUNCTION with SESSION, PARENT, CHILD and INV of a saved four-turn child."
   (niwa-test-journal-capture--with-portable-session
@@ -53,38 +89,14 @@
      (with-current-buffer parent
        (insert "Root conversation\n")
        (niwa-session-artifacts-save session parent t))
-     (let* ((child (generate-new-buffer " *agent-seal*"))
-            (inv (niwa-agent-invocation--create
-                  :agent (niwa-agent--create :name "default")
-                  :agent-id "default--seal" :path "/root/seal"
-                  :parent-session session :parent-data-buffer parent
-                  :buffer child :parent-turn 1))
-            (niwa-session-seal-threshold 10))
+     (let ((child (generate-new-buffer " *agent-seal*"))
+           (niwa-session-seal-threshold 10)
+           inv)
        (unwind-protect
            (progn
-             (setf (niwa-agent-invocation-frozen-configuration inv)
-                   (with-current-buffer parent
-                     (niwa-agent-exec-freeze-configuration
-                      "default" inv (list :backend gptel-backend :model gptel-model))))
-             (with-current-buffer child
-               (org-mode)
-               (setq-local niwa--session session niwa--agent-invocation inv)
-               (niwa-agent-conversation-configure inv child)
-               (niwa-agent-runtime--setup-transcript inv child)
-               (goto-char (point-max))
-               ;; Inherited history precedes the child's own task.
-               (insert "Inherited prompt\n" (propertize "Inherited answer\n" 'gptel 'response)
-                       (niwa-agent-conversation-task-anchor inv) "Seal the prefix\n")
-               (test-niwa-session-seal-child--turns child 0 4)
-               (test-niwa-session-seal-child--save inv))
+             (setq inv (test-niwa-session-seal-child--spawn session parent "seal" 1 child))
              (funcall function session parent child inv))
-         (niwa-agent-conversation--cancel-save inv)
-         ;; A view over the child kills it with the view.
-         (when (buffer-live-p child)
-           (with-current-buffer child
-             (setq-local kill-buffer-hook nil)
-             (set-buffer-modified-p nil))
-           (kill-buffer child)))))))
+         (test-niwa-session-seal-child--kill inv child))))))
 
 (defun test-niwa-session-seal-child--projection ()
   "Return the current child's request projection."
@@ -109,8 +121,8 @@
          (should (equal (plist-get (plist-get (cdr (assoc (test-niwa-session-seal-child--path inv) artifacts))
                                               :range)
                                    :begin)
-                        (plist-get niwa-selection-sealed :base)))
-         (should (plist-get niwa-selection-sealed :task))
+                        (niwa-sealed-frame-base niwa-selection-sealed)))
+         (should (niwa-transcript-audit-facts 'task))
          (should-not (buffer-modified-p))
          (should-not (string-search "Agent Task" (buffer-string)))
          :doc "the sealed request equals the uncut one, and a repeated send reads no part"
@@ -127,7 +139,7 @@
                                                           (test-niwa-session-seal-child--artifacts session)))
                                               :range)
                                    :begin)
-                        (plist-get niwa-selection-sealed :base))))))))
+                        (niwa-sealed-frame-base niwa-selection-sealed))))))))
 
 (defun test-niwa-session-seal-child--request (inv)
   "Return INV's gptel request bytes, Claude Code seed and owned resolution."
@@ -176,7 +188,7 @@ A sealed resolution lists only its tail's sources."
                (niwa-compact-evidence-tail-turns 1))
            (should (niwa-session-seal-settled-child inv))
            (should (eq (zerop after)
-                       (not (plist-get niwa-selection-sealed :receipt))))
+                       (not (niwa-transcript-audit-facts 'receipt))))
            (test-niwa-session-seal-child--same-request control (test-niwa-session-seal-child--request inv))
            (let ((reads niwa-session-seal-reads))
              (should (equal (car control) (car (test-niwa-session-seal-child--request inv))))
@@ -186,15 +198,14 @@ A sealed resolution lists only its tail's sources."
            (test-niwa-session-seal-child--save inv)
            (let ((grown (test-niwa-session-seal-child--request inv)))
              (should (niwa-session-seal-settled-child inv))
-             (should (= 2 (length (plist-get niwa-selection-sealed :parts))))
+             (should (= 2 (length (niwa-selection-sealed-parts))))
              (test-niwa-session-seal-child--same-request grown (test-niwa-session-seal-child--request inv)))
            (ignore session)))))))
 
 (defun test-niwa-session-seal-child--frame-keys (frame)
   "Return FRAME's durable facts, its parts as their summaries."
-  (list (plist-get frame :base) (plist-get frame :count) (plist-get frame :task)
-        (plist-get frame :receipt)
-        (mapcar #'niwa-session-seal--part-summary (plist-get frame :parts))))
+  (let ((persisted (test-niwa-session-seal--persisted frame)))
+    (cl-loop for key in '(:base :count :task :receipt :parts) collect (plist-get persisted key))))
 
 (niwa-deftest niwa-session-seal-child-reopen (:quiet t)
   ,test
@@ -260,7 +271,7 @@ A sealed resolution lists only its tail's sources."
               (archive (concat (string-remove-suffix ".chat.org" path) ".compact-0001.chat.org"))
               (parts (cl-loop for (name . _) in (test-niwa-session-seal-child--artifacts session)
                               when (string-search ".e0001p" name) collect name))
-              (base (plist-get niwa-selection-sealed :base))
+              (base (niwa-sealed-frame-base niwa-selection-sealed))
               (uncut (niwa-agent-conversation-project-history child))
               (target (niwa-compact-target-agent-target inv))
               (content (plist-get (niwa-compact-evidence-select target (point-max) t) :content)))
@@ -313,6 +324,142 @@ A sealed resolution lists only its tail's sources."
           (dolist (name dropped) (should-not (file-exists-p (file-name-concat staging name)))))
       (delete-directory staging t))))
 
+(defun test-niwa-session-seal-child--part-files (session stem)
+  "Return STEM's sealed part and index files named by any of SESSION's generations."
+  (let ((directory (niwa-session-save-path session)))
+    (delete-dups
+     (cl-loop for summary in (niwa-session-publication-generation-summaries directory most-positive-fixnum)
+              append (cl-loop for (name . entry) in (plist-get (niwa-session-publication-read
+                                                                 directory (plist-get summary :head))
+                                                                :artifacts)
+                              when (and (string-prefix-p stem name)
+                                        (string-match-p "\\.e[0-9]+p[0-9]+\\." name))
+                              collect (expand-file-name (plist-get entry :published) directory))))))
+
+(defun test-niwa-session-seal-child--read (session logical)
+  "Return the uncut history of SESSION's child transcript LOGICAL, decoding every part."
+  (let ((niwa-session-seal--cache nil)
+        (buffer (niwa-session-artifacts-read-transcript-segment session (list :logical logical))))
+    (unwind-protect (niwa-agent-conversation-project-history buffer)
+      (kill-buffer buffer))))
+
+(niwa-deftest niwa-session-seal-child-collect (:quiet t)
+  ,test
+  (test)
+  :doc "head GC collects a pruned child's parts and keeps a surviving child's parts of both epochs"
+  (test-niwa-session-seal-child--with-agent
+   (lambda (session parent child inv)
+     (let* ((niwa-session-publication-keep-recent-generations 1)
+            (directory (niwa-session-save-path session))
+            (path (test-niwa-session-seal-child--path inv))
+            (stem (string-remove-suffix ".chat.org" path))
+            (archive (concat stem ".compact-0001.chat.org"))
+            (other (generate-new-buffer " *agent-pruned*"))
+            pruned)
+       (unwind-protect
+           (progn
+             ;; The surviving child seals, compacts and seals its next epoch.
+             (with-current-buffer child
+               (should (niwa-session-seal-settled-child inv))
+               (niwa-compact-target-call (niwa-compact-target-agent-target inv)
+                                         :apply "Zusammenfassung — ü" nil nil nil)
+               (test-niwa-session-seal-child--turns child 20 24)
+               (test-niwa-session-seal-child--save inv)
+               (should (niwa-session-seal-settled-child inv)))
+             (with-current-buffer parent
+               (insert (niwa--format-hook-audit-record
+                        (list :type 'fork-point :fork-point-id "fork-1" :cum-turn 1)))
+               (setf (niwa-session-turn-count session) 1)
+               (niwa-session-artifacts-save session parent t))
+             ;; A child of the next turn seals too.
+             (setq pruned (test-niwa-session-seal-child--spawn session parent "pruned" 2 other))
+             (with-current-buffer other
+               (should (niwa-session-seal-settled-child pruned)))
+             (with-current-buffer parent
+               (setf (niwa-session-turn-count session) 2)
+               (niwa-session-artifacts-save session parent t))
+             (let* ((pruned-path (test-niwa-session-seal-child--path pruned))
+                    (pruned-stem (string-remove-suffix ".chat.org" pruned-path))
+                    (dropped (test-niwa-session-seal-child--part-files session pruned-stem))
+                    (histories (list (test-niwa-session-seal-child--read session archive)
+                                     (test-niwa-session-seal-child--read session path))))
+               (should (= 4 (length (test-niwa-session-seal-child--part-files session stem))))
+               (should (= 2 (length dropped)))
+               (niwa-session-rewind--commit-rewind
+                session parent (niwa-session-rewind-resolve-fork-target session '(:fork-point-id "fork-1"))
+                'after nil)
+               :doc "the Rewind head drops the pruned child and keeps the surviving one"
+               (let ((head (test-niwa-session-seal-child--artifacts session)))
+                 (should-not (cl-find-if (lambda (entry) (string-prefix-p pruned-stem (car entry))) head))
+                 (dolist (name (list path archive (test-niwa-session-seal-child--name inv 1 1)
+                                     (test-niwa-session-seal-child--name inv 2 1 t)))
+                   (should (assoc name head))))
+               ;; A new turn on the rewound branch replaces the abandoned one.
+               (with-current-buffer parent
+                 (goto-char (point-max))
+                 (insert "Neuer Zweig — ü\n")
+                 (setf (niwa-session-turn-count session) 2)
+                 (niwa-session-artifacts-save session parent t))
+               (let ((plan (niwa-session-publication-collection-plan
+                            session (niwa-session-publication-generation-summaries
+                                     directory most-positive-fixnum))))
+                 (while (niwa-session-publication-collect-step session plan))
+                 (should (> (plist-get plan :deleted-directories) 0)))
+               (dolist (file dropped) (should-not (file-exists-p file)))
+               ;; Rewind republished the survivor's parts; the head's copies stay.
+               (pcase-dolist (`(,name . ,entry) (test-niwa-session-seal-child--artifacts session))
+                 (when (string-prefix-p stem name)
+                   (should (file-exists-p (expand-file-name (plist-get entry :published) directory)))))
+               :doc "both epochs of the surviving child still read uncut"
+               (should (equal histories (list (test-niwa-session-seal-child--read session archive)
+                                              (test-niwa-session-seal-child--read session path))))))
+         (test-niwa-session-seal-child--kill pruned other))))))
+
+(niwa-deftest niwa-session-seal-child-save-as (:quiet t)
+  ,test
+  (test)
+  :doc "Save As copies a sealed child's parts; the reopened copy's child sends the uncut request"
+  (test-niwa-session-seal-child--with-agent
+   (lambda (session parent child inv)
+     (let* ((path (test-niwa-session-seal-child--path inv))
+            (old (niwa-session-save-path session))
+            (destination (file-name-concat (file-name-directory (directory-file-name old)) "copy"))
+            (control (with-current-buffer child (test-niwa-session-seal-child--request inv)))
+            (history (niwa-agent-conversation-project-history child))
+            restored reopened)
+       (with-current-buffer child
+         (should (niwa-session-seal-settled-child inv)))
+       (should (eq 'committed (plist-get (niwa-session-save-as-run session parent "copy" "copy" destination)
+                                         :status)))
+       (test-niwa-session-persistence--release-and-kill parent session)
+       ;; Only the copy's directory can serve the parts now.
+       (delete-directory old t)
+       (unwind-protect
+           (let ((niwa-session-seal--cache nil) copy)
+             (setq restored (niwa-session-persistence-restore
+                             destination nil nil (niwa-session-workspace session))
+                   copy (buffer-local-value 'niwa--session restored)
+                   reopened (copy-sequence inv))
+             (setf (niwa-agent-invocation-parent-session reopened) copy
+                   (niwa-agent-invocation-parent-data-buffer reopened) restored)
+             (with-current-buffer (niwa-agent-conversation-hydrate reopened restored path)
+               (should (niwa-selection-sealed-parts))
+               (test-niwa-session-seal-child--same-request
+                control (test-niwa-session-seal-child--request reopened))
+               (should (equal history (niwa-agent-conversation-project-history (current-buffer))))
+               :doc "the parts resolve in the copy's directory"
+               (let ((entry (cdr (assoc (test-niwa-session-seal-child--name inv 1 1)
+                                        (test-niwa-session-seal-child--artifacts copy)))))
+                 (should (string-prefix-p (file-name-as-directory destination)
+                                          (expand-file-name (plist-get entry :published) destination)))
+                 (delete-file (expand-file-name (plist-get entry :published) destination))
+                 (setq niwa-session-seal--cache nil)
+                 (should-error (niwa-agent-conversation-project-history (current-buffer))))))
+         (when reopened
+           (test-niwa-session-seal-child--kill reopened (niwa-agent-invocation-buffer reopened)))
+         (test-niwa-session-persistence--release-and-kill
+          restored (and (buffer-live-p restored) (buffer-local-value 'niwa--session restored))))))))
+
 (niwa-deftest niwa-session-seal-child-fork (:quiet t)
   ,test
   (test)
@@ -338,7 +485,7 @@ A sealed resolution lists only its tail's sources."
              (let ((artifacts (test-niwa-session-seal-child--artifacts copy)))
                (should (assoc (test-niwa-session-seal-child--name inv 1 1) artifacts))
                (should (assoc (test-niwa-session-seal-child--name inv 1 1 t) artifacts))
-               (should (equal (plist-get niwa-selection-sealed :base)
+               (should (equal (niwa-sealed-frame-base niwa-selection-sealed)
                               (plist-get (plist-get (cdr (assoc path artifacts)) :range) :begin)))
                (let ((read (niwa-session-artifacts-read-transcript-segment copy (list :logical path))))
                  (unwind-protect
@@ -463,8 +610,6 @@ A sealed resolution lists only its tail's sources."
                  (should-not (string-search "Frage 0 ü" (buffer-string)))
                  (should (equal uncut (test-niwa-session-seal-child--render-all length))))))
          (kill-buffer view))))))
-
-(provide 'test-niwa-session-seal-child)
 
 (provide 'test-niwa-session-seal-child)
 ;;; test-niwa-session-seal-child.el ends here

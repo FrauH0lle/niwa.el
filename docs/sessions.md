@@ -706,7 +706,10 @@ start of the next epoch, which begins unsealed; the old parts stay with their
 epoch. Reopening a child, its history projection, archived-epoch reads, the
 agent view, Fork and Rewind read parts with the tail. Rewind keeps a
 surviving child's archives, parts and indexes, and drops those of a pruned
-child. Reconciling a seal left pending covers retained children too.
+child. That includes an unsealed child's archives: they hold its earlier
+epochs and number the live one, so dropping them would lose that history
+and shift every address into the child. Reconciling a seal left pending
+covers retained children too.
 
 Rewinding to a prompt in a sealed part turns that part and every later part
 back into the live tail and keeps the earlier parts sealed; a Rewind within

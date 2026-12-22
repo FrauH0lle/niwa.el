@@ -2341,7 +2341,7 @@ projection."
           (cl-letf (((symbol-function 'niwa-session-seal--cut) (lambda (&rest _) cut)))
             (should (niwa-session-seal-turn session data-buf)))
           (should (niwa-session-seal-turn session data-buf)))
-        (should (= 2 (length (plist-get niwa-selection-sealed :parts))))
+        (should (= 2 (length (niwa-selection-sealed-parts))))
         (should (string-prefix-p "Frage 07" (buffer-substring-no-properties
                                              (niwa-session-artifacts-content-start data-buf)
                                              (point-max)))))
@@ -2366,7 +2366,7 @@ projection."
             (when (cdr (plist-get page :turns))
               (should (<= (string-bytes text) niwa-view-render-page-bytes)))
             (when (and (< (plist-get range :begin)
-                          (plist-get (buffer-local-value 'niwa-selection-sealed data-buf) :base))
+                          (niwa-sealed-frame-base (buffer-local-value 'niwa-selection-sealed data-buf)))
                        (> (string-bytes text) (length text)))
               (setq multibyte t))))
         (should multibyte))
@@ -2508,7 +2508,7 @@ turn ids are fresh per render."
             (should (niwa-session-seal-turn session data-buf)))
           (should (string-search "#+begin_summary"
                                  (niwa-session-seal-part-text
-                                  (car (plist-get niwa-selection-sealed :parts))))))
+                                  (car (niwa-selection-sealed-parts))))))
         :doc "the tail alone shows no sealed row"
         (goto-char (point-max))
         (niwa-view--full-rerender)
@@ -2602,7 +2602,7 @@ Return the parts read outside the seal's own projection."
           (should (= 1 (length niwa-view-render--parts)))
           :doc "a second seal outside every reader's pages reads no part"
           (should (= 0 (niwa-batch-test--seal-at session data-buf "Frage 22")))
-          (should (= 2 (length (plist-get (buffer-local-value 'niwa-selection-sealed data-buf) :parts))))
+          (should (= 2 (length (niwa-selection-sealed-parts data-buf))))
           (should (equal before (mapcar #'niwa-batch-test--shown (list top bottom))))))
       :doc "a cold reopen renders the sealed segment from its frame like the uncut one"
       (let ((directory (niwa-session-save-path session)))
@@ -2611,14 +2611,17 @@ Return the parts read outside the seal's own projection."
             (let ((view (generate-new-buffer " *test-reopened-view*")))
               (setq restored (niwa-session-persistence-restore
                               directory nil nil (niwa-session-workspace session)))
-              (should (= 2 (length (plist-get (buffer-local-value 'niwa-selection-sealed restored) :parts))))
+              (should (= 2 (length (niwa-selection-sealed-parts restored))))
               (niwa-view--setup view restored)
               (unwind-protect
                   (with-current-buffer view
                     (goto-char (point-max))
                     (niwa-view--full-rerender)
                     (should (equal uncut (niwa-batch-test--render-all length))))
-                (kill-buffer view)))
+                ;; Restoring also opens the session's own view; close every view of it.
+                (dolist (buffer (buffer-list))
+                  (when (eq (buffer-local-value 'niwa--data-buffer buffer) restored)
+                    (kill-buffer buffer)))))
           (test-niwa-session-persistence--release-and-kill
            restored (and (buffer-live-p restored) (buffer-local-value 'niwa--session restored))))))))
 

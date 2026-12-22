@@ -11,7 +11,7 @@
 (require 'cl-lib)
 (require 'gptel-request)
 (require 'niwa-transcript)
-(require 'niwa-selection-address)
+(require 'niwa-transcript-audit)
 
 ;; `gptel'
 (declare-function gptel-fsm-info "ext:gptel-request" (cl-x) t)
@@ -28,7 +28,7 @@
 Each range carries :start, :end and the host-authored :shared attribution.
 :last-user identifies attribution to the final canonical user prompt.
 A turn ends before the next canonical user prompt.  Turns in a sealed
-prefix are `niwa-shared-conversation-sealed-ranges'."
+prefix are the `shared' facts of `niwa-transcript-audit-facts'."
   ;; Most requests have no item attribution. Avoid classifying their transcript.
   (when-let* ((attributions
                (cl-remove-if-not
@@ -53,13 +53,6 @@ prefix are `niwa-shared-conversation-sealed-ranges'."
                       :shared (plist-get (cdr attribution) :shared))
                 ranges)))
       (nreverse ranges))))
-
-(defun niwa-shared-conversation-sealed-ranges ()
-  "Return the shared-item turn ranges of the current transcript's sealed prefix.
-Like `niwa-shared-conversation-ranges', oldest first, but :start and :end are
-logical addresses and none is :last-user.  The last one may end after the
-buffer's first body character.  Read no part."
-  (plist-get niwa-selection-sealed :shared))
 
 (cl-defun niwa-shared-conversation-history
     (session item-id &key live-buffer limit exclude-question)
@@ -94,7 +87,7 @@ an older turn. Stop reading archives once that omission is established."
         (when (buffer-live-p live-buffer)
           (with-current-buffer live-buffer
             (collect (niwa-shared-conversation-ranges) #'buffer-substring)
-            (collect (niwa-shared-conversation-sealed-ranges) #'niwa-session-seal-text)))
+            (collect (niwa-transcript-audit-facts 'shared) #'niwa-session-seal-text)))
         (cl-loop for number downfrom (1- (or (niwa-session-current-segment session) 1))
                  to 1 do
                  (let ((buffer (niwa-session-seal-segment-buffer session number)))
@@ -117,7 +110,7 @@ naming it rather than answer that the question was never delivered."
                         (let ((shared (plist-get range :shared)))
                           (and (equal (plist-get shared :itemId) item-id)
                                (equal (plist-get shared :questionId) question-id))))
-                      (with-current-buffer root (niwa-shared-conversation-sealed-ranges))))
+                      (with-current-buffer root (niwa-transcript-audit-facts 'shared))))
         (cl-loop
          for number downfrom (1- (or (niwa-session-current-segment session) 1)) to 1
          thereis

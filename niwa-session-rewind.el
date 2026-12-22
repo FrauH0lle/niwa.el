@@ -438,9 +438,9 @@ When BEFORE-TURN is non-nil, discard TARGET itself as well as later text."
             ;; deliberately not involved.
             (niwa-transcript-restore-properties)))
         (niwa-session-seal-restore session segment-n)
-        (let* ((parts (plist-get niwa-selection-sealed :parts))
+        (let* ((parts (niwa-selection-sealed-parts))
                (kept (cl-position (plist-get target :part) parts
-                                  :key (lambda (part) (plist-get part :logical)) :test #'equal))
+                                  :key #'niwa-sealed-part-logical :test #'equal))
                (pos (plist-get target :pos)))
           ;; A target in a sealed part unseals that part and every later one.
           (when kept
@@ -449,7 +449,7 @@ When BEFORE-TURN is non-nil, discard TARGET itself as well as later text."
                   (part (nth kept parts))
                   (tail (buffer-string)))
               (setq pos (- pos (- (1+ (length (car texts)))
-                                  (- (plist-get part :end) (plist-get part :begin)))))
+                                  (- (niwa-sealed-part-end part) (niwa-sealed-part-begin part)))))
               (erase-buffer)
               (insert (niwa-session-seal-join texts tail))
               (setq pos (+ pos (niwa-session-artifacts-content-start (current-buffer))))
@@ -1055,8 +1055,7 @@ publication control directories are never copied."
     (set-buffer-modified-p nil))
   ;; Parts at and after a sealed target now belong to its tail.
   (cl-loop with segment = (plist-get target :segment)
-           for part from (1+ (length (plist-get (buffer-local-value 'niwa-selection-sealed staging-buffer)
-                                                :parts)))
+           for part from (1+ (length (niwa-selection-sealed-parts staging-buffer)))
            for path = (expand-file-name (niwa-session-artifacts-part-name segment part) staging-path)
            while (file-exists-p path)
            do (delete-file path)

@@ -14,9 +14,6 @@
 (require 'niwa-view-pair)
 (require 'niwa-view-zone)
 
-;; `niwa-view-redraw'
-(autoload 'niwa-view-render-source-offset "niwa-view-redraw")
-
 ;; `niwa-transcript'
 (declare-function niwa-transcript--tool-id-in-range
                   "niwa-transcript" (start end))
@@ -30,6 +27,9 @@
 (declare-function niwa-view-disclosure-source-start
                   "niwa-view-disclosure" (source))
 (autoload 'niwa-view-disclosure-source-start "niwa-view-disclosure")
+
+;; `niwa-view-sealed-pages'
+(autoload 'niwa-view-render-source-offset "niwa-view-sealed-pages")
 
 ;; `niwa-view-stream'
 (declare-function niwa-view-stream-in-flight-turn-start-position

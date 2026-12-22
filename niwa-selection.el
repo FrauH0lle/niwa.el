@@ -184,9 +184,10 @@ TASK separates an inherited copy from its owner's first prompt; a sealed
 part holding a child's task heading supplies it."
   (let* ((origin (niwa-session-artifacts-content-start (current-buffer)))
          (base (niwa-selection-base))
-         (at (max begin origin)) (index (or (plist-get niwa-selection-sealed :count) 0))
+         (at (max begin origin)) (index (niwa-selection--sealed-count))
          (print-level nil) (print-length nil)
-         (task (or task (plist-get niwa-selection-sealed :task-at) (and (> begin (point-min)) begin)))
+         (task (or task (and niwa-selection-sealed (niwa-sealed-frame-task-at niwa-selection-sealed))
+                   (and (> begin (point-min)) begin)))
          sources)
     (cl-labels
         ((add (role start end &key data text record)
@@ -250,35 +251,37 @@ part holding a child's task heading supplies it."
 
 (defun niwa-selection--sealed-count ()
   "Return the number of dialogue sources sealed before this buffer."
-  (or (plist-get niwa-selection-sealed :count) 0))
+  (if niwa-selection-sealed (niwa-sealed-frame-count niwa-selection-sealed) 0))
 
 (defun niwa-selection--marks ()
   "Return the (COUNT . CHAIN) proof mark after each sealed part."
-  (mapcar (lambda (part) (cons (plist-get part :count) (plist-get part :chain)))
-          (plist-get niwa-selection-sealed :parts)))
+  (mapcar (lambda (part) (cons (niwa-sealed-part-count part) (niwa-sealed-part-chain part)))
+          (niwa-selection-sealed-parts)))
 
 (defun niwa-selection--in-part (part previous function)
   "Call FUNCTION in a copy of sealed PART after PREVIOUS sealed sources.
-A child's task heading in PART is marked, as in its live transcript."
+A child's task heading in PART is marked, as in its live transcript.  The
+copy's frame holds only its base, count and task heading position."
   (let ((text (niwa-session-seal-part-text part))
-        (task (plist-get niwa-selection-sealed :task)))
+        (task (niwa-sealed-frame-task niwa-selection-sealed))
+        (begin (niwa-sealed-part-begin part)))
     (with-temp-buffer
       (insert text)
-      (setq-local niwa-selection-sealed (list :base (plist-get part :begin) :count previous))
+      (setq-local niwa-selection-sealed (niwa-sealed-frame-create :base begin :count previous))
       (when-let* ((at (car task))
-                  ((<= (plist-get part :begin) at))
-                  ((< at (plist-get part :end)))
+                  ((<= begin at))
+                  ((< at (niwa-sealed-part-end part)))
                   (heading (+ (niwa-session-artifacts-content-start (current-buffer))
-                              (- at (plist-get part :begin)))))
+                              (- at begin))))
         (put-text-property heading (1+ heading) 'niwa-agent-task (cdr task))
-        (setq niwa-selection-sealed (plist-put niwa-selection-sealed :task-at heading)))
+        (setf (niwa-sealed-frame-task-at niwa-selection-sealed) heading))
       (funcall function))))
 
 (defun niwa-selection--sealed-proof (id)
   "Return the stored proof of sealed source ID."
   (let ((previous 0))
-    (cl-loop for part in (plist-get niwa-selection-sealed :parts)
-             for count = (plist-get part :count)
+    (cl-loop for part in (niwa-selection-sealed-parts)
+             for count = (niwa-sealed-part-count part)
              when (<= id count)
              return (aref (niwa-session-seal-part-proofs part) (- id previous 1))
              do (setq previous count))))
@@ -291,10 +294,9 @@ compared once per receipt and transcript, so a repeated send reads no part."
          (sealed (niwa-selection--sealed-count)) (mark (plist-get record :sealed))
          (first (or (car-safe mark) 0)) (seen (make-hash-table :test #'eql))
          (memo (and (> sealed 0)
-                    (or (plist-get niwa-selection-sealed :verified)
-                        (car (last (setq niwa-selection-sealed
-                                         (plist-put niwa-selection-sealed :verified
-                                                    (make-hash-table :test #'equal))))))))
+                    (or (niwa-sealed-frame-verified niwa-selection-sealed)
+                        (setf (niwa-sealed-frame-verified niwa-selection-sealed)
+                              (make-hash-table :test #'equal)))))
          (digest (and memo (niwa-selection-digest record)))
          (hit (and memo (gethash digest memo))))
     (unless (and (natnump count) (natnump first) (proper-list-p saved)
@@ -354,14 +356,14 @@ sealed prefix changed."
   (let* ((frame niwa-selection-sealed) (record (plist-get resolved :record))
          (covered (or (plist-get resolved :covered) 0))
          (until (plist-get resolved :until))
-         (key (list (and record (niwa-selection-digest record)) covered until (plist-get frame :count))))
-    (if-let* ((hit (assoc key (plist-get frame :prefix)))) (cdr hit)
+         (key (list (and record (niwa-selection-digest record)) covered until (niwa-sealed-frame-count frame))))
+    (if-let* ((hit (assoc key (niwa-sealed-frame-prefix frame)))) (cdr hit)
       (let ((wanted (seq-filter #'integerp (plist-get record :selection)))
             (texts (make-hash-table)) (previous 0) rest)
-        (dolist (part (plist-get frame :parts))
-          (let* ((count (plist-get part :count)) (from previous)
-                 (within (and (< covered (plist-get part :end))
-                              (or (not until) (< (plist-get part :begin) until)))))
+        (dolist (part (niwa-sealed-frame-parts frame))
+          (let* ((count (niwa-sealed-part-count part)) (from previous)
+                 (within (and (< covered (niwa-sealed-part-end part))
+                              (or (not until) (< (niwa-sealed-part-begin part) until)))))
             (when (or within
                       (cl-some (lambda (id) (< from id (1+ count))) wanted))
               (niwa-selection--in-part
@@ -377,14 +379,13 @@ sealed prefix changed."
                  (when within
                    (let ((start (niwa-session-artifacts-content-start (current-buffer))))
                      (setq rest (append rest (niwa-selection--change-items
-                                              (+ start (max 0 (- covered (plist-get part :begin))))
-                                              (if until (min (point-max) (+ start (- until (plist-get part :begin))))
+                                              (+ start (max 0 (- covered (niwa-sealed-part-begin part))))
+                                              (if until (min (point-max) (+ start (- until (niwa-sealed-part-begin part))))
                                                 (point-max))))))))))
             (setq previous count)))
         ;; Two keys: a child request projects its inherited copy apart.
-        (setq niwa-selection-sealed
-              (plist-put frame :prefix (cons (cons key (cons texts rest))
-                                             (take 1 (plist-get frame :prefix)))))
+        (setf (niwa-sealed-frame-prefix frame)
+              (cons (cons key (cons texts rest)) (take 1 (niwa-sealed-frame-prefix frame))))
         (cons texts rest)))))
 
 (defun niwa-selection-source (resolved id)
@@ -399,7 +400,7 @@ sealed prefix changed."
 Sealed parts always contribute their sources; the tail contributes
 RESOLVED's :sources, so RESOLVED must come from an editing resolution."
   (let ((previous 0) sources)
-    (dolist (part (plist-get niwa-selection-sealed :parts))
+    (dolist (part (niwa-selection-sealed-parts))
       (let ((from previous))
         (niwa-selection--in-part
          part from
@@ -407,42 +408,39 @@ RESOLVED's :sources, so RESOLVED must come from an editing resolution."
            (push (niwa-selection--sources (niwa-selection-groups (point-min) (point-max))
                                           (point-min) (point-max))
                  sources))))
-      (setq previous (plist-get part :count)))
+      (setq previous (niwa-sealed-part-count part)))
     (apply #'vconcat (nreverse (cons (plist-get resolved :sources) sources)))))
 
-(defun niwa-selection-sealed-summary ()
-  "Return (BODY END BEGIN) of the compaction summary in a sealed prefix, or nil.
-BODY is its stored text and END and BEGIN the logical bounds of its block.
-This reads the first part, so only compaction and fresh seeds may call it.
-A child's summary follows its sealed task heading."
-  (when-let* ((part (car (plist-get niwa-selection-sealed :parts))))
-    (let ((invocation (and (plist-get niwa-selection-sealed :task) niwa--agent-invocation)))
-      (niwa-selection--in-part
-       part 0
-       (lambda ()
-         (when-let* ((bounds (if invocation (niwa-compact-evidence-agent-summary-bounds invocation)
-                               (niwa-session-artifacts-segment-summary-bounds))))
-           (let ((start (niwa-session-artifacts-content-start (current-buffer))))
-             (list (buffer-substring (plist-get bounds :body-begin) (plist-get bounds :body-end))
-                   (- (plist-get bounds :end) start) (- (plist-get bounds :begin) start)))))))))
+(defun niwa-selection-leading-summary (&optional child)
+  "Return the current transcript's leading compaction summary, or nil.
+CHILD selects a retained child's summary, which follows its task heading.
+The value is (:body TEXT :begin BEGIN :end END :bounds BOUNDS): TEXT is the
+stored body, BEGIN and END the logical bounds of its block, and BOUNDS its
+`:begin', `:body-begin', `:body-end' and `:end' positions in the buffer, or
+nil when the first sealed part holds it.  Reading that part is costly, so
+only compaction and fresh seeds may ask a sealed transcript."
+  (let ((invocation (and child niwa--agent-invocation)))
+    (cl-flet ((summary (live)
+                (when-let* ((bounds (if child (niwa-compact-evidence-agent-summary-bounds invocation)
+                                      (niwa-session-artifacts-segment-summary-bounds))))
+                  (let ((offset (- (niwa-selection-base) (niwa-session-artifacts-content-start (current-buffer)))))
+                    (list :body (buffer-substring (plist-get bounds :body-begin) (plist-get bounds :body-end))
+                          :begin (+ offset (plist-get bounds :begin)) :end (+ offset (plist-get bounds :end))
+                          :bounds (and live bounds))))))
+      (or (summary t)
+          (when-let* ((part (car (niwa-selection-sealed-parts))))
+            (niwa-selection--in-part part 0 (lambda () (summary nil))))))))
 
 (defun niwa-selection-in-task-part (function)
   "Call FUNCTION at a child's sealed task heading in a copy of its part.
 Return its value, or nil without a sealed heading.  The first seal holds
 the heading, so a logical offset there is a position minus the copy's
 content start.  This reads the part, so only compaction may call it."
-  (when-let* (((plist-get niwa-selection-sealed :task))
-              (part (car (plist-get niwa-selection-sealed :parts))))
+  (when-let* ((part (car (niwa-selection-sealed-parts)))
+              ((niwa-sealed-frame-task niwa-selection-sealed)))
     (niwa-selection--in-part
-     part 0 (lambda () (when-let* ((heading (plist-get niwa-selection-sealed :task-at)))
+     part 0 (lambda () (when-let* ((heading (niwa-sealed-frame-task-at niwa-selection-sealed)))
                          (funcall function heading))))))
-
-(defun niwa-selection-after-sealed-summary (resolved summary)
-  "Return RESOLVED projecting its sealed prefix only after SUMMARY's block.
-SUMMARY is a `niwa-selection-sealed-summary' result or nil."
-  (if (and summary (< (or (plist-get resolved :covered) 0) (cadr summary)))
-      (plist-put (copy-sequence resolved) :covered (cadr summary))
-    resolved))
 
 (defun niwa-selection-project-regions (regions resolved function &optional dispatch)
   "Return FUNCTION applied, in order, to each of REGIONS projected with RESOLVED.
@@ -457,7 +455,7 @@ ranges in RESOLVED's :skip.  DISPATCH is passed to `niwa-selection-project'."
      (if (not (and niwa-selection-sealed (<= begin body end)))
          (list (funcall function (niwa-selection-project begin end resolved dispatch)))
        (let ((from (or (plist-get resolved :covered) 0)) results)
-         (dolist (range (cl-sort (append (plist-get resolved :skip) (plist-get niwa-selection-sealed :shared))
+         (dolist (range (cl-sort (append (plist-get resolved :skip) (niwa-sealed-frame-shared niwa-selection-sealed))
                                  #'< :key (lambda (range) (plist-get range :start))))
            (let ((to (plist-get range :start)))
              (when (or (< begin body) (< from to))

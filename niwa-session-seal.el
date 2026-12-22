@@ -98,24 +98,24 @@ One part plus its neighbours covers scrolling and a changed selection.")
 
 (defun niwa-session-seal--decode (part)
   "Return PART's text with persisted properties restored."
-  (let ((bytes (unless (plist-get part :text)
+  (let ((bytes (unless (niwa-sealed-part-text part)
                  ;; Read in the caller's buffer, where its session is bound.
-                 (niwa-session-artifacts-read-artifact niwa--session (plist-get part :logical) t))))
+                 (niwa-session-artifacts-read-artifact niwa--session (niwa-sealed-part-logical part) t))))
     (with-temp-buffer
-      (insert (or (plist-get part :text) (decode-coding-string bytes 'utf-8-unix)))
+      (insert (or (niwa-sealed-part-text part) (decode-coding-string bytes 'utf-8-unix)))
       (let ((org-agenda-file-menu-enabled nil))
         (org-mode))
       (niwa-transcript-restore-properties)
-      (unless (equal (plist-get part :end)
-                     (+ (plist-get part :begin)
+      (unless (equal (niwa-sealed-part-end part)
+                     (+ (niwa-sealed-part-begin part)
                         (- (point-max) (niwa-session-artifacts-content-start (current-buffer)))))
-        (error "Sealed part %s does not match its range" (plist-get part :logical)))
+        (error "Sealed part %s does not match its range" (niwa-sealed-part-logical part)))
       (buffer-string))))
 
 (defun niwa-session-seal-part-text (part)
   "Return sealed PART's text with properties, decoded once while cached."
   (cl-incf niwa-session-seal-reads)
-  (let* ((sha (plist-get part :sha256))
+  (let* ((sha (niwa-sealed-part-sha256 part))
          (entry (or (assoc sha niwa-session-seal--cache)
                     (cons sha (niwa-session-seal--decode part))))
          (kept (list entry)) (bytes (string-bytes (cdr entry))))
@@ -132,16 +132,15 @@ One part plus its neighbours covers scrolling and a changed selection.")
 
 (defun niwa-session-seal-part-proofs (part)
   "Return sealed PART's source proofs, reading its index once."
-  (or (plist-get part :proofs)
+  (or (niwa-sealed-part-proofs part)
       (let ((index (car (read-from-string
                          (decode-coding-string
-                          (niwa-session-artifacts-read-artifact niwa--session (plist-get part :index) t)
+                          (niwa-session-artifacts-read-artifact niwa--session (niwa-sealed-part-index part) t)
                           'utf-8-unix)))))
         (unless (and (vectorp (plist-get index :proofs))
-                     (equal (plist-get index :chain) (plist-get part :chain)))
-          (error "Sealed index %s does not match its part" (plist-get part :index)))
-        (plist-put part :proofs (plist-get index :proofs))
-        (plist-get index :proofs))))
+                     (equal (plist-get index :chain) (niwa-sealed-part-chain part)))
+          (error "Sealed index %s does not match its part" (niwa-sealed-part-index part)))
+        (setf (niwa-sealed-part-proofs part) (plist-get index :proofs)))))
 
 (defun niwa-session-seal--proof (source)
   "Return the stored proof of dialogue SOURCE."
@@ -184,24 +183,31 @@ TASK is a child's owned-history start."
     (substring text (- (niwa-session-artifacts-content-start (current-buffer)) (point-min)))))
 
 (defconst niwa-session-seal--facts
-  '(:receipt :project :mail :guidance :executions :shared :chars :task)
-  "Frame keys that carry what readers of the whole transcript found in its parts.
-A child's :task is (LOGICAL . PATH) of its sealed task heading.")
+  '(receipt project mail guidance executions shared chars task)
+  "`niwa-sealed-frame' slots each index persists.
+They serve readers of the whole transcript without reading a part.")
 
-(defun niwa-session-seal--stub (record)
-  "Return the identity of execution audit RECORD that readers search by."
-  (list :type (plist-get record :type) :tool-use-id (plist-get record :tool-use-id)
-        :owner (plist-get record :owner)
-        :execution-id (or (plist-get record :execution-id)
-                          (plist-get (plist-get record :render-data) :execution-id))))
+(defconst niwa-session-seal--part-slots '(logical index sha256 begin end count chain)
+  "`niwa-sealed-part' slots an index persists for each part.")
+
+(defun niwa-session-seal--plist (type slots object)
+  "Return struct OBJECT of TYPE's SLOTS as a keyword plist, as indexes store them."
+  (cl-loop for slot in slots
+           append (list (intern (format ":%s" slot)) (cl-struct-slot-value type slot object))))
+
+(defun niwa-session-seal--slots (slots plist)
+  "Return the keyword arguments for SLOTS read from index PLIST."
+  (cl-loop for slot in slots
+           for key = (intern (format ":%s" slot))
+           append (list key (plist-get plist key))))
 
 (defun niwa-session-seal--facts (frame part start end)
-  "Return FRAME's facts extended by audit records from START to END.
+  "Return FRAME's facts extended by audit records from START to END, as a plist.
 PART numbers the sealed part that will hold them.  Lists are newest first.
 Execution records and tool rows with an execution keep only (PART LOGICAL
 . IDENTITY): their payload can be large, and only explicit lookups need it.
 Shared-item turn ranges are logical and oldest first."
-  (let* ((receipt (plist-get frame :receipt)) (project (plist-get frame :project))
+  (let* ((receipt (niwa-sealed-frame-receipt frame)) (project (niwa-sealed-frame-project frame))
          (logical (let ((base (niwa-selection-base))) (lambda (pos) (+ base (- pos start)))))
          mail guidance executions)
     (pcase-dolist (`(,kind ,from ,to) (niwa-transcript-segments start end))
@@ -229,22 +235,22 @@ Shared-item turn ranges are logical and oldest first."
                      guidance))))
           ((or 'execution-completion 'execution-archive 'execution-breadcrumb)
            (push (cl-list* part (funcall logical (plist-get span :start))
-                           (niwa-session-seal--stub record))
+                           (niwa-transcript-audit-execution-stub record))
                  executions)))))
     (list :receipt receipt :project project
-          :mail (append mail (plist-get frame :mail))
-          :guidance (cl-remove-duplicates (append guidance (plist-get frame :guidance))
+          :mail (append mail (niwa-sealed-frame-mail frame))
+          :guidance (cl-remove-duplicates (append guidance (niwa-sealed-frame-guidance frame))
                                           :key (lambda (fact) (take 2 fact)) :test #'equal :from-end t)
           :executions (cl-remove-duplicates
-                       (append (cl-sort executions #'> :key #'cadr) (plist-get frame :executions))
+                       (append (cl-sort executions #'> :key #'cadr) (niwa-sealed-frame-executions frame))
                        :key #'cddr :test #'equal :from-end t)
-          :shared (append (plist-get frame :shared)
+          :shared (append (niwa-sealed-frame-shared frame)
                           (cl-loop for range in (niwa-shared-conversation-ranges)
                                    when (< (plist-get range :start) end)
                                    collect (list :start (funcall logical (plist-get range :start))
                                                  :end (funcall logical (plist-get range :end))
                                                  :shared (plist-get range :shared))))
-          :chars (+ (or (plist-get frame :chars) 0)
+          :chars (+ (or (niwa-sealed-frame-chars frame) 0)
                     (save-restriction
                       (narrow-to-region start end)
                       (niwa-compact-estimation-model-visible-chars))))))
@@ -253,13 +259,13 @@ Shared-item turn ranges are logical and oldest first."
   "Return the current transcript's sealed execution records, newest first.
 Include the newest record of each identity satisfying PREDICATE, reading
 only the parts that hold one."
-  (cl-loop with parts = (plist-get niwa-selection-sealed :parts)
-           for (part _ . stub) in (plist-get niwa-selection-sealed :executions)
+  (cl-loop with parts = (niwa-sealed-frame-parts niwa-selection-sealed)
+           for (part _ . stub) in (niwa-sealed-frame-executions niwa-selection-sealed)
            when (and (not (eq (plist-get stub :type) 'tool)) (funcall predicate stub))
            collect (cl-find stub (reverse (niwa-transcript-audit-records
                                            (niwa-session-seal-part-text (nth (1- part) parts))
                                            (plist-get stub :type)))
-                            :key #'niwa-session-seal--stub :test #'equal)))
+                            :key #'niwa-transcript-audit-execution-stub :test #'equal)))
 
 (defun niwa-session-seal-render-data (tool-use-id)
   "Return sealed TOOL-USE-ID's execution render data, or nil.
@@ -268,10 +274,10 @@ record.  Read only the part holding it, and none for an unsealed id."
   (cl-flet ((sealed (type) (cl-find-if (lambda (entry)
                                          (and (eq (plist-get (cddr entry) :type) type)
                                               (equal tool-use-id (plist-get (cddr entry) :tool-use-id))))
-                                       (plist-get niwa-selection-sealed :executions))))
+                                       (niwa-sealed-frame-executions niwa-selection-sealed))))
     (if-let* ((row (sealed 'tool)))
         (let ((text (niwa-session-seal-part-text
-                     (nth (1- (car row)) (plist-get niwa-selection-sealed :parts)))))
+                     (nth (1- (car row)) (niwa-sealed-frame-parts niwa-selection-sealed)))))
           (with-temp-buffer
             (insert text)
             (niwa-tool-render-data-for-tool (current-buffer) tool-use-id)))
@@ -286,9 +292,9 @@ record.  Read only the part holding it, and none for an unsealed id."
 Like `niwa-compact-evidence-archived-tool-use-ids' over the uncut history:
 tool rows with an execution and execution archive records, outside
 shared-item turns.  Read no part."
-  (let ((isolated (plist-get niwa-selection-sealed :shared)))
+  (let ((isolated (niwa-sealed-frame-shared niwa-selection-sealed)))
     (delete-dups
-     (cl-loop for (_ at . stub) in (reverse (plist-get niwa-selection-sealed :executions))
+     (cl-loop for (_ at . stub) in (reverse (niwa-sealed-frame-executions niwa-selection-sealed))
               when (and (memq (plist-get stub :type) '(tool execution-archive))
                         (not (cl-some (lambda (range) (and (<= (plist-get range :start) at)
                                                            (< at (plist-get range :end))))
@@ -302,14 +308,14 @@ Read only the sealed parts it overlaps."
     (concat
      (mapconcat
       (lambda (part)
-        (let ((from (max begin (plist-get part :begin))) (to (min end (plist-get part :end))))
+        (let ((from (max begin (niwa-sealed-part-begin part))) (to (min end (niwa-sealed-part-end part))))
           (if (>= from to) ""
             (with-temp-buffer
               (insert (niwa-session-seal-part-text part))
               (let ((offset (- (niwa-session-artifacts-content-start (current-buffer))
-                               (plist-get part :begin))))
+                               (niwa-sealed-part-begin part))))
                 (buffer-substring (+ offset from) (+ offset to)))))))
-      (plist-get niwa-selection-sealed :parts) "")
+      (niwa-selection-sealed-parts) "")
      (if (<= end base) ""
        (buffer-substring (+ start (max 0 (- begin base))) (+ start (- end base)))))))
 
@@ -323,10 +329,10 @@ CUT moves back to the start of the dialogue source holding it.  Return
 naming why the tail would not reproduce the uncut sources and projection."
   (save-restriction
     (widen)
-    (let* ((frame niwa-selection-sealed)
+    (let* ((frame (or niwa-selection-sealed (niwa-sealed-frame-create)))
            (start (niwa-session-artifacts-content-start (current-buffer)))
-           (base (niwa-selection-base)) (previous (or (plist-get frame :count) 0))
-           (number (1+ (length (plist-get frame :parts))))
+           (base (niwa-selection-base)) (previous (niwa-sealed-frame-count frame))
+           (number (1+ (length (niwa-sealed-frame-parts frame))))
            (sources (niwa-selection--sources (niwa-selection-groups (point-min) (point-max))
                                              (point-min) (point-max) task))
            (logical (+ base (- cut start)))
@@ -342,20 +348,22 @@ naming why the tail would not reproduce the uncut sources and projection."
                    buffer-file-coding-system (- cut start) number))
            (expected (list (niwa-session-seal--projection nil task)
                            (and record (niwa-session-seal--projection record task))))
-           (sealed-task (or (plist-get frame :task)
+           (sealed-task (or (niwa-sealed-frame-task frame)
                             (and task (< task cut)
                                  (cons (+ base (- task start)) (get-text-property task 'niwa-agent-task))))))
-      (let* ((chain (niwa-session-seal--chain (plist-get (car (last (plist-get frame :parts))) :chain)
-                                              proofs))
-             (entry (list :logical (niwa-session-artifacts-part-name segment number)
-                          :index (niwa-session-artifacts-part-name segment number t)
-                          :sha256 (secure-hash 'sha256 (encode-coding-string (car split) 'utf-8-unix))
-                          :begin base :end logical :count (+ previous sealed) :chain chain
-                          :proofs proofs :text (car split)))
-             (next (append (list :base logical :count (+ previous sealed)
-                                 :parts (append (plist-get frame :parts) (list entry)))
-                           (and sealed-task (list :task sealed-task))
-                           (niwa-session-seal--facts frame number start cut))))
+      (let* ((last (car (last (niwa-sealed-frame-parts frame))))
+             (chain (niwa-session-seal--chain (and last (niwa-sealed-part-chain last)) proofs))
+             (entry (niwa-sealed-part-create
+                     :logical (niwa-session-artifacts-part-name segment number)
+                     :index (niwa-session-artifacts-part-name segment number t)
+                     :sha256 (secure-hash 'sha256 (encode-coding-string (car split) 'utf-8-unix))
+                     :begin base :end logical :count (+ previous sealed) :chain chain
+                     :proofs proofs :text (car split)))
+             (next (apply #'niwa-sealed-frame-create
+                          :base logical :count (+ previous sealed)
+                          :parts (append (niwa-sealed-frame-parts frame) (list entry))
+                          :task sealed-task
+                          (niwa-session-seal--facts frame number start cut))))
         (with-temp-buffer
           (insert (cdr split))
           (let ((org-agenda-file-menu-enabled nil))
@@ -374,7 +382,7 @@ naming why the tail would not reproduce the uncut sources and projection."
                              expected (list (niwa-session-seal--projection nil tail-task)
                                             (and record (niwa-session-seal--projection record tail-task)))))
               "projection differs from the uncut transcript")
-             (t (cl-remf entry :text)
+             (t (setf (niwa-sealed-part-text entry) nil)
                 (list :cut cut :part (car split) :tail (cdr split) :entry entry :frame next)))))))))
 
 ;;; Sealing a settled turn
@@ -409,19 +417,16 @@ reported once, so a seal that never succeeds cannot stay silent."
     (setq niwa-session-seal--skipped (cons count reported))
     nil))
 
-(defun niwa-session-seal--part-summary (part)
-  "Return the durable description of sealed PART."
-  (cl-loop for key in '(:logical :index :sha256 :begin :end :count :chain)
-           append (list key (plist-get part key))))
-
 (defun niwa-session-seal--index-text (entry frame)
   "Return the index of sealed ENTRY, carrying FRAME's cumulative facts."
   (let ((print-level nil) (print-length nil))
     (prin1-to-string
-     (append (list :version 1 :proofs (plist-get entry :proofs) :chain (plist-get entry :chain)
-                   :count (plist-get frame :count)
-                   :parts (mapcar #'niwa-session-seal--part-summary (plist-get frame :parts)))
-             (cl-loop for key in niwa-session-seal--facts append (list key (plist-get frame key)))))))
+     (append (list :version 1 :proofs (niwa-sealed-part-proofs entry) :chain (niwa-sealed-part-chain entry)
+                   :count (niwa-sealed-frame-count frame)
+                   :parts (mapcar (apply-partially #'niwa-session-seal--plist
+                                                   'niwa-sealed-part niwa-session-seal--part-slots)
+                                  (niwa-sealed-frame-parts frame)))
+             (niwa-session-seal--plist 'niwa-sealed-frame niwa-session-seal--facts frame)))))
 
 (defun niwa-session-seal-frame (session segment parts)
   "Return the frame of SEGMENT's first PARTS sealed parts in SESSION, or nil.
@@ -436,8 +441,13 @@ Read only the newest kept part's index; older parts load on demand."
            (kept (plist-get index :parts)))
       (unless (= (length kept) parts)
         (error "Sealed index %d of %s does not list its parts" parts segment))
-      (append (list :base (plist-get (car (last kept)) :end) :count (plist-get index :count) :parts kept)
-              (cl-loop for key in niwa-session-seal--facts append (list key (plist-get index key)))))))
+      (apply #'niwa-sealed-frame-create
+             :base (plist-get (car (last kept)) :end) :count (plist-get index :count)
+             :parts (mapcar (lambda (part)
+                              (apply #'niwa-sealed-part-create
+                                     (niwa-session-seal--slots niwa-session-seal--part-slots part)))
+                            kept)
+             (niwa-session-seal--slots niwa-session-seal--facts index)))))
 
 (defun niwa-session-seal--tail-name (segment exists)
   "Return the logical name of SEGMENT's tail.
@@ -462,11 +472,11 @@ SEGMENT defaults to the current root segment; a child's is its
                               for number = (niwa-session-artifacts-part-number name)
                               when (equal (car number) segment) maximize (cdr number))
                      0)))
-         (last (car (last (plist-get frame :parts)))))
+         (last (and frame (car (last (niwa-sealed-frame-parts frame))))))
     (unless (or (null frame)
-                (and (eql (plist-get (plist-get tail :range) :begin) (plist-get frame :base))
-                     (equal (plist-get last :sha256)
-                            (plist-get (cdr (assoc (plist-get last :logical) artifacts)) :sha256))))
+                (and (eql (plist-get (plist-get tail :range) :begin) (niwa-sealed-frame-base frame))
+                     (equal (niwa-sealed-part-sha256 last)
+                            (plist-get (cdr (assoc (niwa-sealed-part-logical last) artifacts)) :sha256))))
       (error "Sealed index of %s does not match the published head" segment))
     (setq-local niwa-selection-sealed frame)))
 
@@ -550,7 +560,7 @@ Return the new part's logical name, or nil when nothing was sealed."
                           ((and invocation (not task)) "the agent task heading is missing")
                           (t (niwa-session-seal--cut
                               buffer
-                              (and task (not (plist-get niwa-selection-sealed :task))
+                              (and task (not (niwa-transcript-audit-facts 'task))
                                    (or (plist-get (niwa-compact-evidence-agent-summary-bounds) :end) task))))))
                (plan (cond
                       ((stringp cut) cut)
@@ -638,7 +648,7 @@ batch retries the exact state in memory; any other failure restores it."
             ;; Sealed prompts keep positions in the part's own buffer.  The
             ;; prompt index and the checkpoint's root fields are the root's.
             (unless invocation
-              (setq index (niwa-prompt-index-seal session (plist-get entry :logical) cut
+              (setq index (niwa-prompt-index-seal session (niwa-sealed-part-logical entry) cut
                                                   (- (1+ (length (plist-get plan :part))) cut)))
               (niwa-session-artifacts-update-prompt-index session buffer)
               (setq checkpoint (niwa-session-checkpoint-with-root
@@ -646,11 +656,11 @@ batch retries the exact state in memory; any other failure restores it."
             (let ((inhibit-quit t) (frozen (buffer-chars-modified-tick)))
               (niwa-session-publication-publish
                session
-               (list (list :path (expand-file-name (plist-get entry :logical) dir)
-                           :content (plist-get plan :part) :coding coding :begin (plist-get entry :begin))
-                     (list :path (expand-file-name (plist-get entry :index) dir)
+               (list (list :path (expand-file-name (niwa-sealed-part-logical entry) dir)
+                           :content (plist-get plan :part) :coding coding :begin (niwa-sealed-part-begin entry))
+                     (list :path (expand-file-name (niwa-sealed-part-index entry) dir)
                            :content (niwa-session-seal--index-text entry (plist-get plan :frame)))
-                     (list :path buffer-file-name :content tail :coding coding :begin (plist-get entry :end))
+                     (list :path buffer-file-name :content tail :coding coding :begin (niwa-sealed-part-end entry))
                      (niwa-session-artifacts--sidecar-artifact session root checkpoint))
                t)
               (setq committed t)
@@ -658,13 +668,13 @@ batch retries the exact state in memory; any other failure restores it."
                 (niwa-session-artifacts--set-visited-segment-file buffer-file-name frozen))
               (set-buffer-modified-p (or modified (/= frozen (buffer-chars-modified-tick)))))
             (setq niwa-session-seal--skipped nil niwa-session-seal--refused nil)
-            (niwa-telemetry-record session 'transcript-sealed :part (plist-get entry :logical)
+            (niwa-telemetry-record session 'transcript-sealed :part (niwa-sealed-part-logical entry)
                                    :bytes (string-bytes (plist-get plan :part)))
             (niwa-session-forget-read-ranges session)
             (when (and (not invocation) (fboundp 'niwa-collaboration-notify-history-changed))
               (niwa-collaboration-notify-history-changed buffer))
             (when rebase (funcall rebase))
-            (plist-get entry :logical))
+            (niwa-sealed-part-logical entry))
         ((error quit)
          (let ((inhibit-quit t))
            (cond
@@ -672,7 +682,7 @@ batch retries the exact state in memory; any other failure restores it."
             ((niwa-session-publication-pending-checkpoint-p session checkpoint)
              ;; `niwa-session-seal-reconcile' keeps it if the batch lands.
              (setq niwa-session-seal--pending
-                   (list :part (plist-get entry :logical) :sha256 (plist-get entry :sha256)
+                   (list :part (niwa-sealed-part-logical entry) :sha256 (niwa-sealed-part-sha256 entry)
                          :text old :frame frame :index index :modified modified)))
             (t
              (when applied (niwa-session-seal--unseal old frame modified))
@@ -717,8 +727,9 @@ failure restores the tail.  Compaction then rewrites the buffer."
                (let ((inhibit-read-only t) (buffer-undo-list t))
                  (erase-buffer)
                  (insert uncut)
-                 (let ((heading (+ (niwa-session-artifacts-content-start buffer) (car (plist-get frame :task)))))
-                   (put-text-property heading (1+ heading) 'niwa-agent-task (cdr (plist-get frame :task)))))
+                 (let* ((task (niwa-sealed-frame-task frame))
+                        (heading (+ (niwa-session-artifacts-content-start buffer) (car task))))
+                   (put-text-property heading (1+ heading) 'niwa-agent-task (cdr task))))
                (unless (eq buffer-undo-list t) (setq buffer-undo-list nil))
                (kill-local-variable 'niwa-selection-sealed)
                (niwa-session-persistence-update-transcript-entry
@@ -731,7 +742,7 @@ failure restores the tail.  Compaction then rewrites the buffer."
                  (niwa-session-publication-publish
                   session
                   (list (list :path archive :content (substring-no-properties old)
-                              :coding 'utf-8-unix :begin (plist-get frame :base))
+                              :coding 'utf-8-unix :begin (niwa-sealed-frame-base frame))
                         (list :path buffer-file-name :content (substring-no-properties uncut)
                               :coding 'utf-8-unix :begin 0)
                         (niwa-session-artifacts--sidecar-artifact
@@ -815,7 +826,7 @@ explicit inspection and search: it reads every part."
     (save-restriction
       (widen)
       (niwa-session-seal-join
-       (mapcar #'niwa-session-seal-part-text (plist-get niwa-selection-sealed :parts))
+       (mapcar #'niwa-session-seal-part-text (niwa-selection-sealed-parts))
        (buffer-string)))))
 
 (defun niwa-session-seal-join-buffer (session segment)
@@ -824,7 +835,7 @@ SEGMENT is as for `niwa-session-seal-restore'.  Readers of an archived
 transcript then see the whole logical transcript and handle no parts."
   (let ((niwa--session session))
     (niwa-session-seal-restore session segment)
-    (when-let* ((parts (plist-get niwa-selection-sealed :parts))
+    (when-let* ((parts (niwa-selection-sealed-parts))
                 (text (niwa-session-seal-join
                        (mapcar #'niwa-session-seal-part-text parts)
                        (save-restriction (widen) (buffer-string))))

@@ -11,7 +11,7 @@
 (require 'niwa-execution-target)
 (require 'niwa-note-draft)
 (require 'niwa-resource)
-(require 'niwa-selection-address)
+(require 'niwa-transcript-audit)
 (require 'niwa-structs)
 (require 'niwa-turn)
 
@@ -72,9 +72,6 @@
 
 ;; `niwa-transcript'
 (declare-function niwa-transcript--mailbox-block-at-point "niwa-transcript" (kind limit))
-
-;; `niwa-transcript-audit'
-(declare-function niwa-transcript-audit-buffer-spans "niwa-transcript-audit" (&optional type start end))
 
 ;; `niwa-workspace-inbox-resource'
 (declare-function niwa-workspace-inbox-resource-available-p "niwa-workspace-inbox-resource" (session))
@@ -538,14 +535,14 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
       (widen)
       (when (> (1- (position-bytes (point-max))) niwa-workspace-resource--segment-limit)
         (error "Oversized request evidence"))
-      ;; Parts would exceed the bound; a sealed segment outgrew it.
-      (when (member mail-id (plist-get niwa-selection-sealed :mail))
-        (error "Oversized request evidence"))
-      (when (> segment 1) (narrow-to-region (niwa-history-search-inherited-end) (point-max)))
-      (let ((matches (cl-loop for span in (niwa-transcript-audit-buffer-spans 'mailbox-receipt (point-min))
-                              when (equal mail-id (plist-get (plist-get span :record) :id))
-                              collect (plist-get span :start)))
-            (case-fold-search nil))
+      (let ((starts (cl-loop for (receipt . start) in (niwa-transcript-audit-facts 'mail)
+                             when (equal receipt mail-id) collect start))
+            (case-fold-search nil)
+            matches)
+        ;; Parts would exceed the bound; a sealed segment outgrew it.
+        (when (memq nil starts) (error "Oversized request evidence"))
+        (when (> segment 1) (narrow-to-region (niwa-history-search-inherited-end) (point-max)))
+        (setq matches (cl-remove-if (lambda (start) (< start (point-min))) starts))
         (when matches
           (goto-char (car matches))
           (skip-chars-backward "\n")

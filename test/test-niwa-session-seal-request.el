@@ -121,7 +121,7 @@ CHECK receives the uncut result, or nil, and returns the current result."
         (test-niwa-seal-request--seal (nth 1 prompts))
         (test-niwa-seal-request--seal
          (save-excursion (goto-char (point-min)) (search-forward "Frage 3") (match-beginning 0)))
-        (should (= 2 (length (plist-get niwa-selection-sealed :parts))))
+        (should (= 2 (length (niwa-selection-sealed-parts))))
         (funcall check control)))))
 
 (defun test-niwa-seal-request--same-wire (control)
@@ -173,7 +173,7 @@ before the next prompt.  Return the prompt starts, including two later turns."
       (test-niwa-seal-request--seal (nth 5 prompts))
       (test-niwa-seal-request--seal
        (save-excursion (goto-char (point-min)) (search-forward "Frage 6") (match-beginning 0)))
-      (should (= 2 (length (plist-get niwa-selection-sealed :parts))))
+      (should (= 2 (length (niwa-selection-sealed-parts))))
       (test-niwa-seal-request--same-wire control))))
 
 (defun test-niwa-seal-request--same-seed (control)
@@ -265,7 +265,7 @@ read no sealed part."
                                             (niwa-session-artifacts-collect-prompts
                                              (current-buffer) 1))))
               (test-niwa-seal-request--seal cut)
-              (should (= 1 (length (plist-get niwa-selection-sealed :parts))))
+              (should (= 1 (length (niwa-selection-sealed-parts))))
               (test-niwa-seal-request--successor control))))))))
 
 (defun test-niwa-seal-request--same-view (control)

@@ -12,6 +12,7 @@
 (require 'gptel-org)
 (require 'niwa-history)
 (require 'niwa-selection)
+(require 'niwa-session-seal)
 (require 'niwa-shared-conversation)
 (require 'niwa-working-context)
 
@@ -38,6 +39,15 @@ As a room request it leaves out shared-item turns."
   (let ((resolved (niwa-selection-resolve (point-min) (point-max) (niwa-working-context-record) nil t)))
     (niwa-working-context-insert-audit
      (plist-get (niwa-selection-edit resolved items (point-max)) :record))))
+
+;; shortcut: compares what an index persists, not caches; extend if a cache must survive restore.
+(defun test-niwa-session-seal--persisted (frame)
+  "Return FRAME's persisted fields, its parts as their index plists."
+  (append (niwa-session-seal--plist 'niwa-sealed-frame (cons 'base niwa-session-seal--facts) frame)
+          (list :count (niwa-sealed-frame-count frame)
+                :parts (mapcar (lambda (part)
+                                 (niwa-session-seal--plist 'niwa-sealed-part niwa-session-seal--part-slots part))
+                               (niwa-sealed-frame-parts frame)))))
 
 (provide 'niwa-session-seal-test-support)
 ;;; niwa-session-seal-test-support.el ends here

@@ -323,7 +323,7 @@ Reading images and preparing the final prompt can both yield to edits."
                          (or (not child)
                              (if-let* ((start (niwa-compact-evidence-agent-task-heading)))
                                  (car (niwa-transcript-summary-source start t))
-                               (niwa-selection-sealed-summary)))))
+                               (niwa-selection-leading-summary t)))))
           (user-error "Claude history lost its published working selection"))))
     (prog1 (funcall finish (and end (niwa-claude-code-history-content session child end resolved))
                     (and end receipt))
@@ -344,16 +344,17 @@ Without an edit, keep the bounded excerpt.  Reuse RESOLVED if supplied."
   (let* ((end (or end (niwa-transcript-prompt-transform-start)))
          (resolved (or resolved (niwa-working-context-resolve)))
          (record (plist-get resolved :record))
-         (bounds (if child (niwa-compact-evidence-agent-summary-bounds)
-                   (niwa-session-artifacts-segment-summary-bounds)))
-         (bounds (and (not record) bounds (<= (plist-get bounds :end) end) bounds))
-         ;; A sealed summary leads the first part; project the rest after it.
-         (sealed (and (not record) (not bounds) (niwa-selection-sealed-summary)))
-         ;; A child's sealed prefix keeps its inherited copy before the summary.
-         (resolved (if (and child sealed)
-                       (append (list :skip (list (list :start (nth 2 sealed) :end (nth 1 sealed))))
+         (leading (and (not record) (niwa-selection-leading-summary child)))
+         (bounds (plist-get leading :bounds))
+         (leading (and leading (or (not bounds) (<= (plist-get bounds :end) end)) leading))
+         (bounds (and leading bounds))
+         ;; A sealed summary is skipped by logical range; what precedes it,
+         ;; such as a child's inherited copy, stays.
+         (resolved (if (and leading (not bounds))
+                       (append (list :skip (list (list :start (plist-get leading :begin)
+                                                       :end (plist-get leading :end))))
                                resolved)
-                     (niwa-selection-after-sealed-summary resolved sealed)))
+                     resolved))
          (ranges (if bounds
                      (list (cons (point-min) (plist-get bounds :begin))
                            (cons (plist-get bounds :end) end))
@@ -369,23 +370,21 @@ Without an edit, keep the bounded excerpt.  Reuse RESOLVED if supplied."
                                (data . ,(plist-get image :data))) parts)))
                    "")))
          ;; The view scanner omits leading summaries, including edited bodies.
-         (summary (when (or bounds sealed)
+         (summary (when leading
                     (niwa-session-artifacts-strip-summary-handoff-prefix
                      (string-trim
                       (niwa--strip-hook-audit-blocks
                        (if bounds
                            (niwa-selection-project (plist-get bounds :body-begin)
                                                    (plist-get bounds :body-end) resolved)
-                         (car sealed)))))))
+                         (plist-get leading :body)))))))
          (evidence
           (string-join
            (delq nil
                  (list (when (and summary (not (string-blank-p summary)))
                          (funcall emit "compaction-summary" summary))
                        (niwa-claude-code-history--evidence
-                        (let ((ranges (if child ranges (niwa-compact-evidence--regions-without-isolated-turns ranges))))
-                          ;; An empty range stands for the drawer the uncut summary split off.
-                          (if (and sealed (not child)) (cons (cons (point-min) (point-min)) ranges) ranges))
+                        (if child ranges (niwa-compact-evidence--regions-without-isolated-turns ranges))
                         (niwa-session-tool-results-directory session) resolved emit)))
            "\n\n")))
     (cond

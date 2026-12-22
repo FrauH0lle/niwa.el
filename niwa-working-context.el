@@ -77,7 +77,6 @@
 
 ;; `niwa-shared-conversation'
 (autoload 'niwa-shared-conversation-ranges "niwa-shared-conversation")
-(autoload 'niwa-shared-conversation-sealed-ranges "niwa-shared-conversation")
 
 ;; `niwa-tool-registry'
 (autoload 'niwa-tool-for-gptel "niwa-tool-registry")
@@ -117,7 +116,7 @@ splicing, before late deliveries, and SIZE the original request size."
 A child whose task heading is sealed holds only owned history."
   (if niwa--agent-invocation
       (or (niwa-compact-evidence-agent-task-heading)
-          (and (plist-get niwa-selection-sealed :task) (point-min)))
+          (and (niwa-transcript-audit-facts 'task) (point-min)))
     (point-min)))
 
 (defun niwa-working-context--live-eval-p (tools)
@@ -169,7 +168,7 @@ NATIVE allows Claude to check the same transcript boundary independently."
        (or (not info)
            (and (niwa-working-context-editable-payload-p (plist-get info :data))
                 (niwa-working-context--live-eval-p (plist-get info :tools))))
-       (not (or (niwa-shared-conversation-sealed-ranges) (niwa-shared-conversation-ranges)))))
+       (not (or (niwa-transcript-audit-facts 'shared) (niwa-shared-conversation-ranges)))))
 
 (defun niwa-working-context-resolve (&optional groups limit)
   "Resolve the owned selection once for this operation.
@@ -179,8 +178,8 @@ A sealed prefix supplies the receipt and projection need it holds."
   (let* ((begin (niwa-working-context--begin))
          (pending niwa-working-context--pending)
          (end (or limit (point-max)))
-         (owned (plist-get niwa-selection-sealed :receipt))
-         (project (plist-get niwa-selection-sealed :project))
+         (owned (niwa-transcript-audit-facts 'receipt))
+         (project (niwa-transcript-audit-facts 'project))
          dispatches)
     (dolist (span (niwa-transcript-audit-buffer-spans nil (point-min) end #'niwa-selection-fail))
       (let ((record (plist-get span :record)))

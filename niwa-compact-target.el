@@ -422,7 +422,7 @@ later assignment may be in any part or the tail."
       (let* ((resolved (niwa-working-context-resolve))
              (assignment
               (or (niwa-compact-target--latest-assignment invocation (point-min))
-                  (cl-loop for part in (reverse (cdr (plist-get niwa-selection-sealed :parts)))
+                  (cl-loop for part in (reverse (cdr (niwa-selection-sealed-parts)))
                            thereis (with-temp-buffer
                                      (insert (niwa-session-seal-part-text part))
                                      (niwa-compact-target--latest-assignment

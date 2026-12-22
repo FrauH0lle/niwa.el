@@ -788,6 +788,47 @@ Created at request start, cleared in the termination handler."
 
 
 ;;
+;;; Sealed transcript prefix
+
+(cl-defstruct (niwa-sealed-part (:constructor niwa-sealed-part-create) (:copier nil))
+  "One immutable sealed part of a transcript, as its index lists it.
+LOGICAL and INDEX name its text and index artifacts and SHA256 its encoded
+text.  BEGIN and END are its logical body range, COUNT the dialogue sources
+sealed through it and CHAIN their proof digest.  The rest is never
+persisted: PROOFS caches its index's source proofs, and TEXT holds a part
+being prepared, before it has an artifact."
+  logical index sha256 begin end count chain
+  proofs text)
+
+(cl-defstruct (niwa-sealed-frame (:constructor niwa-sealed-frame-create) (:copier nil))
+  "The sealed prefix of a transcript.
+BASE is the logical position of the buffer's first body character, COUNT
+the dialogue sources sealed before it and PARTS its `niwa-sealed-part's,
+oldest first.  The newest index carries the facts that readers of the whole
+transcript need from the parts: RECEIPT is the latest working-context
+record, PROJECT non-nil when a projection need was sealed, MAIL the mailbox
+receipt ids and GUIDANCE the delivered (KIND ID VERSION) guidance, both
+newest first, EXECUTIONS the (PART LOGICAL . STUB) execution records newest
+first, SHARED the logical shared-item turn ranges oldest first, CHARS the
+model-visible characters and TASK a child's sealed task heading as
+\(LOGICAL . PATH).
+Never persisted: VERIFIED caches checked receipt digests, PREFIX the last
+projected sealed prefixes, and TASK-AT is the task heading's position in a
+temporary copy of a part."
+  base (count 0) parts
+  receipt project mail guidance executions shared chars task
+  verified prefix task-at)
+
+(defvar-local niwa-selection-sealed nil
+  "This transcript's `niwa-sealed-frame', or nil while it is wholly in the buffer.")
+
+(defun niwa-selection-sealed-parts (&optional buffer)
+  "Return the sealed parts of BUFFER's transcript, oldest first, or nil.
+BUFFER defaults to the current buffer."
+  (when-let* ((frame (buffer-local-value 'niwa-selection-sealed (or buffer (current-buffer)))))
+    (niwa-sealed-frame-parts frame)))
+
+;;
 ;;; Skill invocation record
 
 (cl-defstruct (niwa-skill-invocation-record

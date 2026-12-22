@@ -651,7 +651,7 @@ caches never become fork authority."
                (niwa-session-artifacts-segment-path parent-save-path i))
               staging-path))
     ;; Sealed parts before the cutoff travel with their segments' tails.
-    (let ((kept (length (plist-get (buffer-local-value 'niwa-selection-sealed staging-buffer) :parts))))
+    (let ((kept (length (niwa-selection-sealed-parts staging-buffer))))
       (pcase-dolist (`(,name . ,_) (plist-get (niwa-session-publication source) :artifacts))
         (when-let* ((number (niwa-session-artifacts-part-number name))
                     ((integerp (car number)))

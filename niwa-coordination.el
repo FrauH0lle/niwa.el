@@ -35,7 +35,7 @@
 (eval-when-compile (require 'cl-lib))
 (require 'subr-x)
 (require 'niwa-launch-policy)
-(require 'niwa-selection-address)
+(require 'niwa-transcript-audit)
 (require 'niwa-structs)
 (require 'niwa-workspace)
 
@@ -1183,10 +1183,7 @@ never count."
   (or (niwa-agent-control-mail-committed-p
        (buffer-local-value 'niwa--session buffer) mail-id)
       (with-current-buffer buffer
-        (or (member mail-id (plist-get niwa-selection-sealed :mail))
-            (cl-some (lambda (span)
-                       (equal (plist-get (plist-get span :record) :id) mail-id))
-                     (niwa-transcript-audit-buffer-spans 'mailbox-receipt))))))
+        (assoc mail-id (niwa-transcript-audit-facts 'mail)))))
 
 (defun niwa-coordination--assignment-consumed-p (buffer id)
   "Return non-nil if BUFFER has read request ID, not merely received it."

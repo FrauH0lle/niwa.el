@@ -110,6 +110,11 @@
 (autoload 'niwa-session-artifacts-read-transcript-segment "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-segment-summary-bounds
   "niwa-session-artifacts")
+(declare-function niwa-session-artifacts-part-name "niwa-session-artifacts" (segment part &optional index))
+(declare-function niwa-session-artifacts-artifact-present-p "niwa-session-artifacts"
+                  (session logical &optional committed-only))
+(autoload 'niwa-session-artifacts-part-name "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-artifact-present-p "niwa-session-artifacts")
 (declare-function niwa-session-artifacts-fork-point-at-source
                   "niwa-session-artifacts"
                   (buffer source-start source-end &optional fork-points))
@@ -243,6 +248,12 @@
 (declare-function niwa-view--user-turn-text
                   "niwa-view-render" (segments data-buf))
 
+;; `niwa-view-sealed-pages'
+(declare-function niwa-view-render-sealed-position "niwa-view-sealed-pages" (logical position &optional shown))
+(declare-function niwa-view-render-source-part "niwa-view-sealed-pages" (buffer))
+(autoload 'niwa-view-render-sealed-position "niwa-view-sealed-pages")
+(autoload 'niwa-view-render-source-part "niwa-view-sealed-pages")
+
 ;; `niwa-view-segments'
 (declare-function niwa-view-historical-segment-p
                   "niwa-view-segments" ())
@@ -250,17 +261,6 @@
                   "niwa-view-segments" (segment source-pos &optional window part))
 (declare-function niwa-view-segments-prompt-header "niwa-view-segments" (buffer position))
 (declare-function niwa-view-segments-current-number "niwa-view-segments" ())
-;; `niwa-view-redraw'
-(declare-function niwa-view-render-sealed-position "niwa-view-redraw" (logical position &optional shown))
-(declare-function niwa-view-render-source-part "niwa-view-redraw" (buffer))
-(autoload 'niwa-view-render-sealed-position "niwa-view-redraw")
-(autoload 'niwa-view-render-source-part "niwa-view-redraw")
-(declare-function niwa-session-artifacts-part-name "niwa-session-artifacts" (segment part &optional index))
-(declare-function niwa-session-artifacts-artifact-present-p "niwa-session-artifacts"
-                  (session logical &optional committed-only))
-(autoload 'niwa-session-artifacts-part-name "niwa-session-artifacts")
-(autoload 'niwa-session-artifacts-artifact-present-p "niwa-session-artifacts")
-(defvar niwa-selection-sealed)
 (declare-function niwa-view-go-to-segment
                   "niwa-view-segments" (&optional number))
 (declare-function niwa-view-return-to-latest-segment
@@ -296,7 +296,6 @@
 ;; `visual-wrap'
 (declare-function visual-wrap-prefix-mode "visual-wrap" (&optional arg))
 (defvar visual-wrap-prefix-mode)
-
 
 ;;
 ;;; Customization
@@ -1274,10 +1273,8 @@ A sealed segment's lead is read once per first part."
     (let* ((session (and (buffer-live-p data-buffer)
                          (buffer-local-value 'niwa--session data-buffer)))
            (segment (and session (niwa-session-current-segment session)))
-           (sealed (and session (plist-get (car (plist-get (buffer-local-value 'niwa-selection-sealed
-                                                                                data-buffer)
-                                                           :parts))
-                                           :sha256)))
+           (sealed (and session (when-let* ((part (car (niwa-selection-sealed-parts data-buffer))))
+                                  (niwa-sealed-part-sha256 part))))
            (lead (and session (not sealed) (niwa-view--segment-lead data-buffer)))
            (cached niwa-view--continuation-prompt-cache))
       (unless (and (eq session (nth 0 cached))
@@ -2428,7 +2425,7 @@ count in that part's file text."
     (let ((target (or (niwa-session-artifacts-fork-point-at-source
                        data-buffer (car source) (cdr source))
                       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Assistant response is not a settled fork point"))))
-      (if part (append target (list :part (plist-get part :logical))) target))))
+      (if part (append target (list :part (niwa-sealed-part-logical part))) target))))
 
 (defun niwa-view-fork-point-at-point ()
   "Return the stable assistant fork point at point."

@@ -148,6 +148,7 @@ Chat / view
   niwa-activity-group.el   activity-group rule shared by the view and browser
   niwa-view-render.el      transcript projection, source mapping, live updates, segment state
   niwa-view-redraw.el      full re-render planning, batched installation, latest-turn refresh
+  niwa-view-sealed-pages.el sealed parts as view pages: decoded part entries, display-order coordinates
   niwa-view-tool-render.el tool renderer interpreter for niwa-tool-render-data: rows, child calls, cache
   niwa-view-mailbox.el     mailbox delivery presentation: one classification and range decoration for every shape
   niwa-view-segments.el    historical session segment projection and navigation

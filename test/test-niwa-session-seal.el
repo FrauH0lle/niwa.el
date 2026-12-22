@@ -125,7 +125,7 @@
               (insert copy)
               (let ((plan (niwa-session-seal-prepare 1 cut nil)))
                 (should (consp plan))
-                (should (= (plist-get (plist-get plan :entry) :end)
+                (should (= (niwa-sealed-part-end (plist-get plan :entry))
                            (- cut (niwa-session-artifacts-content-start (current-buffer)))))
                 (test-niwa-session-seal--install plan)
                 (test-niwa-session-seal--same-view control (test-niwa-session-seal--view nil)))))))))
@@ -139,8 +139,8 @@
         (let* ((cut (save-excursion (goto-char (point-min)) (search-forward "Frage 3") (match-beginning 0)))
                (plan (niwa-session-seal-prepare 1 cut nil)))
           (should (consp plan))
-          (should (= 2 (length (plist-get (plist-get plan :frame) :parts))))
-          (should (equal "segment-0001.p0002.sealed.org" (plist-get (plist-get plan :entry) :logical)))
+          (should (= 2 (length (niwa-sealed-frame-parts (plist-get plan :frame)))))
+          (should (equal "segment-0001.p0002.sealed.org" (niwa-sealed-part-logical (plist-get plan :entry))))
           (test-niwa-session-seal--install plan)
           (test-niwa-session-seal--same-view control (test-niwa-session-seal--view nil))))))
   :doc "an uncut receipt still resolves and projects after sealing; repeated sends read no part"
@@ -204,7 +204,7 @@
            (part (niwa-session-seal-turn session buf))
            (artifacts (plist-get (niwa-session-publication session) :artifacts)))
       (should (equal part "segment-0001.p0001.sealed.org"))
-      (should (= base (plist-get niwa-selection-sealed :base)))
+      (should (= base (niwa-sealed-frame-base niwa-selection-sealed)))
       (should (string-prefix-p "Frage 2" (buffer-substring (niwa-session-artifacts-content-start buf)
                                                          (point-max))))
       (should-not (buffer-modified-p))
@@ -221,10 +221,8 @@
       (let ((frame niwa-selection-sealed))
         (with-temp-buffer
           (niwa-session-seal-restore session)
-          (dolist (key '(:base :count :receipt :project))
-            (should (equal (plist-get niwa-selection-sealed key) (plist-get frame key))))
-          (should (equal (plist-get niwa-selection-sealed :parts)
-                         (mapcar #'niwa-session-seal--part-summary (plist-get frame :parts)))))))))
+          (should (equal (test-niwa-session-seal--persisted niwa-selection-sealed)
+                         (test-niwa-session-seal--persisted frame))))))))
 
 (niwa-deftest niwa-session-seal-skip ()
   ,test
@@ -279,7 +277,7 @@
     (should-not niwa-selection-sealed)
     (niwa-session-artifacts-save session buf t)
     (should (equal "segment-0001.p0001.sealed.org"
-                   (plist-get (car (plist-get niwa-selection-sealed :parts)) :logical))))
+                   (niwa-sealed-part-logical (car (niwa-selection-sealed-parts))))))
   :doc "a sealing error is recorded without failing the save"
   (test-niwa-session-seal--with-session
     (test-niwa-session-seal--turns buf 4 5)
@@ -315,8 +313,8 @@ Return the prompt index of the uncut transcript."
     (let* ((name (plist-get prompt :part))
            (text (if name
                      (niwa-session-seal-part-text
-                      (cl-find name (plist-get niwa-selection-sealed :parts)
-                               :key (lambda (part) (plist-get part :logical)) :test #'equal))
+                      (cl-find name (niwa-selection-sealed-parts)
+                               :key #'niwa-sealed-part-logical :test #'equal))
                    (buffer-string)))
            (points (with-temp-buffer
                      (insert text)
@@ -368,10 +366,8 @@ Return the prompt index of the uncut transcript."
             (setq restored (niwa-session-persistence-restore
                             directory nil nil (niwa-session-workspace session)))
             (with-current-buffer restored
-              (dolist (key '(:base :count :receipt :project))
-                (should (equal (plist-get niwa-selection-sealed key) (plist-get frame key))))
-              (should (equal (plist-get niwa-selection-sealed :parts)
-                             (mapcar #'niwa-session-seal--part-summary (plist-get frame :parts))))
+              (should (equal (test-niwa-session-seal--persisted niwa-selection-sealed)
+                             (test-niwa-session-seal--persisted frame)))
               (should (niwa-session-seal--same-text-p projection (niwa-session-seal--projection nil)))
               (should (equal index (niwa-session-prompt-index niwa--session)))))
         (test-niwa-session-persistence--release-and-kill
@@ -542,7 +538,7 @@ session and its root buffer."
           (niwa-session-artifacts-save session buf t))
         (when (< to 10) (should (niwa-session-seal-turn session buf)))
         (setq from to)))
-    (should (= (length cuts) (length (plist-get niwa-selection-sealed :parts))))
+    (should (= (length cuts) (length (niwa-selection-sealed-parts))))
     (funcall operation session buf)))
 
 (defun test-niwa-session-seal--state (session buffer)
@@ -589,7 +585,7 @@ session and its root buffer."
               ;; A Rewind inside the tail reads no part.
               (when (= parts 2) (should (= reads niwa-session-seal-reads))))
             (with-current-buffer buffer
-              (should (= parts (length (plist-get niwa-selection-sealed :parts)))))
+              (should (= parts (length (niwa-selection-sealed-parts)))))
             (test-niwa-session-seal--state session buffer)))))))
   :doc "Redo restores the sealed head the Rewind replaced"
   (test-niwa-session-seal--operate
@@ -601,7 +597,7 @@ session and its root buffer."
        (should (niwa-session-rewind-restore-head session buffer head))
        (test-niwa-session-seal--same-state before (test-niwa-session-seal--state session buffer))
        (with-current-buffer buffer
-         (should (= 2 (length (plist-get niwa-selection-sealed :parts)))))))))
+         (should (= 2 (length (niwa-selection-sealed-parts)))))))))
 
 (defun test-niwa-session-seal--fork (session buffer id observe)
   "Fork SESSION's BUFFER at fork point ID; return OBSERVE's result for the child."
@@ -632,7 +628,7 @@ session and its root buffer."
   (with-current-buffer buffer
     (let ((resolved (niwa-working-context-resolve)))
       ;; :sealed marks the frame's own sources, so only its presence is comparable.
-      (should (eq (and (plist-get niwa-selection-sealed :parts) t)
+      (should (eq (and (niwa-selection-sealed-parts) t)
                   (and (plist-get resolved :sealed) t)))
       ;; A receipt written after a seal records a compact mark and fewer source
       ;; proofs, so compare what it selects: frontier, selection, and each source's
@@ -741,9 +737,9 @@ BUFFER is SESSION's data buffer."
              (setq restored (niwa-session-persistence-restore
                              destination nil nil (niwa-session-workspace copy)))
              (with-current-buffer restored
-               (should (equal (plist-get niwa-selection-sealed :parts)
-                              (mapcar #'niwa-session-seal--part-summary (plist-get frame :parts))))
-               (should (= (plist-get niwa-selection-sealed :base) (plist-get frame :base))))
+               (should (equal (plist-get (test-niwa-session-seal--persisted niwa-selection-sealed) :parts)
+                              (plist-get (test-niwa-session-seal--persisted frame) :parts)))
+               (should (= (niwa-sealed-frame-base niwa-selection-sealed) (niwa-sealed-frame-base frame))))
              (test-niwa-session-seal--same-state
               before (test-niwa-session-seal--state (buffer-local-value 'niwa--session restored) restored)))
          (test-niwa-session-persistence--release-and-kill
@@ -785,7 +781,7 @@ BUFFER is SESSION's data buffer."
        :doc "the sealed head that Rewind replaced stays restorable"
        (should (niwa-session-rewind-restore-head session buffer head))
        (with-current-buffer buffer
-         (should (= 2 (length (plist-get niwa-selection-sealed :parts)))))))))
+         (should (= 2 (length (niwa-selection-sealed-parts)))))))))
 
 (defun test-niwa-session-seal--pending (session buf)
   "Seal SESSION's BUF with the publication left pending; return the uncut body."

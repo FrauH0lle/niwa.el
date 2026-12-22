@@ -438,8 +438,7 @@ retained media.  Resolve selection before filtering the delegating call."
                (when (and (not (plist-get resolved :record)) session (niwa-session-invoked-skills session)
                           (not (if niwa--agent-invocation
                                    (niwa-compact-evidence-agent-summary-bounds)
-                                 (or (niwa-session-artifacts-segment-summary-bounds)
-                                     (niwa-selection-sealed-summary)))))
+                                 (niwa-selection-leading-summary))))
                  (niwa-compact-evidence--skill-provenance session turns path)))))
     (cl-flet ((verbatim (regions)
                 (if exclude
@@ -484,7 +483,7 @@ A sealed turn removes only its live rest here; the sealed prefix is split
 by `niwa-selection-project-regions'."
   (let ((isolated (let ((body (niwa-session-artifacts-content-start (current-buffer)))
                         (base (niwa-selection-base)))
-                    (nconc (cl-loop for range in (niwa-shared-conversation-sealed-ranges)
+                    (nconc (cl-loop for range in (niwa-transcript-audit-facts 'shared)
                                     when (> (plist-get range :end) base)
                                     collect (list :start body :end (+ body (- (plist-get range :end) base))))
                            (niwa-shared-conversation-ranges))))
@@ -617,9 +616,7 @@ compaction was in flight remain in place."
 
 (defun niwa-compact-evidence-previous-summary (&optional resolved)
   "Return the leading compaction summary body, or nil, using RESOLVED."
-  (when-let* ((body (if-let* ((bounds (niwa-session-artifacts-segment-summary-bounds)))
-                        (buffer-substring (plist-get bounds :body-begin) (plist-get bounds :body-end))
-                      (car (niwa-selection-sealed-summary))))
+  (when-let* ((body (plist-get (niwa-selection-leading-summary) :body))
               ((not (niwa-compact-evidence-cleared-through
                      (or resolved (niwa-working-context-resolve))))))
     (niwa-session-artifacts-strip-summary-handoff-prefix
