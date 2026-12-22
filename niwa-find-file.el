@@ -30,6 +30,9 @@
                                         (symbol-name scheme) ""))
                            niwa-resource-supported-schemes "\\|") "\\)://"))
 
+(defconst niwa-find-file--root-regexp "\\`\\(?:sessions\\|artifact\\|info\\|mcp\\)://[^/]+\\'"
+  "Completed roots that have descendants, offered with a slash like directories.")
+
 (defun niwa-find-file--address (name)
   "Strip the prefill from NAME and normalize just its scheme."
   (replace-regexp-in-string "\\`[^:]+://" #'downcase
@@ -52,7 +55,12 @@
                 (token (concat prefix name)))
            (unless niwa-find-file--workspace
              (setq niwa-find-file--workspace (niwa-view-resource-workspace token t)))
-           (setq niwa-find-file--candidates (niwa-resource-completions token niwa-find-file--workspace))
+           (setq niwa-find-file--candidates
+                 (mapcar (lambda (entry)
+                           (if (string-match-p niwa-find-file--root-regexp (car entry))
+                               (cons (concat (car entry) "/") (cdr entry))
+                             entry))
+                         (niwa-resource-completions token niwa-find-file--workspace)))
            (let ((candidates
                   (mapcar (lambda (entry) (string-remove-prefix prefix (car entry)))
                           niwa-find-file--candidates)))
@@ -81,7 +89,11 @@
   "Visit a resource FILENAME or pass it and WILDCARDS to ORIGINAL."
   (interactive (niwa-find-file--read))
   (if (niwa-resource-address-p filename)
-      (niwa-view--visit-resource filename t)
+      ;; A session root is not a collection; drop the slash its completion added.
+      (niwa-view--visit-resource (if (string-match-p "\\`sessions://[^/]+/\\'" filename)
+                                     (substring filename 0 -1)
+                                   filename)
+                                 t)
     (funcall original filename wildcards)))
 
 (provide 'niwa-find-file)

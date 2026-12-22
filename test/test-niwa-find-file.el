@@ -12,6 +12,7 @@
 (require 'orderless)
 (require 'niwa-find-file)
 (require 'niwa-journal-store)
+(require 'niwa-tool-fs-read)
 (require 'niwa-view-markdown)
 (require 'niwa-workspace)
 
@@ -199,9 +200,44 @@
             (with-current-buffer preview
               (should (eq 'text-mode major-mode))
               (should buffer-read-only)
+              (should view-mode)
+              (should (eq 'View-quit (key-binding "q")))
               (should (string-search "The journal preview opened" (buffer-string))))))
       (when (buffer-live-p preview) (kill-buffer preview))
       (delete-directory root t)))
+  :doc "a stale load into a reused preview drops its result; the newest load wins"
+  (let* ((root (make-temp-file "niwa-find-stale-" t)) loads shown)
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local niwa--workspace (niwa-workspace--create :root root))
+          (make-directory (file-name-concat root ".niwa" "shared" "nested") t)
+          (cl-letf (((symbol-function 'display-buffer) (lambda (buf &rest _) (setq shown buf)))
+                    ((symbol-function 'niwa-tool-fs-read-resource-directory)
+                     (lambda (_path _address k &optional _fail) (push k loads))))
+            (dotimes (_ 2) (niwa-find-file-around #'find-file "workspace://work/nested/")))
+          (funcall (car loads) "newest")
+          (funcall (cadr loads) "stale")
+          (with-current-buffer shown
+            (should (derived-mode-p 'special-mode))
+            (should (equal "newest" (buffer-string)))))
+      (when (buffer-live-p shown) (kill-buffer shown))
+      (delete-directory root t)))
+  :doc "bare roots with descendants complete like directories and still open"
+  (with-temp-buffer
+    (setq-local niwa--session (niwa-session--create :session-id "owner"
+                                                    :workspace (niwa-workspace--create :root default-directory)))
+    (let ((niwa-find-file--origin (current-buffer))
+          (niwa-find-file--directory "")
+          (niwa-find-file--workspace nil)
+          (niwa-find-file--candidates nil))
+      (should (equal '("current/") (niwa-find-file--handler 'file-name-all-completions "cu" "sessions://")))
+      (should (equal "current/" (niwa-find-file--handler 'file-name-completion "cur" "sessions://")))
+      (should (niwa-find-file--handler 'file-exists-p "sessions://current/"))
+      (should (member "plans/" (niwa-find-file--handler 'file-name-all-completions "" "sessions://current/"))))
+    (let (visited)
+      (cl-letf (((symbol-function 'niwa-view--visit-resource) (lambda (address &rest _) (setq visited address))))
+        (niwa-find-file-around #'find-file "sessions://current/"))
+      (should (equal "sessions://current" visited))))
   :doc "remote completion retains static workspace choices without detecting a remote project"
   (with-temp-buffer
     (let ((default-directory "/ssh:example.invalid:/project/")

@@ -326,6 +326,9 @@ Trailing sentence punctuation is not part of the address.")
 (defvar-local niwa-view--catalog-origin nil
   "Buffer whose caller context applies to nested discovery links.")
 
+(defvar-local niwa-view--preview-load nil
+  "Token of the newest load into this preview; older loads drop their result.")
+
 (defun niwa-view-resource-origin ()
   "Return the caller buffer for resource visits and completion."
   (or niwa-view--catalog-origin niwa--data-buffer (current-buffer)))
@@ -450,7 +453,8 @@ Resolution waits for the click, so a redraw does no note lookup."
   "Return a file buffer for ADDRESS, or preview a virtual result at LINE."
   (let* ((origin (current-buffer))
          (workspace (niwa-view-resource-workspace address))
-         (scope (niwa-diagnostic-scope (or workspace origin))) preview)
+         (scope (niwa-diagnostic-scope (or workspace origin)))
+         (token (list address)) preview)
     (cl-labels ((open-preview ()
                   (setq preview (get-buffer-create (format "*%s*" address)))
                   (with-current-buffer preview
@@ -462,6 +466,9 @@ Resolution waits for the click, so a redraw does no note lookup."
                       (insert "Loading...\n"))
                     (goto-char (point-min))
                     (setq buffer-read-only t)
+                    ;; Named modes lack special-mode's `q'.
+                    (unless (derived-mode-p 'special-mode) (view-mode 1))
+                    (setq-local niwa-view--preview-load token)
                     (setq-local niwa-view--catalog-origin origin)
                     (set-buffer-modified-p nil))
                   (display-buffer preview '(nil (inhibit-same-window . t))))
@@ -483,7 +490,8 @@ Resolution waits for the click, so a redraw does no note lookup."
                                    (t niwa-view--resource-address-regexp))))
                         (niwa-view--linkify-resource-addresses-in-range (point-min) (point-max)))))))
                 (show (text &optional canonical)
-                  (when (buffer-live-p preview)
+                  (when (and (buffer-live-p preview)
+                             (eq token (buffer-local-value 'niwa-view--preview-load preview)))
                     (with-current-buffer preview
                       (let ((inhibit-read-only t))
                         (erase-buffer)
