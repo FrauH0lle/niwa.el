@@ -703,7 +703,8 @@ the tail until then. Migration follows the same rule. The row of a call that pol
 state it saw, so an execution counts as running only while no row, completion record or breadcrumb, sealed
 ones included, says it ended. The repair on reopen reads the same evidence. In a child, a command named
 before its own task is its parent's; its copied row never changes, so it neither holds the cut nor stays live
-in a compaction. A poll row that is already sealed keeps `running`
+in a compaction. The same goes for a child's own command that this Emacs no longer runs: a restart ended it, and
+reopening repairs lost commands in the root transcript only, so nothing would ever settle that row. A poll row that is already sealed keeps `running`
 where a reopen marks an unsealed one `archived`; only its label differs, and compaction archives both alike. While one execution leaves no cut at all, later settled turns skip the
 search until it finishes. Sealing the row anyway would save little, because commands rarely outlast a few turns,
 and a restart would then have to repair a lost command inside a sealed part. A running agent does not

@@ -575,14 +575,18 @@ tail starts where the last part ends.  Child epochs are staged in agents/."
 (defun niwa-session-seal-unawaited-executions (executions)
   "Return a hash table of ids the current transcript need not wait for.
 EXECUTIONS are its body's, as from `niwa-session-seal-executions'.  Those are
-the ones a row or record says settled, the sealed ones, and in a child those
-named before its own task: they are its parent's, whose copied row never
-changes."
+the ones a row or record says settled, the sealed ones, and in a child two
+more kinds.  Those named before its own task are its parent's, whose copied
+row never changes.  Those this Emacs does not run ended with an earlier one,
+and only the root transcript gets its lost executions repaired."
   (let ((ids (make-hash-table :test #'equal)) (own (or (niwa-working-context--begin) (point-min))))
     (dolist (id (niwa-session-seal-execution-ids niwa-selection-sealed))
       (puthash id t ids))
     (pcase-dolist (`(,at ,id . ,state) executions)
-      (when (and id (or (eq state 'settled) (< at own))) (puthash id t ids)))
+      (when (and id (or (eq state 'settled) (< at own)
+                         (and (eq state 'live) (bound-and-true-p niwa--agent-invocation)
+                              (not (niwa-execution-live-p niwa--session id)))))
+        (puthash id t ids)))
     ids))
 
 (defun niwa-session-seal--live-limit (start end)

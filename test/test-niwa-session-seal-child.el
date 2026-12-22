@@ -24,6 +24,7 @@
 (require 'niwa-collaboration-agent)
 (require 'niwa-collaboration-projection)
 (require 'niwa-compact-target)
+(require 'niwa-execution)
 (require 'niwa-session-fork)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-rewind)
@@ -265,45 +266,101 @@ A sealed resolution lists only its tail's sources."
 (niwa-deftest niwa-session-seal-child-inherited-execution (:quiet t)
   (niwa-test-journal-capture--with-portable-session
    (lambda (session parent)
-     (let ((child (generate-new-buffer " *agent-seal*")) (niwa-session-seal-threshold 10) inv)
-       (cl-flet ((row (id execution)
-                   (test-niwa-session-seal-executions--row
-                    id (list :kind 'bash :execution-id execution :state 'running :live-execution-p t)))
-                 (archived (kind)
-                   (mapcar #'car (plist-get (niwa-execution-transcript-prepare-archive child '("p1" "c1")) kind))))
-         (unwind-protect
-             (progn
-               (with-current-buffer parent
-                 (insert "Root conversation\n" (row "p1" "x1") (propertize "Läuft\n" 'gptel 'response))
-                 (test-niwa-session-seal-child--turns parent 0 3))
-               (setq inv (test-niwa-session-seal-child--open session parent "/root/seal" 1 child))
-               (with-current-buffer child
-                 (goto-char (point-max))
-                 (insert (with-current-buffer parent (niwa-compact-evidence-context-snapshot 'all))
-                         (niwa-agent-conversation-task-anchor inv) "Seal the prefix\n")
-                 (test-niwa-session-seal-child--turns child 0 2)
-                 (insert (row "c1" "x2"))
-                 (test-niwa-session-seal-child--turns child 2 8))
-               (when ,ended
-                 (should (niwa-tool-render-data-update parent "p1" '(:state completed :live-execution-p nil))))
-               (with-current-buffer child
-                 (should (string-search ":execution-id \"x1\" :state running" (buffer-string)))
-                 (test-niwa-session-seal-child--save inv)
-                 ;; The child's own command holds the cut and stays live.
-                 (should (equal '("c1") (archived :live)))
-                 (should (equal '("p1") (archived :completed)))
-                 (should (niwa-session-seal-settled-child inv))
-                 (should-not (string-search "x1" (buffer-string)))
-                 (should (string-search ":execution-id \"x2\" :state running" (buffer-string)))
-                 (should (equal '("c1") (archived :live)))
-                 (should-not (niwa-session-seal-settled-child inv))
-                 (should (niwa-tool-render-data-update child "c1" '(:state completed :live-execution-p nil)))
-                 (test-niwa-session-seal-child--save inv)
-                 (should (niwa-session-seal-settled-child inv))
-                 (should-not (string-search "x2" (buffer-string)))
-                 (should-not (archived :live))))
-           (test-niwa-session-seal-child--kill inv child))))))
+     (let ((child (generate-new-buffer " *agent-seal*")) (niwa-session-seal-threshold 10)
+           (live (if ,ended '("x2") '("x1" "x2"))) inv)
+       (cl-letf (((symbol-function 'niwa-execution-live-p) (lambda (_ id) (and (member id live) t))))
+         (cl-flet ((row (id execution)
+                     (test-niwa-session-seal-executions--row
+                      id (list :kind 'bash :execution-id execution :state 'running :live-execution-p t)))
+                   (archived (kind)
+                     (mapcar #'car (plist-get (niwa-execution-transcript-prepare-archive child '("p1" "c1")) kind))))
+           (unwind-protect
+               (progn
+                 (with-current-buffer parent
+                   (insert "Root conversation\n" (row "p1" "x1") (propertize "Läuft\n" 'gptel 'response))
+                   (test-niwa-session-seal-child--turns parent 0 3))
+                 (setq inv (test-niwa-session-seal-child--open session parent "/root/seal" 1 child))
+                 (with-current-buffer child
+                   (goto-char (point-max))
+                   (insert (with-current-buffer parent (niwa-compact-evidence-context-snapshot 'all))
+                           (niwa-agent-conversation-task-anchor inv) "Seal the prefix\n")
+                   (test-niwa-session-seal-child--turns child 0 2)
+                   (insert (row "c1" "x2"))
+                   (test-niwa-session-seal-child--turns child 2 8))
+                 (when ,ended
+                   (should (niwa-tool-render-data-update parent "p1" '(:state completed :live-execution-p nil))))
+                 (with-current-buffer child
+                   (should (string-search ":execution-id \"x1\" :state running" (buffer-string)))
+                   (test-niwa-session-seal-child--save inv)
+                   ;; The child's own command holds the cut and stays live.
+                   (should (equal '("c1") (archived :live)))
+                   (should (equal '("p1") (archived :completed)))
+                   (should (niwa-session-seal-settled-child inv))
+                   (should-not (string-search "x1" (buffer-string)))
+                   (should (string-search ":execution-id \"x2\" :state running" (buffer-string)))
+                   (should (equal '("c1") (archived :live)))
+                   (should-not (niwa-session-seal-settled-child inv))
+                   (should (niwa-tool-render-data-update child "c1" '(:state completed :live-execution-p nil)))
+                   (setq live nil)
+                   (test-niwa-session-seal-child--save inv)
+                   (should (niwa-session-seal-settled-child inv))
+                   (should-not (string-search "x2" (buffer-string)))
+                   (should-not (archived :live))))
+             (test-niwa-session-seal-child--kill inv child)))))))
   (ended)
+  nil
+  t)
+
+;; Emacs ended with a child's command: nothing reports its end any more, and
+;; the lost-execution repair covers the root transcript only.
+(niwa-deftest niwa-session-seal-child-lost-execution (:quiet t)
+  (cl-destructuring-bind (session . tempdir) (test-niwa-session-persistence--make-materialized-session)
+    (let* ((parent (get-buffer "*test-data-buf*")) (directory (niwa-session-save-path session))
+           (child (generate-new-buffer " *agent-seal*")) (niwa-session-seal-threshold 10)
+           inv root restored)
+      (cl-flet ((archived (kind)
+                  (mapcar #'car (plist-get (niwa-execution-transcript-prepare-archive (current-buffer) '("c1"))
+                                           kind))))
+        (unwind-protect
+            (progn
+              (with-current-buffer parent
+                (setq-local niwa--session session)
+                (niwa-session-set-root-buffer session parent))
+              (setq inv (test-niwa-session-seal-child--spawn session parent "seal" 1 child))
+              (test-niwa-session-seal-child--register session inv)
+              (with-current-buffer child
+                (goto-char (point-max))
+                (insert (test-niwa-session-seal-executions--row
+                         "c1" (let ((facts '(:kind bash :execution-id "x1" :state running :live-execution-p t)))
+                                (if ,nested (list :kind 'eval :calls (list (list :id "c1/1" :render-data facts)))
+                                  facts))))
+                (test-niwa-session-seal-child--turns child 4 5)
+                ;; Reopening finds the row by its saved bounds.
+                (niwa-session-artifacts-stabilize-gptel-bounds)
+                (test-niwa-session-seal-child--save inv)
+                ;; While this Emacs runs it, the child waits for its end.
+                (cl-letf (((symbol-function 'niwa-execution-live-p) (lambda (_ id) (equal id "x1"))))
+                  (unless ,nested (should (equal '("c1") (archived :live))))))
+              (let ((niwa-session-seal-threshold most-positive-fixnum))
+                (niwa-session-artifacts-save session parent t))
+              (test-niwa-session-seal-child--kill inv child)
+              (test-niwa-session-persistence--release-and-kill parent session)
+              (setq root (niwa-session-persistence-restore directory)
+                    session (buffer-local-value 'niwa--session root)
+                    restored (niwa-agent-persistence-ensure-conversation
+                              session (cdr (assoc "/root/seal" (niwa-session-agent-registry session))) root))
+              (with-current-buffer restored
+                (should (rassoc '("x1" . live) (niwa-session-seal-executions (point-min) (point-max))))
+                (setq inv niwa--agent-invocation)
+                (test-niwa-session-seal-child--turns restored 5 12)
+                (test-niwa-session-seal-child--save inv)
+                (should-not (archived :live))
+                (should (niwa-session-seal-settled-child inv))
+                (should-not (string-search "x1" (buffer-string)))))
+          (when (buffer-live-p restored) (test-niwa-session-seal-child--kill inv restored))
+          (when (buffer-live-p root) (test-niwa-session-persistence--release-and-kill root session))
+          (test-niwa-session-persistence--cleanup tempdir)))))
+  (nested)
   nil
   t)
 
