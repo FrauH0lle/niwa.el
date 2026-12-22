@@ -2176,6 +2176,13 @@ own creating missing parents.  CODING and MODE follow
           t))
     (error nil)))
 
+(defun niwa--write-region (&rest args)
+  "Call `write-region' with ARGS without creating a `.#' lock symlink.
+Use this for writes into a directory a control operation lists: the
+listing refuses every symlink, Emacs's own lock link included."
+  (let ((create-lockfiles nil))
+    (apply #'write-region args)))
+
 (defun niwa--write-file-atomically (path content &optional coding mode before-replace)
   "Replace PATH with string CONTENT through a same-directory rename.
 
@@ -2204,8 +2211,10 @@ before the rename; if it signals, leave PATH unchanged."
 CODING, MODE and BEFORE-REPLACE follow `niwa--write-file-atomically'."
   (let ((directory (file-name-directory (expand-file-name path))))
     (make-directory directory t)
-    (let ((temporary (make-temp-file
-                      (file-name-concat directory ".niwa-write-"))))
+    ;; A remote `make-temp-file' writes its file, which would take a lock.
+    (let ((temporary (let ((create-lockfiles nil))
+                       (make-temp-file
+                        (file-name-concat directory ".niwa-write-")))))
       (unwind-protect
           (progn
             (with-temp-buffer
@@ -2213,8 +2222,8 @@ CODING, MODE and BEFORE-REPLACE follow `niwa--write-file-atomically'."
                 (set-buffer-multibyte nil))
               (insert content)
               (let ((coding-system-for-write (or coding 'utf-8-unix)))
-                (write-region (point-min) (point-max) temporary
-                              nil 'silent)))
+                (niwa--write-region (point-min) (point-max) temporary
+                                    nil 'silent)))
             (set-file-modes temporary (or mode (default-file-modes)))
             (when before-replace (funcall before-replace path))
             (rename-file temporary path t))

@@ -608,6 +608,43 @@ streams over stdin."
           (should-not (directory-files root nil "\\`\\.niwa-control-fs-staged-")))
       (delete-directory root t)))
 
+  :doc "staged and atomic writes leave no Emacs lock symlink for a concurrent listing to reject"
+  (let* ((root (make-temp-file "niwa-control-stage-lock-" t)) seen)
+    (unwind-protect
+        (let ((create-lockfiles t)
+              ;; Runs while the staged write still holds any lock it took.
+              (write-region-post-annotation-function
+               (lambda (&rest _) (setq seen (directory-files root nil "\\`\\.#")))))
+          (niwa-session-control-fs--stage-payloads
+           (list (list :op 'write :path (file-name-concat root "file") :content "payload"))
+           (list nil))
+          (should (equal '("payload") (list (with-temp-buffer
+                                             (insert-file-contents
+                                              (car (directory-files root t "\\`\\.niwa-control-fs-staged-")))
+                                             (buffer-string)))))
+          (should-not seen)
+          (niwa--write-file-atomically (file-name-concat root "record") "atomic")
+          (should-not seen))
+      (delete-directory root t)))
+
+  :doc "a refused symlink is named in the error rather than failing silently"
+  (let* ((root (make-temp-file "niwa-control-refusal-" t))
+         (link (file-name-concat root ".#entry")))
+    (unwind-protect
+        (progn
+          (make-symbolic-link "user@host.1" link)
+          (should (string-search
+                   (format "refusing symlink .#entry in %s" root)
+                   (error-message-string
+                    (should-error (niwa-session-control-fs-list-directory root ".*")
+                                  :type 'file-error))))
+          (should (string-search
+                   (format "refusing symlink %s/.#entry in " (file-name-nondirectory root))
+                   (plist-get (car (niwa-session-control-fs-run-program
+                                    (list (list :op 'tree-size :path root))))
+                              :diagnostic))))
+      (delete-directory root t)))
+
   :doc "staged files are removed when the program fails as a whole"
   (let* ((root (make-temp-file "niwa-control-async-local-" t))
          settled)

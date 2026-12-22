@@ -593,8 +593,11 @@ Closing the iterator removes its unfinished generated package."
           (iter-yield nil)
           (make-directory directory t)
           (when generated-p
-            (setq output-file (make-nearby-temp-file
-                               (file-name-concat directory "review-") nil ".md")))
+            ;; A remote temporary file is written, which would take a lock.
+            (setq output-file (let ((create-lockfiles nil))
+                                (make-nearby-temp-file
+                                 (file-name-concat directory "review-")
+                                 nil ".md"))))
           (with-current-buffer buffer
             (insert (format "# Review package: %s\n\n"
                             (or (plist-get target :type) "unknown")))
@@ -609,7 +612,7 @@ Closing the iterator removes its unfinished generated package."
               (apply #'niwa-review--insert-package-output cwd section)))
           (iter-yield nil)
           (with-current-buffer buffer
-            (write-region (point-min) (point-max) output-file nil 'silent))
+            (niwa--write-region (point-min) (point-max) output-file nil 'silent))
           (setq complete t)
           output-file)
       (kill-buffer buffer)

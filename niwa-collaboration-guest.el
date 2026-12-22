@@ -1507,8 +1507,8 @@ drops the whole set rather than attaching a partial one."
                             (coding-system-for-write 'binary))
                         (condition-case nil
                             (progn
-                              (write-region (cdr entry) nil candidate nil
-                                            'silent nil 'excl)
+                              (niwa--write-region (cdr entry) nil candidate nil
+                                                  'silent nil 'excl)
                               (setq path candidate))
                           (file-already-exists nil))))
                     (let* ((image (pop images))

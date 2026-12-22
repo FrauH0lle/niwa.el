@@ -34,6 +34,8 @@
 ;; `niwa-utilities'
 (autoload 'niwa-diagnostic-user-error "niwa-utilities")
 (autoload 'niwa-diagnostic-warning "niwa-utilities")
+(declare-function niwa--write-region "niwa-utilities" (&rest args))
+(autoload 'niwa--write-region "niwa-utilities")
 
 (define-error 'niwa-session-control-fs-conflict
 	      "Portable control filesystem name already exists")
@@ -144,6 +146,10 @@ before the operation ran."
    ;; on `set -e'.  The caller runs this function on the left of a `||', and
    ;; that suppresses errexit for everything the function does, so an implicit
    ;; guard would silently continue into the operation it was meant to refuse.
+   "refuse() {\n"
+   "  printf 'refusing %s\\n' \"$1\" >&2\n"
+   "  exit 67\n"
+   "}\n"
    "pin_parent() {\n"
    "  parent=$1\n"
    "  test -e \"$parent\" || exit 78\n"
@@ -219,7 +225,7 @@ before the operation ran."
    "      test -e \"$leaf\" || exit 77\n"
    "      if test -n \"$payload\"; then\n"
    "        limit=$payload\n"
-   "        [[ \"$limit\" =~ ^[0-9]+$ ]] || exit 67\n"
+   "        [[ \"$limit\" =~ ^[0-9]+$ ]] || refuse \"malformed limit '$limit'\"\n"
    "        test -f \"$leaf\" || exit 68\n"
    "        dd if=\"$leaf\" iflag=nofollow,count_bytes,nonblock count=\"$limit\" status=none | base64 -w0 || exit 67\n"
    "      else\n"
@@ -239,7 +245,7 @@ before the operation ran."
    "      ;;\n"
    "    verify-mode)\n"
    "      mode=$payload\n"
-   "      [[ \"$mode\" =~ ^[0-7]+$ ]] || exit 67\n"
+   "      [[ \"$mode\" =~ ^[0-7]+$ ]] || refuse \"malformed mode '$mode'\"\n"
    "      test ! -L \"$leaf\" && test -f \"$leaf\" || exit 69\n"
    "      test \"$(stat -c %a -- \"$leaf\")\" = \"$mode\" || exit 72\n"
    "      ;;\n"
@@ -281,7 +287,7 @@ before the operation ran."
    "      [[ \"$limit\" =~ ^[1-9][0-9]*$ ]] || exit 66\n"
    "      size=$(stat -c %s -- \"$temporary\") || exit 67\n"
    "      incoming=$((size - ${#limit} - 1))\n"
-   "      test \"$incoming\" -le \"$limit\" || exit 67\n"
+   "      test \"$incoming\" -le \"$limit\" || refuse \"append of $incoming bytes to ${parent%/}/$leaf over its $limit byte limit\"\n"
    "      size=0\n"
    "      if test -f \"$leaf\"; then size=$(stat -c %s -- \"$leaf\") || exit 67; fi\n"
    "      if test $((size + incoming)) -gt \"$limit\"; then\n"
@@ -354,7 +360,7 @@ before the operation ran."
    "      fi\n"
    "      ;;\n"
    "    directory-mode)\n"
-   "      [[ \"$payload\" =~ ^[0-7]+$ ]] || exit 67\n"
+   "      [[ \"$payload\" =~ ^[0-7]+$ ]] || refuse \"malformed mode '$payload'\"\n"
    "      test ! -L \"$leaf\" && test -d \"$leaf\" || exit 69\n"
    "      exec 8<\"$leaf\" || exit 70\n"
    "      test \"$(cd /proc/self/fd/8 && pwd -P)\" = \"${parent%/}/$leaf\" || exit 70\n"
@@ -398,7 +404,7 @@ before the operation ran."
    "        printf '%s' \"$now\" | base64 -w0 || exit 67\n"
    "      else\n"
    "        deadline=$payload\n"
-   "        [[ \"$deadline\" =~ ^[0-9]+$ ]] || exit 67\n"
+   "        [[ \"$deadline\" =~ ^[0-9]+$ ]] || refuse \"malformed deadline '$deadline'\"\n"
    "        test \"$now\" -lt \"$deadline\" || exit 72\n"
    "      fi\n"
    "      ;;\n"
@@ -411,7 +417,7 @@ before the operation ran."
    "    hash|verify-hash|verify-hash-snapshot)\n"
    "      if test \"$op\" = verify-hash-snapshot; then\n"
    "        expected=${payload%% *}; limit=${payload#* }\n"
-   "        [[ \"$limit\" =~ ^[0-9]+$ ]] || exit 67\n"
+   "        [[ \"$limit\" =~ ^[0-9]+$ ]] || refuse \"malformed limit '$limit'\"\n"
    "        if test -z \"$expected\" && test ! -e \"$leaf\" && test ! -L \"$leaf\"; then exit 0; fi\n"
    "      fi\n"
    "      test ! -L \"$leaf\" || exit 69\n"
@@ -453,7 +459,7 @@ before the operation ran."
    ;; program can refuse to mutate after something was added or removed.
    ;; Both sides sort by bytes; an absent directory holds nothing.
    "    verify-list)\n"
-   "      test -r . && test -x . || exit 67\n"
+   "      test -r . && test -x . || refuse \"unreadable directory $parent\"\n"
    "      if test ! -e \"$leaf\" && test ! -L \"$leaf\"; then\n"
    "        test -z \"${payload//$'\\n'/}\" || exit 72\n"
    "        exit 0\n"
@@ -479,7 +485,7 @@ before the operation ran."
    "      fi\n"
    "      (set -o pipefail; find -P . -mindepth 1 -maxdepth 1 -printf '%y%f\\0' |\n"
    "        { while IFS= read -r -d '' entry; do\n"
-   "            test \"${entry:0:1}\" != l || exit 76\n"
+   "            test \"${entry:0:1}\" != l || refuse \"symlink ${entry:1} in ${parent%/}/$leaf\"\n"
    "            printf '%s\\0' \"${entry:1}\"\n"
    "          done; } | base64 -w0) || exit 67\n"
    "      ;;\n"
@@ -513,10 +519,10 @@ before the operation ran."
    ;; refusal leaves only the summing subshell, so `pipefail' carries it out
    ;; as the same failure as a broken traversal.
    "      (set -o pipefail\n"
-   "       find -P \"./$leaf\" \\( -type l -printf 'L\\n' \\) -o \\( -type f -printf '%s\\n' \\) |\n"
+   "       find -P \"./$leaf\" \\( -type l -printf 'L%p\\n' \\) -o \\( -type f -printf '%s\\n' \\) |\n"
    "         { total=0\n"
    "           while IFS= read -r record; do\n"
-   "             test \"$record\" != L || exit 67\n"
+   "             [[ $record != L* ]] || refuse \"symlink ${record#L./} in ${parent%/}\"\n"
    "             total=$((total + record))\n"
    "           done\n"
    "           printf '%s' \"$total\"; } | base64 -w0) || exit 67\n"
@@ -1334,7 +1340,7 @@ commit the write rides behind."
                      ;; A file-backed payload is copied by the kernel; its bytes
                      ;; never become a Lisp string.
                      (copy-file source file t)
-                   (write-region content nil file nil 'silent))
+                   (niwa--write-region content nil file nil 'silent))
                  (list :op (if (eq (plist-get op :op) 'write) 'write-staged 'create-staged)
                        :path (plist-get op :path)
                        :content (concat up (file-name-nondirectory file))

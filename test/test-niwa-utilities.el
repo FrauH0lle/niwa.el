@@ -2457,7 +2457,24 @@ CAPTURE, when non-nil, is called with the stub's arguments."
            (format "/niwamock:%s:%s" host nested) "nested\n")
           (should (equal "nested\n"
                          (with-temp-buffer (insert-file-contents nested) (buffer-string)))))
-      (delete-directory root t))))
+      (delete-directory root t)))
+
+  :doc "a remote temporary file takes no lock link"
+  (niwa-test--with-local-shell-tramp '("atomic")
+    (let* ((create-lockfiles t)
+           (root (file-name-as-directory (make-temp-file "niwa-atomic-lock-" t)))
+           locks)
+      (unwind-protect
+          (cl-letf* ((lock (symbol-function 'tramp-handle-lock-file))
+                     ((symbol-function 'tramp-handle-lock-file)
+                      (lambda (file)
+                        (funcall lock file)
+                        (setq locks (append (directory-files root nil "\\`\\.#")
+                                            locks)))))
+            (niwa--write-file-atomically-1
+             (format "/niwamock:atomic:%srecord" root) "atomic" nil nil nil)
+            (should-not locks))
+        (delete-directory root t)))))
 
 (niwa-deftest niwa-diagnostic-format
     (:doc "attributes diagnostics without probing or abbreviating the root")

@@ -75,6 +75,8 @@
                   "niwa-workspace" (workspace))
 (declare-function niwa-workspace-state-dir "niwa-workspace" (workspace))
 (autoload 'niwa-workspace-state-dir "niwa-workspace")
+(declare-function niwa--write-region "niwa-utilities" (&rest args))
+(autoload 'niwa--write-region "niwa-utilities")
 
 ;; `select'
 (declare-function gui-get-selection "select" (selection-symbol target-type))
@@ -93,8 +95,8 @@
                              (error "Command wl-paste failed with exit code %d"
                                     exit-code))
                            (let ((coding-system-for-write 'binary))
-                             (write-region (point-min) (point-max)
-                                           file-path nil 'silent)))))))
+                             (niwa--write-region (point-min) (point-max)
+                                                 file-path nil 'silent)))))))
    (list (cons :command "pngpaste")
          (cons :save (lambda (file-path)
                        (let ((exit-code
@@ -115,8 +117,8 @@
                              (error "Command xclip failed with exit code %d"
                                     exit-code))
                            (let ((coding-system-for-write 'binary))
-                             (write-region (point-min) (point-max)
-                                           file-path nil 'silent)))))))
+                             (niwa--write-region (point-min) (point-max)
+                                                 file-path nil 'silent)))))))
    (list (cons :command "powershell")
          (cons :save (lambda (file-path)
                        (let ((exit-code

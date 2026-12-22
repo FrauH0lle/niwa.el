@@ -304,6 +304,34 @@
               (should-not (file-exists-p marker)))
           (delete-directory root t)))))
 
+  :doc "a remote generated package takes no lock link"
+  (niwa-test--with-local-shell-tramp '("review")
+    (let* ((create-lockfiles t)
+           (root (file-name-as-directory
+                  (make-temp-file "niwa-review-lock-" t)))
+           locks)
+      (unwind-protect
+          (cl-letf* ((lock (symbol-function 'tramp-handle-lock-file))
+                     ((symbol-function 'tramp-handle-lock-file)
+                      (lambda (file)
+                        (funcall lock file)
+                        (setq locks
+                              (append (directory-files
+                                       (file-name-concat
+                                        root ".niwa" "state" "review-packages")
+                                       nil "\\`\\.#")
+                                      locks)))))
+            (let ((default-directory root))
+              (dolist (args '(("init" "-q")
+                              ("-c" "user.name=Test" "-c" "user.email=t@example.test"
+                               "commit" "-q" "--allow-empty" "-m" "base")))
+                (should (zerop (apply #'process-file "git" nil nil nil args)))))
+            (should (iter-do (_ (niwa-review--write-package
+                                 (format "/niwamock:review:%s" root)
+                                 '(:type commit :sha "HEAD")))))
+            (should-not locks))
+        (delete-directory root t))))
+
   :doc "allocates collision-free package paths and removes failed allocations"
   (let ((root (file-name-as-directory
                (make-temp-file "niwa-review-unique-" t))))
