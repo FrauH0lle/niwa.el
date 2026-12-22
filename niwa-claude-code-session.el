@@ -205,6 +205,29 @@ This command does not start a model request or resume a paused Goal."
   "The working context edit did not apply. Context is unchanged."
   "Pending notice for an edit whose turn ended without a confirmed stop.")
 
+(defun niwa-claude-code--report-unapplied-edits (owner session buffer)
+  "Report OWNER's edits that did not apply, now that its turn ended in BUFFER.
+A mid-turn refusal waits for this: the transcript was still streaming.  An
+edit still staged without a confirmed restart is dropped; only root edits
+notify SESSION's next root prompt.  Return non-nil when one was dropped."
+  (let ((info (niwa-engine-info owner)) (live (buffer-live-p buffer)))
+    (when-let* ((failed (plist-get info :niwa-native-edit-failed)))
+      (setf (niwa-engine-info owner) (plist-put info :niwa-native-edit-failed nil))
+      (when live (with-current-buffer buffer (niwa-working-context-insert-audit failed))))
+    (when (and (plist-get (niwa-engine-info owner) :niwa-native-edit)
+               (not (plist-get (niwa-engine-info owner) :niwa-native-restart)))
+      (setf (niwa-engine-info owner) (plist-put (niwa-engine-info owner) :niwa-native-edit nil))
+      (when live
+        (with-current-buffer buffer
+          (niwa-working-context-insert-audit
+           (niwa-working-context-failed-audit "the turn ended without a confirmed stop" t))))
+      ;; The turn is over; a turn event would not cross into the next admission.
+      (unless (niwa-agent-invocation-p owner)
+        (unless (member niwa-claude-code--edit-missed-note (niwa-session-pending-reminders session))
+          (niwa-session-enqueue-pending-reminder session niwa-claude-code--edit-missed-note))
+        (niwa-session-ensure-reminder session (niwa-reminders-make-pending-events)))
+      t)))
+
 (defun niwa-claude-code--native-restart (request session buffer history record outcome
                                                  prompt-start segment system)
   "Commit REQUEST's staged native edit; return (HISTORY . CONTENT) or nil.
@@ -221,26 +244,14 @@ error: the stopped turn has no answer and must not settle as one."
   (let* ((info (niwa-engine-info request))
          (child (and (niwa-agent-invocation-p request) request))
          (scope (if child (niwa-agent-invocation-require-path child) "root"))
+         (dropped (niwa-claude-code--report-unapplied-edits request session buffer))
          expected edit)
-    ;; A mid-turn refusal waits here: the transcript is still streaming.
-    (when-let* ((failed (plist-get info :niwa-native-edit-failed)))
-      (setf (niwa-engine-info request) (plist-put info :niwa-native-edit-failed nil))
-      (with-current-buffer buffer (niwa-working-context-insert-audit failed)))
     (cond
-     ((not (plist-get info :niwa-native-edit)) nil)
-     ((not (plist-get info :niwa-native-restart))
-      (setf (niwa-engine-info request) (plist-put info :niwa-native-edit nil))
-      (with-current-buffer buffer
-        (niwa-working-context-insert-audit
-         (niwa-working-context-failed-audit "the turn ended without a confirmed stop" t)))
-      ;; The turn is over; a turn event would not cross into the next admission.
-      (unless child
-        (unless (member niwa-claude-code--edit-missed-note (niwa-session-pending-reminders session))
-          (niwa-session-enqueue-pending-reminder session niwa-claude-code--edit-missed-note))
-        (niwa-session-ensure-reminder session (niwa-reminders-make-pending-events)))
+     (dropped
       (when (plist-get outcome :hook-stopped)
         (error "Turn incomplete: Claude stopped at a hook but the context restart was not confirmed"))
       nil)
+     ((not (plist-get (niwa-engine-info request) :niwa-native-edit)) nil)
      (t
       (niwa-claude-code-history-barrier session)
       (unless (and record (eq buffer (marker-buffer prompt-start))
@@ -487,6 +498,8 @@ TRIGGER names the initiator of an automatic root turn."
            (when (< position (niwa-session-artifacts-content-start buffer))
              (set-marker position (niwa-session-artifacts-content-start buffer))))))
      (lambda (outcome)
+       ;; A turn ended at a boundary never reaches the restart.
+       (niwa-claude-code--report-unapplied-edits request session buffer)
        (niwa-claude-code-history-settle request history record outcome))
      nil
      (lambda (done)

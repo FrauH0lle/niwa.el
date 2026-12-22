@@ -134,6 +134,8 @@ its runtime canceller owns the transport without creating a gptel FSM."
            (niwa-session-artifacts-publish-sidecar-state
             session (niwa-session-root-buffer session)))
          (lambda (outcome)
+           ;; A turn ended at a boundary never reaches the restart.
+           (niwa-claude-code--report-unapplied-edits invocation session buffer)
            (niwa-claude-code-history-settle invocation history record outcome))
          (lambda (status)
            (niwa-goal-charge-agent-progress invocation t)

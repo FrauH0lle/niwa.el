@@ -1116,13 +1116,14 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
                  do (should (string-blank-p (buffer-substring (plist-get receipt :end) (plist-get row :start))))))
       (should (eq 'success (niwa-session-last-outcome session)))))
 
-  :doc "a replacement that ends its turn with a staged edit still shows its estimate"
+  :doc "a replacement that ends its turn with a staged edit shows its estimate and the drop"
   (niwa-claude-code-rollover-test--with
       (list (cons "original" niwa-claude-code-rollover-test--stopping)
             (cons "middle" `((toolBatches . ,(vector
                                               (vector '((name . "eval") (id . "call-second")
                                                         (args . ((expression . "(with-current-buffer (niwa-context-buffer) (goto-char (point-max)) (insert \"SECOND-\" \"NOTE\"))")))))))
-                             (suppressResponseOnStop . t) (terminalReasons . t))))
+                             (suppressResponseOnStop . t) (terminalReasons . t)))
+            (cons "middle" '((responseText . "ANSWER-Q2") (terminalReasons . t))))
     (let ((decide (symbol-function 'niwa-claude-code--native-restart-stop))
           (stops 0))
       (cl-letf (((symbol-function 'niwa-claude-code--native-restart-stop)
@@ -1135,10 +1136,20 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
       (should (= 2 stops)))
     (should (equal '(("session/new" "original") ("session/new" "middle"))
                    (niwa-claude-code-rollover-test--opens trace)))
-    (let ((rows (niwa-transcript-audit-buffer-spans 'working-context-edit))
-          (receipt (car (last (niwa-transcript-audit-buffer-spans 'working-context)))))
-      (should (= 1 (length rows)))
-      (should (string-blank-p (buffer-substring (plist-get receipt :end) (plist-get (car rows) :start))))))
+    (should-not (plist-get (niwa-engine-info request) :niwa-native-edit))
+    (let* ((rows (niwa-transcript-audit-buffer-spans 'working-context-edit))
+           (failed (cl-remove-if-not (lambda (row) (eq 'failed (plist-get (plist-get row :record) :status)))
+                                     rows))
+           (receipt (car (last (niwa-transcript-audit-buffer-spans 'working-context)))))
+      (should (= 2 (length rows)))
+      (should (equal '("the turn ended without a confirmed stop")
+                     (mapcar (lambda (row) (plist-get (plist-get row :record) :reason)) failed)))
+      (should (string-blank-p (buffer-substring (plist-get receipt :end)
+                                                (plist-get (car (cl-set-difference rows failed)) :start)))))
+    ;; The next user turn continues natively and learns the edit was dropped.
+    (send "QUESTION-Q2 next")
+    (let ((next (car (last (niwa-claude-code-rollover-test--prompts trace "middle")))))
+      (should (= 1 (niwa-claude-code-rollover-test--count "edit did not apply" next)))))
 
   :doc "a replacement can compact natively and the next turn can edit again"
   (niwa-claude-code-rollover-test--with
@@ -1305,6 +1316,31 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
                   (should (string-search "Turn incomplete" (car results)))
                   (should-not (string-search "Continuing to the next batch" (car results)))))
             (niwa-agent-control-teardown-session session)))))))
+
+(niwa-deftest niwa-agent-control-spawn/claude-context-end-turn (:quiet t)
+  (niwa-claude-code-rollover-test--with
+      (list (cons "child-old" niwa-claude-code-rollover-test--child-stop)
+            '("child-new" (responseText . "WRONG")))
+    (niwa-request-end)
+    (let ((decide (symbol-function 'niwa-claude-code--native-restart-stop)))
+      (cl-letf (((default-value 'niwa-compaction) t)
+                ((symbol-function 'niwa-claude-code--native-restart-stop)
+                 (lambda (owner)
+                   (let ((decision (funcall decide owner)))
+                     (when decision (niwa-turn-end-at-boundary owner 'test))
+                     decision))))
+        (unwind-protect
+            (let* ((record (niwa-claude-code-rollover-test--child session))
+                   (invocation (niwa-agent-record-invocation record)))
+              (niwa-test--await 15 "Child did not settle"
+                (niwa-agent-invocation-runtime-settled-p invocation))
+              (should (equal '(("session/new" "child-old")) (niwa-claude-code-rollover-test--opens trace)))
+              (should-not (plist-get (niwa-engine-info invocation) :niwa-native-edit))
+              (with-current-buffer (niwa-agent-record-conversation-buffer record)
+                (should (equal '("the turn ended without a confirmed stop")
+                               (mapcar (lambda (row) (plist-get (plist-get row :record) :reason))
+                                       (niwa-transcript-audit-buffer-spans 'working-context-edit))))))
+          (niwa-agent-control-teardown-session session))))))
 
 (niwa-deftest niwa-agent-control-spawn/claude-context-restricted (:quiet t)
   (niwa-claude-code-rollover-test--with '(("restricted" (responseText . "OK")))
