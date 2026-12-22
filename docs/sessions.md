@@ -688,7 +688,7 @@ from their parts on demand; see [ADR 0119](adr/0119-keep-views-reconstructable-a
 demand into a cache bounded at 8 MiB of decoded text. A seal that would change the
 tail's sources or model projection is skipped and recorded as
 `transcript-seal-skipped` telemetry; a new reason appears once in the
-diagnostics, and the next settled turn tries again.
+diagnostics, and the next save that may seal tries again.
 After a seal the view redraws once and keeps every window on the same text;
 a cold reopen renders the sealed segment exactly like the uncut transcript.
 Readers of an archived root segment, such as shared-item history, delivered-question checks and
@@ -724,8 +724,25 @@ without reading a part, and rereads a part only when such a change needs its tex
 transcript is cached the same way for each room. Explicit result and source lookups may read parts.
 
 A retained child seals the same way after a settled turn, with the same
-threshold, cut, verification, skip reporting and one-batch publication. Its
-parts belong to the child's conversation epoch:
+threshold, cut, verification, skip reporting and one-batch publication. It also
+seals while its turn runs, because one task can grow far past the threshold: a
+deferred save, due after two idle seconds, seals right after writing. When the
+cut before a prompt would leave the tail over the threshold, the cut moves on to
+the end of a tool batch: the newest one that leaves 128 KiB live, else the newest
+before the last batch. A gptel batch with all its results and signed reasoning is one unit;
+each Claude tool row is its own. A running execution limits this cut too, and so does the place
+where Claude's row about a context edit will be inserted.
+
+The seal waits while the turn runs a tool, a pending Eval included, or holds a staged
+context edit, and checks both again before it commits. A held seal is silent and never
+fails the tool or the edit; a later save tries again. Streaming text, open reasoning and a
+gptel retry do not hold it, since they lie after the last batch. When several children's
+saves come due together, one of them seals and the others wait for their next save, so
+the pauses do not add up. The turn's latest response stays available as its result when its
+text is sealed and the turn ends on tool calls. In the view, a turn that a cut splits continues
+without a second heading; a run of tool calls folds on each side of the cut by itself.
+
+A child's parts belong to the child's conversation epoch:
 `agents/STEM.eEEEEpKKKK.sealed.org` and `agents/STEM.eEEEEpKKKK.index.eld`,
 also publication artifacts only. Addresses count characters from the epoch's
 start. The first part always holds the child's task heading and any summary

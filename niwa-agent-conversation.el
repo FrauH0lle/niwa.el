@@ -106,6 +106,7 @@
                   "niwa-session-publication" (session &optional token))
 
 ;; `niwa-session-seal'
+(autoload 'niwa-session-seal-child "niwa-session-seal")
 (autoload 'niwa-session-seal-restore "niwa-session-seal")
 (autoload 'niwa-session-seal-transcript-text "niwa-session-seal")
 (defvar niwa-selection-sealed)
@@ -706,7 +707,8 @@ When SUPPRESS-RERENDER is non-nil, do not schedule a parent view refresh."
         found)))
 
 (defun niwa-agent-conversation-final-response (invocation)
-  "Return INVOCATION's final assistant response since its current prompt."
+  "Return INVOCATION's final assistant response since its current prompt.
+A turn can end on tool calls after a seal took its last response."
   (when-let* (((niwa-agent-invocation-p invocation))
               (buffer (niwa-agent-invocation-buffer invocation))
               ((buffer-live-p buffer)))
@@ -726,11 +728,17 @@ When SUPPRESS-RERENDER is non-nil, do not schedule a parent view refresh."
             (when (niwa-agent-conversation--response-property-p property)
               (setq start position end next))
             (setq position next)))
-        (when (and start end)
-          (let ((text
-                 (string-trim
-                  (buffer-substring-no-properties start end))))
-            (unless (string-empty-p text) text)))))))
+        (if (and start end)
+            (let ((text
+                   (string-trim
+                    (buffer-substring-no-properties start end))))
+              (unless (string-empty-p text) text))
+          (niwa-agent-invocation-runtime-sealed-response invocation))))))
+
+(defun niwa-agent-conversation-keep-response (invocation)
+  "Keep INVOCATION's latest response of this turn, as a seal may remove it."
+  (setf (niwa-agent-invocation-runtime-sealed-response invocation)
+        (niwa-agent-conversation-final-response invocation)))
 
 (defun niwa-agent-conversation-project-history (buffer &optional session)
   "Return concise redacted Markdown projected from live BUFFER.
@@ -1051,9 +1059,24 @@ ownership, handed to gated writers."
                            (niwa-agent-invocation-agent-id invocation) err)
 		  nil))))))))))
 
+(defvar niwa-agent-conversation--sealed-at 0
+  "Time of the last seal by a deferred save, of any child.")
+
+(defun niwa-agent-conversation--write-idle (invocation)
+  "Write INVOCATION's conversation while idle, and seal an oversized one.
+Several children's saves can come due together.  Only one of them seals, so
+their pauses do not add up; the others' next saves do."
+  (setf (niwa-agent-invocation-transcript-save-timer invocation) nil)
+  (when (and (niwa-agent-conversation--write invocation)
+             (> (- (float-time) niwa-agent-conversation--sealed-at)
+                niwa-agent-conversation-save-debounce)
+             (niwa-session-seal-child invocation))
+    (setq niwa-agent-conversation--sealed-at (float-time))))
+
 (defun niwa-agent-conversation-save (invocation &optional deferred token)
   "Save INVOCATION's retained conversation.
-When DEFERRED is non-nil, coalesce writes through an idle timer.  TOKEN is the
+When DEFERRED is non-nil, coalesce writes through an idle timer, which may
+also seal the transcript's finished part.  TOKEN is the
 caller's publication gate ownership for an immediate write; a timer write runs
 later and never carries it."
   (if (niwa-agent-conversation-fenced-p invocation)
@@ -1067,11 +1090,7 @@ later and never carries it."
            (niwa-agent-invocation-transcript-save-timer invocation)
            (run-with-idle-timer
             niwa-agent-conversation-save-debounce nil
-            (lambda (inv)
-              (when (niwa-agent-invocation-p inv)
-                (setf (niwa-agent-invocation-transcript-save-timer inv) nil)
-                (niwa-agent-conversation--write inv)))
-            invocation)))
+            #'niwa-agent-conversation--write-idle invocation)))
       (niwa-agent-conversation--cancel-save invocation)
       (niwa-agent-conversation--write invocation token))))
 

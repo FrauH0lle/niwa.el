@@ -672,6 +672,8 @@ BOUNDARY returns reminder text, or nil, after each completed tool batch."
           (progn
             (when (equal "PostToolBatch" name)
               (niwa-claude-code--note-edit-boundary request)
+              (when (niwa-agent-invocation-p request)
+                (niwa-agent-conversation-save request t))
               ;; Warnings first, so even a batch that stops still queues them.
               (let* ((info (niwa-engine-info request))
                      (buffer (plist-get info :buffer))

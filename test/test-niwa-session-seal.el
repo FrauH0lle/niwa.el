@@ -6,6 +6,7 @@
 
 ;;; Code:
 
+(require 'niwa-selection)
 (require 'niwa-session-seal)
 (require 'niwa-chat)
 (require 'niwa-models)
@@ -177,6 +178,19 @@
                    (niwa-session-seal--projection (plist-get edit :record))
                    (substring (niwa-selection-project (point-min) (point-max) edit)
                               (- (niwa-session-artifacts-content-start (current-buffer)) (point-min))))))))))
+
+(niwa-deftest niwa-session-seal--batch-cut ()
+  ,test
+  (test)
+  :doc "the newest batch end that leaves enough live, never past a limit or the last batch"
+  (with-temp-buffer
+    (insert (make-string 40 ?x))
+    (cl-letf (((symbol-function 'niwa-selection-groups)
+               (lambda (&rest _) '((a 0 10) (b 10 20) (c 20 30)))))
+      (pcase-dolist (`(,live ,limits ,cut)
+                     '((12 nil 21) (25 nil 11) (100 nil 21) (12 (15) 11) (12 (11) 11) (12 (5) nil)))
+        (let ((niwa-session-seal--live-bytes live))
+          (should (equal cut (niwa-session-seal--batch-cut 1 limits))))))))
 
 (defun test-niwa-session-seal--turns (buffer from to)
   "Append multibyte turns FROM below TO to BUFFER."

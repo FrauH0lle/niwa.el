@@ -57,6 +57,7 @@
   (retry nil :documentation "Function that starts gptel's next due attempt, or returns nil.")
   (interleave nil :documentation "Function to call once, right before a seal commits.")
   (views nil :documentation "Readings taken during the run, newest first.")
+  (eager nil :documentation "Non-nil to try a seal at every wait, not only in idle saves.")
   (parts nil :documentation "Sealed parts after each idle save, newest first."))
 
 (defvar test-niwa-long-turn--run nil "The running `test-niwa-long-turn'.")
@@ -80,7 +81,10 @@
                                        (with-current-buffer (test-niwa-long-turn--child)
                                          (buffer-substring-no-properties
                                           (max (point-min) (- (point-max) 1500)) (point-max))))))
-     (while (not ,condition) (accept-process-output nil 0.01))))
+     (while (not ,condition)
+       (accept-process-output nil 0.01)
+       (when (test-niwa-long-turn-eager test-niwa-long-turn--run)
+         (niwa-session-seal-child (test-niwa-long-turn--invocation))))))
 
 (defun test-niwa-long-turn--gptel-p ()
   "Return non-nil when the run's child uses gptel."
@@ -186,6 +190,8 @@ makes one, else after it."
          (inv (test-niwa-long-turn--invocation))
          (timer (niwa-agent-invocation-transcript-save-timer inv)))
     (setf (test-niwa-long-turn-interleave run) interleave)
+    ;; The next idle period may seal again.
+    (setq niwa-agent-conversation--sealed-at 0)
     (if (not timer) (should (niwa-agent-conversation-save inv))
       (cancel-timer timer)
       (apply (timer--function timer) (timer--args timer)))
@@ -215,14 +221,16 @@ Call DURING while the reasoning is open."
   (test-niwa-long-turn--say (format "Schritt %d — ä語\n" n))
   (test-niwa-long-turn--call (list (format "call-%da" n) "Probe" :name (format "%da" n))
                              (list (format "call-%db" n) "Probe" :name (format "%db" n)))
-  (test-niwa-long-turn--ready))
+  (test-niwa-long-turn--ready)
+  (should (niwa-agent-invocation-transcript-save-timer (test-niwa-long-turn--invocation))))
 
 (defun test-niwa-long-turn--room (buffer)
   "Return what a room reads of child BUFFER."
-  (prin1-to-string (niwa-collaboration--agent-fetch-records
-                    (list :session (test-niwa-long-turn-session test-niwa-long-turn--run)
-                          :data-buffer (test-niwa-long-turn-root test-niwa-long-turn--run))
-                    buffer "/root/lang" nil)))
+  ;; Unlike `prin1', %s leaves out text properties, which no room receives.
+  (format "%s" (niwa-collaboration--agent-fetch-records
+                (list :session (test-niwa-long-turn-session test-niwa-long-turn--run)
+                      :data-buffer (test-niwa-long-turn-root test-niwa-long-turn--run))
+                buffer "/root/lang" nil)))
 
 (defun test-niwa-long-turn--scrub (text root)
   "Return TEXT without what differs between runs below ROOT."
@@ -230,6 +238,8 @@ Call DURING while the reasoning is open."
     (replace-regexp-in-string (regexp-quote (directory-file-name root)) "ROOT")
     (replace-regexp-in-string "[0-9]\\{4\\}-[0-9][0-9]-[0-9][0-9]T[0-9:-]+[^\" )]*" "TIME")
     (replace-regexp-in-string ":GPTEL_BOUNDS: .*" ":GPTEL_BOUNDS:")
+    ;; A receipt names the sources sealed before it by their digest.
+    (replace-regexp-in-string "\\(:type working-context\\) .*\\( :selection\\)" "\\1\\2")
     (replace-regexp-in-string "\\(niwa-delivery:\\|exec-\\|forwarded-execution-\\)[[:alnum:]]+" "\\1ID")
     (replace-regexp-in-string "\\_<[0-9a-f]\\{32\\}\\(?:[0-9a-f]\\{32\\}\\)?\\_>" "ID")
     (replace-regexp-in-string ":state-prefix ([0-9 ]+)" ":state-prefix")
@@ -263,9 +273,11 @@ REQUESTS lists what the model received."
                                         (concat (niwa-session-seal-transcript-text session cold) (room cold)))
                                     (kill-buffer cold))))
             (cl-loop for reading in (test-niwa-seal-matrix--observe inv t)
-                     ;; Claude's own request is its prompt, above.
-                     unless (and (memq (car reading) '(request repeated-request))
-                                 (not (test-niwa-long-turn--gptel-p)))
+                     ;; Claude's own request is its prompt, above.  A sealed
+                     ;; start of a turn is evidence, not verbatim tail.
+                     unless (or (eq (car reading) 'evidence)
+                                (and (memq (car reading) '(request repeated-request))
+                                     (not (test-niwa-long-turn--gptel-p))))
                      collect reading)))
          ;; Hidden records are base64, and may hold ids and paths too.
          collect (cons reader (test-niwa-long-turn--scrub
@@ -311,6 +323,7 @@ REQUESTS lists what the model received."
                    (lambda (fsm) (setq due nil) (funcall retry fsm))))
           (test-niwa-long-turn--batch n)
           (should-not due))
+        (test-niwa-long-turn--idle)
         ;; The summary comes from a request of its own.
         (test-niwa-long-turn--event
          "output_text.delta"
@@ -336,9 +349,12 @@ REQUESTS lists what the model received."
                        (let* ((run test-niwa-long-turn--run) (n (/ (length (test-niwa-long-turn-views run)) 2)))
                          (push (cons (intern (format "view-%d" (1+ n)))
                                      (with-current-buffer view
-                                       (test-niwa-session-seal-child--render-all
-                                        (with-current-buffer (test-niwa-long-turn--child)
-                                          (+ (niwa-selection-base) (- (point-max) (point-min)))))))
+                                       ;; A cut may change blank lines, as between turns.
+                                       (replace-regexp-in-string
+                                        "\\(?: *\n\\)+" "\n"
+                                        (test-niwa-session-seal-child--render-all
+                                         (with-current-buffer (test-niwa-long-turn--child)
+                                           (+ (niwa-selection-base) (- (point-max) (point-min))))))))
                                (test-niwa-long-turn-views run))
                          (push (cons (intern (format "room-%d" (1+ n)))
                                      (test-niwa-long-turn--room (test-niwa-long-turn--child)))
@@ -505,7 +521,15 @@ REQUESTS lists what the model received."
                        ',engine
                        (lambda ()
                          (dotimes (n 4) (test-niwa-long-turn--batch n))
+                         (dolist (id '("call-x" "call-y"))
+                           (test-niwa-long-turn--call (list id "Probe" :name id))
+                           (test-niwa-long-turn--ready))
                          (test-niwa-long-turn--idle)
+                         (when (test-niwa-long-turn-seal test-niwa-long-turn--run)
+                           (should (<= 3 (car (test-niwa-long-turn-parts test-niwa-long-turn--run)))))
+                         ;; Only sealed batches came with prose.
+                         (should (equal "Schritt 3 — ä語"
+                                        (niwa-agent-conversation-final-response (test-niwa-long-turn--invocation))))
                          (test-niwa-long-turn--end "Fertig 1 — 完")
                          (test-niwa-long-turn--message "Folgeauftrag — ü")
                          (test-niwa-long-turn--batch 4)
@@ -525,6 +549,7 @@ REQUESTS lists what the model received."
    ',engine
    (lambda ()
      (test-niwa-long-turn--batch 0)
+     (test-niwa-long-turn--batch 1)
      (test-niwa-long-turn--call (list "call-1" "Probe" :name "eins" :hold t)
                                 (list "call-2" "Probe" :name "zwei" :hold t))
      ;; gptel runs both at once and settles the later one first; Claude asks in turn.
@@ -532,7 +557,7 @@ REQUESTS lists what the model received."
        (test-niwa-long-turn--held name)
        (test-niwa-long-turn--idle)
        (test-niwa-long-turn--answer name))
-     (test-niwa-long-turn--batch 1)
+     (test-niwa-long-turn--batch 2)
      (test-niwa-long-turn--idle)
      (test-niwa-long-turn--end "Fertig — 完")))
   (engine)
@@ -542,6 +567,7 @@ REQUESTS lists what the model received."
 (defconst test-niwa-long-turn--select
   (prin1-to-string
    '(progn
+      (niwa-context-buffer)
       (niwa-call-tool "Probe" :name "vorher" :hold t)
       (with-current-buffer (niwa-context-buffer)
         (goto-char (point-min))
@@ -551,22 +577,27 @@ REQUESTS lists what the model received."
         (goto-char (point-max))
         (insert "\n" "NOTIZ " "— ü語\n")
         "selected")))
-  "The model's Eval: wait, then drop one exchange and leave a note.")
+  "The model's Eval: open the context, wait, drop an exchange, leave a note.")
 
 ;; Saves while an Eval is pending, while its edit is staged, and after the
-;; edit took effect.
+;; edit took effect; a seal is due the whole time.
 (niwa-deftest niwa-agent-conversation-save/long-turn-edit (:quiet t)
   (let ((control (cdr (test-niwa-long-turn--check
                        ',engine
                        (lambda ()
+                         (setf (test-niwa-long-turn-eager test-niwa-long-turn--run) t)
                          (test-niwa-long-turn--batch 0)
                          (test-niwa-long-turn--batch 1)
+                         ;; Leave a batch that a seal could take from the Eval.
+                         (setf (test-niwa-long-turn-eager test-niwa-long-turn--run) nil)
+                         (test-niwa-long-turn--batch 2)
                          ;; gptel starts the calls of a batch last to first.
                          (apply #'test-niwa-long-turn--call
                                 (funcall (if (test-niwa-long-turn--gptel-p) #'reverse #'identity)
                                          (list (list "call-s" "eval" :expression test-niwa-long-turn--select)
                                                (list "call-h" "Probe" :name "nachher" :hold t))))
                          (test-niwa-long-turn--held "vorher")
+                         (setf (test-niwa-long-turn-eager test-niwa-long-turn--run) t)
                          (test-niwa-long-turn--idle)
                          (test-niwa-long-turn--answer "vorher")
                          (test-niwa-long-turn--held "nachher")
@@ -577,8 +608,8 @@ REQUESTS lists what the model received."
                                        (if (test-niwa-long-turn--gptel-p) :niwa-edit :niwa-native-edit)))
                          (test-niwa-long-turn--idle)
                          (test-niwa-long-turn--answer "nachher")
-                         (test-niwa-long-turn--batch 2)
                          (test-niwa-long-turn--batch 3)
+                         (test-niwa-long-turn--batch 4)
                          (test-niwa-long-turn--idle)
                          (test-niwa-long-turn--end "Fertig — 完"))))))
     (should (= 1 (test-niwa-long-turn--count "NOTIZ — ü語" control 'seed)))
@@ -631,7 +662,6 @@ REQUESTS lists what the model received."
                                          (test-niwa-long-turn-record test-niwa-long-turn--run)))))))
                    (test-niwa-long-turn--batch 0)
                    (test-niwa-long-turn--batch 1)
-                   (test-niwa-long-turn--idle)
                    (fail)
                    (cl-loop while (test-niwa-long-turn--retry-due-p) do
                      (test-niwa-long-turn--idle)
@@ -735,7 +765,7 @@ REQUESTS lists what the model received."
   gptel
   claude)
 
-;; Text arrives after a seal was prepared.
+;; Text arrives, or an edit is staged, after a seal was prepared.
 (niwa-deftest niwa-agent-conversation-save/long-turn-stale (:quiet t)
   (test-niwa-long-turn--check
    ',engine
@@ -743,8 +773,24 @@ REQUESTS lists what the model received."
      (test-niwa-long-turn--batch 0)
      (test-niwa-long-turn--batch 1)
      (test-niwa-long-turn--think "Denke — 思")
-     (test-niwa-long-turn--idle (lambda () (test-niwa-long-turn--think " dazwischen — 間")))
-     (test-niwa-long-turn--idle)
+     (cl-flet ((save (interleave)
+                 (niwa-agent-conversation-save (test-niwa-long-turn--invocation) t)
+                 (test-niwa-long-turn--idle interleave)))
+       (save (lambda () (test-niwa-long-turn--think " dazwischen — 間")))
+       ;; Staging an edit changes no text.
+       (if (test-niwa-long-turn--gptel-p)
+           (let* ((fsm (niwa-agent-invocation-runtime-fsm (test-niwa-long-turn--invocation)))
+                  (state (gptel-fsm-state fsm)))
+             (save (lambda () (setf (gptel-fsm-state fsm) 'TOOL)))
+             (setf (gptel-fsm-state fsm) state))
+         (let ((info (niwa-engine-info (test-niwa-long-turn--invocation))))
+           (save (lambda () (plist-put info :niwa-native-edit t)))
+           (plist-put info :niwa-native-edit nil)))
+       (save nil))
+     (when (test-niwa-long-turn-seal test-niwa-long-turn--run)
+       (pcase-let ((`(,after ,edited ,grown ,before)
+                    (seq-take (test-niwa-long-turn-parts test-niwa-long-turn--run) 4)))
+         (should (= before grown edited (1- after)))))
      (test-niwa-long-turn--say "Dann — 後")
      (test-niwa-long-turn--call (list "call-2" "Probe" :name "zwei"))
      (test-niwa-long-turn--end "Fertig — 完")))
@@ -761,10 +807,17 @@ REQUESTS lists what the model received."
                            (dotimes (n 3)
                              (test-niwa-long-turn--batch n #'look))
                            (test-niwa-long-turn--idle)
+                           ;; A call runs while the turn's start is sealed.  A run of calls
+                           ;; folds on each side of a cut by itself, so prose precedes it.
+                           (test-niwa-long-turn--say "Ich warte — 待\n")
+                           (test-niwa-long-turn--call (list "call-h" "Probe" :name "hält" :hold t))
+                           (test-niwa-long-turn--held "hält")
+                           (look)
+                           (test-niwa-long-turn--answer "hält")
                            (test-niwa-long-turn--end "Fertig — 完")
                            (look)))))))
-    (should (string-search "Fertig — 完" (alist-get 'view-4 control)))
-    (should (string-search "Schritt 0 — ä語" (alist-get 'view-4 control))))
+    (should (string-search "Fertig — 完" (alist-get 'view-5 control)))
+    (should (string-search "Schritt 0 — ä語" (alist-get 'view-5 control))))
   (engine)
   gptel
   claude)

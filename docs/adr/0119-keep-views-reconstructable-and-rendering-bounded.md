@@ -37,10 +37,19 @@ conversation or a retained child whose buffer body exceeds
 seal the prefix before the prompt of the oldest turn compaction would keep
 verbatim (`niwa-compact-evidence-tail-turns`, at least the newest turn). The cut snaps back to
 the start of its dialogue source and never passes a running execution row, nested calls included but not the parent's rows copied into a child, so
-no provider group, tool batch or live execution is split; a long turn overshoots
-until it settles. Unsent input, the newest turn and any running execution stay
+no provider group, tool batch or live execution is split. A long turn of the
+root overshoots until it settles. Unsent input, the newest turn and any running execution stay
 in the buffer. A running agent's start row may be sealed: views take its status
 from the session's saved agent entry, not from the row.
+
+A child also seals inside its running turn, from the deferred save two idle
+seconds after its last change. If the prompt cut leaves the tail over the
+threshold, the cut moves on to the newest closed tool batch that leaves 128 KiB
+live, or else to the one before the last batch. The verification against the
+uncut text is the same. While a tool runs or a context edit is staged the
+seal is held, and a change between preparation and commit aborts it, so a
+collision costs a skipped seal and never a refused edit. At most one child
+seals per idle period.
 
 A seal does not start a successor segment. The segment keeps its number, so
 root addresses (conversation, segment, character range) and the native
@@ -67,7 +76,7 @@ buffer. Without a receipt it compares only from the previous cut on: earlier
 parts are immutable and shared by both sides, so a seal's cost follows what it
 moves, not the segment's length. Any difference skips the seal and leaves the segment as it was. Each skip records
 `transcript-seal-skipped` telemetry with a consecutive count. A new skip
-reason is shown once through the diagnostics; a later settled turn tries
+reason is shown once through the diagnostics; a later save tries
 again, and a success resets the count.
 
 The part, its index, the rebased tail and the sidecar publish as one batch
@@ -781,7 +790,7 @@ seal would have detached Claude and changed every root address, so the
 same selection would no longer produce the same provider input. A cut at a
 settled prompt is a point where every earlier provider group and execution
 row is closed and the tail's projection can be checked against the uncut
-suffix. Mid-turn cuts would need open-group rebasing for no measured gain.
+suffix. Cuts inside a turn were left out, as no measurement asked for them.
 The first version cut at the newest prompt, so compaction could keep only
 that one turn verbatim; the cut now leaves the turns compaction preserves in
 the tail, at the cost of that much overshoot.
@@ -789,6 +798,17 @@ the tail, at the cost of that much overshoot.
 The threshold was 2 MiB at first. Replaying 490 turns of a real session, a seal
 took 0.2 s at 512 KiB against 0.7 s, and saves and seals together about a third
 less time than without sealing, for 13 seals instead of 2.
+
+Then measured sessions asked for cuts inside a turn, in children: 84 % of
+their transcript bytes sat in turns over 512 KiB, and the tails of live children
+had a median of 1.9 MiB and a maximum of 31.8 MiB. In a simulation, cuts at batch ends bring
+those to 340 KiB and 1.1 MiB. No open group needs rebasing, because the
+cut stays before the last closed batch. The root keeps prompt cuts: a prompt-index entry
+names one part for its turn's start and end, and Rewind, Fork and
+Claude's Retry rely on that. Holds for an adopted edit, a
+compaction in progress, gptel's Retry and Claude's relaunch were tried and
+dropped: with a seal in each of those windows the requests, transcript and
+view matched the uncut run.
 
 ### December 2026: stop after the reader pages
 

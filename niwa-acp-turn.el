@@ -270,16 +270,20 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                  (plist-get (niwa-engine-info request) :niwa-cancelled))))
          (can-prompt ()
            (and (not finished) (owned) (not (cancelled))))
+         (note-holds (change)
+           (setf (niwa-engine-info request)
+                 (plist-put (niwa-engine-info request) :niwa-acp-working
+                            (> (cl-incf holds change) 0))))
          (hold (complete)
            ;; A tool or hook in niwa, with its permission prompt, is no stall;
            ;; it may have side effects, so the prompt is no longer replayable.
            (let ((open t))
-             (cl-incf holds)
+             (note-holds 1)
              (when connection (niwa-acp-note-local-work connection t))
              (cl-labels ((release ()
                            (when open
                              (setq open nil)
-                             (cl-decf holds)
+                             (note-holds -1)
                              (when connection (niwa-acp-note-local-work connection)))))
                (cons (lambda (&rest args) (release) (apply complete args))
                      #'release))))

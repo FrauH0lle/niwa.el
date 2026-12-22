@@ -29,11 +29,22 @@
 ;; `niwa-compact-evidence'
 (autoload 'niwa-compact-evidence-agent-summary-bounds "niwa-compact-evidence")
 
+;; `niwa-engine'
+(autoload 'niwa-engine-info "niwa-engine")
+
+;; `gptel-request'
+(declare-function gptel-fsm-state "ext:gptel-request" (cl-x) t)
+
 ;; `niwa-agents'
 (declare-function niwa-agent-invocation-path "niwa-agents" (cl-x) t)
+(declare-function niwa-agent-invocation-runtime-fsm "niwa-agents" (cl-x) t)
+(declare-function niwa-agent-invocation-runtime-settled-p "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-agent-id "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-parent-data-buffer "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-transcript-relative-path "niwa-agents" (cl-x) t)
+
+;; `niwa-agent-conversation'
+(autoload 'niwa-agent-conversation-keep-response "niwa-agent-conversation")
 
 ;; `niwa-agent-control'
 (declare-function niwa-agent-record-conversation-buffer "niwa-agent-control" (cl-x) t)
@@ -427,6 +438,9 @@ naming why the tail would not reproduce the uncut sources and projection."
 Each seal costs time in proportion to the tail it cuts, and each save in
 proportion to the tail it leaves.")
 
+(defconst niwa-session-seal--live-bytes (* 128 1024)
+  "Encoded bytes that a cut inside a child's turn leaves live, if it can.")
+
 (defvar-local niwa-session-seal--skipped nil
   "Consecutive skipped seals as (COUNT . REASONS-ALREADY-REPORTED).")
 
@@ -455,7 +469,7 @@ reported once, so a seal that never succeeds cannot stay silent."
     (unless (member reason reported)
       (push reason reported)
       (niwa-diagnostic-message (niwa-diagnostic-scope session)
-                               "Transcript stays unsealed (%d settled turns): %s" count reason))
+                               "Transcript stays unsealed (%d attempts): %s" count reason))
     (setq niwa-session-seal--skipped (cons count reported))
     nil))
 
@@ -617,12 +631,27 @@ An agent's start row need not stay: its current status is saved separately."
 (defconst niwa-session-seal--running "a running execution precedes every settled prompt"
   "Reason for a seal without a cut before a running execution.")
 
+(defun niwa-session-seal--batch-cut (start limits)
+  "Return the newest end of a tool batch after START that may begin the tail.
+Leave `niwa-session-seal--live-bytes' live, or else at least the last
+batch, and never pass one of LIMITS.  Return nil without such an end."
+  (let* ((room (- (position-bytes (point-max)) niwa-session-seal--live-bytes))
+         (ends (cl-loop for ((_ _ finish) next) on (niwa-selection-groups start (point-max))
+                        while (and next (cl-every (lambda (limit) (<= (+ start finish) limit)) limits))
+                        collect (+ start finish))))
+    (or (cl-find-if (lambda (end) (<= (position-bytes end) room)) ends :from-end t)
+        (car (last ends)))))
+
 (defun niwa-session-seal--cut (buffer &optional after)
-  "Return the prompt start in BUFFER that may begin its tail, or a reason.
-The tail keeps the turns compaction preserves verbatim, at least one.
+  "Return the position in BUFFER that may begin its tail, or a reason.
+The tail keeps the turns compaction preserves verbatim, at least one.  When
+that leaves a child over the threshold, the cut moves on to a batch end.
 Prompts up to AFTER, a child's inherited copy, task and summary, are sealed."
   (with-current-buffer buffer
     (let* ((start (niwa-session-artifacts-content-start buffer))
+           (child (bound-and-true-p niwa--agent-invocation))
+           (edit (and child (plist-get (plist-get (niwa-engine-info child) :niwa-replacement-audit)
+                                       :edit)))
            (inherited (string-to-number
                        (or (org-entry-get (point-min) "NIWA_SEGMENT_TAIL_PROMPTS") "0")))
            (prompts (niwa-session-artifacts-collect-prompts buffer 1))
@@ -634,16 +663,38 @@ Prompts up to AFTER, a child's inherited copy, task and summary, are sealed."
            (starts (cl-loop for prompt in (cdr (butlast owned (1- (max 1 niwa-compact-evidence-tail-turns))))
                             collect (plist-get prompt :pos)))
            (newest (car (last starts)))
-           (limit (and newest (niwa-session-seal--live-limit start newest)))
-           (cut (car (last (if limit (cl-remove-if (lambda (at) (> at (car limit))) starts) starts)))))
+           (limit (and (or newest child)
+                       (niwa-session-seal--live-limit start (if child (point-max) newest))))
+           (cut (car (last (if limit (cl-remove-if (lambda (at) (> at (car limit))) starts) starts))))
+           (cut (or (and child
+                         (>= (- (position-bytes (point-max)) (position-bytes (or cut start)))
+                             niwa-session-seal-threshold)
+                         (niwa-session-seal--batch-cut
+                          (or cut after start)
+                          (delq nil (list (car limit)
+                                          ;; Claude's row for an edit goes there later.
+                                          (and edit (not (plist-get edit :shown))
+                                               (plist-get edit :marker))))))
+                    cut)))
       (setq niwa-session-seal--blocked
             (and limit (not cut) (cons (cdr limit) (copy-marker (car limit)))))
       (cond (cut) (limit niwa-session-seal--running)
             (t "no settled turn precedes the preserved tail")))))
 
+(defun niwa-session-seal--held-p (invocation)
+  "Return non-nil while INVOCATION's running turn needs its transcript uncut.
+Its running tools and a staged edit go on from the text they started with."
+  (and invocation
+       (not (niwa-agent-invocation-runtime-settled-p invocation))
+       (if-let* ((fsm (niwa-agent-invocation-runtime-fsm invocation)))
+           (not (memq (gptel-fsm-state fsm) '(WAIT TYPE MRETRY)))
+         (let ((info (niwa-engine-info invocation)))
+           (or (plist-get info :niwa-acp-working) (plist-get info :niwa-native-edit))))))
+
 (defun niwa-session-seal-turn (session buffer &optional invocation)
-  "Seal SESSION's BUFFER prefix after a settled save of an oversized tail.
-INVOCATION owns BUFFER when it is a retained child's transcript.
+  "Seal SESSION's BUFFER prefix after a save of an oversized tail.
+INVOCATION owns BUFFER when it is a retained child's transcript, whose turn
+may still run.
 Return the new part's logical name, or nil when nothing was sealed."
   (with-current-buffer buffer
     (save-restriction
@@ -652,11 +703,12 @@ Return the new part's logical name, or nil when nothing was sealed."
                  (eq invocation (bound-and-true-p niwa--agent-invocation))
                  ;; The internal representation is UTF-8 for every character a
                  ;; transcript can hold, so this is the encoded size.
-                 (>= (1- (position-bytes (point-max))) niwa-session-seal-threshold))
+                 (>= (1- (position-bytes (point-max))) niwa-session-seal-threshold)
+                 (not (niwa-session-seal--held-p invocation)))
         (let* ((tick (buffer-modified-tick))
                (task (and invocation (niwa-working-context--begin)))
                (cut (cond ((or (niwa-session-pending-publication session)
-                               (bound-and-true-p niwa--current-request))
+                               (and (not invocation) (bound-and-true-p niwa--current-request)))
                            "the session is busy")
                           ((niwa-session-seal--blocked-p session) niwa-session-seal--running)
                           ((and invocation (not task)) "the agent task heading is missing")
@@ -690,9 +742,9 @@ Return the new part's logical name, or nil when nothing was sealed."
                  session buffer (plist-put plan :tick tick)
                  (niwa-session-artifacts--acknowledged-mail session) invocation))))))))))
 
-(defun niwa-session-seal-settled-child (invocation)
-  "Seal settled INVOCATION's transcript prefix when its tail is oversized.
-A failure is reported as a skipped seal; the turn stays settled."
+(defun niwa-session-seal-child (invocation)
+  "Seal INVOCATION's transcript prefix when its tail is oversized.
+A failure is reported as a skipped seal and never reaches the turn."
   (when-let* ((session (niwa-agent-invocation-parent-session invocation))
               (buffer (niwa-agent-invocation-buffer invocation))
               ((buffer-live-p buffer))
@@ -728,15 +780,18 @@ batch retries the exact state in memory; any other failure restores it."
       (condition-case err
           (progn
             (niwa-session-artifacts-refresh-visited-file-modtime-or-error)
-            (unless (= (plist-get plan :tick) (buffer-modified-tick))
+            (unless (and (= (plist-get plan :tick) (buffer-modified-tick))
+                         ;; Staging an edit changes no text.
+                         (not (niwa-session-seal--held-p invocation)))
               (error "Transcript changed while sealing; retry"))
-            (unless invocation
+            (if invocation (niwa-agent-conversation-keep-response invocation)
               (setq checkpoint (niwa-session-checkpoint-capture session "/root" nil acknowledged)))
             (let ((inhibit-read-only t) (buffer-undo-list t))
               (setq applied t)
-              (delete-region (point-min) cut)
+              ;; Markers in the prefix collapse to the body's start.
               (goto-char (point-min))
-              (insert drawer))
+              (insert drawer)
+              (delete-region (point) (+ (length drawer) cut)))
             (unless (eq buffer-undo-list t) (setq buffer-undo-list nil))
             (unless (niwa-session-seal--same-text-p tail (buffer-string))
               (error "Sealed tail does not reproduce the transcript"))

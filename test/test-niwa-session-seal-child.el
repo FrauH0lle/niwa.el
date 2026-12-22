@@ -14,6 +14,7 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-session-seal-test-support"))
 (require 'niwa-agent-control)
+(require 'niwa-agent-conversation)
 (require 'niwa-chat)
 (require 'niwa-models)
 (require 'niwa-recovery)
@@ -96,7 +97,7 @@ CHILD holds inherited history, the task and four turns."
    (lambda (session _parent child inv)
      (with-current-buffer child
        (let ((uncut (test-niwa-session-seal-child--projection))
-             (part (niwa-session-seal-settled-child inv))
+             (part (niwa-session-seal-child inv))
              (artifacts (test-niwa-session-seal-child--artifacts session)))
          (should (equal part (test-niwa-session-seal-child--name inv 1 1)))
          (should (assoc (test-niwa-session-seal-child--name inv 1 1 t) artifacts))
@@ -148,7 +149,7 @@ A sealed resolution lists only its tail's sources."
          (test-niwa-session-seal-child--turns child 4 (+ 4 after))
          (let ((control (test-niwa-session-seal-child--request inv))
                (niwa-compact-evidence-tail-turns 1))
-           (should (niwa-session-seal-settled-child inv))
+           (should (niwa-session-seal-child inv))
            (should (eq (zerop after)
                        (not (niwa-transcript-audit-facts 'receipt))))
            (test-niwa-session-seal-child--same-request control (test-niwa-session-seal-child--request inv))
@@ -159,7 +160,7 @@ A sealed resolution lists only its tail's sources."
            (test-niwa-session-seal-child--turns child 10 13)
            (test-niwa-session-seal-child--save inv)
            (let ((grown (test-niwa-session-seal-child--request inv)))
-             (should (niwa-session-seal-settled-child inv))
+             (should (niwa-session-seal-child inv))
              (should (= 2 (length (niwa-selection-sealed-parts))))
              (test-niwa-session-seal-child--same-request grown (test-niwa-session-seal-child--request inv)))
            (ignore session)))))))
@@ -177,7 +178,7 @@ A sealed resolution lists only its tail's sources."
    (lambda (_session parent child inv)
      (with-current-buffer child
        (let ((history (niwa-agent-conversation-project-history child)))
-         (should (niwa-session-seal-settled-child inv))
+         (should (niwa-session-seal-child inv))
          (should (equal history (niwa-agent-conversation-project-history child)))
          (let* ((frame niwa-selection-sealed)
                 (projection (test-niwa-session-seal-child--projection))
@@ -205,7 +206,7 @@ A sealed resolution lists only its tail's sources."
                      (niwa-collaboration--agent-fetch-records room child path segment)))
             (uncut (funcall fetch)))
        (should (cl-find "Frage 1 ü" uncut :key (lambda (r) (plist-get r :text)) :test #'equal))
-       (should (niwa-session-seal-settled-child inv))
+       (should (niwa-session-seal-child inv))
        (should (equal uncut (funcall fetch)))
        (let ((reads niwa-session-seal-reads))
          (should (equal uncut (funcall fetch)))
@@ -214,7 +215,7 @@ A sealed resolution lists only its tail's sources."
        (test-niwa-session-seal-child--turns child 4 8)
        (test-niwa-session-seal-child--save inv)
        (let ((grown (funcall fetch)))
-         (should (niwa-session-seal-settled-child inv))
+         (should (niwa-session-seal-child inv))
          (should (equal grown (funcall fetch)))
          (let ((restored (niwa-agent-conversation-hydrate
                           (copy-sequence inv) parent (test-niwa-session-seal-child--path inv) t))
@@ -248,8 +249,8 @@ A sealed resolution lists only its tail's sources."
                     (lambda (&rest _) (cl-incf prepares) "forced mismatch"))
                    ((symbol-function 'niwa-diagnostic-message)
                     (lambda (_scope format &rest args) (push (apply #'format format args) messages))))
-           (should-not (niwa-session-seal-settled-child inv))
-           (should-not (niwa-session-seal-settled-child inv)))
+           (should-not (niwa-session-seal-child inv))
+           (should-not (niwa-session-seal-child inv)))
          (should (equal (car niwa-session-seal--skipped) 2))
          (should (= 1 prepares))
          (should (= 1 (length messages)))
@@ -257,7 +258,7 @@ A sealed resolution lists only its tail's sources."
          (should-not niwa-selection-sealed)
          (test-niwa-session-seal-child--turns child 4 5)
          (test-niwa-session-seal-child--save inv)
-         (should (niwa-session-seal-settled-child inv))
+         (should (niwa-session-seal-child inv))
          (should niwa-selection-sealed)
          (should-not niwa-session-seal--skipped))))))
 
@@ -295,15 +296,15 @@ A sealed resolution lists only its tail's sources."
                    ;; The child's own command holds the cut and stays live.
                    (should (equal '("c1") (archived :live)))
                    (should (equal '("p1") (archived :completed)))
-                   (should (niwa-session-seal-settled-child inv))
+                   (should (niwa-session-seal-child inv))
                    (should-not (string-search "x1" (buffer-string)))
                    (should (string-search ":execution-id \"x2\" :state running" (buffer-string)))
                    (should (equal '("c1") (archived :live)))
-                   (should-not (niwa-session-seal-settled-child inv))
+                   (should-not (niwa-session-seal-child inv))
                    (should (niwa-tool-render-data-update child "c1" '(:state completed :live-execution-p nil)))
                    (setq live nil)
                    (test-niwa-session-seal-child--save inv)
-                   (should (niwa-session-seal-settled-child inv))
+                   (should (niwa-session-seal-child inv))
                    (should-not (string-search "x2" (buffer-string)))
                    (should-not (archived :live))))
              (test-niwa-session-seal-child--kill inv child)))))))
@@ -355,7 +356,7 @@ A sealed resolution lists only its tail's sources."
                 (test-niwa-session-seal-child--turns restored 5 12)
                 (test-niwa-session-seal-child--save inv)
                 (should-not (archived :live))
-                (should (niwa-session-seal-settled-child inv))
+                (should (niwa-session-seal-child inv))
                 (should-not (string-search "x1" (buffer-string)))))
           (when (buffer-live-p restored) (test-niwa-session-seal-child--kill inv restored))
           (when (buffer-live-p root) (test-niwa-session-persistence--release-and-kill root session))
@@ -374,7 +375,7 @@ A sealed resolution lists only its tail's sources."
        (let ((control (plist-get (niwa-compact-evidence-select
                                   (niwa-compact-target-agent-target inv) (point-max) t)
                                  :content)))
-       (should (niwa-session-seal-settled-child inv))
+       (should (niwa-session-seal-child inv))
        (let* ((path (test-niwa-session-seal-child--path inv))
               (archive (concat (string-remove-suffix ".chat.org" path) ".compact-0001.chat.org"))
               (parts (cl-loop for (name . _) in (test-niwa-session-seal-child--artifacts session)
@@ -405,7 +406,7 @@ A sealed resolution lists only its tail's sources."
          (test-niwa-session-seal-child--turns child 20 24)
          (test-niwa-session-seal-child--save inv)
          (let ((projection (test-niwa-session-seal-child--projection)))
-           (should (equal (niwa-session-seal-settled-child inv)
+           (should (equal (niwa-session-seal-child inv)
                           (test-niwa-session-seal-child--name inv 2 1)))
            (should (niwa-session-seal--same-text-p projection (test-niwa-session-seal-child--projection))))))))))
 
@@ -419,7 +420,7 @@ SETUP is called with the child's invocation in its buffer."
          (funcall setup inv)
          (test-niwa-session-seal-child--save inv)
          (when seal
-           (should (niwa-session-seal-settled-child inv))
+           (should (niwa-session-seal-child inv))
            (should-not (string-search "Antwort 0" (buffer-string))))
          (let* ((target (niwa-compact-target-agent-target inv))
                 (content (plist-get (niwa-compact-evidence-select target (point-max) t) :content)))
@@ -486,7 +487,7 @@ SETUP is called with the child's invocation in its buffer."
          (test-niwa-session-seal-child--save inv)
          (let ((control (evidence)))
            (should-not (string-search "ALTER-SKILL-TEXT" control))
-           (should (niwa-session-seal-settled-child inv))
+           (should (niwa-session-seal-child inv))
            (should-not (niwa-compact-evidence-agent-summary-bounds inv))
            (should (equal control (evidence)))))))))
 
@@ -506,9 +507,25 @@ SETUP is called with the child's invocation in its buffer."
                     (lambda (&rest args)
                       (with-current-buffer child (save-excursion (goto-char (point-max)) (insert "x")))
                       (apply assert args))))
-           (should-not (niwa-session-seal-settled-child inv)))
+           (should-not (niwa-session-seal-child inv)))
          (should-not niwa-selection-sealed)
          (should (equal offset (plist-get (funcall entry) :task-offset))))))))
+
+(niwa-deftest niwa-agent-conversation--write-idle ()
+  ,test
+  (test)
+  :doc "of several children's saves due together only one seals"
+  (let* ((niwa-agent-conversation--sealed-at 0) sealed
+         (first (niwa-agent-invocation--create)) (second (niwa-agent-invocation--create)))
+    (cl-letf (((symbol-function 'niwa-agent-conversation--write) #'always)
+              ((symbol-function 'niwa-session-seal-child) (lambda (inv) (push inv sealed))))
+      (niwa-agent-conversation--write-idle first)
+      (niwa-agent-conversation--write-idle second)
+      (should (equal sealed (list first)))
+      ;; The next idle run is another child's turn.
+      (setq niwa-agent-conversation--sealed-at (- (float-time) niwa-agent-conversation-save-debounce 1))
+      (niwa-agent-conversation--write-idle second)
+      (should (equal sealed (list second first))))))
 
 (niwa-deftest niwa-session-seal-child-prune ()
   ,test
@@ -569,12 +586,12 @@ SETUP is called with the child's invocation in its buffer."
            (progn
              ;; The surviving child seals, compacts and seals its next epoch.
              (with-current-buffer child
-               (should (niwa-session-seal-settled-child inv))
+               (should (niwa-session-seal-child inv))
                (niwa-compact-target-call (niwa-compact-target-agent-target inv)
                                          :apply "Zusammenfassung — ü" nil nil nil)
                (test-niwa-session-seal-child--turns child 20 24)
                (test-niwa-session-seal-child--save inv)
-               (should (niwa-session-seal-settled-child inv)))
+               (should (niwa-session-seal-child inv)))
              (with-current-buffer parent
                (insert (niwa--format-hook-audit-record
                         (list :type 'fork-point :fork-point-id "fork-1" :cum-turn 1)))
@@ -583,7 +600,7 @@ SETUP is called with the child's invocation in its buffer."
              ;; A child of the next turn seals too.
              (setq pruned (test-niwa-session-seal-child--spawn session parent "pruned" 2 other))
              (with-current-buffer other
-               (should (niwa-session-seal-settled-child pruned)))
+               (should (niwa-session-seal-child pruned)))
              (with-current-buffer parent
                (setf (niwa-session-turn-count session) 2)
                (niwa-session-artifacts-save session parent t))
@@ -637,7 +654,7 @@ SETUP is called with the child's invocation in its buffer."
             (history (niwa-agent-conversation-project-history child))
             restored reopened)
        (with-current-buffer child
-         (should (niwa-session-seal-settled-child inv)))
+         (should (niwa-session-seal-child inv)))
        (should (eq 'committed (plist-get (niwa-session-save-as-run session parent "copy" "copy" destination)
                                          :status)))
        (test-niwa-session-persistence--release-and-kill parent session)
@@ -681,7 +698,7 @@ SETUP is called with the child's invocation in its buffer."
        (setf (niwa-session-turn-count session) 1)
        (niwa-session-artifacts-save session parent t))
      (with-current-buffer child
-       (should (niwa-session-seal-settled-child inv))
+       (should (niwa-session-seal-child inv))
        (let* ((path (test-niwa-session-seal-child--path inv))
               (history (niwa-agent-conversation-project-history child))
               (forked (cl-letf (((symbol-function 'niwa--run-session-start-hooks) #'ignore)
@@ -713,7 +730,7 @@ SETUP is called with the child's invocation in its buffer."
         (progn
           (mapc (lambda (path) (set-file-modes path #o500)) directories)
           (niwa-test--with-captured-diagnostics nil
-            (should-not (niwa-session-seal-settled-child inv))))
+            (should-not (niwa-session-seal-child inv))))
       (mapc (lambda (path) (set-file-modes path #o700)) directories))
     (should-not niwa-session-seal--skipped)
     (should (niwa-session-pending-publication session))
@@ -798,7 +815,7 @@ SETUP is called with the child's invocation in its buffer."
                       reads)
                  (should (string-search "Frage 0 ü" uncut))
                  (with-current-buffer child
-                   (should (niwa-session-seal-settled-child inv)))
+                   (should (niwa-session-seal-child inv)))
                  :doc "the tail renders without reading a part"
                  (setq reads niwa-session-seal-reads)
                  (goto-char (point-max))

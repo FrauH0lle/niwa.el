@@ -95,7 +95,7 @@
       (test-niwa-session-seal-executions--turns 1 7)
       (should (niwa-agent-conversation-save invocation))
       (when seal
-        (let ((niwa-session-seal-threshold 10)) (should (niwa-session-seal-settled-child invocation)))
+        (let ((niwa-session-seal-threshold 10)) (should (niwa-session-seal-child invocation)))
         (should-not (string-search "x0" (buffer-string))))
       (setf (niwa-engine-info invocation) (list :buffer agent-buffer :position (point-max-marker)))
       (goto-char (point-max))

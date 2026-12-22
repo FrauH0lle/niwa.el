@@ -3047,7 +3047,8 @@ CONTINUATION-P appends an already-started assistant turn without a new header."
                 (and decorate-variants
                      (niwa-view--conversation-variant-button
                       data-buf turn-start turn-end variant-session))
-                continuation-p)))
+                (or continuation-p
+                    (niwa-view-render-continued-p data-buf turn-start)))))
             ;; Trailing separator: a rule closes an assistant turn, a plain
             ;; spacer follows any other turn that rendered something.
             (cond
@@ -4365,11 +4366,12 @@ list added to the heading's text."
                niwa-view-collapsed nil)
              extra))))
 
-(defun niwa-view--live-turn-needs-header-p (start end _data-buf)
+(defun niwa-view--live-turn-needs-header-p (start end data-buf)
   "Return non-nil when running calls at END need an `Assistant' heading.
 START..END is the in-flight turn's rendering.  The heading is missing
 when no turn heading precedes END there, or the last one belongs to
-another role, such as a mailbox delivery."
+another role, such as a mailbox delivery.  A turn whose start is sealed
+has its heading above START."
     (let ((pos start) last)
       (while (and (< pos end)
                   (setq pos (text-property-any pos end 'niwa-view-type
@@ -4378,8 +4380,12 @@ another role, such as a mailbox delivery."
               pos (or (next-single-property-change
                        pos 'niwa-view-type nil end)
                       end)))
-      (not (and last (eq (get-text-property last 'niwa-view-turn-role)
-                         'assistant)))))
+      (not (if last
+               (eq (get-text-property last 'niwa-view-turn-role) 'assistant)
+             (and (markerp niwa-view--data-turn-start)
+                  (eq data-buf (marker-buffer niwa-view--data-turn-start))
+                  (niwa-view-render-continued-p
+                   data-buf (marker-position niwa-view--data-turn-start)))))))
 
 (defun niwa-view-render-inherit-context (view)
   "Use VIEW's decoration environment in a private projection buffer."

@@ -108,6 +108,15 @@ in one integer order; live positions stay unchanged."
       (and (<= (+ shift (plist-get turn :start)) position)
            (< position (+ shift (plist-get turn :end)))))))
 
+(defun niwa-view-render-continued-p (buffer position)
+  "Return non-nil when text before POSITION in BUFFER is all in sealed parts.
+An assistant turn starting there is the rest of one that a seal cut."
+  (with-current-buffer buffer
+    (and (> (niwa-selection-base) 0)
+         (string-blank-p
+          (buffer-substring-no-properties
+           (min position (niwa-session-artifacts-content-start buffer)) position)))))
+
 (defun niwa-view-render-source-offset (source)
   "Return the shift of rendered SOURCE coordinates into the displayed order."
   (if (markerp (car-safe source)) (niwa-view-render-source-shift (marker-buffer (car source))) 0))

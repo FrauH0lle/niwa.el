@@ -1606,7 +1606,7 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
               (assign (format "AUFTRAG-%d — ü" (1+ i)))
               (settle (- 3 i)))
             (let ((niwa-session-seal-threshold 10))
-              (should (niwa-session-seal-settled-child
+              (should (niwa-session-seal-child
                        (buffer-local-value 'niwa--agent-invocation conversation))))
             (assign "AUFTRAG-4 — ü")
             (settle 0))

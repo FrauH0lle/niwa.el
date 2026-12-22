@@ -45,7 +45,7 @@
   (test-niwa-seal-matrix--save session inv)
   (when seal
     (let ((niwa-session-seal-threshold 10))
-      (should (if inv (niwa-session-seal-settled-child inv)
+      (should (if inv (niwa-session-seal-child inv)
                 (niwa-session-seal-turn session (current-buffer)))))))
 
 (defun test-niwa-seal-matrix--prompt (inv text &optional description snapshot)
