@@ -15,6 +15,7 @@
 (require 'niwa-chat)
 (require 'niwa-execution)
 (require 'niwa-notes)
+(require 'niwa-compact-target)
 (require 'niwa-session-rewind)
 (require 'niwa-session-rewind-review)
 (require 'niwa-session-artifacts)
@@ -2264,6 +2265,91 @@ them are set, so the committing save keeps them."
               session buffer "forking"))))
       (when (buffer-live-p buffer)
         (kill-buffer buffer)))))
+
+
+(niwa-deftest niwa-session-rewind--prune-remote-rewind-staging ()
+  ,test
+  (test)
+  :doc "keeps every file of a surviving child and drops a pruned child's"
+  (let* ((root (make-temp-file "niwa-prune-" t))
+         (candidate
+          (niwa-session--create
+           :agent-transcripts
+           '(("kept" :agent-path "/kept" :path "agents/kept.chat.org"))))
+         (files '("agents/kept.chat.org" "agents/kept.compact-0001.chat.org"
+                  "agents/kept.e0001p0001.sealed.org"
+                  "agents/kept.e0001p0001.index.eld"
+                  "agents/gone.chat.org" "agents/gone.compact-0001.chat.org"
+                  "agents/gone.e0001p0001.sealed.org")))
+    (unwind-protect
+        (progn
+          (make-directory (file-name-concat root "agents"))
+          (dolist (file files)
+            (write-region file nil (file-name-concat root file) nil 'silent))
+          (niwa-session-rewind--prune-remote-rewind-staging
+           candidate '(:segment 1) root)
+          (should (equal '("agents/kept.chat.org"
+                           "agents/kept.compact-0001.chat.org"
+                           "agents/kept.e0001p0001.index.eld"
+                           "agents/kept.e0001p0001.sealed.org")
+                         (sort (mapcar (lambda (path)
+                                         (file-relative-name path root))
+                                       (directory-files-recursively root ".*"))
+                               #'string<))))
+      (delete-directory root t))))
+
+
+(niwa-deftest niwa-session-rewind--stage-rewind ()
+  ,test
+  (test)
+  :doc "keeps a surviving child's archives through a real Rewind and drops a pruned child's"
+  (let* ((fixture (test-niwa-session-persistence--make-fork-ready))
+         (session (plist-get fixture :session))
+         (buffer (plist-get fixture :buffer))
+         (save-path (niwa-session-save-path session))
+         (live "agents/eligible.chat.org")
+         (kept (list live "agents/eligible.compact-0001.chat.org"
+                     "agents/eligible.compact-0002.chat.org")))
+    (unwind-protect
+        (progn
+          ;; "eligible" survives (parent turn 2); "future" is pruned (turn 3).
+          (niwa-session-publication-publish
+           session
+           (list (list :path (file-name-concat
+                              save-path (nth 2 kept))
+                       :content "second archive\n")
+                 (list :path (file-name-concat
+                              save-path "agents/future.compact-0001.chat.org")
+                       :content "pruned archive\n"))
+           t)
+          (niwa-session-artifacts-save session buffer nil t)
+          (niwa-session-rewind--commit-rewind
+           session buffer
+           '(:segment 2 :fork-point-id "fixture-fork"
+             :turn 1 :file-turn 1 :cum-turn 2)
+           'after nil)
+          (let ((head (mapcar #'car
+                              (plist-get
+                               (niwa-session-publication-read save-path)
+                               :artifacts))))
+            (should (equal kept
+                           (sort (seq-filter
+                                  (lambda (name)
+                                    (string-prefix-p "agents/" name))
+                                  head)
+                                 #'string<))))
+          (with-temp-buffer
+            (setq buffer-file-name (file-name-concat save-path live))
+            (should (equal '(1 2 nil)
+                           (mapcar
+                            (lambda (segment) (plist-get segment :number))
+                            (niwa-session-artifacts-transcript-segments
+                             session (current-buffer) t)))))
+          (should (equal (file-name-concat
+                          save-path "agents/eligible.compact-0003.chat.org")
+                         (niwa-compact-target--agent-archive-path
+                          session (file-name-concat save-path live)))))
+      (test-niwa-session-persistence--cleanup-fork-fixture fixture))))
 
 
 (provide 'test-niwa-session-rewind)

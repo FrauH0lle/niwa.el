@@ -3486,7 +3486,9 @@ remain valid because rename changes neither the ID nor the directory.
 
 ### Agent transcripts
 
-Retained-agent transcript files live under `agents/`. The sidecar's
+Retained-agent transcript files live under `agents/`. Rewind keeps every
+file named after a surviving child's transcript, including its compaction
+archives, which hold its earlier epochs and number the live one. The sidecar's
 `:agent-transcripts` alist records presentation metadata for handles and
 terminal transcript inspection: status, counts, timing, reason, and verdict.
 Per-tool activity history is not persisted; it had no reader and made up a

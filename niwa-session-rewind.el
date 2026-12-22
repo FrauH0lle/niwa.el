@@ -893,10 +893,12 @@ STAGING-PATH is created when absent."
   "Remove post-target artifacts from CANDIDATE's STAGING-PATH snapshot.
 TARGET identifies the retained segment and turn."
   (let ((target-segment (plist-get target :segment))
-        (agents
+        (stems
          (delq nil
                (mapcar
-                (lambda (entry) (plist-get (cdr entry) :path))
+                (lambda (entry)
+                  (when-let* ((path (plist-get (cdr entry) :path)))
+                    (string-remove-suffix ".chat.org" path)))
                 (niwa-session-agent-transcripts candidate)))))
     (dolist (path (directory-files-recursively staging-path ".*"))
       (let ((logical (file-relative-name path staging-path)))
@@ -907,7 +909,12 @@ TARGET identifies the retained segment and turn."
                   (> (string-to-number (match-string 1 logical))
                      target-segment))
              (and (string-prefix-p "agents/" logical)
-                  (not (member logical agents)))
+                  ;; A surviving child owns every file named after its
+                  ;; transcript stem: archives, sealed parts and indexes.
+                  (not (cl-some
+                        (lambda (stem)
+                          (string-prefix-p (concat stem ".") logical))
+                        stems)))
              (string-prefix-p "plans/" logical)
              (or (member logical '(".lock" ".lease" ".publications"
                                   ".recovery"))
