@@ -209,24 +209,29 @@ This command does not start a model request or resume a paused Goal."
   "Report OWNER's edits that did not apply, now that its turn ended in BUFFER.
 A mid-turn refusal waits for this: the transcript was still streaming.  An
 edit still staged without a confirmed restart is dropped; only root edits
-notify SESSION's next root prompt.  Return non-nil when one was dropped."
+notify SESSION's next root prompt, and a refusal only if its turn event was
+never delivered.  Return non-nil when a staged edit was dropped."
   (let ((info (niwa-engine-info owner)) (live (buffer-live-p buffer)))
-    (when-let* ((failed (plist-get info :niwa-native-edit-failed)))
-      (setf (niwa-engine-info owner) (plist-put info :niwa-native-edit-failed nil))
-      (when live (with-current-buffer buffer (niwa-working-context-insert-audit failed))))
-    (when (and (plist-get (niwa-engine-info owner) :niwa-native-edit)
-               (not (plist-get (niwa-engine-info owner) :niwa-native-restart)))
-      (setf (niwa-engine-info owner) (plist-put (niwa-engine-info owner) :niwa-native-edit nil))
-      (when live
-        (with-current-buffer buffer
-          (niwa-working-context-insert-audit
-           (niwa-working-context-failed-audit "the turn ended without a confirmed stop" t))))
-      ;; The turn is over; a turn event would not cross into the next admission.
-      (unless (niwa-agent-invocation-p owner)
-        (unless (member niwa-claude-code--edit-missed-note (niwa-session-pending-reminders session))
-          (niwa-session-enqueue-pending-reminder session niwa-claude-code--edit-missed-note))
-        (niwa-session-ensure-reminder session (niwa-reminders-make-pending-events)))
-      t)))
+    (cl-flet ((miss ()
+                ;; The turn is over; a turn event would not cross into the next admission.
+                (unless (niwa-agent-invocation-p owner)
+                  (unless (member niwa-claude-code--edit-missed-note (niwa-session-pending-reminders session))
+                    (niwa-session-enqueue-pending-reminder session niwa-claude-code--edit-missed-note))
+                  (niwa-session-ensure-reminder session (niwa-reminders-make-pending-events)))))
+      (when-let* ((failed (plist-get info :niwa-native-edit-failed)))
+        (setf (niwa-engine-info owner) (plist-put info :niwa-native-edit-failed nil))
+        (when live (with-current-buffer buffer (niwa-working-context-insert-audit failed)))
+        (unless (eq failed (plist-get (niwa-engine-info owner) :niwa-native-edit-heard))
+          (miss)))
+      (when (and (plist-get (niwa-engine-info owner) :niwa-native-edit)
+                 (not (plist-get (niwa-engine-info owner) :niwa-native-restart)))
+        (setf (niwa-engine-info owner) (plist-put (niwa-engine-info owner) :niwa-native-edit nil))
+        (when live
+          (with-current-buffer buffer
+            (niwa-working-context-insert-audit
+             (niwa-working-context-failed-audit "the turn ended without a confirmed stop" t))))
+        (miss)
+        t))))
 
 (defun niwa-claude-code--native-restart (request session buffer history record outcome
                                                  prompt-start segment system)

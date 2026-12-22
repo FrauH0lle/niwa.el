@@ -614,19 +614,23 @@ scan-free counterpart of the transcript the next batch is still extending."
 
 (defun niwa-claude-code--drop-ineligible-edit (request)
   "Drop REQUEST's staged edit when this boundary cannot restart for it.
-The model learns it did not apply, before context is prepared; a stop already
-under way, or a confirmed restart, keeps its edit for settlement."
-  (let ((info (niwa-engine-info request)))
+The model learns it did not apply, before context is prepared, and delivery
+marks the refusal heard; a stop already under way, or a confirmed restart,
+keeps its edit for settlement."
+  (let ((info (niwa-engine-info request))
+        (failed (niwa-working-context-failed-audit "this tool boundary cannot restart the conversation" t)))
     (when (and (plist-get info :niwa-native-edit)
                (not (plist-get info :niwa-native-stop))
                (not (plist-get info :niwa-native-restart))
                (not (niwa-claude-code--native-restart-eligible-p request)))
       (setf (niwa-engine-info request)
-            (plist-put (plist-put info :niwa-native-edit nil) :niwa-native-edit-failed
-                       (niwa-working-context-failed-audit "this tool boundary cannot restart the conversation" t)))
+            (plist-put (plist-put info :niwa-native-edit nil) :niwa-native-edit-failed failed))
       (niwa-reminders-queue-turn-event
        (plist-get info :buffer) 'working-context
-       "The working context edit did not apply. Context is unchanged."))))
+       "The working context edit did not apply. Context is unchanged."
+       (lambda ()
+         (setf (niwa-engine-info request)
+               (plist-put (niwa-engine-info request) :niwa-native-edit-heard failed)))))))
 
 (defun niwa-claude-code--note-native-compaction (owner notification)
   "Forbid edits if NOTIFICATION reports compaction of OWNER's native history.

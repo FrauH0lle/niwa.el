@@ -1151,6 +1151,33 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
     (let ((next (car (last (niwa-claude-code-rollover-test--prompts trace "middle")))))
       (should (= 1 (niwa-claude-code-rollover-test--count "edit did not apply" next)))))
 
+  :doc "a refused edit is announced once, even when its turn ends early"
+  (dolist (mode '(end continue))
+    (ert-info ((format "mode=%S" mode))
+      (niwa-claude-code-rollover-test--with
+          (list (cons "original" niwa-claude-code-rollover-test--stopping)
+                (cons "original" '((responseText . "ANSWER-Q2") (terminalReasons . t))))
+        (let ((decide (symbol-function 'niwa-claude-code--native-restart-stop)))
+          (cl-letf (((symbol-function 'niwa-claude-code--native-restart-stop)
+                     (lambda (owner)
+                       ;; A Goal pause ends the turn during the batch that staged the edit.
+                       (when (and (eq mode 'end) (plist-get (niwa-engine-info owner) :niwa-native-edit))
+                         (niwa-turn-end-at-boundary owner 'test))
+                       (funcall decide owner)))
+                    ((symbol-function 'niwa-claude-code--native-restart-eligible-p)
+                     (if (eq mode 'end) (symbol-function 'niwa-claude-code--native-restart-eligible-p)
+                       #'ignore)))
+            (send "QUESTION-Q1 work")))
+        (should (equal '(("session/new" "original")) (niwa-claude-code-rollover-test--opens trace)))
+        (should (equal '("this tool boundary cannot restart the conversation")
+                       (mapcar (lambda (row) (plist-get (plist-get row :record) :reason))
+                               (niwa-transcript-audit-buffer-spans 'working-context-edit))))
+        (send "QUESTION-Q2 next")
+        (let ((next (car (last (niwa-claude-code-rollover-test--prompts trace "original")))))
+          (should (string-search "QUESTION-Q2" next))
+          (should (= (if (eq mode 'end) 1 0)
+                     (niwa-claude-code-rollover-test--count "edit did not apply" next)))))))
+
   :doc "a replacement can compact natively and the next turn can edit again"
   (niwa-claude-code-rollover-test--with
       (list (cons "original" niwa-claude-code-rollover-test--stopping)
