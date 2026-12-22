@@ -113,8 +113,12 @@ splicing, before late deliveries, and SIZE the original request size."
   "The `niwa-working-context-edit' awaiting this buffer's next response.")
 
 (defun niwa-working-context--begin ()
-  "Return the start of owned history, never an inherited transcript."
-  (if niwa--agent-invocation (niwa-compact-evidence-agent-task-heading) (point-min)))
+  "Return the start of owned history, never an inherited transcript.
+A child whose task heading is sealed holds only owned history."
+  (if niwa--agent-invocation
+      (or (niwa-compact-evidence-agent-task-heading)
+          (and (plist-get niwa-selection-sealed :task) (point-min)))
+    (point-min)))
 
 (defun niwa-working-context--live-eval-p (tools)
   "Return non-nil if TOOLS offer Niwa's live Eval."

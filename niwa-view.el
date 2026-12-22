@@ -100,7 +100,7 @@
 (declare-function niwa-session-artifacts-read-segment
                   "niwa-session-artifacts" (session number))
 (declare-function niwa-session-artifacts-read-transcript-segment
-                  "niwa-session-artifacts" (session descriptor))
+                  "niwa-session-artifacts" (session descriptor &optional paged))
 (declare-function niwa-session-artifacts-segment-summary-bounds
                   "niwa-session-artifacts" ())
 (autoload 'niwa-session-artifacts--segment-tail-prompt-count

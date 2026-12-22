@@ -31,6 +31,9 @@
 ;; `gptel'
 (declare-function gptel-backend-name "ext:gptel" (backend))
 
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-settled-child "niwa-session-seal")
+
 ;; `niwa-agent-conversation'
 (declare-function niwa-agent-conversation-fenced-p
                   "niwa-agent-conversation" (invocation))
@@ -2237,6 +2240,8 @@ shared cleanup, staging or publication touches the record's current turn."
     (setf (niwa-agent-invocation-runtime-settled-p invocation) t
           (niwa-agent-invocation-runtime-pending-response invocation) nil)
     (niwa-agent-runtime-release-turn invocation)
+    (unless retire-p
+      (niwa-session-seal-settled-child invocation))
     (when session
       (niwa-telemetry-record
        session 'agent-settled

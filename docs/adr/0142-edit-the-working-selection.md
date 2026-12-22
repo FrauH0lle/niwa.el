@@ -201,8 +201,8 @@ intact. Record a changed user input alongside its authored source when Niwa
 observes the transformation at dispatch. Rewrites inside a native provider
 are not observable. Migration does not invent these variants.
 
-Positions count characters from the start of the segment body, not from the
-buffer, so they survive a [seal](0119-keep-views-reconstructable-and-rendering-bounded.md#seal-source-without-summarizing-it).
+Positions count characters from the start of the segment body, or a child
+epoch's, not from the buffer, so they survive a [seal](0119-keep-views-reconstructable-and-rendering-bounded.md#seal-source-without-summarizing-it).
 A receipt made after a seal names the sealed prefix as one source count and
 the digest of the proof chain at a part boundary, followed by full proofs for
 the remaining parts. A receipt made before the seal keeps its full proof list
@@ -252,8 +252,8 @@ Native checkpoints bind a transcript epoch to the latest published receipt
 on either engine. Within that epoch the verified receipt must match: losing
 the newest edit cannot revive an earlier selection. Use the source address's
 segment number for the epoch. Any forward root rotation, even a blank Plan
-handoff, retires the old requirement. A seal keeps the segment number
-and therefore the epoch. A child needs both a newer archive
+handoff, retires the old requirement. A seal keeps the segment number, or a
+child's archive number, and therefore the epoch. A child needs both a newer archive
 number and a producer-owned summary. Fork and Rewind keep the boundary at
 the cutoff; a future segment cannot authorize an earlier transcript.
 

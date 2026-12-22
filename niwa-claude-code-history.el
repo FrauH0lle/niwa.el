@@ -321,8 +321,9 @@ Reading images and preparing the final prompt can both yield to edits."
                          (equal (cadr required) (niwa-selection-digest receipt)))
                     (and (< (car required) epoch)
                          (or (not child)
-                             (when-let* ((start (niwa-compact-evidence-agent-task-heading)))
-                               (car (niwa-transcript-summary-source start t))))))
+                             (if-let* ((start (niwa-compact-evidence-agent-task-heading)))
+                                 (car (niwa-transcript-summary-source start t))
+                               (niwa-selection-sealed-summary)))))
           (user-error "Claude history lost its published working selection"))))
     (prog1 (funcall finish (and end (niwa-claude-code-history-content session child end resolved))
                     (and end receipt))
@@ -348,7 +349,11 @@ Without an edit, keep the bounded excerpt.  Reuse RESOLVED if supplied."
          (bounds (and (not record) bounds (<= (plist-get bounds :end) end) bounds))
          ;; A sealed summary leads the first part; project the rest after it.
          (sealed (and (not record) (not bounds) (niwa-selection-sealed-summary)))
-         (resolved (niwa-selection-after-sealed-summary resolved sealed))
+         ;; A child's sealed prefix keeps its inherited copy before the summary.
+         (resolved (if (and child sealed)
+                       (append (list :skip (list (list :start (nth 2 sealed) :end (nth 1 sealed))))
+                               resolved)
+                     (niwa-selection-after-sealed-summary resolved sealed)))
          (ranges (if bounds
                      (list (cons (point-min) (plist-get bounds :begin))
                            (cons (plist-get bounds :end) end))
@@ -380,7 +385,7 @@ Without an edit, keep the bounded excerpt.  Reuse RESOLVED if supplied."
                        (niwa-claude-code-history--evidence
                         (let ((ranges (if child ranges (niwa-compact-evidence--regions-without-isolated-turns ranges))))
                           ;; An empty range stands for the drawer the uncut summary split off.
-                          (if sealed (cons (cons (point-min) (point-min)) ranges) ranges))
+                          (if (and sealed (not child)) (cons (cons (point-min) (point-min)) ranges) ranges))
                         (niwa-session-tool-results-directory session) resolved emit)))
            "\n\n")))
     (cond

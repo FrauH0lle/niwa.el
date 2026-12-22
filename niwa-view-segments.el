@@ -23,7 +23,7 @@
 (declare-function niwa-session-artifacts-read-segment
                   "niwa-session-artifacts" (session number))
 (declare-function niwa-session-artifacts-read-transcript-segment
-                  "niwa-session-artifacts" (session descriptor))
+                  "niwa-session-artifacts" (session descriptor &optional paged))
 (declare-function niwa-session-artifacts-segments
                   "niwa-session-artifacts" (session live-buffer))
 (declare-function niwa-session-artifacts-session-chats
@@ -264,7 +264,7 @@ before replacing the view, show it, and return its displayed position."
       (let* ((new-buffer
               (if niwa-view--agent-transcript-p
                   (niwa-session-artifacts-read-transcript-segment
-                   session entry)
+                   session entry t)
                 (niwa-session-artifacts-read-segment session number)))
              (old-number niwa-view-segments--number)
              (old-buffer niwa-view-segments--buffer)
@@ -274,7 +274,8 @@ before replacing the view, show it, and return its displayed position."
              (target
               (condition-case err
                   (progn
-                    ;; An archived root segment pages its sealed parts as the live one does.
+                    ;; An archived segment pages its sealed parts as the live one does;
+                    ;; reading a child archive installed its frame.
                     (unless niwa-view--agent-transcript-p
                       (with-current-buffer new-buffer
                         (niwa-session-seal-restore session number)))

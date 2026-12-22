@@ -38,7 +38,7 @@ No text is sent to a push service.  Return the lobby wake receipt, if any."
               (niwa-diagnostic-scope owner) 'niwa
               (format "%s notify failed: %S" (capitalize (symbol-name kind)) err)
               :warning))))
-  (when (fboundp 'niwa-collaboration-push-notice)
+  (when (and (featurep 'niwa-collaboration) (fboundp 'niwa-collaboration-push-notice))
     (condition-case err
         (niwa-collaboration-push-notice owner kind)
       (error (niwa-diagnostic-warning

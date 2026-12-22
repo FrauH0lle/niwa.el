@@ -111,7 +111,16 @@
                   "niwa-reminders" (session))
 (autoload 'niwa-reminders-rearm-plan-reference "niwa-reminders")
 
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-archive-child "niwa-session-seal")
+(autoload 'niwa-session-seal-part-text "niwa-session-seal")
+
+;; `niwa-selection'
+(autoload 'niwa-selection-in-task-part "niwa-selection")
+(defvar niwa-selection-sealed)
+
 ;; `niwa-session-artifacts'
+(autoload 'niwa-session-artifacts-segment-summary-bounds "niwa-session-artifacts")
 (declare-function niwa-session-artifacts-artifact-present-p
                   "niwa-session-artifacts"
                   (session logical &optional committed-only))
@@ -367,6 +376,67 @@ inherited history.  Neither idle nor parked wake prompts are assignments."
                    (goto-char end)))))))))
     latest))
 
+(defun niwa-compact-target--task-fields (invocation heading)
+  "Return INVOCATION's anchor fields for its task HEADING in this buffer, or nil.
+Positions are this buffer's; :anchor and :body bound the task anchor and
+any summary after it, which the next segment replaces."
+  (when-let* ((first-output
+               (cl-find-if
+                (lambda (segment)
+                  (memq (car segment) '(response reasoning tool)))
+                (niwa-compact-target--segments-after 'task heading))))
+    (let* ((summary-bounds (niwa-compact-evidence-agent-summary-bounds invocation))
+           (anchor-end (or (plist-get summary-bounds :begin)
+                           (cadr first-output)))
+           (body (or (plist-get summary-bounds :end) anchor-end)))
+      (when (<= heading anchor-end)
+        (list :anchor heading :body body
+              :anchor-text (buffer-substring heading anchor-end)
+              :assignment-text (niwa-compact-target--latest-assignment invocation body)
+              :previous-summary
+              (when summary-bounds
+                (niwa-session-artifacts-strip-summary-handoff-prefix
+                 (string-trim
+                  (niwa--strip-hook-audit-blocks
+                   (buffer-substring
+                    (plist-get summary-bounds :body-begin)
+                    (plist-get summary-bounds :body-end)))))))))))
+
+(defun niwa-compact-target--task (invocation)
+  "Return INVOCATION's task fields for `niwa-compact-target-agent-target', or nil.
+A sealed task anchor is read from its part and skipped by logical range; a
+later assignment may be in any part or the tail."
+  (if-let* ((heading (niwa-compact-evidence-agent-task-heading invocation)))
+      (let ((fields (niwa-compact-target--task-fields invocation heading)))
+        (and fields
+             (append (list :history-prefix-regions
+                           (and (< (point-min) heading) (list (cons (point-min) heading)))
+                           :body-start (plist-get fields :body))
+                     fields)))
+    (when-let* ((fields (niwa-selection-in-task-part
+                         (lambda (heading)
+                           (when-let* ((fields (niwa-compact-target--task-fields invocation heading)))
+                             (let ((start (niwa-session-artifacts-content-start (current-buffer))))
+                               (plist-put fields :anchor (- (plist-get fields :anchor) start))
+                               (plist-put fields :body (- (plist-get fields :body) start))))))))
+      (let* ((resolved (niwa-working-context-resolve))
+             (assignment
+              (or (niwa-compact-target--latest-assignment invocation (point-min))
+                  (cl-loop for part in (reverse (cdr (plist-get niwa-selection-sealed :parts)))
+                           thereis (with-temp-buffer
+                                     (insert (niwa-session-seal-part-text part))
+                                     (niwa-compact-target--latest-assignment
+                                      invocation (niwa-session-artifacts-content-start
+                                                  (current-buffer)))))
+                  (plist-get fields :assignment-text))))
+        (append (list :body-start (point-min) :assignment-text assignment
+                      :resolved (append (list :skip (list (list :start (plist-get fields :anchor)
+                                                                :end (plist-get fields :body))))
+                                        resolved)
+                      :previous-summary (unless (niwa-compact-evidence-cleared-through resolved)
+                                          (plist-get fields :previous-summary)))
+                fields)))))
+
 (defun niwa-compact-target-agent-target (invocation)
   "Return the private compaction target for persisted INVOCATION, or nil."
   (when-let* (((niwa-agent-invocation-p invocation))
@@ -384,52 +454,27 @@ inherited history.  Neither idle nor parked wake prompts are assignments."
               ((equal (expand-file-name buffer-path) canonical-path))
               ((niwa-session-artifacts-artifact-present-p
                 session relative-path))
-              (task-heading (niwa-compact-evidence-agent-task-heading invocation))
-              (first-output
-               (cl-find-if
-                (lambda (segment)
-                  (memq (car segment) '(response reasoning tool)))
-                (niwa-compact-target--segments-after 'task task-heading))))
-    (let* ((summary-bounds (niwa-compact-evidence-agent-summary-bounds invocation))
-           (anchor-end (or (plist-get summary-bounds :begin)
-                           (cadr first-output))))
-      (when (<= task-heading anchor-end)
-        (let* ((previous-summary
-                (when summary-bounds
-                  (niwa-session-artifacts-strip-summary-handoff-prefix
-                   (string-trim
-                    (niwa--strip-hook-audit-blocks
-                     (buffer-substring
-                      (plist-get summary-bounds :body-begin)
-                      (plist-get summary-bounds :body-end))))))))
-          (list :buffer buffer
-                :invocation invocation
-                :session session
-                :workspace (niwa-session-workspace session)
-                :transcript-path canonical-path
-                :origin (niwa-agent-invocation-require-path invocation)
-                :history-prefix-regions
-                (and (< (point-min) task-heading)
-                     (list (cons (point-min) task-heading)))
-                :anchor-text (buffer-substring task-heading anchor-end)
-                :assignment-text
-                (niwa-compact-target--latest-assignment
-                 invocation (or (plist-get summary-bounds :end) anchor-end))
-                :body-start (or (plist-get summary-bounds :end) anchor-end)
-                :resolved nil :source-tick (buffer-modified-tick)
-                :previous-summary previous-summary
-                :prompt-session session
-                :skill-agent-path
-                (niwa-agent-invocation-require-path invocation)
-                :tool-results-dir
-                (niwa-session-tool-results-directory session)
-                :eligible-p t
-                :apply #'niwa-compact-target--agent-apply
-                :start #'niwa-compact-target--agent-start
-                :complete #'niwa-compact-target--agent-complete
-                :resume #'niwa--compact-target-resume
-                :fail #'niwa--compact-agent-terminal-failure
-                :warn-on-completion nil))))))
+              (task (niwa-compact-target--task invocation)))
+    (append (list :buffer buffer
+                  :invocation invocation
+                  :session session
+                  :workspace (niwa-session-workspace session)
+                  :transcript-path canonical-path
+                  :origin (niwa-agent-invocation-require-path invocation)
+                  :source-tick (buffer-modified-tick)
+                  :prompt-session session
+                  :skill-agent-path
+                  (niwa-agent-invocation-require-path invocation)
+                  :tool-results-dir
+                  (niwa-session-tool-results-directory session)
+                  :eligible-p t
+                  :apply #'niwa-compact-target--agent-apply
+                  :start #'niwa-compact-target--agent-start
+                  :complete #'niwa-compact-target--agent-complete
+                  :resume #'niwa--compact-target-resume
+                  :fail #'niwa--compact-agent-terminal-failure
+                  :warn-on-completion nil)
+            task)))
 
 (defun niwa-compact-target--agent-archive-path (session canonical-path)
   "Return SESSION's next unused archive for CANONICAL-PATH."
@@ -485,10 +530,12 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
           (niwa-compact-target--execution-row-archive-text target)))
     (unless (niwa-agent-conversation-save invocation)
       (error "Could not persist agent transcript before compaction"))
-    (niwa-session-artifacts-publish-text
-     (plist-get target :session) archive-path
-     (buffer-substring-no-properties (point-min) (point-max))
-     'utf-8-unix)
+    (if niwa-selection-sealed
+        (niwa-session-seal-archive-child session invocation archive-path)
+      (niwa-session-artifacts-publish-text
+       session archive-path
+       (buffer-substring-no-properties (point-min) (point-max))
+       'utf-8-unix))
     (let ((inhibit-read-only t))
       (erase-buffer)
       (insert anchor)

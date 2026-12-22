@@ -51,7 +51,7 @@
 ;; `niwa-session-artifacts'
 (autoload 'niwa-session-artifacts-find-in-transcript "niwa-session-artifacts")
 (declare-function niwa-session-artifacts-read-transcript-segment
-                  "niwa-session-artifacts" (session descriptor))
+                  "niwa-session-artifacts" (session descriptor &optional paged))
 (declare-function niwa-session-artifacts-transcript-segments
                   "niwa-session-artifacts"
                   (session live-buffer &optional agent-transcript-p))

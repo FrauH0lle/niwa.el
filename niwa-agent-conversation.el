@@ -62,7 +62,8 @@
                   (session path content &optional coding prepared token))
 (declare-function niwa-session-artifacts-publish-transcript-state
                   "niwa-session-artifacts"
-                  (session root-buffer transcript-path content checkpoint &optional coding prepared token))
+                  (session root-buffer transcript-path content checkpoint
+                           &optional coding prepared token begin))
 (declare-function niwa-session-artifacts-stabilize-gptel-bounds
                   "niwa-session-artifacts" ())
 (declare-function niwa-session-artifacts-strip-gptel-config-properties
@@ -103,6 +104,14 @@
 ;; `niwa-session-publication'
 (declare-function niwa-session-publication-barrier
                   "niwa-session-publication" (session &optional token))
+
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-restore "niwa-session-seal")
+(autoload 'niwa-session-seal-transcript-text "niwa-session-seal")
+(defvar niwa-selection-sealed)
+
+;; `niwa-selection-address'
+(autoload 'niwa-selection-identity "niwa-selection-address")
 (autoload 'niwa-session-publication-barrier "niwa-session-publication")
 
 ;; `niwa-skills-prompt'
@@ -403,6 +412,10 @@ Return the hydrated conversation buffer."
                 (niwa-agent-conversation--restore-task
                  invocation (cdr (assoc (niwa-agent-invocation-agent-id invocation)
                                         (niwa-session-agent-transcripts session))))
+                (niwa-session-seal-restore
+                 session (niwa-selection-identity
+                          logical-path
+                          (mapcar #'car (plist-get (niwa-session-publication session) :artifacts))))
                 ;; Entering the conversation's major mode clears the resolver's
                 ;; buffer locals.  Restore its inspection/no-save contract.
                 (setq-local niwa-session--inspection-buffer-p inspection
@@ -729,9 +742,17 @@ and private media paths therefore do not become history content."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       ;; The root's copy boundary proves nothing about a retained child.
-      (niwa-agent-conversation-project-range
-       (point-min) (point-max) session
-       (and session (not (niwa-session-forked-from-session-id session)) (point-min))))))
+      (let ((private (and session (not (niwa-session-forked-from-session-id session)))))
+        (if (not niwa-selection-sealed)
+            (niwa-agent-conversation-project-range
+             (point-min) (point-max) session (and private (point-min)))
+          ;; A sealed transcript projects its parts too, uncut.
+          (let ((text (niwa-session-seal-transcript-text session buffer)))
+            (with-temp-buffer
+              (niwa--transcript-org-mode)
+              (insert text)
+              (niwa-agent-conversation-project-range
+               (point-min) (point-max) session (and private (point-min))))))))))
 
 (defun niwa-agent-conversation-redact-media (text)
   "Hide media placeholder paths in history TEXT, including clipped previews."
@@ -908,7 +929,9 @@ debounced save is cancelled because this freeze supersedes it."
               (and frozen
                    (list (list :path (expand-file-name buffer-file-name)
                                :content (plist-get frozen :content)
-                               :coding 'utf-8-unix)))
+                               :coding 'utf-8-unix
+                               ;; Tiling rejects a tail whose base the head disagrees with.
+                               :begin (niwa-selection-base))))
               (list (niwa-session-artifacts--sidecar-artifact
                      session root checkpoint)))
              :finish
@@ -992,7 +1015,7 @@ ownership, handed to gated writers."
                              (progn
                                (niwa-session-artifacts-publish-transcript-state
                                 session root buffer-file-name content checkpoint
-                                'utf-8-unix t token)
+                               'utf-8-unix t token (niwa-selection-base))
                                (setq checkpoint nil)
                                (setf (niwa-agent-invocation-sidecar-dirty invocation)
                                      nil))

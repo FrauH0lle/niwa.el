@@ -222,6 +222,52 @@ Snapshots compare after the copied drawer, whose bounds are positional."
   (test-niwa-seal-request--each-cut #'test-niwa-seal-request--selected
                                     #'test-niwa-seal-request--same-evidence))
 
+(defun test-niwa-seal-request--successor (control)
+  "Return default compaction's summary evidence and preserved tail; match CONTROL.
+The tail is what the successor segment starts with, and computing it must
+read no sealed part."
+  (let* ((target (niwa-compact-target-main-target))
+         (selection (niwa-compact-evidence-select target (point-max) nil))
+         (reads niwa-session-seal-reads)
+         (tail (niwa-compact-evidence-region-with-tool-output-cap
+                (plist-get selection :tail-start) (point-max)
+                niwa-compact-evidence-tail-tool-output-max))
+         ;; The sealed copy's live buffer keeps its own property drawer.
+         (tail (string-trim-left
+                (substring-no-properties
+                 tail (if (string-prefix-p ":PROPERTIES:" tail)
+                          (+ (string-search ":END:\n" tail) 6) 0))))
+         (result (list (plist-get selection :content) tail
+                       (plist-get selection :preserved-tail-turns))))
+    (should (= reads niwa-session-seal-reads))
+    (should (string-search "Frage 4 — ü日本" tail))
+    (when control
+      (should (niwa-session-seal--same-text-p (nth 0 control) (nth 0 result)))
+      (should (equal (nth 1 control) (nth 1 result)))
+      (should (equal (nth 2 control) (nth 2 result))))
+    result))
+
+(niwa-deftest niwa-session-seal-request/compaction-successor (:quiet t)
+  ,test
+  (test)
+  :doc "sealed at the real cut, compaction sends and keeps what the uncut transcript does"
+  (dolist (turns '(2 3))
+    (dolist (args '((t nil) (t t)))
+      (ert-info ((format "tail turns %d, dispatch %s" turns (cadr args)))
+        (test-niwa-seal-request--with-buffer
+          (let ((niwa-session-seal--cache nil)
+                (niwa-compact-evidence-tail-turns turns))
+            (apply #'test-niwa-seal-request--fill args)
+            (let* ((control (test-niwa-seal-request--successor nil))
+                   (cut (niwa-session-seal--cut (current-buffer))))
+              (should (integerp cut))
+              (should (= turns (cl-count-if (lambda (p) (>= (plist-get p :pos) cut))
+                                            (niwa-session-artifacts-collect-prompts
+                                             (current-buffer) 1))))
+              (test-niwa-seal-request--seal cut)
+              (should (= 1 (length (plist-get niwa-selection-sealed :parts))))
+              (test-niwa-seal-request--successor control))))))))
+
 (defun test-niwa-seal-request--same-view (control)
   "Assert the working and original context buffers equal CONTROL.
 A frozen edit also verifies against the sealed transcript."

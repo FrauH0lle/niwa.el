@@ -9,6 +9,7 @@
 (require 'niwa-session-seal)
 (require 'niwa-chat)
 (require 'niwa-models)
+(require 'niwa-session-artifacts)
 (require 'niwa-session-publication)
 (require 'niwa-utilities)
 (require 'niwa-session-test-support
@@ -195,16 +196,16 @@
 (niwa-deftest niwa-session-seal-turn ()
   ,test
   (test)
-  :doc "a settled turn seals its prefix in one head that a reopened buffer restores"
+  :doc "a settled turn seals the prefix before compaction's preserved turns in one head that a reopened buffer restores"
   (test-niwa-session-seal--with-session
     (let* ((uncut (niwa-session-seal--projection nil))
-           (base (- (save-excursion (goto-char (point-min)) (search-forward "Frage 3") (match-beginning 0))
+           (base (- (save-excursion (goto-char (point-min)) (search-forward "Frage 2") (match-beginning 0))
                     (niwa-session-artifacts-content-start buf)))
            (part (niwa-session-seal-turn session buf))
            (artifacts (plist-get (niwa-session-publication session) :artifacts)))
       (should (equal part "segment-0001.p0001.sealed.org"))
       (should (= base (plist-get niwa-selection-sealed :base)))
-      (should (string-prefix-p "Frage 3" (buffer-substring (niwa-session-artifacts-content-start buf)
+      (should (string-prefix-p "Frage 2" (buffer-substring (niwa-session-artifacts-content-start buf)
                                                          (point-max))))
       (should-not (buffer-modified-p))
       (should (equal (plist-get (plist-get (cdr (assoc part artifacts)) :range) :end) base))
@@ -230,13 +231,16 @@
   (test)
   :doc "a skipped seal is reported once and a later settled turn still seals"
   (test-niwa-session-seal--with-session
-    (let (messages)
-      (cl-letf (((symbol-function 'niwa-session-seal-prepare) (lambda (&rest _) "forced mismatch"))
+    (let ((prepares 0) messages)
+      (cl-letf (((symbol-function 'niwa-session-seal-prepare)
+                 (lambda (&rest _) (cl-incf prepares) "forced mismatch"))
                 ((symbol-function 'niwa-diagnostic-message)
                  (lambda (_scope format &rest args) (push (apply #'format format args) messages))))
         (should-not (niwa-session-seal-turn session buf))
         (should-not (niwa-session-seal-turn session buf)))
       (should (equal (car niwa-session-seal--skipped) 2))
+      :doc "a refused cut is not projected again until a settled turn moves it"
+      (should (= 1 prepares))
       (should (= 1 (length messages)))
       (should (string-search "forced mismatch" (car messages)))
       (should-not niwa-selection-sealed)
@@ -244,6 +248,26 @@
       (should (niwa-session-artifacts-save session buf t))
       (should niwa-selection-sealed)
       (should-not niwa-session-seal--skipped))))
+
+(niwa-deftest niwa-session-seal-stale-prefix ()
+  ,test
+  (test)
+  :doc "an edit before the cut while authority is awaited aborts the seal"
+  (dolist (edit (list (lambda (at) (put-text-property at (1+ at) 'gptel 'response))
+                      (lambda (at) (goto-char at) (insert "x"))))
+    (test-niwa-session-seal--with-session
+      (let ((assert (symbol-function 'niwa-session-artifacts-assert-mutation-authority))
+            (at (1+ (niwa-session-artifacts-content-start buf))))
+        (cl-letf (((symbol-function 'niwa-session-artifacts-assert-mutation-authority)
+                   (lambda (&rest args)
+                     (with-current-buffer buf (save-excursion (funcall edit at)))
+                     (apply assert args))))
+          (should-error (niwa-session-seal-turn session buf)))
+        (should-not niwa-selection-sealed)
+        (should (string-search "rage 0 ü" (buffer-string)))
+        (should-not (cl-find-if (lambda (name) (niwa-session-artifacts-part-number name))
+                                (mapcar #'car (plist-get (niwa-session-publication session)
+                                                         :artifacts))))))))
 
 (niwa-deftest niwa-session-seal-save ()
   ,test
@@ -313,7 +337,7 @@ Return the prompt index of the uncut transcript."
         (should (niwa-session-seal-turn session buf))
         (should (equal (test-niwa-session-seal--without-positions uncut)
                        (test-niwa-session-seal--without-positions (niwa-session-prompt-index session))))
-        (should (= (1- (cdr turns))
+        (should (= (- (cdr turns) niwa-compact-evidence-tail-turns)
                    (cl-count-if (lambda (prompt) (plist-get prompt :part))
                                 (cdr (assoc 1 (niwa-session-prompt-index session))))))
         (test-niwa-session-seal--check-positions session)))
@@ -390,6 +414,8 @@ Return the prompt index of the uncut transcript."
 ;; `niwa-journal-capture'
 (require 'niwa-journal-capture)
 (require 'niwa-journal-evidence)
+(require 'niwa-shared-conversation)
+(require 'niwa-collaboration-discussions)
 
 (niwa-deftest niwa-session-seal-rotation ()
   ,test
@@ -414,6 +440,40 @@ Return the prompt index of the uncut transcript."
                                    :begin)))
         (should (assoc (niwa-session-artifacts-part-name 1 1) artifacts))
         (should (assoc (niwa-session-artifacts-part-name 1 1 t) artifacts))))))
+
+(defun test-niwa-session-seal--rotated-shared (seal)
+  "Rotate a segment holding two same-item turns, sealed when SEAL; return its readings."
+  (test-niwa-session-seal--with-session
+    (dolist (question '("q1" "q2"))
+      (goto-char (point-max))
+      (niwa--insert-user-turn (format "Frage %s ü" question))
+      (insert (niwa--format-hook-audit-record
+               (list :type 'guest-prompt :name "Guest"
+                     :shared (list :itemId "doc" :questionId question :title "doc")))
+              (propertize (format "Antwort %s 日本\n" question) 'gptel 'response)))
+    (test-niwa-session-seal--turns buf 4 6)
+    (let ((niwa-session-seal-threshold most-positive-fixnum))
+      (niwa-session-artifacts-save session buf t))
+    (when seal
+      (should (niwa-session-seal-turn session buf))
+      (should (> (niwa-selection-base) 0)))
+    (should (niwa-session-artifacts-rotate-segment session buf "Summary."))
+    (setf (niwa-session-root-buffer session) buf)
+    (list (mapcar (lambda (turn) (substring-no-properties (plist-get turn :text)))
+                  (plist-get (niwa-shared-conversation-history session "doc" :live-buffer buf)
+                             :turns))
+          (niwa-shared-conversation-archived-question-p session "doc" "q1")
+          (niwa-collaboration-discussions--question-known-p
+           buf "doc" "q1"))))
+
+(niwa-deftest niwa-session-seal-rotated-shared ()
+  ,test
+  (test)
+  :doc "a rotated sealed segment keeps its same-item turns and delivered questions"
+  (let ((control (test-niwa-session-seal--rotated-shared nil)))
+    (should (= 2 (length (car control))))
+    (should (nth 1 control))
+    (should (equal control (test-niwa-session-seal--rotated-shared t)))))
 
 (defun test-niwa-session-seal--evidence (session)
   "Return SESSION's journal evidence text without its source names."
@@ -726,6 +786,82 @@ BUFFER is SESSION's data buffer."
        (should (niwa-session-rewind-restore-head session buffer head))
        (with-current-buffer buffer
          (should (= 2 (length (plist-get niwa-selection-sealed :parts)))))))))
+
+(defun test-niwa-session-seal--pending (session buf)
+  "Seal SESSION's BUF with the publication left pending; return the uncut body."
+  (let* ((uncut (test-niwa-session-seal--body))
+         (publications (file-name-concat (niwa-session-save-path session) ".publications"))
+         (directories (cons publications (cl-remove-if-not
+                                          #'file-directory-p
+                                          (directory-files-recursively publications ".*" t)))))
+    (unwind-protect
+        (progn
+          (mapc (lambda (path) (set-file-modes path #o500)) directories)
+          (niwa-test--with-captured-diagnostics nil
+            (should-error (niwa-session-seal-turn session buf)
+                          :type 'niwa-session-publication-pending)))
+      (mapc (lambda (path) (set-file-modes path #o700)) directories))
+    (should (niwa-session-pending-publication session))
+    (should niwa-selection-sealed)
+    uncut))
+
+(defun test-niwa-session-seal--published-body (session)
+  "Return the body of SESSION's published root segment, uncut."
+  (with-temp-buffer
+    (niwa-history-search-restore-artifact (niwa-session-publication session) "segment-0001.chat.org")
+    (test-niwa-session-seal--body)))
+
+(defun test-niwa-session-seal--abandon (session)
+  "Abandon SESSION's pending publication."
+  (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+    (niwa-test--with-captured-diagnostics nil
+      (should (niwa-session-publication-abandon session)))))
+
+(niwa-deftest niwa-session-seal-pending ()
+  ,test
+  (test)
+  :doc "abandoning a pending seal restores the uncut transcript, which the next save keeps"
+  (test-niwa-session-seal--with-session
+    (let* ((index (test-niwa-session-seal--settle session buf 4 6))
+           (uncut (test-niwa-session-seal--pending session buf)))
+      (test-niwa-session-seal--abandon session)
+      (should-not niwa-selection-sealed)
+      (should (equal (substring-no-properties uncut)
+                     (substring-no-properties (test-niwa-session-seal--body))))
+      (should (equal (test-niwa-session-seal--runs uncut)
+                     (test-niwa-session-seal--runs (test-niwa-session-seal--body))))
+      (should (equal index (niwa-session-prompt-index session)))
+      (test-niwa-session-seal--settle session buf 6 7)
+      (should (string-prefix-p (substring-no-properties uncut)
+                               (substring-no-properties (test-niwa-session-seal--published-body session))))
+      (should (equal (substring-no-properties (test-niwa-session-seal--body))
+                     (substring-no-properties (test-niwa-session-seal--published-body session))))))
+  :doc "a pending seal that recovery completes stays sealed"
+  (test-niwa-session-seal--with-session
+    (test-niwa-session-seal--settle session buf 4 6)
+    (let ((uncut (test-niwa-session-seal--pending session buf)) (frame niwa-selection-sealed))
+      (niwa-test--with-captured-diagnostics nil
+        (should (niwa-session-publication-retry session)))
+      (should-not (niwa-session-pending-publication session))
+      (should (equal frame niwa-selection-sealed))
+      (test-niwa-session-seal--settle session buf 6 7)
+      (should (equal frame niwa-selection-sealed))
+      (should (assoc "segment-0001.p0001.sealed.org"
+                     (plist-get (niwa-session-publication session) :artifacts)))
+      (should (string-prefix-p (substring-no-properties uncut)
+                               (substring-no-properties (test-niwa-session-seal--published-body session))))))
+  :doc "a tail whose base disagrees with the head is rejected, not published"
+  (test-niwa-session-seal--with-session
+    (test-niwa-session-seal--settle session buf 4 6)
+    (test-niwa-session-seal--pending session buf)
+    (cl-letf (((symbol-function 'niwa-session-seal-reconcile) #'ignore))
+      (test-niwa-session-seal--abandon session))
+    (let ((published (test-niwa-session-seal--published-body session)))
+      (test-niwa-session-seal--turns buf 6 7)
+      (niwa-test--with-captured-diagnostics nil
+        (let ((niwa-session-seal-threshold most-positive-fixnum))
+          (should-error (niwa-session-artifacts-save session buf t))))
+      (should (equal published (test-niwa-session-seal--published-body session))))))
 
 (provide 'test-niwa-session-seal)
 ;;; test-niwa-session-seal.el ends here

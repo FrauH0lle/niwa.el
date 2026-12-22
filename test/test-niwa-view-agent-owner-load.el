@@ -53,5 +53,34 @@
                 (should (equal "" (buffer-string)))))))
       (delete-directory directory t))))
 
+(niwa-deftest niwa-view-agent/sibling-without-root ()
+  ,test
+  (test)
+  :doc "loading a collaboration sibling without the root never reaches room internals"
+  (let ((emacs (expand-file-name invocation-name invocation-directory)))
+    (with-temp-buffer
+      (let ((status
+             (call-process
+              emacs nil t nil "--batch" "-Q" "--eval"
+              (prin1-to-string
+               `(progn
+                  (setq load-path ',load-path)
+                  (require 'niwa-collaboration-agent)
+                  (require 'niwa-view-agent)
+                  (require 'niwa-notify)
+                  (when (featurep 'niwa-collaboration)
+                    (error "Root must stay unloaded"))
+                  (let ((pushed nil))
+                    (fset 'niwa-view--render-status #'ignore)
+                    (fset 'niwa-view--session (lambda () 'session))
+                    (fset 'niwa-collaboration-push-notice
+                          (lambda (&rest _) (setq pushed t)))
+                    (niwa-view--render-agent-status)
+                    (niwa-notify 'owner 'notify "text")
+                    (when pushed (error "Push notice reached without the root"))))))))
+        (ert-info ((buffer-string))
+          (should (equal 0 status))
+          (should-not (string-match-p "void-function" (buffer-string))))))))
+
 (provide 'test-niwa-view-agent-owner-load)
 ;;; test-niwa-view-agent-owner-load.el ends here

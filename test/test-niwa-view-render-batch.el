@@ -2338,11 +2338,11 @@ projection."
         (let ((cut (save-excursion (goto-char (point-min)) (search-forward "Frage 05")
                                    (match-beginning 0)))
               (niwa-session-seal-threshold 10))
-          (cl-letf (((symbol-function 'niwa-session-seal--cut) (lambda (_) cut)))
+          (cl-letf (((symbol-function 'niwa-session-seal--cut) (lambda (&rest _) cut)))
             (should (niwa-session-seal-turn session data-buf)))
           (should (niwa-session-seal-turn session data-buf)))
         (should (= 2 (length (plist-get niwa-selection-sealed :parts))))
-        (should (string-prefix-p "Frage 08" (buffer-substring-no-properties
+        (should (string-prefix-p "Frage 07" (buffer-substring-no-properties
                                              (niwa-session-artifacts-content-start data-buf)
                                              (point-max)))))
       :doc "after sealing, the tail renders without reading a part"
@@ -2351,7 +2351,7 @@ projection."
       (niwa-view--full-rerender)
       (should (= reads niwa-session-seal-reads))
       (should (string-search "Frage 08" (buffer-string)))
-      (should-not (string-search "Frage 07" (buffer-string)))
+      (should-not (string-search "Frage 06" (buffer-string)))
       (should (text-property-not-all (point-min) (point-max) 'niwa-view-page-gap nil))
       :doc "sealed and tail turns render in order exactly like the uncut segment"
       (should (equal uncut (niwa-batch-test--render-all (length body))))
@@ -2531,14 +2531,17 @@ turn ids are fresh per render."
         (niwa-view-previous-user-query)
         (should (equal "Frage 08" (save-excursion (forward-line 1) (buffer-substring-no-properties (point) (+ (point) 8)))))
         (should (= reads niwa-session-seal-reads))
-        :doc "previous-query from the tail's first prompt reads only the last sealed part"
         (niwa-view-previous-user-query)
         (should (equal "Frage 07" (save-excursion (forward-line 1) (buffer-substring-no-properties (point) (+ (point) 8)))))
+        (should (= reads niwa-session-seal-reads))
+        :doc "previous-query from the tail's first prompt reads only the last sealed part"
+        (niwa-view-previous-user-query)
+        (should (equal "Frage 06" (save-excursion (forward-line 1) (buffer-substring-no-properties (point) (+ (point) 8)))))
         (should (= (1+ reads) niwa-session-seal-reads))
         (should (= 1 (length niwa-view-render--parts)))
         :doc "next-query returns to the tail without reading again"
         (niwa-view-next-user-query)
-        (should (equal "Frage 08" (save-excursion (forward-line 1) (buffer-substring-no-properties (point) (+ (point) 8)))))
+        (should (equal "Frage 07" (save-excursion (forward-line 1) (buffer-substring-no-properties (point) (+ (point) 8)))))
         (should (= (1+ reads) niwa-session-seal-reads))))))
 
 (defun niwa-batch-test--seal-at (session data text)
@@ -2548,7 +2551,7 @@ Return the parts read outside the seal's own projection."
     (let ((cut (save-excursion (goto-char (point-min)) (search-forward text) (match-beginning 0)))
           (niwa-session-seal-threshold 10) (reads niwa-session-seal-reads) (prepare 0)
           (projection (symbol-function 'niwa-session-seal-prepare)))
-      (cl-letf (((symbol-function 'niwa-session-seal--cut) (lambda (_) cut))
+      (cl-letf (((symbol-function 'niwa-session-seal--cut) (lambda (&rest _) cut))
                 ((symbol-function 'niwa-session-seal-prepare)
                  (lambda (&rest args)
                    (let ((before niwa-session-seal-reads))
@@ -2618,6 +2621,29 @@ Return the parts read outside the seal's own projection."
                 (kill-buffer view)))
           (test-niwa-session-persistence--release-and-kill
            restored (and (buffer-live-p restored) (buffer-local-value 'niwa--session restored))))))))
+
+(niwa-deftest niwa-view-render--page-index/sealing-pause ()
+  ,test
+  (test)
+  :doc "reader updates pause from a seal's capture until its rebase renders"
+  (niwa-batch-test--with-sealable
+    (with-current-buffer data-buf
+      (niwa-batch-test--sealed-turns 9 30)
+      (niwa-session-artifacts-save session data-buf t))
+    (goto-char (point-max))
+    (niwa-view--full-rerender)
+    (let ((renders 0))
+      (cl-letf (((symbol-function 'niwa-view-render--cache-current-p) #'ignore)
+                ((symbol-function 'niwa-view-render-batched-full) (lambda () (cl-incf renders))))
+        (dolist (abort '(t nil))
+          (let ((rebase (niwa-view-render-sealing data-buf)))
+            (should niwa-view-render--sealing)
+            (niwa-view-render-page-update view-buf)
+            (should (= 0 renders))
+            (funcall rebase abort)
+            (should-not niwa-view-render--sealing)))
+        (niwa-view-render-page-update view-buf)
+        (should (= 1 renders))))))
 
 (provide 'test-niwa-view-render-batch)
 ;;; test-niwa-view-render-batch.el ends here

@@ -62,7 +62,8 @@ NAMES lists logical artifacts or is their `niwa-selection-epochs' index."
             (cons logical (if epochs (gethash logical epochs 1) 1))))
       (when-let* ((number (or (niwa-session-artifacts-segment-number logical)
                               (car (niwa-session-artifacts-part-number logical)))))
-        (cons "root" number)))))
+        ;; A child's sealed part already names its conversation and epoch.
+        (if (consp number) number (cons "root" number))))))
 
 (defun niwa-selection--artifact-names (session)
   "Return SESSION's logical names after pending writes, without reading files."

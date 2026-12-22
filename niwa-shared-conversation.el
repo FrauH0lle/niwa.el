@@ -16,13 +16,9 @@
 ;; `gptel'
 (declare-function gptel-fsm-info "ext:gptel-request" (cl-x) t)
 
-;; `niwa-session-artifacts'
-(declare-function niwa-session-artifacts-read-segment
-                  "niwa-session-artifacts" (session number))
-(autoload 'niwa-session-artifacts-read-segment "niwa-session-artifacts")
-
 ;; `niwa-session-seal'
 (autoload 'niwa-session-seal-text "niwa-session-seal")
+(autoload 'niwa-session-seal-segment-buffer "niwa-session-seal")
 
 (defconst niwa-shared-conversation--history-limit 128000
   "Maximum characters of previous item turns included in a request.")
@@ -101,7 +97,7 @@ an older turn. Stop reading archives once that omission is established."
             (collect (niwa-shared-conversation-sealed-ranges) #'niwa-session-seal-text)))
         (cl-loop for number downfrom (1- (or (niwa-session-current-segment session) 1))
                  to 1 do
-                 (let ((buffer (niwa-session-artifacts-read-segment session number)))
+                 (let ((buffer (niwa-session-seal-segment-buffer session number)))
                    (unwind-protect
                        (with-current-buffer buffer
                          (collect (niwa-shared-conversation-ranges) #'buffer-substring))
@@ -126,7 +122,7 @@ naming it rather than answer that the question was never delivered."
          for number downfrom (1- (or (niwa-session-current-segment session) 1)) to 1
          thereis
          (let ((buffer (condition-case err
-                           (niwa-session-artifacts-read-segment session number)
+                           (niwa-session-seal-segment-buffer session number)
                          (user-error (push (error-message-string err) unreadable) nil))))
            (when buffer
              (unwind-protect

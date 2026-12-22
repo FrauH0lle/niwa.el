@@ -25,16 +25,16 @@
 (declare-function niwa-collaboration--transport-send "niwa-collaboration-transport" (transport peer frame))
 (declare-function niwa-collaboration--send-guarded "niwa-collaboration" (room peer frame))
 ;; `niwa-session-artifacts'
-(declare-function niwa-session-artifacts-read-segment "niwa-session-artifacts" (session number))
 (declare-function niwa-session-artifacts-session-chats "niwa-session-artifacts" (session))
-(autoload 'niwa-session-artifacts-read-segment "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-session-chats "niwa-session-artifacts")
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-segment-buffer "niwa-session-seal")
 
 (defun niwa-collaboration--history-records (room number)
   "Project archived segment NUMBER in ROOM without activating it."
   (let* ((session (plist-get room :session))
          (live (plist-get room :data-buffer))
-         (buffer (niwa-session-artifacts-read-segment session number))
+         (buffer (niwa-session-seal-segment-buffer session number))
          (completions (niwa-collaboration--session-bash-completions
                        session live number)))
     (unwind-protect

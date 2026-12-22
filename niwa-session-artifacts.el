@@ -36,6 +36,8 @@
 ;; `niwa-session-seal'
 (autoload 'niwa-session-seal-turn "niwa-session-seal")
 (autoload 'niwa-session-seal--skip "niwa-session-seal")
+(autoload 'niwa-session-seal-restore "niwa-session-seal")
+(autoload 'niwa-session-seal-join-buffer "niwa-session-seal")
 
 ;; `niwa-agent-conversation'
 (declare-function niwa-agent-conversation-fenced-p
@@ -106,6 +108,7 @@
 
 ;; `niwa-selection-address'
 (autoload 'niwa-selection-identity "niwa-selection-address")
+(autoload 'niwa-selection-base "niwa-selection-address")
 
 ;; `niwa-session-codec'
 (declare-function niwa-session-codec-portable-authority-p "niwa-session-codec" (session))
@@ -490,18 +493,29 @@ recorded hash; fixed portable caches are never an authority fallback."
            number))))
 
 (defun niwa-session-artifacts-part-name (segment part &optional index)
-  "Return root SEGMENT's sealed PART name, or its INDEX name."
-  (format "segment-%04d.p%04d.%s" segment part (if index "index.eld" "sealed.org")))
+  "Return SEGMENT's sealed PART name, or its INDEX name.
+SEGMENT numbers a root segment or is a child's (CONVERSATION . EPOCH)."
+  (let ((suffix (if index "index.eld" "sealed.org")))
+    (if (consp segment)
+        (format "%s.e%04dp%04d.%s" (string-remove-suffix ".chat.org" (car segment))
+                (cdr segment) part suffix)
+      (format "segment-%04d.p%04d.%s" segment part suffix))))
 
 (defun niwa-session-artifacts-part-number (logical)
-  "Return (SEGMENT . PART) for a canonical sealed root part LOGICAL, or nil."
-  (when (and (stringp logical)
-             (string-match "\\`segment-\\([0-9]+\\)\\.p\\([0-9]+\\)\\.sealed\\.org\\'" logical))
-    (let ((segment (string-to-number (match-string 1 logical)))
-          (part (string-to-number (match-string 2 logical))))
-      (and (> segment 0) (> part 0)
-           (equal logical (niwa-session-artifacts-part-name segment part))
-           (cons segment part)))))
+  "Return (SEGMENT . PART) for a canonical sealed part LOGICAL, or nil.
+SEGMENT is as for `niwa-session-artifacts-part-name'."
+  (let ((case-fold-search nil))
+    (when (and (stringp logical)
+               (string-match "\\`\\(?:segment-\\([0-9]+\\)\\.p\\|\\(agents/.+\\)\\.e\\([0-9]+\\)p\\)\\([0-9]+\\)\\.sealed\\.org\\'"
+                             logical)
+               (not (string-match-p "/\\.\\.?/\\|//" logical)))
+      (let* ((child (match-string 2 logical))
+             (number (string-to-number (match-string (if child 3 1) logical)))
+             (segment (if child (cons (concat child ".chat.org") number) number))
+             (part (string-to-number (match-string 4 logical))))
+        (and (> number 0) (> part 0)
+             (equal logical (niwa-session-artifacts-part-name segment part))
+             (cons segment part))))))
 
 (defun niwa-session-artifacts--cold-segments (publication)
   "Return authoritative segment logical names in numeric order.
@@ -880,14 +894,21 @@ source cannot be identified without reading it."
                       (hash (plist-get entry :sha256)))
             (list logical hash))))))
 
-(defun niwa-session-artifacts-read-transcript-segment (session descriptor)
-  "Read DESCRIPTOR from SESSION into a disposable, read-only transcript buffer."
+(defun niwa-session-artifacts-read-transcript-segment (session descriptor &optional paged)
+  "Read DESCRIPTOR from SESSION into a disposable, read-only transcript buffer.
+A child archive's sealed parts precede its tail there; with PAGED, the
+buffer holds the tail and their frame, as a live tail does."
   (if-let* ((logical (plist-get descriptor :logical)))
       (let ((buffer (niwa-session-artifacts-find-artifact-noselect
                      session logical t)))
-        (with-current-buffer buffer
-          (niwa-transcript-restore-properties)
-          (setq buffer-read-only t))
+        (condition-case err
+            (with-current-buffer buffer
+              (niwa-transcript-restore-properties)
+              (funcall (if paged #'niwa-session-seal-restore #'niwa-session-seal-join-buffer)
+                       session (niwa-selection-identity logical nil))
+              (setq buffer-read-only t))
+          (error (kill-buffer buffer)
+                 (signal (car err) (cdr err))))
         buffer)
     (niwa-session-artifacts-read-segment
      session (plist-get descriptor :number))))
@@ -1853,7 +1874,7 @@ failures remain diagnostic under the publisher's strict commit contract."
 
 (defun niwa-session-artifacts-publish-transcript-state
     (session root-buffer transcript-path content checkpoint
-     &optional coding prepared token)
+     &optional coding prepared token begin)
   "Publish portable SESSION transcript CONTENT and its sidecar atomically.
 
 ROOT-BUFFER must be SESSION's live root data buffer.  TRANSCRIPT-PATH must be
@@ -1861,7 +1882,8 @@ a logical artifact below SESSION's save path.  The current authoritative
 sidecar is rebuilt from SESSION and ROOT-BUFFER and commits the two-artifact
 batch.  Reentrant publication is rejected before any bytes are queued.
 PREPARED admits only the owning checkpoint's final frozen batch.  TOKEN is the
-caller's gate token.
+caller's gate token.  BEGIN is CONTENT's logical start after sealed parts;
+nil keeps the committed one.
 CHECKPOINT was captured when CONTENT was frozen; explicit nil means CONTENT
 only patches already committed bytes and retires no live delivery state."
   (unless (stringp content)
@@ -1885,7 +1907,8 @@ only patches already committed bytes and retires no live delivery state."
         (niwa-session-publication-publish
          session
          (list
-          (list :path path :content content :coding coding)
+          (append (list :path path :content content :coding coding)
+                  (and begin (list :begin begin)))
           sidecar-artifact)
          t prepared token)))))
 
@@ -1953,7 +1976,8 @@ Return nil if INVOCATION's epoch is superseded during the authority check."
                 session
                 (list
                  (list :path transcript :content content
-                       :coding (or buffer-file-coding-system 'utf-8-unix))
+                       :coding (or buffer-file-coding-system 'utf-8-unix)
+                       :begin (niwa-selection-base))
                  (niwa-session-artifacts--sidecar-artifact
                   session parent checkpoint))
                 t t token))
@@ -2163,7 +2187,9 @@ Edits made after capture remain modified.  Nothing is published here."
                   (list :path buffer-file-name
                         :content (if native content
                                    (encode-coding-string content coding t))
-                        :coding (if native coding 'no-conversion)))))))
+                        :coding (if native coding 'no-conversion)
+                        ;; Tiling rejects a tail whose base the head disagrees with.
+                        :begin (niwa-selection-base)))))))
     (setq checkpoint
           (niwa-session-checkpoint-capture
            session "/root" (niwa-session-artifacts--live-sidecar session buffer) acknowledged))
@@ -2938,7 +2964,7 @@ The sidecar joins the same batch as its commit marker.
 REQUIRE-COMMIT rejects reentrant publication.
 CHECKPOINT carries the identities and root fields frozen with these segments."
   (with-current-buffer buffer
-    (let ((coding buffer-file-coding-system))
+    (let ((coding buffer-file-coding-system) (base (niwa-selection-base)))
       (let ((inhibit-read-only t))
         (erase-buffer)
         (insert new-text))
@@ -2958,8 +2984,8 @@ CHECKPOINT carries the identities and root fields frozen with these segments."
                session
                (append
                 (list
-                 (list :path old-segment :content old-text :coding coding)
-                 (list :path new-segment :content new-text :coding coding))
+                 (list :path old-segment :content old-text :coding coding :begin base)
+                 (list :path new-segment :content new-text :coding coding :begin 0))
                 (list sidecar))
                require-commit t)
               (niwa-session-artifacts--set-visited-segment-file new-segment frozen-tick))

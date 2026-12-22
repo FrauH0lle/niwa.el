@@ -491,17 +491,26 @@ by `niwa-selection-project-regions'."
         result)
     (dolist (region regions)
       (let ((cursor (car region))
-            (end (cdr region)))
+            (end (cdr region))
+            (body (niwa-session-artifacts-content-start (current-buffer)))
+            pieces)
         (dolist (range isolated)
           (let ((range-start (plist-get range :start))
                 (range-end (plist-get range :end)))
             (when (and (< range-start end) (> range-end cursor))
               (when (< cursor range-start)
-                (push (cons cursor (min range-start end)) result))
+                (push (cons cursor (min range-start end)) pieces))
               (setq cursor (max cursor range-end)))))
         (when (< cursor end)
-          (push (cons cursor end) result))))
-    (nreverse result)))
+          (push (cons cursor end) pieces))
+        (setq pieces (nreverse pieces))
+        ;; The sealed prefix joins at the body start, even when no live text
+        ;; precedes the preserved tail there.
+        (when (and niwa-selection-sealed (<= (car region) body (cdr region))
+                   (not (cl-find-if (lambda (piece) (<= (car piece) body (cdr piece))) pieces)))
+          (setq pieces (sort (cons (cons body body) pieces) #'car-less-than-car)))
+        (setq result (nconc result pieces))))
+    result))
 
 (defun niwa-compact-evidence-tail-start (limit aggressive &optional body-start)
   "Return tail start before LIMIT, or LIMIT when AGGRESSIVE.
@@ -730,6 +739,11 @@ AGGRESSIVE selects whether to preserve the ordinary recent-turn tail."
          (covered (niwa-compact-evidence-cleared-through resolved))
          (body-start (if covered (plist-get resolved :begin) body-start))
          (ordinary (niwa-compact-evidence-tail-start limit aggressive body-start))
+         ;; When every live turn is preserved, the sealed tail still starts
+         ;; after its drawer, where uncut it starts after the previous reply.
+         (ordinary (if niwa-selection-sealed
+                       (max ordinary (niwa-session-artifacts-content-start (current-buffer)))
+                     ordinary))
          ;; Keep moved groups together; an unprojected tail must not resurrect
          ;; a discarded result or split an exchange across the rotation.
          (tail-start (if (and covered (< ordinary covered))

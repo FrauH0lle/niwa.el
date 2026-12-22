@@ -567,7 +567,10 @@ so backend parsers read its call metadata once and retain the entire result."
            (bases niwa-context-delivery--bases)
            (end (or (car arguments) (point)))
            (resolved (save-excursion (save-restriction (widen) (niwa-working-context-resolve))))
-           (ancestor (and niwa--agent-invocation (min end (or (niwa-working-context--begin) end))))
+           ;; A sealed task heading leaves its inherited copy in the sealed prefix.
+           (task (car (plist-get niwa-selection-sealed :task)))
+           (ancestor (and niwa--agent-invocation (not task)
+                          (min end (or (niwa-working-context--begin) end))))
            ;; gptel would drop the sealed prefix; a region or narrowing excludes it anyway.
            (project (or (plist-get resolved :project)
                         (and niwa-selection-sealed (not (use-region-p)) (not (buffer-narrowed-p))))))
@@ -583,11 +586,20 @@ so backend parsers read its call metadata once and retain the entire result."
       (let ((prompt
              (if (not project)
                  (niwa-history--prepare original arguments owner ancestor bases)
-               (let ((text (if (and ancestor (not (plist-get resolved :record)))
-                               (concat (propertize (niwa-selection-project (point-min) ancestor resolved)
-                                                   'niwa-history-ancestor t)
-                                       (niwa-selection-project ancestor end resolved))
-                             (niwa-selection-project (point-min) end resolved))))
+               (let ((text (cond
+                            ((plist-get resolved :record) (niwa-selection-project (point-min) end resolved))
+                            (ancestor
+                             (concat (propertize (niwa-selection-project (point-min) ancestor resolved)
+                                                 'niwa-history-ancestor t)
+                                     (niwa-selection-project ancestor end resolved)))
+                            (task
+                             (let ((texts (niwa-selection-project-regions
+                                           (list (cons (point-min) end))
+                                           (append (list :skip (list (list :start task :end task))) resolved)
+                                           #'identity)))
+                               (concat (propertize (car texts) 'niwa-history-ancestor t)
+                                       (apply #'concat (cdr texts)))))
+                            (t (niwa-selection-project (point-min) end resolved)))))
                  (niwa-history--prepare-text text original owner bases)))))
         (when project (with-current-buffer prompt (setq-local niwa-history--projected t)))
         (when (and (= end (point-max)) (not (use-region-p)) (not (buffer-narrowed-p)))

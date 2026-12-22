@@ -306,7 +306,7 @@ model failures; other recovery holds remain."
       (when (and (equal "model" (plist-get issue :category))
                  (member (plist-get issue :id) '("model" "request" "authentication")))
         (niwa-recovery-clear session (plist-get issue :id))))
-    (when (fboundp 'niwa-collaboration-notify-model-changed)
+    (when (and (featurep 'niwa-collaboration) (fboundp 'niwa-collaboration-notify-model-changed))
       (niwa-collaboration-notify-model-changed buffer))
     provider))
 

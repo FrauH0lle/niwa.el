@@ -21,12 +21,12 @@
 (declare-function niwa-session-artifacts-publish-transcript-state
                   "niwa-session-artifacts"
                   (session root-buffer transcript-path content checkpoint
-                           &optional coding prepared token))
+                           &optional coding prepared token begin))
 (declare-function niwa-session-artifacts-read-artifact
                   "niwa-session-artifacts"
                   (session logical &optional committed-only))
 (declare-function niwa-session-artifacts-read-transcript-segment
-                  "niwa-session-artifacts" (session descriptor))
+                  "niwa-session-artifacts" (session descriptor &optional paged))
 (declare-function niwa-session-artifacts-stabilize-gptel-bounds
                   "niwa-session-artifacts" ())
 (declare-function niwa-session-artifacts-transcript-segment-identity

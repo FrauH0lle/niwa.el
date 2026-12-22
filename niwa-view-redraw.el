@@ -146,6 +146,9 @@
 (defvar-local niwa-view-render--page-timer nil
   "One pending reader update after redisplay.")
 
+(defvar-local niwa-view-render--sealing nil
+  "Non-nil while a seal may have collapsed rows the view has not rebased yet.")
+
 (defvar niwa-view-render-page-target nil
   "Explicit navigation target (SOURCE-POSITION [BODY-CHUNK CHILD]) or (first).")
 
@@ -1018,7 +1021,7 @@ Resume at the newly loaded source, not a possibly unrelated separator."
     (with-current-buffer view
       (niwa-view-render-page-cancel)
       (when (and (or niwa-view-render--pages niwa-view-render--bodies) (not isearch-mode) (not niwa-view-render--batch)
-                 (not (niwa-view--unattended-p)))
+                 (not niwa-view-render--sealing) (not (niwa-view--unattended-p)))
         (let ((readers (niwa-view-render--reader-addresses)))
           (unless (and (or (not niwa-view-render--pages)
                            (and (niwa-view-render--cache-current-p (niwa-view-segments-display-buffer))
@@ -1266,7 +1269,8 @@ overlap prompt or whitespace segments; retain their portions on either side."
                                    (or (plist-get plan :end) (point-max)))
                  (niwa-session-artifacts-fork-point-spans data-buf))))))
          (variants
-          (when (and (or (> (length fork-points) 0)
+          (when (and session
+                     (or (> (length fork-points) 0)
                          (plist-get (buffer-local-value 'niwa-selection-sealed data-buf) :parts))
                      (niwa-session-workspace session))
             ;; Settled buttons use the last live listing; activation enumerates
@@ -2450,21 +2454,26 @@ Call this before the prefix leaves DATA: the view's source markers there
 collapse with it.  Sealing moves every displayed coordinate by the change
 of DATA's origin, so the rebase renders the readers' captured addresses
 and restores point and window starts moved by that change.  A rolled-back
-seal moves nothing and still repairs the collapsed markers."
+seal moves nothing and still repairs the collapsed markers.
+Reader updates pause until the rebase renders; call the function with
+non-nil ABORT instead when the prefix never left DATA."
   (when-let* ((view (buffer-local-value 'niwa--view-buffer data))
               ((buffer-live-p view))
               ((with-current-buffer view (eq (niwa-view-segments-display-buffer) data))))
     (let ((origin (niwa-view-render-origin data))
           (readers (with-current-buffer view (niwa-view-render--reader-addresses)))
           (restore (with-current-buffer view (niwa-view--capture-window-restoration nil nil nil))))
-      (lambda ()
+      (with-current-buffer view (setq niwa-view-render--sealing t))
+      (lambda (&optional abort)
         ;; The seal's outcome stands whatever the view does.
         (with-demoted-errors "Rebasing the view after a seal: %S"
          (when (buffer-live-p view)
           (with-current-buffer view
+           (if abort (setq niwa-view-render--sealing nil)
             (niwa-view-render-mutate
              'full
              (lambda ()
+               (setq niwa-view-render--sealing nil)
                (let ((delta (- (niwa-view-render-origin data) origin)))
                  (unwind-protect
                      (let ((niwa-view-render--search-pages
@@ -2474,7 +2483,7 @@ seal moves nothing and still repairs the collapsed markers."
                                         (cons (+ (car address) delta) (cdr address))))
                                     readers)))
                        (niwa-view-render--full-now))
-                   (funcall restore delta))))))))))))
+                   (funcall restore delta)))))))))))))
 
 (defun niwa-view-render--full-now (&optional transcript-buffer source-changed-p)
   "Re-render the view from TRANSCRIPT-BUFFER or its displayed transcript.

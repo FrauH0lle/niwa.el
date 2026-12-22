@@ -77,6 +77,7 @@
 (autoload 'niwa-session-seal-join "niwa-session-seal")
 (autoload 'niwa-session-seal-begins "niwa-session-seal")
 (defvar niwa-selection-sealed)
+
 (defvar niwa--session)
 
 ;; `niwa-session-artifacts'

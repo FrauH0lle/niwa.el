@@ -6,7 +6,7 @@ Status: accepted
 
 ## Draft revision for review: page the original conversation
 
-**Reader paging and root sealing implemented; agent sealing, browser part
+**Reader paging and root and agent sealing implemented; browser part
 projection and offline migration not implemented.**
 The reader uses the existing displayed data buffer and the parser, single view
 writer, disclosure ownership and reader preservation in the
@@ -32,8 +32,10 @@ stop a save from capturing the entire changed segment.
 
 Measure the encoded size of the active transcript, hidden records included,
 not tokens, turn count or rendered length. After a settled save of the root
-conversation whose buffer body exceeds `niwa-session-seal-threshold` (2 MiB),
-seal the prefix before the newest settled turn's prompt. The cut snaps back to
+conversation or a retained child whose buffer body exceeds
+`niwa-session-seal-threshold` (2 MiB),
+seal the prefix before the prompt of the oldest turn compaction would keep
+verbatim (`niwa-compact-evidence-tail-turns`, at least the newest turn). The cut snaps back to
 the start of its dialogue source and never passes a running execution row, so
 no provider group, tool batch or live execution is split; a long turn overshoots
 until it settles. Unsent input, the newest turn and anything still running stay
@@ -71,18 +73,29 @@ inside the same durability transaction, mutation-authority check and
 checkpoint capture as segment rotation. Before commit the seal restores the
 removed prefix. Once publication commits or becomes pending, the tail and
 frame stay installed. A pending head is resolved by the ordinary publication
-retry before another seal. No tool effect or prompt is retried to recover
+retry before another seal. When no publication remains pending, after a retry
+or an explicit abandon, the seal stands if the published head holds its part;
+otherwise the prefix, frame, prompt index and modified flag return. Every root
+tail write names its base, so a tail that disagrees with the head fails the
+tiling check instead of dropping the prefix. No tool effect or prompt is retried to recover
 storage. Compaction of a sealed segment takes its evidence from the parts
-and the tail; only turns still in the tail can be kept verbatim after the
-summary. Reopening reads the manifest, the tail and only the newest index;
+and the tail, and the turns it keeps verbatim are still in the tail. Reopening reads the manifest, the tail and only the newest index;
 parts are decoded on demand into a byte-bounded cache. A steady-state send
 or scroll within the tail reads no part.
 
 Rewind and Redo into a sealed part turn that part and later ones back into
 the tail; Fork and Save As copy the parts they keep unchanged. Parts are
-retained and collected with the head that references them. Agent transcripts
-and the browser projection of sealed parts are not implemented yet. Agent pages will belong to the
-retained child's publication, not unindexed compaction backups. Full archive
+retained and collected with the head that references them.
+
+A child seals into its conversation epoch, the identity child addresses
+already use: parts `agents/STEM.eEEEEpKKKK.sealed.org` with their indexes,
+counted from the epoch's start. The cut never passes the child's task
+heading or the summary after it, so the first part holds the task anchor and
+the frame records its logical offset for readers that start at the task.
+Compaction archives the tail after the epoch's parts and republishes the
+live transcript uncut as the next epoch in one batch, so the head never
+holds a tail without its parts; the next epoch starts unsealed. The browser
+projection of sealed parts is not implemented yet. Full archive
 disk usage and session-wide registry and manifest metadata still grow. This is
 not a constant bound on total session size.
 
@@ -761,10 +774,13 @@ The draft sealed at any safe completed tool batch and started a physical
 successor. Implementation kept two things fixed instead. A successor
 renumbers the segment, which is the native transcript epoch: every
 seal would have detached Claude and changed every root address, so the
-same selection would no longer produce the same provider input. A cut at the
-newest settled prompt is the one point where every earlier provider group and
-execution row is closed and the tail's projection can be checked against the
-uncut suffix. Mid-turn cuts would need open-group rebasing for no measured gain. The cost is one turn of overshoot.
+same selection would no longer produce the same provider input. A cut at a
+settled prompt is a point where every earlier provider group and execution
+row is closed and the tail's projection can be checked against the uncut
+suffix. Mid-turn cuts would need open-group rebasing for no measured gain.
+The first version cut at the newest prompt, so compaction could keep only
+that one turn verbatim; the cut now leaves the turns compaction preserves in
+the tail, at the cost of that much overshoot.
 
 ### December 2026: stop after the reader pages
 

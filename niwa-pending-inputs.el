@@ -1092,12 +1092,14 @@ An unaccepted dispatch retains the combined entry for retry or retraction."
         (role (plist-get entry :guest-role))
         (local (plist-get entry :guest-local)))
     (cond
-     (name (and (not skills) (fboundp 'niwa-collaboration--admitted-invocation-kind)
+     (name (and (not skills) (featurep 'niwa-collaboration)
+                (fboundp 'niwa-collaboration--admitted-invocation-kind)
                 (plist-get entry :guest-handler)
                 (eq (plist-get entry :guest-handler) (cdr (assoc name niwa-slash-commands)))
                 (eq 'command (niwa-collaboration--admitted-invocation-kind
                               name role session local (niwa-view--pending-input-text entry)))))
-     (skills (and (fboundp 'niwa-collaboration--guest-skills-admitted-p)
+     (skills (and (featurep 'niwa-collaboration)
+                  (fboundp 'niwa-collaboration--guest-skills-admitted-p)
                   (niwa-collaboration--guest-skills-admitted-p skills role session local)))
      (t t))))
 

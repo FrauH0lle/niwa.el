@@ -657,7 +657,8 @@ A `.lock` or plain sidecar without a lease is not supported.
 ### Sealed transcript parts
 
 After a settled save whose root buffer body exceeds 2 MiB of encoded text, the
-settled prefix before the newest turn's prompt moves into an immutable sealed
+settled prefix before the turns that compaction keeps verbatim
+(`niwa-compact-evidence-tail-turns`, at least the newest) moves into an immutable sealed
 part and its index ([ADR 0119](adr/0119-keep-views-reconstructable-and-rendering-bounded.md#seal-source-without-summarizing-it)).
 The segment keeps its number; the data buffer and every later save hold only
 the tail. Manifest ranges tile the segment in logical characters: each part
@@ -667,9 +668,15 @@ segment body start, so they stay valid across a seal.
 
 The part, its index, the rebased tail and the sidecar publish in one batch
 under the guarded head. Before commit the removed prefix is restored to the
-buffer; a committed or pending publication keeps the tail installed. Each index carries cumulative facts so that
+buffer; a committed or pending publication keeps the tail installed. Once no
+publication is pending, after a retry or `niwa-session-publication-abandon`,
+a seal whose part is not in the published head returns its prefix, frame,
+prompt index and modified flag. Every root tail save records its `:begin`, so
+a tail that disagrees with the head fails validation instead of publishing. Each index carries cumulative facts so that
 mail deduplication, guidance versions, execution
-completions and the transcript size estimate need no part. Prompt-index
+completions and the transcript size estimate need no part. The estimate
+counts the model-visible body only, so it no longer includes the leading
+property drawer, sealed or not. Prompt-index
 entries before the cut gain `:part`, and their `:pos` and `:transcript-cutoff`
 then count in that part's file; turn numbers continue in the tail. Reopen
 reads the manifest, the tail and the newest index only. The view pages sealed turns in
@@ -680,6 +687,26 @@ tail's sources or model projection is skipped and recorded as
 diagnostics, and the next settled turn tries again.
 After a seal the view redraws once and keeps every window on the same text;
 a cold reopen renders the sealed segment exactly like the uncut transcript.
+Readers of an archived root segment, such as shared-item history, delivered-question checks and
+room history, read it through `niwa-session-seal-segment-buffer`, which joins its parts with its tail.
+
+A retained child seals the same way after a settled turn, with the same
+threshold, cut, verification, skip reporting and one-batch publication. Its
+parts belong to the child's conversation epoch:
+`agents/STEM.eEEEEpKKKK.sealed.org` and `agents/STEM.eEEEEpKKKK.index.eld`,
+also publication artifacts only. Addresses count characters from the epoch's
+start. The first part always holds the child's task heading and any summary
+after it. The frame records the heading's logical offset, so the working
+selection, inherited history and Claude history checks read the task anchor
+from that part; the sidecar's `:task-offset` stays empty while the heading
+is sealed. Each child tail save records its `:begin`. Compacting a sealed
+child archives its tail as `agents/STEM.compact-NNNN.chat.org` after that
+epoch's parts. The same batch republishes the live transcript uncut as the
+start of the next epoch, which begins unsealed; the old parts stay with their
+epoch. Reopening a child, its history projection, archived-epoch reads, the
+agent view, Fork and Rewind read parts with the tail. Rewind keeps a
+surviving child's archives, parts and indexes, and drops those of a pruned
+child. Reconciling a seal left pending covers retained children too.
 
 Rewinding to a prompt in a sealed part turns that part and every later part
 back into the live tail and keeps the earlier parts sealed; a Rewind within

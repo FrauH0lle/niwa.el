@@ -13,6 +13,7 @@
 (require 'niwa-tools)
 (require 'niwa-tool-outbox)
 (require 'niwa-execution-transcript)
+(require 'niwa-collaboration)
 (require 'niwa-collaboration-agent)
 (require 'niwa-compact-estimation)
 (require 'niwa-claude-code-context)

@@ -303,8 +303,10 @@ test asserts the durable state the diagnostic merely echoes."
                                  (format "%s" warning) "\n"))
                    nil)))
        (ignore original-message)
-       (unwind-protect (progn ,@body)
-         ,@(when place `((setq ,place niwa-test--captured)))))))
+       ,(if place
+            `(unwind-protect (progn ,@body)
+               (setq ,place niwa-test--captured))
+          `(progn ,@body)))))
 
 (defmacro niwa-test--with-captured-messages (place &rest body)
   "Run BODY collecting its messages into PLACE, leaving warnings alone.

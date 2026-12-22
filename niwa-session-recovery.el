@@ -35,11 +35,16 @@ such a binding every call reads the target.")
 (autoload 'niwa-diagnostic-scope "niwa-utilities")
 (autoload 'niwa-diagnostic-warning "niwa-utilities")
 
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-reconcile "niwa-session-seal")
+
 (defun niwa-session-recovery-refresh-session-buffers (session)
   "Refresh SESSION's registered root and notify visible projections.
 
 The coordinator owns the root registration and semantic observer boundary;
-recovery does not discover session buffers by scanning Emacs global state."
+recovery does not discover session buffers by scanning Emacs global state.
+A seal whose publication went pending is settled once none remains."
+  (niwa-session-seal-reconcile session)
   (when-let* ((root
              (niwa-session-control-transfer-root-buffer session)))
     (with-current-buffer root

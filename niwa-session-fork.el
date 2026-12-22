@@ -67,6 +67,9 @@
 (autoload 'niwa-session-artifacts-part-number "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-update-prompt-index "niwa-session-artifacts")
 (defvar niwa-selection-sealed)
+
+;; `niwa-selection-address'
+(autoload 'niwa-selection-identity "niwa-selection-address")
 (declare-function niwa-session-artifacts--live-sidecar "niwa-session-artifacts" (session &optional data-buffer))
 (declare-function niwa-session-artifacts-artifact-present-p "niwa-session-artifacts" (session logical &optional committed-only))
 (declare-function niwa-session-artifacts-assert-mutation-authority "niwa-session-artifacts" (session &optional buffer))
@@ -651,6 +654,7 @@ caches never become fork authority."
     (let ((kept (length (plist-get (buffer-local-value 'niwa-selection-sealed staging-buffer) :parts))))
       (pcase-dolist (`(,name . ,_) (plist-get (niwa-session-publication source) :artifacts))
         (when-let* ((number (niwa-session-artifacts-part-number name))
+                    ((integerp (car number)))
                     ((if (= (car number) picked-segment)
                          (<= (cdr number) kept)
                        (< (car number) picked-segment))))
@@ -732,13 +736,25 @@ caches never become fork authority."
                       rel-path staging-path)))
           (niwa-session-fork--materialize-fork-artifact
            source rel-path staging-path)
-          (let ((file (file-name-concat staging-path rel-path)))
-            (when (file-exists-p file)
-              (with-temp-buffer
-                (insert-file-contents file)
-                (delay-mode-hooks (org-mode))
-                (niwa-transcript-restore-properties)
-                (niwa-selection-copy-images source staging-path)))))))
+          ;; Its archives number the live epoch, and its sealed parts hold
+          ;; the start of every epoch.
+          (dolist (name (cons rel-path
+                              (cl-loop for (name . _) in (plist-get (niwa-session-publication source) :artifacts)
+                                       when (and (not (equal name rel-path))
+                                                 (equal rel-path (car (niwa-selection-identity name nil))))
+                                       collect name)))
+            (unless (equal name rel-path)
+              (niwa-session-fork--materialize-fork-artifact source name staging-path t)
+              (when-let* ((part (niwa-session-artifacts-part-number name)))
+                (niwa-session-fork--materialize-fork-artifact
+                 source (niwa-session-artifacts-part-name (car part) (cdr part) t) staging-path t)))
+            (let ((file (file-name-concat staging-path name)))
+              (when (file-exists-p file)
+                (with-temp-buffer
+                  (insert-file-contents file)
+                  (delay-mode-hooks (org-mode))
+                  (niwa-transcript-restore-properties)
+                  (niwa-selection-copy-images source staging-path))))))))
     (niwa-session-fork-record-copy-boundary child staging-path)
     (niwa-session-codec-write
      (niwa-session-artifacts-sidecar-path staging-path)

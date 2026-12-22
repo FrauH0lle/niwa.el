@@ -252,6 +252,9 @@
 ;; `niwa-session-seal'
 (autoload 'niwa-session-seal-restore "niwa-session-seal")
 
+;; `niwa-selection-address'
+(autoload 'niwa-selection-base "niwa-selection-address")
+
 ;; `niwa-utilities'
 (autoload 'niwa--call-with-bare-transcript-mode "niwa-utilities")
 (autoload 'niwa--forget-place "niwa-utilities")
@@ -1352,7 +1355,8 @@ SETTLED-IDS names the executions some segment says ended."
                  artifact-callback
                  (list :path segment-path
                        :content (buffer-string)
-                       :coding (or buffer-file-coding-system 'utf-8-unix))))
+                       :coding (or buffer-file-coding-system 'utf-8-unix)
+                       :begin (niwa-selection-base))))
             (set-buffer-modified-p nil))))
       (unless acquired
         (niwa-session-persistence-apply-read-only-mode buf))

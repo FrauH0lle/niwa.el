@@ -1195,7 +1195,7 @@ started it, when known."
   ;; Retained agents keep changing after the root request becomes idle.
   ;; This is the one funnel for their visible transitions; the room latches
   ;; the resulting roster, so an unchanged state is not broadcast.
-  (when (fboundp 'niwa-collaboration-notify-agents-changed)
+  (when (and (featurep 'niwa-collaboration) (fboundp 'niwa-collaboration-notify-agents-changed))
     (niwa-collaboration-notify-agents-changed
      (niwa-view--session))))
 
