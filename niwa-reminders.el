@@ -710,7 +710,7 @@ before any transcript receipt or consumption is committed."
                     (when entries
                       (niwa-reminders--write-injection-record info buffer entries phase record))
                     (when prefix
-                      (niwa-attachment-rebase (plist-get info :niwa-attachments) previous data)
+                      (niwa-attachment-rebase info previous data)
                       (plist-put info :niwa-refresh-context nil)
                       (plist-put info :niwa-state-prefix nil))
                     (when (or prefix state)

@@ -161,21 +161,58 @@ TEXT holds the source.  Return nil when no such start exists."
   (when niwa-history--input
     (plist-put (gptel-fsm-info fsm) :niwa-dispatch-input niwa-history--input)))
 
+(defun niwa-history--media-id (prompt)
+  "Identify the exact user PROMPT including submitted bytes."
+  (secure-hash 'sha256 (json-serialize prompt :false-object :json-false)))
+
+(defun niwa-history-stage-media (info prompt media)
+  "Keep INFO's submitted PROMPT and MEDIA through a possible size refusal."
+  (let ((input (plist-get info :niwa-dispatch-input)))
+    (plist-put info :niwa-media-submission
+               (list :prompt prompt :id (niwa-history--media-id prompt) :media media
+                     :slot (1- (length (niwa-attachment-prompts (plist-get info :data))))
+                     :attachments (plist-get info :niwa-attachments)
+                     :original (plist-get input :original)
+                     :sent (or (plist-get input :sent) (plist-get input :prepared))))))
+
+(defun niwa-history-resume-media (info)
+  "Reattach INFO's unsent submission to its retained question after a rebuild."
+  (when-let* ((submission (plist-get info :niwa-media-submission)))
+    (let* ((input (plist-get info :niwa-dispatch-input))
+           (messages (niwa-attachment-prompts (plist-get info :data)))
+           (slot (1- (length messages))))
+      (unless (and input (equal (plist-get submission :original) (plist-get input :original))
+                   (>= slot 0) (equal (plist-get (elt messages slot) :role) "user"))
+        (user-error "Cannot identify the retained question for submitted media"))
+      (setf (elt messages slot) (plist-get submission :prompt))
+      (plist-put input :sent (plist-get submission :sent))
+      (plist-put submission :slot slot)
+      (niwa-attachment-bind info (plist-get submission :attachments)))))
+
 (defun niwa-history--capture-input (info)
   "Record a changed user variant once at dispatch of INFO."
-  (when-let* ((input (plist-get info :niwa-dispatch-input)))
+  (let* ((input (plist-get info :niwa-dispatch-input))
+         (submission (plist-get info :niwa-media-submission))
+         (retain (and submission (niwa-working-context-buffer-p (current-buffer)))))
+    (when submission
+      (let ((messages (niwa-attachment-prompts (plist-get info :data)))
+            (slot (plist-get submission :slot)))
+        (unless (and (<= 0 slot) (< slot (length messages))
+                     (equal (plist-get submission :id) (niwa-history--media-id (elt messages slot))))
+          (niwa-selection-fail))))
+    (when (and input (or retain (plist-get input :sent)))
+      (let ((begin (plist-get input :begin)) (end (plist-get input :end))
+            (text (or (plist-get input :sent) (plist-get input :prepared))))
+        (unless (and (eq (marker-buffer begin) (current-buffer))
+                     (equal (buffer-substring-no-properties begin end) (plist-get input :original)))
+          (niwa-selection-fail))
+        (niwa-selection-dispatch
+         begin end text
+         (when retain
+           (niwa-selection-prompt-images niwa--session (plist-get submission :prompt)
+                                         (plist-get submission :media))))))
     (plist-put info :niwa-dispatch-input nil)
-    (let ((prompt (plist-get input :media-prompt)))
-      (when (and prompt (not (seq-contains-p (niwa-attachment-prompts (plist-get info :data)) prompt #'eq)))
-        (niwa-selection-fail))
-      (when (or prompt (plist-get input :sent))
-        (let ((begin (plist-get input :begin)) (end (plist-get input :end))
-              (text (or (plist-get input :sent) (plist-get input :prepared)))
-              (images (when prompt (niwa-selection-prompt-images niwa--session prompt (plist-get input :media)))))
-          (unless (and (eq (marker-buffer begin) (current-buffer))
-                       (equal (buffer-substring-no-properties begin end) (plist-get input :original)))
-            (niwa-selection-fail))
-          (niwa-selection-dispatch begin end text images))))))
+    (plist-put info :niwa-media-submission nil)))
 
 (defun niwa-history-note-dispatch (info)
   "Remember INFO's rendered boundary and message count before dispatch."
@@ -346,20 +383,8 @@ Each gptel tool run must start with a call plist, never a result suffix."
       (unless (and prompt (null (cdr prompts))) (niwa-selection-fail))
       (if (and (fboundp 'gptel-ollama-p) (gptel-ollama-p backend))
           (setcar prompts (plist-put prompt :images (vconcat (mapcar (lambda (item) (plist-get item :data)) media))))
-        (let* ((content (plist-get prompt :content))
-               (encoder (cond
-                         ((and (fboundp 'gptel-openai-responses-p) (gptel-openai-responses-p backend))
-                          #'niwa-tool-media--openai-responses-media-block)
-                         ((and (fboundp 'gptel-openai-p) (gptel-openai-p backend)) #'niwa-tool-media--openai-media-block)
-                         ((and (fboundp 'gptel-anthropic-p) (gptel-anthropic-p backend)) #'niwa-tool-media--anthropic-media-block)
-                         ((and (fboundp 'gptel-bedrock-p) (gptel-bedrock-p backend)) #'niwa-tool-media--bedrock-media-block)
-                         (t (niwa-selection-fail))))
-               (blocks (mapcar encoder media)))
-          (when (memq nil blocks) (niwa-selection-fail))
-          (when (stringp content)
-            (setq content (list (list :type (if (eq encoder #'niwa-tool-media--openai-responses-media-block)
-                                                "input_text" "text") :text content))))
-          (plist-put prompt :content (vconcat blocks content)))))
+        (plist-put prompt :content (or (niwa-tool-media-user-content backend (plist-get prompt :content) media)
+                                       (niwa-selection-fail)))))
     prompts))
 
 (defun niwa-history--parse-buffer-advice (original backend &optional max-entries)

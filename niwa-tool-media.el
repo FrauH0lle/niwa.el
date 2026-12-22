@@ -640,22 +640,38 @@ name: Eval bridge dispatch retains the outer provider identity.  Return
                                    collect (if media (funcall attach block media) block))))))
   parsed)
 
+(defun niwa-tool-media--user-encoding (backend)
+  "Return BACKEND's user-message (TEXT-TYPE . MEDIA-BLOCK-FUNCTION), or nil."
+  (cond
+   ((niwa-tool-media--backend-class-p backend 'gptel-openai-responses)
+    '("input_text" . niwa-tool-media--openai-responses-media-block))
+   ((niwa-tool-media--backend-class-p backend 'gptel-openai)
+    '("text" . niwa-tool-media--openai-media-block))
+   ((niwa-tool-media--backend-class-p backend 'gptel-anthropic)
+    '("text" . niwa-tool-media--anthropic-media-block))
+   ((niwa-tool-media--backend-class-p backend 'gptel-bedrock)
+    '("text" . niwa-tool-media--bedrock-media-block))))
+
+(defun niwa-tool-media-user-content (backend content media)
+  "Return BACKEND user CONTENT preceded by MEDIA blocks, or nil if unsupported."
+  (when-let* ((encoding (niwa-tool-media--user-encoding backend))
+              (blocks (mapcar (cdr encoding) media))
+              ((not (memq nil blocks))))
+    (vconcat blocks (if (stringp content) (list (list :type (car encoding) :text content)) content))))
+
 (defun niwa-tool-media-add-to-provider-result (backend parsed media-by-index)
   "Attach MEDIA-BY-INDEX to PARSED tool results when BACKEND supports it.
 Returns PARSED unchanged for backends whose tool-result media shape is
 unknown."
-  (cond
-   ((niwa-tool-media--backend-class-p backend 'gptel-openai-responses)
-    (append parsed (niwa-tool-media--openai-media-messages
-                    media-by-index "input_text" #'niwa-tool-media--openai-responses-media-block)))
-   ((niwa-tool-media--backend-class-p backend 'gptel-openai)
-    (append parsed (niwa-tool-media--openai-media-messages
-                    media-by-index "text" #'niwa-tool-media--openai-media-block)))
-   ((niwa-tool-media--backend-class-p backend 'gptel-anthropic)
-    (niwa-tool-media--attach-to-blocks parsed media-by-index #'niwa-tool-media--anthropic-attach))
-   ((niwa-tool-media--backend-class-p backend 'gptel-bedrock)
-    (niwa-tool-media--attach-to-blocks parsed media-by-index #'niwa-tool-media--bedrock-attach))
-   (t parsed)))
+  (let ((encoding (niwa-tool-media--user-encoding backend)))
+    (cond
+     ((niwa-tool-media--backend-class-p backend 'gptel-anthropic)
+      (niwa-tool-media--attach-to-blocks parsed media-by-index #'niwa-tool-media--anthropic-attach))
+     ((niwa-tool-media--backend-class-p backend 'gptel-bedrock)
+      (niwa-tool-media--attach-to-blocks parsed media-by-index #'niwa-tool-media--bedrock-attach))
+     (encoding
+      (append parsed (niwa-tool-media--openai-media-messages media-by-index (car encoding) (cdr encoding))))
+     (t parsed))))
 
 (provide 'niwa-tool-media)
 ;;; niwa-tool-media.el ends here

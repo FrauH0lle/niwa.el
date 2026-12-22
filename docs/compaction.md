@@ -184,6 +184,11 @@ its reminders or undoing completed tools. The estimate is not a provider token
 count. Compact manually or use a larger window; the summary request must also
 fit its own budget.
 
+On gptel, an overflow rebuild keeps the unsent question's images in the
+request and checks the budget with those images included. A size refusal
+names the attachments. Only model-directed context retains newly submitted
+images for replay on later turns; legacy sessions don't resend them.
+
 In telemetry, `compaction` spans distinguish `:trigger overflow` after a size
 refusal from `:trigger auto` at the ordinary threshold. `:tokens-before` is
 the buffer estimate, not the refused payload estimate. Both automatic paths

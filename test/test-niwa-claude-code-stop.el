@@ -457,5 +457,19 @@ Each step is a notification or a function of the stop decision returning one."
         (niwa-claude-code--observe request receipt)
         (should (= end (plist-get (niwa-engine-info request) :niwa-native-edit-limit)))))))
 
+(niwa-deftest niwa-claude-code--observe/restoration-boundary (:quiet t)
+  (niwa-engine-test--with-session
+    (setq-local niwa-compaction t)
+    (insert "Input")
+    (let* ((content [((type . "text") (text . "Input"))])
+           (receipt (niwa-claude-code-stop-test--sdk
+                     `((type . "user") (message . ((role . "user") (content . ,content)))))))
+      (setf (niwa-engine-info request)
+            (list :buffer buffer :position (point-max-marker) :niwa-claude-restoration-pending
+                  (list :route 'prompt :content content :transcript "Restored")))
+      (niwa-claude-code--observe request receipt)
+      (should (string-search "Restored" (buffer-string)))
+      (should (= (point-max) (plist-get (niwa-engine-info request) :niwa-native-edit-limit))))))
+
 (provide 'test-niwa-claude-code-stop)
 ;;; test-niwa-claude-code-stop.el ends here

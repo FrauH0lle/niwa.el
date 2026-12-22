@@ -21,7 +21,6 @@
 (autoload 'niwa-history--replay-span "niwa-history")
 
 ;; `niwa-working-context'
-(autoload 'niwa-working-context--begin "niwa-working-context")
 (autoload 'niwa-working-context-resolve "niwa-working-context")
 (autoload 'niwa-transcript-summary-body "niwa-transcript")
 (autoload 'niwa-transcript-summary-source "niwa-transcript")
@@ -161,18 +160,17 @@ Measure backwards from each attached audit so leading drawers can move."
                                            (substring raw (length (string-trim-right raw)))) record) changes)))))))
     (nreverse changes)))
 
-(defun niwa-selection--sources (groups begin limit &optional resolved task)
+(defun niwa-selection--sources (groups begin limit &optional task)
   "Index authored parts and GROUPS from BEGIN through LIMIT.
-Keep materialized parts only on RESOLVED.  TASK separates an inherited
-copy from its owner's first prompt; never inherit a parent's deliveries."
+TASK separates an inherited copy from its owner's first prompt."
   (let* ((origin (niwa-session-artifacts-content-start (current-buffer)))
          (at (max begin origin)) (index 0) (print-level nil) (print-length nil)
-         (task (or task (and (> begin (point-min)) begin))) sources parts)
+         (task (or task (and (> begin (point-min)) begin))) sources)
     (cl-labels
-        ((add (role start end data &optional text record)
+        ((add (role start end &key data text record)
            (push (list :id (cl-incf index) :role role :begin (- start origin) :end (- end origin)
-                       :digest (secure-hash 'sha256 (prin1-to-string (cons role data)))) sources)
-           (when resolved (push (list (or text (buffer-substring start end)) record) parts)))
+                       :digest (secure-hash 'sha256 (prin1-to-string (cons role data)))
+                       :text text :record record) sources))
          (ordinary (start end)
            (when (< start end)
              (save-excursion
@@ -181,7 +179,7 @@ copy from its owner's first prompt; never inherit a parent's deliveries."
                  (pcase-dolist (`(,role ,from ,to) (niwa-transcript-segments start end))
                    (unless (memq role '(ignored render-data))
                      (let ((text (string-trim (buffer-substring-no-properties from to))))
-                       (unless (string-empty-p text) (add role from to text)))))))))
+                       (unless (string-empty-p text) (add role from to :data text :text (buffer-substring from to))))))))))
          (dialogue (start end)
            (let ((changes (niwa-selection--changes start end)))
              (unless (and task (<= end task))
@@ -196,15 +194,15 @@ copy from its owner's first prompt; never inherit a parent's deliveries."
              (dolist (change (cl-stable-sort (nreverse changes) #'< :key #'car))
                (pcase-let ((`(,from ,to ,text . ,metadata) change))
                  (ordinary start from)
-                 (cond ((cadr metadata) (add 'event from to (cadr metadata) text (cadr metadata)))
+                 (cond ((cadr metadata) (add 'event from to :data (cadr metadata) :text text :record (cadr metadata)))
                        ((car metadata)
                         ;; Batched steering can contain trusted attribution blocks.
                         (unless (cl-loop with stop = (+ from (plist-get (car metadata) :length))
                                          for at = from then (next-single-property-change at 'gptel nil stop)
                                          while (< at stop) always (memq (get-text-property at 'gptel) '(nil niwa-hook-audit)))
                           (niwa-selection-fail))
-                        (add 'dispatch from to (car metadata) text (car metadata)))
-                       ((not (string-empty-p text)) (add 'note from to text text)))
+                        (add 'dispatch from to :data (car metadata) :text text :record (car metadata)))
+                       ((not (string-empty-p text)) (add 'note from to :data text :text text)))
                  (setq start to)))
              (ordinary start end))))
       (when-let* ((summary (car (niwa-transcript-summary-source at task)))
@@ -219,29 +217,13 @@ copy from its owner's first prompt; never inherit a parent's deliveries."
             (let ((record (car group)))
               (if (eq record 'summary)
                   (let ((text (niwa-transcript-summary-body (cons to at))))
-                    (add 'summary to at text text (list :type 'summary :text text)))
-                (add 'batch to at (list (plist-get record :id) (plist-get record :source-hash)
-                                        (plist-get record :messages)) nil record)))))))
-    (when resolved (plist-put resolved :parts (vconcat (nreverse parts))))
-    (nreverse sources)))
-
-(defun niwa-selection-receipt (groups slots limit &optional begin)
-  "Freeze GROUPS with ephemeral editor SLOTS between BEGIN and LIMIT."
-  (niwa-selection-freeze groups slots (niwa-selection--sources groups (or begin (point-min)) limit nil
-                                                              (when (bound-and-true-p niwa--agent-invocation) (niwa-working-context--begin)))))
-
-(defun niwa-selection-freeze (groups slots sources)
-  "Freeze validated GROUPS and SLOTS against the resolved SOURCES."
-  (let* ((ids (vconcat (cl-loop for source in sources when (eq (plist-get source :role) 'batch)
-                               collect (plist-get source :id))))
-         (rest slots) items)
-    (unless (= (length slots) (length groups)) (niwa-selection-fail))
-    (dolist (source sources)
-      (if (eq (plist-get source :role) 'batch)
-          (dolist (piece (pop rest))
-            (push (if (stringp piece) (list :note (substring-no-properties piece)) (aref ids piece)) items))
-        (push (plist-get source :id) items)))
-    (list :type 'working-context :frontier (length sources) :sources sources :selection (nreverse items))))
+                    ;; The ignored wrapper separates this message from the next user prompt.
+                    (add 'summary to at :data text :text (buffer-substring to at)
+                         :record (list :type 'summary :text text)))
+                (add 'batch to at :text (buffer-substring to at) :record record
+                     :data (list (plist-get record :id) (plist-get record :source-hash)
+                                 (plist-get record :messages)))))))))
+    (vconcat (nreverse sources))))
 
 (defun niwa-selection--validate (record actual)
   "Check RECORD against ACTUAL source proofs."
@@ -249,7 +231,7 @@ copy from its owner's first prompt; never inherit a parent's deliveries."
          (seen (make-hash-table :test #'eql)))
     (unless (and (natnump count) (= count (length saved)) (<= count (length actual))
                  (plist-member record :selection) (proper-list-p (plist-get record :selection))
-                 (cl-loop for old in saved for now in actual always
+                 (cl-loop for old in saved for now across actual always
                           (cl-every (lambda (key) (equal (plist-get old key) (plist-get now key)))
                                     '(:id :role :digest))))
       (niwa-selection-fail))
@@ -269,27 +251,31 @@ copy from its owner's first prompt; never inherit a parent's deliveries."
 TASK marks the first owned child prompt after inherited material."
   (let* ((groups (or groups (and (or editing record) (niwa-selection-groups begin limit))))
          (resolved (list :record record :begin begin :groups groups :project (and record t)))
-         (sources (and (or editing record) (niwa-selection--sources groups begin limit resolved task)))
+         (sources (and (or editing record) (niwa-selection--sources groups begin limit task)))
          (count (or (plist-get record :frontier) 0)))
     (when record (niwa-selection--validate record sources))
     (plist-put resolved :sources sources)
     (when record
       (plist-put resolved :end (if (zerop count) begin
                                  (+ (niwa-session-artifacts-content-start (current-buffer))
-                                    (plist-get (nth (1- count) sources) :end)))))
+                                    (plist-get (aref sources (1- count)) :end)))))
     (when editing
       (plist-put resolved :old
-                 (append (mapcar (lambda (item) (if (integerp item) (1- item) (cadr item)))
+                 (append (mapcar (lambda (item) (if (integerp item) item (cadr item)))
                                  (plist-get record :selection))
-                         (number-sequence count (1- (length sources))))))
+                         (number-sequence (1+ count) (length sources)))))
     resolved))
 
 (defun niwa-selection-edit (resolved items limit)
   "Install ITEMS through LIMIT on ephemeral RESOLVED, returning it."
-  (let ((sources (plist-get resolved :sources)))
-    (plist-put resolved :record
-               (list :type 'working-context :frontier (length sources) :sources sources
-                     :selection (mapcar (lambda (item) (if (integerp item) (1+ item) (list :note item))) items)))
+  (let* ((parts (plist-get resolved :sources))
+         (proofs (cl-loop for part across parts collect
+                          (cl-loop for key in '(:id :role :begin :end :digest)
+                                   append (list key (plist-get part key)))))
+         (record (list :type 'working-context :frontier (length parts) :sources proofs
+                       :selection (mapcar (lambda (item) (if (integerp item) item
+                                                          (list :note (substring-no-properties item)))) items))))
+    (plist-put resolved :record record)
     (plist-put resolved :end limit)
     resolved))
 
@@ -309,7 +295,9 @@ its preceding text separately, returning the final remainder."
         (unless (and (<= begin start) (<= covered end)) (niwa-selection-fail))
         (push (buffer-substring begin start) parts)
         (dolist (item (plist-get record :selection))
-          (if (integerp item) (apply #'emit (aref (plist-get resolved :parts) (1- item)))
+          (if (integerp item)
+              (let ((part (aref (plist-get resolved :sources) (1- item))))
+                (emit (plist-get part :text) (plist-get part :record)))
             (push (niwa-selection-note (cadr item)) parts)))
         (setq cursor covered))
       (dolist (change (niwa-selection--changes cursor end))

@@ -443,14 +443,8 @@ Labelling changes nothing about the stop."
   (niwa-claude-code-usage-observe owner notification)
   (when (niwa-agent-invocation-p owner)
     (niwa-goal-charge-agent-progress owner))
-  (let* ((info (niwa-engine-info owner))
-         (input (plist-get info :niwa-claude-input-pending))
-         (context (plist-get info :niwa-claude-context-pending)))
-    (niwa-claude-code-context-observe owner notification)
-    ;; Include newly acknowledged deliveries, never the unfinished response.
-    (when (or (and input (not (plist-get (niwa-engine-info owner) :niwa-claude-input-pending)))
-              (and context (not (plist-get (niwa-engine-info owner) :niwa-claude-context-pending))))
-      (niwa-claude-code--note-edit-boundary owner))))
+  (when (niwa-claude-code-context-observe owner notification)
+    (niwa-claude-code--note-edit-boundary owner)))
 
 ;;; Native history restart (opt-in)
 

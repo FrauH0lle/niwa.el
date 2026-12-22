@@ -6,6 +6,8 @@
 
 (require 'cl-lib)
 (require 'gptel-request)
+(require 'gptel-anthropic)
+(require 'gptel-openai-responses)
 (require 'niwa)
 (require 'niwa-agent-control)
 (require 'niwa-agent-exec)
@@ -269,7 +271,7 @@
            (target (list :body-start 1 :prompt-session niwa--session :skill-agent-path "/root")))
       (should (= 2 (length groups)))
       (insert (niwa--format-hook-audit-record
-               (niwa-selection-receipt groups (list (list note) '(1)) (point-max)))
+               (test-niwa-compact--receipt :groups groups :replace-first note))
               (propertize "Post-edit work.\n" 'gptel 'response))
       (let* ((original (buffer-string))
              (snapshot (niwa-compact-evidence-context-snapshot 'all))
@@ -1010,6 +1012,89 @@
                   session 0 "/root/reviewer")))
       (should (= 1 (length items)))
       (should (string-match-p "\\$review-spec" (car items))))))
+
+(defun test-niwa-compact-evidence--accept (&optional note)
+  "Accept the editor's selection, replacing \"Answer 3\" with NOTE if non-nil."
+  (let* ((resolved (niwa-working-context-resolve nil (point-max)))
+         (items (plist-get resolved :old)))
+    (when note
+      (let ((id (cl-loop for part across (plist-get resolved :sources)
+                         when (string-search "Answer 3" (plist-get part :text)) return (plist-get part :id))))
+        (should id)
+        (setq items (cl-substitute note id items))))
+    (niwa-selection-edit resolved items (point-max))
+    (goto-char (point-max))
+    (insert (niwa--format-hook-audit-record (plist-get resolved :record)))))
+
+(defun test-niwa-compact-evidence--user-texts (backend)
+  "Return the user message texts gptel sends to BACKEND for the current buffer."
+  (let* ((gptel-backend backend)
+         (prompt (niwa-history--prepare-buffer-advice #'gptel--create-prompt-buffer (point-max))))
+    (unwind-protect
+        (with-current-buffer prompt
+          (goto-char (point-max))
+          (cl-loop for message in (niwa-history--parse-buffer-advice #'gptel--parse-buffer backend)
+                   for role = (or (plist-get message :role) (plist-get message :type))
+                   for content = (plist-get message :content)
+                   when (equal role "user")
+                   collect (string-trim
+                            (if (stringp content) content
+                              (mapconcat (lambda (block) (or (plist-get block :text) "")) content "")))))
+      (kill-buffer prompt))))
+
+(niwa-deftest niwa-compact-evidence-context-snapshot/edited ()
+  ,test
+  (test)
+  :doc "copies the summary and recent turns out of an accepted selection"
+  (dolist (case '((nil nil) (nil t) (t nil) (t t)))
+    (dolist (note '(nil "Edited answer 3"))
+      (with-temp-buffer
+        (niwa--transcript-org-mode)
+        (setq-local niwa--session (niwa-session--create :name "main"))
+        (when (car case)
+          (setq-local niwa--agent-invocation (niwa-agent-invocation--create :path "/root/child"))
+          (test-niwa-compact--insert-agent-task niwa--agent-invocation "child" "Task."))
+        (when (cadr case) (insert (niwa-session-artifacts-summary-block "Old turns summarized.")))
+        (dolist (n '(1 2 3))
+          (insert (format "Question %d\n" n) (propertize (format "Answer %d\n" n) 'gptel 'response)))
+        (test-niwa-compact-evidence--accept note)
+        (insert "Question 4\n" (propertize "Answer 4\n" 'gptel 'response))
+        (let ((snapshot (niwa-compact-evidence-context-snapshot 2)))
+          (should (string-search "Question 3" snapshot))
+          (should (string-search "Answer 4" snapshot))
+          (should-not (string-search "Question 2" snapshot))
+          (should (eq (cadr case) (and (string-search "Old turns summarized." snapshot) t)))
+          (should (eq (and (car case) (cadr case)) (string-prefix-p "* Agent Task: child" snapshot)))
+          (should (eq (not note) (and (string-search "Answer 3" snapshot) t)))
+          (when note (should (string-search note (niwa-selection-inherit snapshot)))))))))
+
+(niwa-deftest niwa-compact-evidence-selected-summary-boundary ()
+  ,test
+  (test)
+  :doc "a selected summary stays its own message in requests, child copies and evidence"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local niwa--session (niwa-session--create :name "main")
+                gptel-mode t gptel-model 'fixture)
+    (insert (niwa-session-artifacts-summary-block "Prior work ends here.")
+            "Next question.\n" (propertize "Answer.\n" 'gptel 'response))
+    (let ((backends (list (gptel--make-openai-responses)
+                          (gptel--make-anthropic)))
+          (evidence (niwa-compact-evidence-summary-context-evidence "absent")))
+      (let ((original (mapcar #'test-niwa-compact-evidence--user-texts backends)))
+        (should (equal "Next question." (car (last (car original)))))
+        (test-niwa-compact-evidence--accept)
+        (should (equal original (mapcar #'test-niwa-compact-evidence--user-texts backends))))
+      (should (equal evidence (niwa-compact-evidence-summary-context-evidence "absent")))
+      (let ((child (niwa-selection-inherit (niwa-compact-evidence-context-snapshot 'all))))
+        (with-temp-buffer
+          (niwa--transcript-org-mode)
+          (setq-local niwa--session (niwa-session--create :name "child")
+                      gptel-mode t gptel-model 'fixture)
+          (insert child)
+          (dolist (backend backends)
+            (should (equal "Next question."
+                           (car (last (test-niwa-compact-evidence--user-texts backend)))))))))))
 
 (provide 'test-niwa-compact-evidence)
 

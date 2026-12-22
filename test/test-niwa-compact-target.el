@@ -131,7 +131,7 @@
       (insert (propertize "Omitted response.\n" 'gptel 'response)
               "\n* Agent Task: follow-up\n\nOmitted assignment.\n"
               (propertize "Omitted answer.\n" 'gptel 'response))
-      (let ((record (niwa-selection-receipt nil nil (point-max))))
+      (let ((record (test-niwa-compact--receipt)))
         (should (plist-get record :selection))
         (insert (niwa--format-hook-audit-record (plist-put record :selection selection))
                 (propertize "New work.\n" 'gptel 'response)))

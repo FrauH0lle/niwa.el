@@ -178,20 +178,25 @@ an initial edit.  GROUPS can supply already collected tool batches."
   "Return the latest verified owned receipt, independent of editor access."
   (plist-get (niwa-working-context-resolve) :record))
 
-(defun niwa-working-context-revalidate (tx limit &optional groups)
+(defun niwa-working-context--verify (tx limit &optional groups)
   "Verify TX at LIMIT against current dialogue and optional GROUPS."
   (let ((now (niwa-working-context-resolve groups limit)))
     (unless (and (equal (plist-get tx :record) (plist-get now :record))
                  (equal (plist-get tx :sources) (plist-get now :sources)))
       (error "Stale working context edit"))
-    (niwa-selection-edit now (plist-get tx :new) limit)))
+    now))
 
-(defun niwa-working-context--visible (source part)
-  "Return editable Org for SOURCE and its materialized PART."
-  (let* ((role (plist-get source :role)) (text (car part)) (record (cadr part))
+(defun niwa-working-context-revalidate (tx limit &optional groups)
+  "Freeze TX after verifying LIMIT and optional GROUPS."
+  (niwa-selection-edit (niwa-working-context--verify tx limit groups) (plist-get tx :new) limit))
+
+(defun niwa-working-context--visible (source)
+  "Return editable Org for materialized SOURCE."
+  (let* ((role (plist-get source :role)) (text (plist-get source :text)) (record (plist-get source :record))
          (name (pcase role ('event (plist-get record :type)) ('dispatch 'user) ('response 'assistant)
                       ('batch 'tool) (_ role)))
          (body (pcase role
+                 ('summary (plist-get record :text))
                  ('event (plist-get record :body))
                  ('batch (let ((at 0) parts)
                            (while (< at (length text))
@@ -229,13 +234,12 @@ through the last dispatch.  Both copies expire when this Eval finishes."
               (dolist (field '(:record :sources :old :groups)) (plist-put tx field (plist-get resolved field)))
               (plist-put tx :limit (copy-marker limit nil))
               (plist-put tx :visible
-                         (vconcat (cl-map 'list #'niwa-working-context--visible
-                                          (plist-get resolved :sources) (plist-get resolved :parts))))))
+                         (vconcat [nil] (mapcar #'niwa-working-context--visible (plist-get resolved :sources))))))
           (let ((buffer (generate-new-buffer " *niwa working context*")))
             (plist-put tx key buffer)
             (with-current-buffer buffer
               (niwa--transcript-org-mode)
-              (dolist (item (if originals (number-sequence 0 (1- (length (plist-get tx :visible))))
+              (dolist (item (if originals (number-sequence 1 (1- (length (plist-get tx :visible))))
                               (plist-get tx :old)))
                 (insert (if (stringp item) (concat item "\n")
                           (propertize (aref (plist-get tx :visible) item) 'niwa-source item))))
@@ -251,7 +255,7 @@ through the last dispatch.  Both copies expire when this Eval finishes."
       (let* ((end (next-single-property-change at 'niwa-source nil (point-max)))
              (index (get-text-property at 'niwa-source))
              (text (buffer-substring-no-properties at end)))
-        (cond ((and (natnump index) (< index (length visible)) (not (memq index seen))
+        (cond ((and (integerp index) (< 0 index) (< index (length visible)) (not (memq index seen))
                     (equal text (aref visible index)))
                (push index seen) (push index pieces))
               ((stringp (car pieces)) (setcar pieces (concat (car pieces) text)))
@@ -297,9 +301,9 @@ through the last dispatch.  Both copies expire when this Eval finishes."
             (with-current-buffer buffer
               (save-restriction
                 (widen)
-                (let ((slots (niwa-working-context--selection tx)))
-                  (unless (equal slots (plist-get tx :old))
-                    (plist-put tx :new slots)
+                (let ((items (niwa-working-context--selection tx)))
+                  (unless (equal items (plist-get tx :old))
+                    (plist-put tx :new items)
                     (plist-put result :niwa-edit tx))))))
           result)
       (dolist (key '(:buffer :originals))
@@ -323,7 +327,8 @@ through the last dispatch.  Both copies expire when this Eval finishes."
                       (niwa-working-context--owner info))
               (error "Working context request expired"))
             (unless native
-              (niwa-working-context--splice tx info (niwa-working-context-revalidate tx (plist-get tx :limit)))))
+              (niwa-working-context--prefix info)
+              (niwa-working-context--verify tx (plist-get tx :limit))))
           (plist-put tx :audit (niwa-working-context--audit tx))
           (plist-put tx :native nil)
           (plist-put tx :info nil)
@@ -382,12 +387,10 @@ Counts and sizes compare the selection before this edit, not the full history."
   (let ((key (niwa-history--message-key data)))
     (and (memq key '(:input :messages)) (vectorp (plist-get data key)))))
 
-(defun niwa-working-context--splice (tx info resolved)
-  "Rebuild INFO's dispatched prefix with TX, preserving its unedited tail.
-RESOLVED is the revalidated selection, ending just before the Eval batch."
+(defun niwa-working-context--prefix (info)
+  "Verify INFO's protected prefix and return the first editable index."
   (let* ((data (plist-get info :data)) (key (niwa-history--message-key data))
          (messages (plist-get data key)) (limit (plist-get info :niwa-history-count))
-         (backend (plist-get info :backend))
          (base (car (niwa-context-delivery-realized info)))
          ;; Responses carries instructions as a plain developer message;
          ;; its editable meter uses typed input blocks instead.
@@ -403,9 +406,17 @@ RESOLVED is the revalidated selection, ending just before the Eval batch."
                  (not (cl-loop for i from start below limit
                                thereis (equal (plist-get (aref messages i) :role) "system"))))
       (error "Unsupported working context payload"))
-    (let* ((text (niwa-selection-project (point-min) (plist-get tx :limit) resolved))
-           (selected (niwa-history-serialize text backend)))
-      (cons key (vconcat (seq-take messages start) selected (seq-drop messages limit))))))
+    start))
+
+(defun niwa-working-context--splice (tx info resolved)
+  "Rebuild INFO's dispatched prefix with TX, preserving its unedited tail.
+RESOLVED is the revalidated selection, ending just before the Eval batch."
+  (let* ((start (niwa-working-context--prefix info))
+         (data (plist-get info :data)) (key (niwa-history--message-key data))
+         (messages (plist-get data key)) (limit (plist-get info :niwa-history-count))
+         (text (niwa-selection-project (point-min) (plist-get tx :limit) resolved))
+         (selected (niwa-history-serialize text (plist-get info :backend))))
+    (cons key (vconcat (seq-take messages start) selected (seq-drop messages limit)))))
 
 (defun niwa-working-context-adopt (info end)
   "Apply INFO's staged edit at END after recording the current tool batch."

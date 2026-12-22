@@ -5,6 +5,9 @@
 
 ;;; Code:
 
+(require 'niwa-compact-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-compact-test-support"))
 (require 'niwa-engine-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-engine-test-support"))
@@ -49,7 +52,7 @@
     (niwa-engine-test--with-claude-session
       (insert (niwa-session-artifacts-summary-block "Prior summary")
               (propertize "Covered answer\n" 'gptel 'response))
-      (let ((receipt (niwa-selection-receipt nil nil (point-max))))
+      (let ((receipt (test-niwa-compact--receipt)))
         (should (plist-get receipt :selection))
         (unless keep (plist-put receipt :selection nil))
         (insert (niwa--format-hook-audit-record receipt)

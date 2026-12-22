@@ -6,6 +6,9 @@
 
 ;;; Code:
 
+(require 'niwa-compact-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-compact-test-support"))
 (require 'helpers
          (file-name-concat
           (file-name-directory (or buffer-file-name load-file-name
@@ -17,6 +20,8 @@
 (require 'gptel-anthropic)
 (require 'gptel-openai)
 (require 'gptel-openai-responses)
+(require 'gptel-bedrock)
+(require 'gptel-ollama)
 (require 'niwa-agent-conversation)
 (require 'niwa-agent-runtime)
 (require 'niwa-compact)
@@ -31,6 +36,8 @@
 (require 'niwa-models)
 (require 'niwa-transcript-restore)
 (require 'niwa-view-composer)
+(require 'niwa-tools)
+(require 'niwa-mentions)
 
 (niwa-deftest niwa-working-context--splice/state ()
   ,test
@@ -691,8 +698,7 @@
     (let ((backend (gptel--make-openai-responses))
           (note "* Foo\n:PROPERTIES:\n:GPTEL_TOPIC: branch\n:END:\n#+begin_tool text\nnote2\n#+end_tool"))
       (insert (niwa--format-hook-audit-record
-               (niwa-selection-receipt (niwa-selection-groups 1 (point-max))
-                                       (list (list note)) (point-max))))
+               (test-niwa-compact--receipt :replace-first note)))
       (should (equal (append '((:role "user" :content "Essential user task."))
                              (niwa-working-context-note-messages backend note))
                      (niwa-history-test--parse backend)))))
@@ -701,7 +707,7 @@
   (with-temp-buffer
     (niwa--transcript-org-mode)
     (setq-local gptel-mode t niwa--session (niwa-session--create))
-    (insert "OMITTED" (niwa--format-hook-audit-record (niwa-selection-receipt nil nil (point-max))))
+    (insert "OMITTED" (niwa--format-hook-audit-record (test-niwa-compact--receipt)))
     (search-backward niwa--hook-audit-open)
     (subst-char-in-region (point) (1+ (point)) (char-after) ?!)
     (should (niwa-transcript-audit-trusted-range-p (point) (1+ (point))))
@@ -725,7 +731,7 @@
                   gptel-backend (gptel--make-openai-responses))
       (when selected
         (insert "Earlier")
-        (insert (niwa--format-hook-audit-record (niwa-selection-receipt nil nil (point-max)))))
+        (insert (niwa--format-hook-audit-record (test-niwa-compact--receipt))))
       (let ((start (point)))
         (insert "$fixture")
         (let ((cut (point)))
@@ -757,7 +763,7 @@
     (setq-local gptel-mode t niwa--session (niwa-session--create)
                 gptel-backend (gptel--make-openai-responses))
     (insert "Task.\n")
-    (insert (niwa--format-hook-audit-record (niwa-selection-receipt nil nil (point-max))))
+    (insert (niwa--format-hook-audit-record (test-niwa-compact--receipt)))
     (dotimes (i 5) (insert (format "Q%d\n" i) (propertize (format "A%d\n" i) 'gptel 'response)))
     (insert "Latest question")
     (let ((prompt (niwa-history--prepare-buffer-advice #'gptel--create-prompt-buffer)))
@@ -1060,6 +1066,79 @@
     (let ((backend (gptel--make-openai)))
       (should (equal '((:role "user" :content "Task."))
                      (niwa-history-test--parse backend))))))
+
+(niwa-deftest niwa-history-note-dispatch/legacy-image
+  (:quiet t :doc "only an opted-in transcript persists a submitted image for replay")
+  (dolist (strategy '(legacy t))
+    (with-temp-buffer
+      (niwa--transcript-org-mode)
+      (setq-local gptel-mode t gptel-backend (gptel--make-openai-responses) gptel-model 'fixture
+                  niwa--session (niwa-session--create) niwa-compaction strategy)
+      (insert "Input λ")
+      (let* ((image (make-temp-file "niwa-submit" nil ".png" "legacy pixels"))
+             (info (list :buffer (current-buffer) :backend gptel-backend :position (point-marker)
+                         :niwa-submitted-media (list (list image "image/png"))
+                         :niwa-dispatch-input (list :original "Input λ" :prepared "Input λ"
+                                                    :begin (copy-marker 1) :end (point-marker))
+                         :data (list :input (vector (list :role "user" :content "Input λ")))))
+             (id (niwa-selection-image-id "image/png" (base64-encode-string "legacy pixels" t))))
+        (unwind-protect
+            (progn
+              (plist-put (plist-get info :data) :input
+                         (vconcat (list (list :role "user" :content "past"))
+                                  (plist-get (plist-get info :data) :input)))
+              (niwa-tools--handle-steering-inject (gptel-make-fsm :info info)))
+          (delete-file image))
+        ;; Serialized prompts may be copied, but changed bytes do not prove delivery.
+        (when (eq strategy t)
+          (let ((changed (copy-tree info t)))
+            (let ((messages (plist-get (plist-get changed :data) :input)))
+              ;; Even an identical image on a previous turn cannot stand in for this one.
+              (setf (aref messages 0) (copy-tree (aref messages 1) t)
+                    (plist-get (aref messages 1) :content) "Input λ"))
+            (should-error (niwa-history-note-dispatch changed) :type 'user-error)
+            (should-not (niwa-transcript-audit-buffer-spans 'transformed-dispatch))))
+        (plist-put info :data (copy-tree (plist-get info :data) t))
+        (niwa-history-note-dispatch info)
+        (if (eq strategy t)
+            (should (equal (list id) (plist-get (plist-get (car (niwa-transcript-audit-buffer-spans
+                                                                 'transformed-dispatch))
+                                                            :record)
+                                                 :images)))
+          ;; Legacy transcripts stay as before image replay existed.
+          (should (equal "Input λ" (buffer-string)))
+          (should-error (niwa-selection-image niwa--session id) :type 'user-error))))))
+
+(niwa-deftest niwa-history-note-dispatch/image-replay
+  (:quiet t :doc "a persisted user image replays through the shared tool-media encoding")
+  (dolist (backend (list (gptel--make-openai) (gptel--make-openai-responses) (gptel--make-anthropic)
+                         (gptel--make-bedrock) (gptel--make-ollama)))
+    (with-temp-buffer
+      (niwa--transcript-org-mode)
+      (setq-local gptel-mode t gptel-backend backend gptel-model 'fixture
+                  niwa--session (niwa-session--create) niwa-compaction t)
+      (insert "Input λ")
+      (let* ((image (make-temp-file "niwa-submit" nil ".png" "pixels"))
+             (key (if (gptel-openai-responses-p backend) :input :messages))
+             (plain (plist-get (car (niwa-history-test--parse backend)) :content))
+             (info (list :buffer (current-buffer) :backend backend :position (point-marker)
+                         :niwa-submitted-media (list (list image "image/png"))
+                         :niwa-dispatch-input (list :original "Input λ" :prepared "Input λ"
+                                                    :begin (copy-marker 1) :end (point-marker))
+                         :data (list key (vconcat (niwa-history-test--parse backend))))))
+        (unwind-protect (niwa-tools--handle-steering-inject (gptel-make-fsm :info info))
+          (delete-file image))
+        (niwa-history-note-dispatch info)
+        (let ((sent (aref (plist-get (plist-get info :data) key) 0))
+              (replayed (car (niwa-history-test--parse backend))))
+          (if (gptel-ollama-p backend)
+              (should (equal (plist-get sent :images) (plist-get replayed :images)))
+            (should (equal sent replayed))
+            (should (equal (plist-get replayed :content)
+                           (niwa-tool-media-user-content
+                            backend plain
+                            (list (list :mime "image/png" :kind 'image
+                                        :data (base64-encode-string "pixels" t))))))))))))
 
 (provide 'test-niwa-history)
 ;;; test-niwa-history.el ends here

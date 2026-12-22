@@ -385,6 +385,17 @@ new turn.  BODY-START defaults to the main-session body start."
                (setq after-response nil)))))))
     (nreverse starts)))
 
+(defun niwa-compact-evidence--recent (context invocation)
+  "Copy the summary and last CONTEXT turns, scoped to INVOCATION when set."
+  (let* ((summary (if invocation (niwa-compact-evidence-agent-summary-bounds invocation)
+                    (niwa-session-artifacts-segment-summary-bounds)))
+         (body-start (or (plist-get summary :end) (point-min)))
+         (starts (niwa-compact-evidence-turn-starts-before (point-max) body-start))
+         (tail (if (<= (length starts) context) body-start (car (last starts context)))))
+    (niwa-transcript-without-state
+     (concat (and summary (buffer-substring (point-min) body-start))
+             (buffer-substring tail (point-max))))))
+
 (defun niwa-compact-evidence-context-snapshot (context)
   "Return the current effective conversation selected by CONTEXT.
 
@@ -399,21 +410,14 @@ reconstructed into a child conversation."
     ('none "")
     ('all (niwa-transcript-without-state (niwa-selection-project (point-min) (point-max))))
     ((pred (lambda (value) (and (integerp value) (> value 0))))
-     (let* ((resolved (niwa-working-context-resolve))
-            (agent-p niwa--agent-invocation)
-            (summary (if agent-p
-                         (niwa-compact-evidence-agent-summary-bounds)
-                       (niwa-session-artifacts-segment-summary-bounds)))
-            (body-start (or (plist-get summary :end) (point-min)))
-            (starts (niwa-compact-evidence-turn-starts-before
-                     (point-max) body-start))
-            (count (length starts))
-            (tail-start (if (<= count context)
-                            body-start
-                          (nth (- count context) starts))))
-       (niwa-transcript-without-state
-        (concat (and summary (niwa-selection-project (point-min) body-start resolved))
-                (niwa-selection-project tail-start (point-max) resolved)))))
+     (let ((resolved (niwa-working-context-resolve)) (invocation niwa--agent-invocation))
+       (if (not (plist-get resolved :project)) (niwa-compact-evidence--recent context invocation)
+         ;; Count turns after projection: the selection may reorder them.
+         (let ((text (niwa-selection-project (point-min) (point-max) resolved)))
+           (with-temp-buffer
+             (niwa--transcript-org-mode)
+             (insert text)
+             (niwa-compact-evidence--recent context invocation))))))
     (_ (error "Invalid normalized agent context: %S" context))))
 
 (defun niwa-compact-evidence--project (regions resolved session path turns directory &optional exclude)

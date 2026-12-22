@@ -706,7 +706,7 @@ The native user-message echo, not submission, confirms delivery."
     content))
 
 (defun niwa-claude-code-context-observe (owner notification)
-  "Acknowledge OWNER's captured context from an exact SDK NOTIFICATION.
+  "Return non-nil if SDK NOTIFICATION acknowledged input or context for OWNER.
 The ACP connection has already checked the session identity.  Ordinary text,
 tool notifications, malformed output and duplicate receipts cannot consume mail."
   (let* ((info (niwa-engine-info owner))
@@ -714,7 +714,8 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
          (id (niwa-claude-code-context--native-id info))
          (message (when (and (equal "_claude/sdkMessage" (alist-get 'method notification))
                              (or (not id) (equal id (alist-get 'sessionId params))))
-                    (alist-get 'message params))))
+                    (alist-get 'message params)))
+         acknowledged)
     (when (and (equal "system" (alist-get 'type message))
                (equal "compact_boundary" (alist-get 'subtype message)))
       (niwa-claude-code-context-compacted owner 'boundary))
@@ -723,7 +724,8 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
       (setf (niwa-engine-info owner)
             (plist-put (niwa-engine-info owner) :niwa-claude-input-pending nil))
       (niwa-attachment-delivered owner (plist-get pending :attachments) (plist-get pending :content))
-      (funcall (plist-get pending :commit)))
+      (funcall (plist-get pending :commit))
+      (setq acknowledged t))
     ;; Restoration first: a continuation sends it first and may patch its state.
     (dolist (key '(:niwa-claude-restoration-pending :niwa-claude-context-pending))
       (let* ((pending (plist-get (niwa-engine-info owner) key))
@@ -775,7 +777,9 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
                 (funcall commit))
               (when (plist-get pending :context)
                 (niwa-tools-acknowledge-turn-mail
-                 (plist-get pending :context) owner (plist-get pending :messages))))))))))
+                 (plist-get pending :context) owner (plist-get pending :messages)))
+              (setq acknowledged t))))))
+    acknowledged))
 
 (provide 'niwa-claude-code-context)
 ;;; niwa-claude-code-context.el ends here

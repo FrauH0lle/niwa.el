@@ -6,6 +6,9 @@
 
 ;;; Code:
 
+(require 'niwa-compact-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-compact-test-support"))
 (require 'helpers
          (file-name-concat
           (file-name-directory (or buffer-file-name load-file-name byte-compile-current-file))
@@ -160,7 +163,7 @@
           (niwa-agent-context-test--batch info path)
           (let ((groups (niwa-selection-groups (point-min) (point-max))))
             (insert (niwa--format-hook-audit-record
-                     (niwa-selection-receipt groups '(("parent note")) (point-max)))))
+                     (test-niwa-compact--receipt :groups groups :replace-first "parent note"))))
           (setq snapshot (niwa-compact-evidence-context-snapshot 'all)))))
     (with-temp-buffer
       (let* ((path "/root/a/b/c") (fsm (niwa-agent-context-test--start path snapshot))
@@ -327,10 +330,11 @@
           (niwa-compact-estimation-record-token-baseline fsm))
         (setf (niwa-agent-invocation-transcript-status inv) 'completed
               (niwa-agent-invocation-runtime-settled-p inv) t)
+        (plist-put info :niwa-edit (list :sources '(pending)))
         (niwa-agent-runtime-release-turn inv)
         (should (eq (plist-get (gptel-fsm-info gptel--fsm-last) :data) 'other))
         (should-not (plist-get info :data))
-        (should-not (plist-get info :niwa-agent-history-prefix))
+        (should-not (plist-get info :niwa-edit))
         (setf (gptel-fsm-state fsm) 'DONE)
         (niwa-compact-estimation-record-token-baseline fsm)
         (let ((next (niwa-agent-context-test--start "/root/a" nil t)))

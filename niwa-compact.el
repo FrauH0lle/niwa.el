@@ -204,9 +204,12 @@
                                   :estimate (cadr err) :target-usable-tokens (caddr err)))
          (unless (niwa--compact-overflow-retry fsm)
            (plist-put info :niwa-context-refused t)
-           (let ((reason (format (concat "Request not sent: estimated %d tokens exceed %d usable%s. "
+           (let ((reason (format (concat "Request not sent: estimated %d tokens exceed %d usable%s%s. "
                                          "Compact manually or use a larger context window.")
                                  (cadr err) (caddr err)
+                                 (if-let* ((media (plist-get (plist-get info :niwa-media-submission) :media)))
+                                     (concat " with " (mapconcat (lambda (item) (file-name-nondirectory (car item)))
+                                                                 media ", ")) "")
                                  (pcase (plist-get info :niwa-overflow-summary)
                                    ('done " after automatic compaction")
                                    ((and (pred stringp) why)
@@ -459,7 +462,12 @@ set already stored on FSM's info plist."
                   (setq-local gptel-use-tools (and tools t))))
               (plist-put info :data prompt-buffer)
               (plist-put info :dry-run t)
-              (gptel--realize-query fsm))
+              ;; Input staged for the replaced request no longer describes it.
+              (plist-put info :niwa-dispatch-input nil)
+              (when (plist-get info :niwa-media-submission)
+                (with-current-buffer prompt-buffer (niwa-history-stage-input fsm)))
+              (gptel--realize-query fsm)
+              (niwa-history-resume-media info))
           (when (buffer-live-p prompt-buffer)
             (kill-buffer prompt-buffer))
           (when (buffer-live-p chat-buffer)

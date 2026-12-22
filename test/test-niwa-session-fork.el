@@ -6,6 +6,9 @@
 
 ;;; Code:
 
+(require 'niwa-compact-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-compact-test-support"))
 (require 'niwa-session-test-support
          (file-name-concat
           (file-name-directory
@@ -1319,7 +1322,7 @@
                    (let ((groups (niwa-selection-groups (point-min) (point-max))))
                      (should (= 1 (length groups)))
                      (insert (niwa--format-hook-audit-record
-                              (niwa-selection-receipt groups (list (list note)) (point-max)))
+                              (test-niwa-compact--receipt :groups groups :replace-first note))
                              (propertize (format "Answer %d.\n" turn) 'gptel 'response)))
                    (setf (niwa-session-turn-count session) turn)
                    (niwa-session-artifacts-save session source t))

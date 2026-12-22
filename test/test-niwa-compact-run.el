@@ -301,7 +301,7 @@
                    :name "old" :turn 1 :agent-path "/root" :prepared-body "Omitted skill")))
       (insert (niwa-session-artifacts-summary-block "Omitted summary")
               "Omitted task.\n" (propertize "Omitted answer.\n" 'gptel 'response))
-      (let ((record (niwa-selection-receipt nil nil (point-max))))
+      (let ((record (test-niwa-compact--receipt)))
         (insert (niwa--format-hook-audit-record (plist-put record :selection selection))
                 (propertize "Fresh evidence.\n" 'gptel 'response)))
       (let ((state (niwa-compact-run--state-create
@@ -326,7 +326,7 @@
             (propertize "Earlier response.\n" 'gptel 'response))
     (niwa-transcript-normalize-properties)
     (let* ((groups (niwa-selection-groups (point-min) (point-max)))
-           (record (niwa-selection-receipt groups '(nil) (point-max)))
+           (record (test-niwa-compact--receipt :groups groups :items '(1 3)))
            (niwa-compact-evidence-tail-turns 5)
            (niwa-compact-evidence-tail-budget 1.0)
            (state (niwa-compact-run--state-create :purpose 'continuation :target '(:body-start 1))))
@@ -420,7 +420,7 @@
     (setq-local niwa--current-request (niwa-request--create :session session))
     (insert (niwa-session-artifacts-summary-block "Prior summary")
             "Selected task.\n" (propertize "Selected answer.\n" 'gptel 'response))
-    (let ((record (niwa-selection-receipt nil nil (point-max))) outcome
+    (let ((record (test-niwa-compact--receipt)) outcome
           (original (symbol-function 'niwa-selection--sources)) (calls 0))
       (setq-local niwa-working-context--pending
                   (list niwa--current-request (point-marker) record nil))

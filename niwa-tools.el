@@ -22,6 +22,8 @@
 (require 'niwa-attachment)
 (autoload 'niwa-selection-prompt-images "niwa-selection")
 (autoload 'niwa-selection-steering "niwa-selection")
+(autoload 'niwa-history-stage-media "niwa-history")
+(autoload 'niwa-working-context-buffer-p "niwa-working-context")
 (require 'niwa-utilities)
 (require 'niwa-agents)
 (require 'niwa-agent-control)
@@ -1267,9 +1269,7 @@ SKIP-COMPACTION-GATE avoids repeating a completed automatic compaction gate."
         (setf (elt messages slot)
               (niwa-mentions-wrap-prompt-media prompt media (plist-get info :backend) (plist-get info :model)
                                                (buffer-local-value 'niwa--current-request buffer)))
-        (when-let* ((input (plist-get info :niwa-dispatch-input)))
-          (plist-put input :media-prompt (elt messages slot))
-          (plist-put input :media media))
+        (niwa-history-stage-media info (elt messages slot) media)
         (niwa-attachment-bind info (plist-get info :niwa-attachments))
         (plist-put info :niwa-submitted-media nil)))
     (plist-put info :niwa-pending-input-hold (and matching held t))
@@ -1308,14 +1308,15 @@ SKIP-COMPACTION-GATE avoids repeating a completed automatic compaction gate."
                         (car (gptel--parse-list
                               backend
                               (list (cons 'prompt (plist-get expansion :text))))))
-                       (media (plist-get expansion :media-contexts)) images)
+                       (media (plist-get expansion :media-contexts))
+                       (editable (niwa-working-context-buffer-p buffer)) images)
                   (when media
                     (setq prompt
                           (niwa-mentions-wrap-prompt-media
                            prompt media backend (plist-get info :model)
                            (buffer-local-value
                             'niwa--current-request buffer))))
-                  (when media (setq images (niwa-selection-prompt-images session prompt media)))
+                  (when (and media editable) (setq images (niwa-selection-prompt-images session prompt media)))
                   (when (niwa-tools-steering-admit session entry)
                     (gptel--inject-prompt backend data prompt)
                     (setq delivered t)
@@ -1331,7 +1332,9 @@ SKIP-COMPACTION-GATE avoids repeating a completed automatic compaction gate."
                     (niwa-tools--insert-session-injected-prompt
                      session fsm
                      (plist-put (copy-sequence entry) :transcript-payload
-                                (niwa-selection-steering entry (plist-get expansion :text) images))
+                                (if editable
+                                    (niwa-selection-steering entry (plist-get expansion :text) images)
+                                  (niwa-transcript-audit-steering-entry entry)))
                      (plist-get entry :input))
                     ;; The steering prompt is already in the payload, so
                     ;; the dedup commit may run directly.

@@ -376,10 +376,11 @@ Only note settings and session metadata used the NOTE marker."
               (agent (plist-get configuration :agent))
               (prompt (plist-get agent :system-prompt))
               ((stringp prompt)))
-    ;; The hashes pin the two shipped sections including the engine-specific tail.
+    ;; The hashes pin the shipped sections including the engine-specific tail.
     (dolist (spec
              '((736 . "627967d53ba7706d0e7704c664d94e94de4d1752ece82c276ab415df4540c268")
-           (706 . "f33c078db270ba173260449218e82a21e04c2b6caea8a3694b78b8da8e189554")))
+               (690 . "7338380f446f14e8e12d92dfb811cc95d0d678ea04a64410ba9490bc85973dbb")
+               (706 . "f33c078db270ba173260449218e82a21e04c2b6caea8a3694b78b8da8e189554")))
       (let ((start (- (length prompt) (car spec))))
         (when (and (or (zerop start) (and (>= start 2) (equal (substring prompt (- start 2) start) "\n\n")))
                    (equal (secure-hash 'sha256 (substring prompt start)) (cdr spec)))
@@ -387,7 +388,10 @@ Only note settings and session metadata used the NOTE marker."
                 (concat (substring prompt 0 start)
                         (string-replace "your completed tool exchanges."
                                         "your conversation through the last request, including the current question but not the system prompt or current state reminders."
-                                        (substring prompt start)))))))))
+                                        (string-replace
+                                         "There are no automatic summaries; oversized requests stop before sending."
+                                         "A request over the limit gets one automatic summary as a last resort and stops before sending if it still does not fit."
+                                         (substring prompt start))))))))))
 
 (defun niwa-migrate-session--v0.13.0-sidecar (data)
   "Seed checkout ancestry, reset delivery bases and index DATA by publication."
@@ -861,29 +865,39 @@ no exact inherited prefix, so cannot prove a whole exchange."
                                    (if (< n (length raw)) (plist-get (aref raw n) :pos) end)))))
                 (plist-put prompt :exchange-id id)))))))))
 
-(defun niwa-migrate-session--slots (groups records)
-  "Resolve each engine's latest RECORDS against the combined GROUPS."
-  (let ((slots (vconcat (cl-loop for i below (length groups) collect (list i)))))
+(defun niwa-migrate-session--selection (begin end records)
+  "Convert old batch slots in RECORDS for the dialogue owned from BEGIN to END."
+  (let* ((task (and (> begin (point-min)) begin))
+         (view (niwa-selection-resolve (point-min) end nil nil t task))
+         (offset (- begin (niwa-session-artifacts-content-start (current-buffer))))
+         (parts (plist-get view :sources))
+         (owned (cl-loop for part across parts when (eq (plist-get part :role) 'batch)
+                         append (cond ((>= (plist-get part :begin) offset) (list part))
+                                      ((> (plist-get part :end) offset) (error "Tool batch crosses task boundary")))))
+         (slots (make-hash-table :test #'eql)))
     (dolist (record records)
       (let* ((native (eq (plist-get record :type) 'native-selection))
              (keys (plist-get record :keys)) (old (plist-get record :slots))
-             (indices (vconcat (cl-loop for (batch) in groups for i from 0
-                                       when (eq native (not (plist-get batch :messages))) collect i)))
+             (batches (vconcat (cl-loop for part in owned
+                                       when (eq native (not (plist-get (plist-get part :record) :messages)))
+                                       collect part)))
              seen)
         (unless (and (plist-member record :keys) (plist-member record :slots)
-                     (= (length keys) (length old)) (<= (length keys) (length indices)))
-          (error "Invalid %s slots: %d groups for %d keys" (plist-get record :type) (length indices) (length keys)))
-        (cl-loop for key in keys for slot in old for i across indices
-                 for batch = (car (nth i groups)) do
+                     (= (length keys) (length old)) (<= (length keys) (length batches)))
+          (error "Invalid %s slots: %d groups for %d keys" (plist-get record :type) (length batches) (length keys)))
+        (cl-loop for key in keys for slot in old for part across batches
+                 for batch = (plist-get part :record) do
                  (unless (equal key (cons (plist-get batch :id) (plist-get batch :source-hash)))
                    (error "Working context source changed"))
-                 (aset slots i
-                       (cl-loop for item in slot collect
-                                (cond ((stringp item) item)
-                                      ((and (natnump item) (< item (length keys)) (not (memq item seen)))
-                                       (push item seen) (aref indices item))
-                                      (t (error "Invalid working context selection"))))))))
-    (append slots nil)))
+                 (puthash (plist-get part :id)
+                          (cl-loop for item in slot collect
+                                   (cond ((stringp item) item)
+                                         ((and (natnump item) (< item (length keys)) (not (memq item seen)))
+                                          (push item seen) (plist-get (aref batches item) :id))
+                                         (t (error "Invalid working context selection"))))
+                          slots))))
+    (let ((items (cl-loop for id in (plist-get view :old) append (gethash id slots (list id)))))
+      (plist-get (niwa-selection-edit view items end) :record))))
 
 (defun niwa-migrate-session--receipts (begin limit base)
   "Convert trusted records from BEGIN to LIMIT relative to original BASE.
@@ -896,20 +910,8 @@ Return ordered (FROM TO DELTA) edits in original body coordinates."
               (pcase kind
                 ((or 'working-context 'native-selection)
                  (setq records (cons record (cl-remove kind records :key (lambda (r) (plist-get r :type)))))
-                 (let* ((to (niwa-transcript--audit-block-start (current-buffer) (+ at shift)))
-                        (groups (niwa-selection-groups (point-min) to))
-                        (task (and (> begin (point-min)) begin))
-                        (count (cl-loop for group in groups while (<= (+ (point-min) (caddr group)) begin) count t))
-                        (owned (nthcdr count groups))
-                        (slots (niwa-migrate-session--slots owned records)))
-                   (when (and owned (< (+ (point-min) (cadar owned)) begin))
-                     (error "Tool batch crosses task boundary"))
-                   (niwa-selection-freeze
-                    groups
-                    (append (cl-loop for i below count collect (list i))
-                            (cl-loop for slot in slots collect
-                                     (cl-loop for part in slot collect (if (integerp part) (+ count part) part))))
-                    (niwa-selection--sources groups (point-min) to nil task))))
+                 (niwa-migrate-session--selection
+                  begin (niwa-transcript--audit-block-start (current-buffer) (+ at shift)) records))
                 ('injected-reminders
                  (when-let* ((id (plist-get record :native)))
                    (setq record (copy-sequence record))

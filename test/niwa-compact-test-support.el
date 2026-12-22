@@ -6,6 +6,25 @@
 
 (require 'cl-lib)
 
+(autoload 'niwa-selection-edit "niwa-selection")
+(autoload 'niwa-selection-resolve "niwa-selection")
+(autoload 'niwa-working-context-resolve "niwa-working-context")
+
+(cl-defun test-niwa-compact--receipt (&key groups begin replace-first (items nil supplied))
+  "Freeze the current editor view, optionally choosing ITEMS or REPLACE-FIRST.
+REPLACE-FIRST replaces its first batch with a note.  GROUPS and BEGIN
+supply synthetic tool spans or a restricted conversation start."
+  (let* ((end (point-max))
+         (view (if begin (niwa-selection-resolve begin end nil groups t)
+                 (niwa-working-context-resolve groups end)))
+         (old (mapcar (lambda (part) (plist-get part :id)) (plist-get view :sources))))
+    (when replace-first
+      (let ((id (cl-loop for part across (plist-get view :sources)
+                         when (eq (plist-get part :role) 'batch) return (plist-get part :id))))
+        (should id)
+        (setq old (cl-substitute replace-first id old))))
+    (plist-get (niwa-selection-edit view (if supplied items old) end) :record)))
+
 ;; `niwa-telemetry'
 (declare-function niwa-telemetry-flush "niwa-telemetry" (session))
 (declare-function niwa-telemetry-path "niwa-telemetry" (session))

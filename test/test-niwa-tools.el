@@ -32,6 +32,7 @@
 (require 'niwa-transcript-audit)
 (require 'niwa-tools)
 (require 'niwa-selection)
+(require 'niwa-tool-media)
 (require 'niwa-pending-inputs)
 (require 'niwa-tool-task)
 (require 'niwa-tool-goal)
@@ -424,54 +425,62 @@
                   (niwa-session-active-dropped-file-grants session))))
       (kill-buffer buf)))
 
-  :doc "media steering reaches the model as one user message with its image"
-  (let* ((session (niwa-tools-test--make-session))
-         (backend (gptel-make-openai
-                   "Steering media test" :stream nil :key "unused"
-                   :host "example.test"
-                   :models '(steering-media-test)))
-         (buf (generate-new-buffer " *mt-steering-media*"))
-         (data (list :messages []))
-         (dropped (make-temp-file "mt-steering-media-" nil ".png" "pixels"))
-         (fsm (gptel-make-fsm
-               :info (list :buffer buf :backend backend :data data
-                           :model 'steering-media-test
-                           :history '(TRET)
-                           :niwa-request-id "request-media"))))
-    (unwind-protect
-        (progn
-          (with-current-buffer buf
-            (setq-local niwa--session session))
-          (niwa-session-enqueue-pending-input
-           session 'steering
-           (list :input "look" :request-id "request-media"
-                 :dropped-file-grants (list dropped)))
-          (cl-letf
-              (((symbol-function 'niwa-mentions-expand-user-input)
-                (lambda (input _session &optional _fresh _model)
-                  (list :text input
-                        :media-contexts (list (list dropped "image/png"))))))
-            (niwa-tools--handle-steering-inject fsm))
-          (let ((content (plist-get (aref (plist-get data :messages) 0) :content)))
-            (should (equal "image_url" (plist-get (aref content 0) :type)))
-            (should (string-suffix-p
-                     (base64-encode-string "pixels" t)
-                     (plist-get (plist-get (aref content 0) :image_url) :url)))
-            (should (equal "look" (plist-get (aref content 1) :text))))
-          (should-not (niwa-session-pending-steering session))
-          (should (equal (list dropped)
-                         (niwa-session-active-dropped-file-grants session)))
-          (with-current-buffer buf
-            (let* ((span (car (niwa-transcript-audit-buffer-spans 'transformed-dispatch)))
-                   (id (car (plist-get (plist-get span :record) :images))))
-              (should id)
-              (should (equal (base64-encode-string "pixels" t)
-                             (plist-get (niwa-selection-image session id) :data)))))
-          ;; Later turns must not inherit the steering image as chat context.
-          (with-current-buffer buf
-            (should-not (local-variable-p 'gptel-context))))
-      (kill-buffer buf)
-      (delete-file dropped)))
+  :doc "media steering reaches the model as one user message; only opt-in persists its image"
+  (dolist (strategy '(legacy t))
+    (let* ((niwa-tool-media--store nil)
+           (session (niwa-tools-test--make-session))
+           (backend (gptel-make-openai
+                     "Steering media test" :stream nil :key "unused"
+                     :host "example.test"
+                     :models '(steering-media-test)))
+           (buf (generate-new-buffer " *mt-steering-media*"))
+           (data (list :messages []))
+           (dropped (make-temp-file "mt-steering-media-" nil ".png" "pixels"))
+           (fsm (gptel-make-fsm
+                 :info (list :buffer buf :backend backend :data data
+                             :model 'steering-media-test
+                             :history '(TRET)
+                             :niwa-request-id "request-media"))))
+      (unwind-protect
+          (progn
+            (with-current-buffer buf
+              (setq-local niwa--session session niwa-compaction strategy))
+            (niwa-session-enqueue-pending-input
+             session 'steering
+             (list :input "look" :request-id "request-media"
+                   :dropped-file-grants (list dropped)))
+            (cl-letf
+                (((symbol-function 'niwa-mentions-expand-user-input)
+                  (lambda (input _session &optional _fresh _model)
+                    (list :text (concat input " λ")
+                          :media-contexts (list (list dropped "image/png"))))))
+              (niwa-tools--handle-steering-inject fsm))
+            (let ((content (plist-get (aref (plist-get data :messages) 0) :content)))
+              (should (equal "image_url" (plist-get (aref content 0) :type)))
+              (should (string-suffix-p
+                       (base64-encode-string "pixels" t)
+                       (plist-get (plist-get (aref content 0) :image_url) :url)))
+              (should (equal "look λ" (plist-get (aref content 1) :text))))
+            (should-not (niwa-session-pending-steering session))
+            (should (equal (list dropped)
+                           (niwa-session-active-dropped-file-grants session)))
+            (with-current-buffer buf
+              (let ((span (car (niwa-transcript-audit-buffer-spans 'transformed-dispatch)))
+                    (id (niwa-selection-image-id "image/png" (base64-encode-string "pixels" t))))
+                (if (eq strategy t)
+                    (progn
+                      (should (equal (list id) (plist-get (plist-get span :record) :images)))
+                      (should (equal (base64-encode-string "pixels" t)
+                                     (plist-get (niwa-selection-image session id) :data))))
+                  ;; Legacy steering keeps its former audit: no variant, no stored image.
+                  (should-not span)
+                  (should-not (string-search "look λ" (buffer-string)))
+                  (should-error (niwa-selection-image session id) :type 'user-error))))
+            ;; Later turns must not inherit the steering image as chat context.
+            (with-current-buffer buf
+              (should-not (local-variable-p 'gptel-context))))
+        (kill-buffer buf)
+        (delete-file dropped))))
 
   :doc "media that cannot be staged leaves the entry and no file grant behind"
   (let* ((session (niwa-tools-test--make-session))
