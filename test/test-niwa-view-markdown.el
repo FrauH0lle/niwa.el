@@ -10,6 +10,7 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+(require 'eieio)
 (require 'niwa-artifact-backend)
 (require 'niwa-artifact-store)
 (require 'niwa-execution-target)
@@ -1497,17 +1498,26 @@
 (niwa-deftest niwa-view--preview-mode
   (:doc "keeps modes that preserve the text, including dispatchers and parentless modes, and skips text-replacing ones")
   (let ((auto-mode-alist
-         '(("\\.md\\'" . poly-niwa-test-mode) ("\\.md\\'" . text-mode)
+         '(("\\.md\\'" . niwatest-mode) ("\\.md\\'" . legacy-mode) ("\\.md\\'" . text-mode)
+           ("\\.txt\\'" . poly-decoy-mode)
            ("\\.go\\'" . go-ts-mode-maybe) ("\\.diff\\'" . diff-mode) ("\\.gcov\\'" . compilation-mode)
+           ("\\.conf\\'" . conf-mode-maybe)
            ("\\.png\\'" . image-mode) ("\\.pdf\\'" . doc-view-mode-maybe) ("\\.zip\\'" . archive-mode)
            ("\\.tar\\'" . tar-mode) ("\\.hex\\'" . hexl-mode) ("\\.ses\\'" . ses-mode)
-           ("\\.missing\\'" . niwa-test-undefined-mode))))
-    (cl-letf (((symbol-function 'poly-niwa-test-mode) (lambda () (interactive) (ert-fail "Chose a polymode"))))
-      (pcase-dolist (`(,name . ,mode) '(("a.md" . text-mode) ("a.go" . go-ts-mode-maybe)
-                                        ("a.diff" . diff-mode) ("a.gcov" . compilation-mode)))
-        (should (eq mode (niwa-view--preview-mode (concat "artifact://a/files/" name)))))
-      (dolist (name '("a.png" "a.pdf" "a.zip" "a.tar" "a.hex" "a.ses" "a.missing" "dir/"))
-        (should-not (niwa-view--preview-mode (concat "artifact://a/files/" name)))))))
+           ("\\.tbl\\'" . tabulated-list-mode) ("\\.missing\\'" . niwa-test-undefined-mode))))
+    (unless (find-class 'pm-polymode) (defclass pm-polymode () ()))
+    ;; Polymodes are known by their config object, as polymode finds it, not by name.
+    (dlet ((poly-niwatest-polymode (make-instance 'pm-polymode))
+           (pm-poly/legacy (make-instance 'pm-polymode)))
+      (cl-letf (((symbol-function 'niwatest-mode) (lambda () (interactive) (ert-fail "Chose a polymode")))
+                ((symbol-function 'legacy-mode) (lambda () (interactive) (ert-fail "Chose a legacy polymode")))
+                ((symbol-function 'poly-decoy-mode) #'text-mode))
+        (pcase-dolist (`(,name . ,mode) '(("a.md" . text-mode) ("a.txt" . poly-decoy-mode)
+                                          ("a.go" . go-ts-mode-maybe) ("a.diff" . diff-mode)
+                                          ("a.gcov" . compilation-mode) ("a.conf" . conf-mode-maybe)))
+          (should (eq mode (niwa-view--preview-mode (concat "artifact://a/files/" name)))))
+        (dolist (name '("a.png" "a.pdf" "a.zip" "a.tar" "a.hex" "a.ses" "a.tbl" "a.missing" "dir/"))
+          (should-not (niwa-view--preview-mode (concat "artifact://a/files/" name))))))))
 
 (provide 'test-niwa-view-markdown)
 

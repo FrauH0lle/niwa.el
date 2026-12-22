@@ -157,6 +157,10 @@
 ;; `niwa-session-control-fs'
 (autoload 'niwa-session-control-fs-read-file "niwa-session-control-fs")
 
+;; `niwa-session-control-transfer'
+(declare-function niwa-session-control-transfer-root-buffer-for-id "niwa-session-control-transfer" (session-id))
+(autoload 'niwa-session-control-transfer-root-buffer-for-id "niwa-session-control-transfer")
+
 ;; `niwa-session-output'
 (autoload 'niwa-session-output-entries "niwa-session-output")
 (autoload 'niwa-session-output-local-proofs "niwa-session-output")
@@ -166,6 +170,10 @@
 ;; `niwa-session-persistence'
 (declare-function niwa-session-persistence-load-sidecar "niwa-session-persistence" (path &optional scope))
 (autoload 'niwa-session-persistence-load-sidecar "niwa-session-persistence")
+
+;; `niwa-session-publication'
+(declare-function niwa-session-publication-read "niwa-session-publication" (session-dir &optional head names))
+(autoload 'niwa-session-publication-read "niwa-session-publication")
 
 ;; `niwa-skills-core'
 (declare-function niwa-skill-active-p "niwa-skills-core" (skill) t)
@@ -1261,31 +1269,56 @@ Each element is (RELATIVE . ACCESSES), ACCESSES being (SESSION . TIME) rows."
              (save (if (niwa-session-p owner) (niwa-session-save-path owner) (plist-get owner :save-path))))
         (when plans
           (setf (plist-get data :plan-owner) owner)
-          (when (and write (caddr parts)
-                     (not (niwa-resource--plan-draft-p owner (concat "local/plans/" (string-join (cddr parts) "/")))))
-            (signal 'niwa-resource-error
-                    '("Managed plan snapshots are immutable; edit sessions://current/plans/draft.md instead"))))
+          (when (and write (caddr parts))
+            (niwa-resource--check-plan-draft owner (concat "local/plans/" (string-join (cddr parts) "/")))))
         (cons (niwa-resource--safe-path save (if plans '("local" "plans") '("local")))
               (cddr parts))))))
 
+(defun niwa-resource--plan-state (owner)
+  "Return (PUBLICATION . METADATA) for live or saved plan OWNER."
+  (if (niwa-session-p owner)
+      (cons (niwa-session-publication owner) (niwa-session-plan-metadata owner))
+    (let ((publication (plist-get owner :publication)))
+      (cons publication (and publication
+                             (plist-get (niwa-session-persistence-load-sidecar
+                                         (plist-get publication :sidecar))
+                                        :plan-metadata))))))
+
 (defun niwa-resource--plan-draft-p (owner logical)
   "Return non-nil when LOGICAL is OWNER's editable plan draft, not a snapshot.
-OWNER is a live session; LOGICAL is its session-relative `local/plans/' path.
-Write authority and Emacs visits share this predicate."
-  (let ((metadata (niwa-session-plan-metadata owner)))
+OWNER is a live session or saved plist; LOGICAL is its `local/plans/' path.
+Write authority, Emacs visits and saves share this predicate."
+  (pcase-let ((`(,publication . ,metadata) (niwa-resource--plan-state owner)))
     (not (or (string-prefix-p "local/plans/accepted-" logical)
              (equal logical (plist-get metadata :accepted-path))
              (and (plist-get metadata :hash) (equal logical (plist-get metadata :path)))
-             (assoc logical (plist-get (niwa-session-publication owner) :artifacts))))))
+             (assoc logical (plist-get publication :artifacts))))))
+
+(defun niwa-resource--check-plan-draft (owner logical)
+  "Signal that LOGICAL is immutable unless it is OWNER's plan draft."
+  (unless (niwa-resource--plan-draft-p owner logical)
+    (signal 'niwa-resource-error
+            '("Managed plan snapshots are immutable; edit sessions://current/plans/draft.md instead"))))
+
+(defun niwa-resource-check-plan-save (address path)
+  "Signal like apply-patch when plan ADDRESS, visited as PATH, is a snapshot.
+Publication can happen in any session or agent, and a resumed owner is a new
+session, so find the live owner by ID or else read its saved publication."
+  (let* ((parts (plist-get (niwa-resource-parse-address address) :components))
+         (logical (concat "local/plans/" (string-join (cddr parts) "/")))
+         (root (niwa-session-control-transfer-root-buffer-for-id (car parts)))
+         (live (and root (buffer-local-value 'niwa--session root))))
+    (niwa-resource--check-plan-draft
+     (or live (list :publication (niwa-session-publication-read (string-remove-suffix logical path))))
+     logical)))
 
 (defun niwa-resource--plans (data)
   "List plan state or inspect authorized draft and publication bytes for DATA."
   (let* ((owner (plist-get data :plan-owner))
          (live (niwa-session-p owner))
-         (publication (if live (niwa-session-publication owner) (plist-get owner :publication)))
-         (metadata (if live (niwa-session-plan-metadata owner)
-                     (plist-get (niwa-session-persistence-load-sidecar
-                                 (plist-get publication :sidecar)) :plan-metadata)))
+         (state (niwa-resource--plan-state owner))
+         (publication (car state))
+         (metadata (cdr state))
          (operation (plist-get data :operation))
          (address (plist-get data :address))
          (relative (cddr (plist-get data :components)))

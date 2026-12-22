@@ -189,8 +189,8 @@
   :doc "virtual previews take the first plain mode their name selects, stay read-only and reuse their buffer"
   (let* ((root (make-temp-file "niwa-find-journal-" t))
          (niwa-journal-max-age-days nil)
-         ;; A polymode-style dispatcher and image-mode would replace the preview text.
-         (auto-mode-alist (append '(("\\.md\\'" . poly-niwa-test-mode) ("\\.md\\'" . image-mode)
+         ;; image-mode would replace the preview text.
+         (auto-mode-alist (append '(("\\.md\\'" . image-mode)
                                     ("\\.md\\'" . text-mode))
                                   auto-mode-alist))
          (file (plist-get (niwa-journal-store-publish-digest
@@ -205,8 +205,7 @@
          (name (format "*%s*" address))
          preview)
     (unwind-protect
-        (cl-letf (((symbol-function 'poly-niwa-test-mode)
-                   (lambda () (interactive) (ert-fail "Previewed through a polymode dispatcher"))))
+        (progn
          (save-window-excursion
           (with-temp-buffer
             (setq-local niwa--workspace (niwa-workspace--create :type 'project :id root :root root :name "journal"))

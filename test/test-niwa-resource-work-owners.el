@@ -148,10 +148,43 @@
                 (goto-char (point-max))
                 (insert "shadow\n")
                 (should (string-search "immutable" (error-message-string (should-error (save-buffer)))))
-                (let ((file buffer-file-name))
-                  (should (equal "# Published\n" (with-temp-buffer (insert-file-contents file) (buffer-string))))))
+                (let ((file buffer-file-name)
+                      (copy (make-temp-file "niwa-plan-copy-" nil ".md")))
+                  (should (equal "# Published\n" (with-temp-buffer (insert-file-contents file) (buffer-string))))
+                  ;; The edits can still be written elsewhere.
+                  (unwind-protect
+                      (progn (write-file copy)
+                             (should (equal "# Published\nshadow\n"
+                                            (with-temp-buffer (insert-file-contents copy) (buffer-string)))))
+                    (delete-file copy))))
             (with-current-buffer buffer (set-buffer-modified-p nil))
-            (kill-buffer buffer)))))))
+            (kill-buffer buffer))))
+      ;; A resumed owner is a new session struct; its publication still guards the old buffer.
+      (with-current-buffer author
+        (niwa-work-test--call t "apply-patch" :patch
+                              "*** Begin Patch\n*** Add File: sessions://current/plans/resumed.md\n+draft\n*** End Patch")
+        (niwa--ensure-chat-preset author)
+        (should (niwa-session-artifacts-save owner author nil t)))
+      (let ((buffer (with-current-buffer author
+                      (save-window-excursion (niwa-view--visit-resource (concat plans "resumed.md")))))
+            (directory (niwa-session-save-path owner))
+            restored)
+        (unwind-protect
+            (progn
+              (test-niwa-session-persistence--release-and-kill author owner)
+              (setq restored (niwa-session-persistence-restore directory))
+              (let ((resumed (buffer-local-value 'niwa--session restored)))
+                (should-not (eq owner resumed))
+                (niwa-plan-write-current "# Resumed\n" resumed restored "local/plans/resumed.md"))
+              (with-current-buffer buffer
+                (revert-buffer t t)
+                (insert "shadow\n")
+                (should (string-search "immutable" (error-message-string (should-error (save-buffer)))))))
+          (with-current-buffer buffer (set-buffer-modified-p nil))
+          (kill-buffer buffer)
+          (when (buffer-live-p restored)
+            (test-niwa-session-persistence--release-and-kill
+             restored (buffer-local-value 'niwa--session restored))))))))
 
 (niwa-deftest niwa-resource-work-saved-plan
   (:doc "Saved plans use the verified publication, not fixed cache bytes" :quiet t)

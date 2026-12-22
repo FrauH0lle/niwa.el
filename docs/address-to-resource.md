@@ -993,11 +993,12 @@ not Dired. Recursive private work, plan and local output previews stop at
 1,000 filesystem entries; use a narrower address or Read for larger trees.
 Virtual results such as history, catalogs and published plans remain read-only
 previews in the first mode their name selects that keeps the text, with `q`
-to quit. Polymodes and modes that replace the text (image, document,
-archive, hex and spreadsheet views) are skipped. Opening one again reuses
+to quit. Polymodes and modes that replace the text (special-mode views and
+image, document, archive, hex and spreadsheet views) are skipped. Opening one again reuses
 its buffer and only the newest load fills it. A peer's draft and accepted
-plans are previews too. Saving an open draft after it was accepted or
-published fails with the same error as apply-patch.
+plans are previews too. Saving an open draft to its plan file after it was
+accepted or published, even by a resumed or other session, fails with the
+same error as apply-patch; write-file elsewhere still works.
 Find File previews `artifact://ID` without launching the browser. Image
 views display inline on graphical displays with the corresponding image support.
 A citation such as `:42`,

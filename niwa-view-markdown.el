@@ -10,6 +10,10 @@
 ;; `browse-url'
 (declare-function browse-url "browse-url" (url &optional new-window))
 
+;; `eieio'
+(declare-function find-class "eieio-core" (symbol &optional errorp))
+(declare-function object-of-class-p "eieio" (obj class))
+
 ;; `niwa-artifact-backend'
 (declare-function niwa-artifact-backend-kind "niwa-artifact-backend" (workspace id))
 (autoload 'niwa-artifact-backend-kind "niwa-artifact-backend")
@@ -42,9 +46,9 @@
 (declare-function niwa-resource-execute "niwa-resource" (attempt &optional executor options))
 (declare-function niwa-resource-parse-address "niwa-resource" (address))
 (declare-function niwa-resource-prepare "niwa-resource" (operation address context))
-(declare-function niwa-resource-discard-attempts "niwa-resource" (attempts))
+(declare-function niwa-resource-check-plan-save "niwa-resource" (address path))
 (autoload 'niwa-resource-caller-context "niwa-resource")
-(autoload 'niwa-resource-discard-attempts "niwa-resource")
+(autoload 'niwa-resource-check-plan-save "niwa-resource")
 (autoload 'niwa-resource-execute "niwa-resource")
 (autoload 'niwa-resource-error-message "niwa-resource")
 (autoload 'niwa-resource-parse-address "niwa-resource")
@@ -382,7 +386,7 @@ Trailing sentence punctuation is not part of the address.")
           buffer))))))
 
 (defvar-local niwa-view--plan-save nil
-  "(SESSION . ADDRESS) of the plan draft this buffer visits.")
+  "(ADDRESS . FILE) of the plan draft this buffer visited.")
 (put 'niwa-view--plan-save 'permanent-local t)
 
 (defun niwa-view--resource-file-buffer (path address)
@@ -393,23 +397,22 @@ Trailing sentence punctuation is not part of the address.")
   (let* ((editable (string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/\\(?:work\\|plans\\)/\\|memory://\\)"
                                    address))
          (read-only (not (or editable (find-buffer-visiting path))))
-         (session niwa--session)
          (buffer (find-file-noselect path)))
     (with-current-buffer buffer
       (when read-only (read-only-mode 1))
       (when (string-match-p "\\`sessions://[^/]+/plans/" address)
-        (setq niwa-view--plan-save (cons session address))
+        (setq niwa-view--plan-save (cons address buffer-file-name))
         (add-hook 'write-contents-functions #'niwa-view--check-plan-save nil t)))
     buffer))
 
 (defun niwa-view--check-plan-save ()
   "Refuse to save a plan draft that has since become a managed snapshot.
-Publication can happen in any session or agent, so recheck the write
-authority apply-patch uses at each save.  Return nil to let it proceed;
-unlike `before-save-hook', an error here aborts the save."
-  (when-let* ((plan niwa-view--plan-save))
-    (niwa-resource-discard-attempts
-     (list (niwa-resource-prepare 'apply-patch (cdr plan) (list :session (car plan)))))))
+Only while the buffer still visits that file: `write-file' elsewhere is fine.
+Return nil to let the save proceed; unlike `before-save-hook', an error
+here aborts it."
+  (when-let* ((plan niwa-view--plan-save)
+              ((equal buffer-file-name (cdr plan))))
+    (niwa-resource-check-plan-save (car plan) (cdr plan))))
 (put 'niwa-view--check-plan-save 'permanent-local-hook t)
 
 (defun niwa-view--visit-note (identity label)
@@ -466,13 +469,24 @@ Resolution waits for the click, so a redraw does no note lookup."
       (propertize (format "[%s]" (or (plist-get view :mime) "image")) 'display image))))
 
 (defconst niwa-view--text-replacing-modes
-  '(image-mode doc-view-mode doc-view-mode-maybe archive-mode tar-mode hexl-mode ses-mode)
+  '(special-mode image-mode doc-view-mode doc-view-mode-maybe archive-mode tar-mode hexl-mode ses-mode)
   "Modes, and their derivatives, that would replace a preview's text.")
+
+(defun niwa-view--polymode-p (mode)
+  "Return non-nil when MODE has a polymode config, found like `pm--config-name'.
+That is a `pm-polymode' object in MODE, `poly-ROOT-polymode' or the legacy
+`pm-poly/ROOT'."
+  (when (and (fboundp 'find-class) (find-class 'pm-polymode))
+    (let ((root (replace-regexp-in-string "pm-poly/\\|poly-\\|-mode\\|-polymode\\|-minor-mode" ""
+                                          (symbol-name mode))))
+      (cl-some (lambda (symbol)
+                 (and (boundp symbol) (object-of-class-p (symbol-value symbol) 'pm-polymode)))
+               (list mode (intern (concat "poly-" root "-polymode")) (intern (concat "pm-poly/" root)))))))
 
 (defun niwa-view--preview-mode (address)
   "Return the first mode `auto-mode-alist' gives ADDRESS that keeps its text.
-Skip `niwa-view--text-replacing-modes' and polymodes, which polymode itself
-recognizes by their `poly-NAME-mode' names."
+Skip `niwa-view--text-replacing-modes' and polymodes.  A matching autoload
+is loaded first, since only its definition shows a parent or polymode config."
   (cl-loop for (regexp . spec) in auto-mode-alist
            for mode = (if (consp spec) (car spec) spec)
            when (and mode (symbolp mode) (string-match-p regexp address)
@@ -480,7 +494,7 @@ recognizes by their `poly-NAME-mode' names."
                             (when (autoloadp (symbol-function mode))
                               (ignore-errors (autoload-do-load (symbol-function mode) mode)))
                             (and (fboundp mode)
-                                 (not (string-match-p "\\`poly-.+-mode\\'" (symbol-name mode)))
+                                 (not (niwa-view--polymode-p mode))
                                  (not (provided-mode-derived-p mode niwa-view--text-replacing-modes)))))
            return mode))
 
