@@ -1816,7 +1816,10 @@ client and its child writers have stopped. Project-file effects remain.
 The command validates the selected session, committed publication, workspace
 identity, and target incarnation without restoring conversation buffers. A live
 owner, reserved transfer, pending local control program, changed target, or
-unreadable authority prevents discard. Capture settlement uses journal ownership;
+unreadable authority prevents discard. So does a file below the session directory
+with unsaved changes in this Emacs: discard names it before asking or settling
+captures. Niwa's own conversation buffers do not count, and another Emacs's
+unsaved changes are not seen. Capture settlement uses journal ownership;
 unready, orphaned, malformed, or foreign-owned captures can still prevent deletion.
 Approved capture omissions or recovery abandonment may survive a later failure;
 the session remains and the error reports that partial progress. Discard refreshes

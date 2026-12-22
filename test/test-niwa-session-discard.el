@@ -11,6 +11,7 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-journal-test-support"))
+(require 'niwa-agent-conversation)
 (require 'niwa-journal-process)
 (require 'niwa-session-persistence)
 (require 'niwa-session-durability)
@@ -107,6 +108,79 @@ Run PREPARE with the live session, buffer and capture before closing."
                                   (file-name-concat capture-directory "discard.json"))) id))))
      (lambda (session buffer _capture)
        (when sealed (niwa-journal-capture-seal session buffer 'session-end)))))
+
+  :doc "an unsaved session file refuses discard before the prompt, lock files or not"
+  (niwa-test-session-discard--with-cold
+   (lambda (workspace entry _capture _session)
+     (let* ((directory (plist-get entry :save-path))
+            (link (make-temp-name
+                   (file-name-concat temporary-file-directory "niwa-discard-link-")))
+            (create-lockfiles nil))
+       (dolist (name '("work/plan.md" "agents/own.chat.org"))
+         (make-directory (file-name-directory (file-name-concat directory name)) t)
+         (write-region "plan" nil (file-name-concat directory name) nil 'silent))
+       (make-symbolic-link directory link)
+       (unwind-protect
+           (pcase-dolist (`(,root ,name) `((,directory "work/plan.md")
+                                           (,link "work/plan.md")
+                                           (,directory "agents/own.chat.org")))
+             (let ((buffer (find-file-noselect (file-name-concat root name))))
+               (unwind-protect
+                   (progn
+                     (with-current-buffer buffer (insert "unsaved"))
+                     (cl-letf (((symbol-function 'yes-or-no-p)
+                                (lambda (&rest _)
+                                  (ert-fail "Asked despite unsaved changes"))))
+                       (should (string-search
+                                (concat name " has unsaved changes")
+                                (error-message-string
+                                 (should-error
+                                  (niwa-session-persistence-discard workspace entry)
+                                  :type 'user-error)))))
+                     (should (niwa-journal-capture-list workspace))
+                     (should (niwa-journal-pins-present-p directory)))
+                 (with-current-buffer buffer (set-buffer-modified-p nil))
+                 (kill-buffer buffer))))
+         (delete-file link)))))
+
+  :doc "the session's transcript buffers and unsaved files elsewhere do not refuse discard"
+  (niwa-test-session-discard--with-cold
+   (lambda (workspace entry _capture session)
+     (let* ((directory (plist-get entry :save-path))
+            (segment (file-name-nondirectory
+                      (niwa-session-artifacts-segment-path directory 1)))
+            (outside (make-temp-file "niwa-discard-outside-"))
+            (child (niwa-agent-conversation-open
+                    (niwa-agent-invocation--create
+                     :agent-id "default--a1b2c3d4e5" :path "/root/child")
+                    nil))
+            (root (generate-new-buffer " *niwa-discard-root*"))
+            (buffers (list child root
+                           (niwa-session-artifacts-find-artifact-noselect
+                            session segment t)
+                           (niwa-session-artifacts-find-artifact-noselect
+                            session segment)
+                           (find-file-noselect outside))))
+       (unwind-protect
+           (progn
+             ;; What a takeover leaves: the fenced child stays modified.
+             (with-current-buffer child
+               (setq buffer-file-name
+                     (file-name-concat directory "agents" "child.chat.org"))
+               (insert "unpublished"))
+             (with-current-buffer root
+               (setq-local niwa--session session)
+               (setf (niwa-session-root-buffer session) root)
+               (setq buffer-file-name (file-name-concat directory segment))
+               (insert "unpublished"))
+             (with-current-buffer (car (last buffers)) (insert "unsaved"))
+             (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+               (should (niwa-session-persistence-discard workspace entry)))
+             (should-not (file-exists-p directory)))
+         (dolist (buffer buffers)
+           (with-current-buffer buffer (set-buffer-modified-p nil))
+           (kill-buffer buffer))
+         (delete-file outside)))))
 
   :doc "cold accepted digest is published and preserved instead of becoming an omission"
   (niwa-test-session-discard--with-cold

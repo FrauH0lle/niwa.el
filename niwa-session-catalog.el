@@ -1127,6 +1127,33 @@ nil when nothing was queued."
      (string-to-number (match-string 2 str))
      (string-to-number (match-string 1 str)))))
 
+(defun niwa-session-persistence--conversation-buffer-p (buffer)
+  "Return non-nil when BUFFER is a conversation transcript Niwa holds.
+A subagent's buffer carries its invocation; a root buffer is the one its
+session records.  A transcript the user opened himself is neither."
+  (or (buffer-local-value 'niwa--agent-invocation buffer)
+      (when-let* ((session (buffer-local-value 'niwa--session buffer)))
+        (eq buffer (niwa-session-root-buffer session)))))
+
+(defun niwa-session-persistence--unsaved-file (directory)
+  "Return a file below DIRECTORY that this Emacs has modified but not saved.
+Niwa's own conversation buffers do not count; discard drops their
+transcripts.  DIRECTORY is a physical directory name.  Names are compared
+as text, so no buffer's remote host is contacted."
+  (cl-loop for buffer in (buffer-list)
+           thereis
+           (and (buffer-modified-p buffer)
+                (not (niwa-session-persistence--conversation-buffer-p buffer))
+                (cl-find-if
+                 (lambda (name)
+                   ;; Only a local name is abbreviated to start with `~'.
+                   (and name (string-prefix-p
+                              directory (if (string-prefix-p "~" name)
+                                            (expand-file-name name)
+                                          name))))
+                 (list (buffer-file-name buffer)
+                       (buffer-local-value 'buffer-file-truename buffer))))))
+
 (defun niwa-session-persistence--discard-identity (workspace entry &optional session)
   "Validate WORKSPACE's selected ENTRY and return its cold SESSION identity.
 When SESSION is non-nil, recheck its target without accepting replacement."
@@ -1145,6 +1172,8 @@ When SESSION is non-nil, recheck its target without accepting replacement."
       (user-error "Session does not belong to this workspace's session directory"))
     (when (niwa-session-persistence--entry-live-buffer entry)
       (user-error "Session is open in this Emacs; close it before discarding"))
+    (when-let* ((file (niwa-session-persistence--unsaved-file directory)))
+      (user-error "Session retained: %s has unsaved changes" file))
     (let* ((publication (niwa-session-publication-read directory))
            (sidecar (and publication
                          (niwa-session-persistence-load-sidecar
