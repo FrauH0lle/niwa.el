@@ -1261,36 +1261,31 @@ Each element is (RELATIVE . ACCESSES), ACCESSES being (SESSION . TIME) rows."
              (save (if (niwa-session-p owner) (niwa-session-save-path owner) (plist-get owner :save-path))))
         (when plans
           (setf (plist-get data :plan-owner) owner)
-          (when (and write (caddr parts))
-            (let ((logical (concat "local/plans/" (string-join (cddr parts) "/")))
-                  (metadata (niwa-session-plan-metadata owner)))
-              (when (or (string-prefix-p "accepted-" (caddr parts))
-                        (equal logical (plist-get metadata :accepted-path))
-                        (and (plist-get metadata :hash) (equal logical (plist-get metadata :path)))
-                        (assoc logical (plist-get (niwa-session-publication owner) :artifacts)))
-                (signal 'niwa-resource-error
-                        '("Managed plan snapshots are immutable; edit sessions://current/plans/draft.md instead"))))))
+          (when (and write (caddr parts)
+                     (not (niwa-resource--plan-draft-p owner (concat "local/plans/" (string-join (cddr parts) "/")))))
+            (signal 'niwa-resource-error
+                    '("Managed plan snapshots are immutable; edit sessions://current/plans/draft.md instead"))))
         (cons (niwa-resource--safe-path save (if plans '("local" "plans") '("local")))
               (cddr parts))))))
 
-(defun niwa-resource--plan-state (owner)
-  "Return OWNER's plan publication, metadata and published logical paths."
-  (let* ((live (niwa-session-p owner))
-         (publication (if live (niwa-session-publication owner) (plist-get owner :publication)))
-         (metadata (if live (niwa-session-plan-metadata owner)
-                     (plist-get (niwa-session-persistence-load-sidecar
-                                 (plist-get publication :sidecar)) :plan-metadata))))
-    (list publication metadata
-          (append (mapcar #'car (plist-get publication :artifacts))
-                  (delq nil (list (plist-get metadata :path) (plist-get metadata :accepted-path)))))))
+(defun niwa-resource--plan-draft-p (owner logical)
+  "Return non-nil when LOGICAL is OWNER's editable plan draft, not a snapshot.
+OWNER is a live session; LOGICAL is its session-relative `local/plans/' path.
+Write authority and Emacs visits share this predicate."
+  (let ((metadata (niwa-session-plan-metadata owner)))
+    (not (or (string-prefix-p "local/plans/accepted-" logical)
+             (equal logical (plist-get metadata :accepted-path))
+             (and (plist-get metadata :hash) (equal logical (plist-get metadata :path)))
+             (assoc logical (plist-get (niwa-session-publication owner) :artifacts))))))
 
 (defun niwa-resource--plans (data)
   "List plan state or inspect authorized draft and publication bytes for DATA."
   (let* ((owner (plist-get data :plan-owner))
          (live (niwa-session-p owner))
-         (state (niwa-resource--plan-state owner))
-         (publication (nth 0 state))
-         (metadata (nth 1 state))
+         (publication (if live (niwa-session-publication owner) (plist-get owner :publication)))
+         (metadata (if live (niwa-session-plan-metadata owner)
+                     (plist-get (niwa-session-persistence-load-sidecar
+                                 (plist-get publication :sidecar)) :plan-metadata)))
          (operation (plist-get data :operation))
          (address (plist-get data :address))
          (relative (cddr (plist-get data :components)))
@@ -1298,7 +1293,8 @@ Each element is (RELATIVE . ACCESSES), ACCESSES being (SESSION . TIME) rows."
          (directory (or (not relative) (and path (file-directory-p path))))
          (prefix (concat "local/plans/" (when (and relative directory)
                                            (concat (string-join relative "/") "/"))))
-         (published (nth 2 state))
+         (published (append (mapcar #'car (plist-get publication :artifacts))
+                            (delq nil (list (plist-get metadata :path) (plist-get metadata :accepted-path)))))
          (files (if directory
                     (sort (delete-dups
                            (append (niwa-resource--file-list path nil (plist-get (plist-get data :context) :preview-limit))
@@ -2441,12 +2437,12 @@ errors before any content or handler is reached."
                 physical (niwa-resource--safe-path owner relative)
                 logical-p (or (null relative)
                               (and (eq working 'plans) (not (eq operation 'apply-patch))
-                                   ;; A visit opens a draft whose bytes Read would take from disk.
+                                   ;; Its owner's visit edits a draft in place; others preview it.
                                    (not (and (eq operation 'read) (plist-get context :visit)
                                              physical (file-regular-p physical)
-                                             (not (member (concat "local/plans/" (string-join relative "/"))
-                                                          (nth 2 (niwa-resource--plan-state
-                                                                  (plist-get data :plan-owner)))))))))))
+                                             (eq session (plist-get data :plan-owner))
+                                             (niwa-resource--plan-draft-p
+                                              session (concat "local/plans/" (string-join relative "/")))))))))
         ;; A named shared file touched by a session's tool is in use; folder
         ;; listings and searches are not.  Sub-agents carry their parent session.
         (when (and (eq working 'shared) (cdr components) physical
@@ -2673,7 +2669,7 @@ authorized as an edit like artifact-edit's, not as a local file."
 For file-backed resources, EXECUTOR receives the private physical path and
 authored address.  With :visit in the prepared context (an Emacs visit),
 published remote output delivers its read-only inspection buffer instead and
-an unpublished plan draft is file-backed.  For virtual
+the caller's own plan draft is file-backed.  For virtual
 resources, EXECUTOR receives a result descriptor and authored address; the
 descriptor has `:virtual', `:result', `:address', and `:scheme'.  Without an
 EXECUTOR, virtual resources return that descriptor.  OPTIONS replaces the

@@ -40,11 +40,9 @@
 
 ;; `niwa-resource'
 (declare-function niwa-resource-execute "niwa-resource" (attempt &optional executor options))
-(declare-function niwa-resource-encode-component "niwa-resource" (value))
 (declare-function niwa-resource-parse-address "niwa-resource" (address))
 (declare-function niwa-resource-prepare "niwa-resource" (operation address context))
 (autoload 'niwa-resource-caller-context "niwa-resource")
-(autoload 'niwa-resource-encode-component "niwa-resource")
 (autoload 'niwa-resource-execute "niwa-resource")
 (autoload 'niwa-resource-error-message "niwa-resource")
 (autoload 'niwa-resource-parse-address "niwa-resource")
@@ -385,12 +383,9 @@ Trailing sentence punctuation is not part of the address.")
   "Return the file buffer for PATH and canonical ADDRESS."
   (unless (file-exists-p path)
     (error "Nothing to open for %s" address))
-  (let* ((id (and niwa--session (niwa-session-session-id niwa--session)))
-         (plans (and id (format "sessions://%s/plans/" (niwa-resource-encode-component id))))
-         (editable (or (string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\|memory://\\)" address)
-                       ;; The caller's own drafts; accepted snapshots are immutable.
-                       (and plans (string-prefix-p plans address)
-                            (not (string-prefix-p (concat plans "accepted-") address)))))
+  ;; Only the owner's drafts reach here as plan files; see `niwa-resource--plan-draft-p'.
+  (let* ((editable (string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/\\(?:work\\|plans\\)/\\|memory://\\)"
+                                   address))
          (read-only (not (or editable (find-buffer-visiting path))))
          (buffer (find-file-noselect path)))
     (when read-only (with-current-buffer buffer (read-only-mode 1)))
@@ -449,6 +444,19 @@ Resolution waits for the click, so a redraw does no note lookup."
         (error "Emacs could not decode the image"))
       (propertize (format "[%s]" (or (plist-get view :mime) "image")) 'display image))))
 
+(defun niwa-view--preview-mode (address)
+  "Return the first text or prog mode `auto-mode-alist' gives ADDRESS.
+Dispatchers such as polymode and content modes such as `image-mode' would
+replace the preview text, so they are skipped."
+  (cl-loop for (regexp . spec) in auto-mode-alist
+           for mode = (if (consp spec) (car spec) spec)
+           when (and mode (symbolp mode) (string-match-p regexp address)
+                     (progn (setq mode (major-mode-remap mode))
+                            (when (autoloadp (symbol-function mode))
+                              (ignore-errors (autoload-do-load (symbol-function mode) mode)))
+                            (provided-mode-derived-p mode '(text-mode prog-mode))))
+           return mode))
+
 (defun niwa-view--display-resource (address &optional line)
   "Return a file buffer for ADDRESS, or preview a virtual result at LINE."
   (let* ((origin (current-buffer))
@@ -458,16 +466,16 @@ Resolution waits for the click, so a redraw does no note lookup."
     (cl-labels ((open-preview ()
                   (setq preview (get-buffer-create (format "*%s*" address)))
                   (with-current-buffer preview
-                    (let ((mode (assoc-default address auto-mode-alist #'string-match-p)))
-                      ;; (REGEXP MODE t) and (REGEXP nil HANDLER) entries are lists.
-                      (funcall (or (car-safe mode) (and (functionp mode) mode) #'special-mode)))
+                    (funcall (or (niwa-view--preview-mode address) #'special-mode))
                     (let ((inhibit-read-only t))
                       (erase-buffer)
                       (insert "Loading...\n"))
                     (goto-char (point-min))
                     (setq buffer-read-only t)
                     ;; Named modes lack special-mode's `q'.
-                    (unless (derived-mode-p 'special-mode) (view-mode 1))
+                    (unless (derived-mode-p 'special-mode)
+                      (setq-local view-no-disable-on-exit t)
+                      (view-mode 1))
                     (setq-local niwa-view--preview-load token)
                     (setq-local niwa-view--catalog-origin origin)
                     (set-buffer-modified-p nil))

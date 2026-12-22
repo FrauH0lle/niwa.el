@@ -17,6 +17,15 @@
 (require 'niwa-plan-handoff)
 (require 'niwa-session-durability)
 (require 'niwa-tools)
+(require 'niwa-view-markdown)
+
+(defun niwa-work-test--visit (address)
+  "Visit ADDRESS like a transcript link; return (FILE READ-ONLY TEXT) and close it."
+  (save-window-excursion
+    (let ((buffer (or (niwa-view--visit-resource address) (get-buffer (format "*%s*" address)))))
+      (prog1 (with-current-buffer buffer (list buffer-file-name buffer-read-only (buffer-string)))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
 
 (defun niwa-work-test--call (ok name &rest args)
   "Run NAME with ARGS and check whether it succeeded as expected by OK."
@@ -90,16 +99,29 @@
       (with-current-buffer author
         (niwa-work-test--call t "apply-patch" :patch
                               "*** Begin Patch\n*** Add File: sessions://current/plans/draft.md\n+draft text\n*** End Patch")
+        ;; The owner edits its draft in place.
+        (pcase-let ((`(,file ,read-only ,_) (niwa-work-test--visit draft)))
+          (should (string-suffix-p "/local/plans/draft.md" file))
+          (should-not read-only))
         (should-not (niwa-session-plan-metadata owner))
         (should-not (niwa-session-goal owner))
         (should (string-search "draft.md" (niwa-work-test--call t "read" :file_path plans)))
         (niwa-plan-accept "archived choice" owner author)
         (setq archive (concat plans (file-name-nondirectory
                                      (plist-get (niwa-session-plan-metadata owner) :accepted-path))))
+        (pcase-let ((`(,file ,read-only ,text) (niwa-work-test--visit archive)))
+          (should-not file)
+          (should read-only)
+          (should (string-search "archived choice" text)))
         (niwa-work-test--call nil "apply-patch" :patch
                               (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" archive))
         (niwa-work-test--call nil "read" :file_path (concat root "/work/plans/draft.md")))
       (with-current-buffer peer
+        ;; A peer previews the same draft without write access.
+        (pcase-let ((`(,file ,read-only ,text) (niwa-work-test--visit draft)))
+          (should-not file)
+          (should read-only)
+          (should (string-search "draft text" text)))
         (should (string-search plans (niwa-work-test--call t "read" :file_path root)))
         (let ((listing (niwa-work-test--call t "read" :file_path plans)))
           (dolist (item (list "draft available" "accepted" "execution" archive draft))
@@ -199,7 +221,12 @@
                     (should (string-search draft result))))
                 (should (equal snapshot (niwa-session-artifacts-read-artifact niwa--session logical t)))
                 (should (equal bytes (and (file-exists-p cache) (niwa-session-artifacts-read-file-raw cache))))
-                (should (string-search "snapshot" (niwa-work-test--call t "read" :file_path link))))))
+                (should (string-search "snapshot" (niwa-work-test--call t "read" :file_path link)))
+                ;; Published and accepted snapshots stay virtual previews.
+                (pcase-let ((`(,file ,read-only ,text) (niwa-work-test--visit link)))
+                  (should-not file)
+                  (should read-only)
+                  (should (string-search "snapshot" text))))))
           (should-not launched)
           (should (string-search "revised" (niwa-work-test--call t "read" :file_path draft)))
           (should-not (file-exists-p (file-name-concat save "local/plans/shadow.md")))

@@ -186,10 +186,13 @@
                 (should (eq buffer (niwa-view--visit-resource "sessions://owner/plans/plan.org")))))))
       (when (buffer-live-p buffer) (kill-buffer buffer))
       (delete-directory root t)))
-  :doc "virtual previews stay read-only in the mode their name selects and reuse their buffer"
+  :doc "virtual previews take the first plain mode their name selects, stay read-only and reuse their buffer"
   (let* ((root (make-temp-file "niwa-find-journal-" t))
          (niwa-journal-max-age-days nil)
-         (auto-mode-alist (cons '("\\.md\\'" . text-mode) auto-mode-alist))
+         ;; A polymode-style dispatcher and image-mode would replace the preview text.
+         (auto-mode-alist (append '(("\\.md\\'" . niwa-test-poly-markdown-mode) ("\\.md\\'" . image-mode)
+                                    ("\\.md\\'" . text-mode))
+                                  auto-mode-alist))
          (file (plist-get (niwa-journal-store-publish-digest
                            root (list :capture-id (make-string 64 ?a) :session "source-session"
                                       :session-name "Source" :workspace (make-string 64 ?b)
@@ -202,7 +205,9 @@
          (name (format "*%s*" address))
          preview)
     (unwind-protect
-        (save-window-excursion
+        (cl-letf (((symbol-function 'niwa-test-poly-markdown-mode)
+                   (lambda () (interactive) (ert-fail "Previewed through a polymode dispatcher"))))
+         (save-window-excursion
           (with-temp-buffer
             (setq-local niwa--workspace (niwa-workspace--create :type 'project :id root :root root :name "journal"))
             (dotimes (_ 2) (niwa-find-file-around #'find-file address))
@@ -213,7 +218,14 @@
               (should buffer-read-only)
               (should view-mode)
               (should (eq 'View-quit (key-binding "q")))
-              (should (string-search "The journal preview opened" (buffer-string))))))
+              (should (string-search "The journal preview opened" (buffer-string))))
+            ;; Quitting keeps `q' for the next visit of the live buffer.
+            (select-window (display-buffer preview))
+            (View-quit)
+            (switch-to-buffer preview)
+            (should view-mode)
+            (should buffer-read-only)
+            (should (eq 'View-quit (key-binding "q"))))))
       (when (buffer-live-p preview) (kill-buffer preview))
       (delete-directory root t)))
   :doc "a stale load into a reused preview drops its result; the newest load wins"
