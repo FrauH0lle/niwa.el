@@ -1498,31 +1498,41 @@
 (niwa-deftest niwa-view--preview-mode
   (:doc "keeps modes that preserve the text, including dispatchers and parentless modes, and skips text-replacing ones")
   (let ((auto-mode-alist
-         '(("\\.md\\'" . poly-mdtest-mode) ("\\.md\\'" . mdtest-mode)
+         '(("\\.md\\'" . poly-broken-mode) ("\\.md\\'" . poly-mdtest-mode) ("\\.md\\'" . mdtest-mode)
            ("\\.nb\\'" . nonobject-mode) ("\\.txt\\'" . poly-decoy-mode)
            ("\\.go\\'" . go-ts-mode-maybe) ("\\.diff\\'" . diff-mode) ("\\.gcov\\'" . compilation-mode)
            ("\\.conf\\'" . conf-mode-maybe)
            ("\\.png\\'" . image-mode) ("\\.pdf\\'" . doc-view-mode-maybe) ("\\.zip\\'" . archive-mode)
            ("\\.tar\\'" . tar-mode) ("\\.hex\\'" . hexl-mode) ("\\.ses\\'" . ses-mode)
            ("\\.tbl\\'" . tabulated-list-mode) ("\\.missing\\'" . niwa-test-undefined-mode))))
-    (unless (find-class 'pm-polymode) (defclass pm-polymode () ()))
-    ;; As `define-polymode' leaves them: the mode is also a nil variable and its
-    ;; config object is shared by name with the host mode, which stays usable.
-    (dlet ((poly-mdtest-mode nil)
-           (poly-mdtest-polymode (make-instance 'pm-polymode))
-           (nonobject-mode t)
-           (poly-nonobject-polymode 42))
-      (cl-letf (((symbol-function 'poly-mdtest-mode) (lambda () (interactive) (ert-fail "Chose a polymode")))
-                ((symbol-function 'mdtest-mode) #'text-mode)
-                ((symbol-function 'nonobject-mode) #'text-mode)
-                ((symbol-function 'poly-decoy-mode) #'text-mode))
-        (pcase-dolist (`(,name . ,mode) '(("a.md" . mdtest-mode) ("a.nb" . nonobject-mode)
-                                          ("a.txt" . poly-decoy-mode) ("a.go" . go-ts-mode-maybe)
-                                          ("a.diff" . diff-mode) ("a.gcov" . compilation-mode)
-                                          ("a.conf" . conf-mode-maybe)))
-          (should (eq mode (niwa-view--preview-mode (concat "artifact://a/files/" name)))))
-        (dolist (name '("a.png" "a.pdf" "a.zip" "a.tar" "a.hex" "a.ses" "a.tbl" "a.missing" "dir/"))
-          (should-not (niwa-view--preview-mode (concat "artifact://a/files/" name))))))))
+    ;; A stand-in for polymode's class, removed again afterwards.
+    (unwind-protect
+        (progn
+          (eval '(defclass pm-polymode () ()) t)
+          ;; As `define-polymode' leaves them: the mode is also a nil variable and its
+          ;; config object is shared by name with the host mode, which stays usable.
+          (dlet ((poly-mdtest-mode nil)
+                 (poly-mdtest-polymode (make-instance 'pm-polymode))
+                 (nonobject-mode t)
+                 (poly-nonobject-polymode 42))
+            (cl-letf (((symbol-function 'poly-mdtest-mode) (lambda () (interactive) (ert-fail "Chose a polymode")))
+                      ;; An autoload whose library fails to load is unusable.
+                      ((symbol-function 'poly-broken-mode) '(autoload "niwa-test-missing-library" nil t nil))
+                      ((symbol-function 'mdtest-mode) #'text-mode)
+                      ((symbol-function 'nonobject-mode) #'text-mode)
+                      ((symbol-function 'poly-decoy-mode) #'text-mode))
+              (pcase-dolist (`(,name . ,mode) '(("a.md" . mdtest-mode) ("a.nb" . nonobject-mode)
+                                                ("a.txt" . poly-decoy-mode) ("a.go" . go-ts-mode-maybe)
+                                                ("a.diff" . diff-mode) ("a.gcov" . compilation-mode)
+                                                ("a.conf" . conf-mode-maybe)))
+                (should (eq mode (niwa-view--preview-mode (concat "artifact://a/files/" name)))))
+              (dolist (name '("a.png" "a.pdf" "a.zip" "a.tar" "a.hex" "a.ses" "a.tbl" "a.missing" "dir/"))
+                (should-not (niwa-view--preview-mode (concat "artifact://a/files/" name)))))))
+      (setplist 'pm-polymode nil)
+      (makunbound 'pm-polymode)
+      (dolist (function '(pm-polymode pm-polymode-p pm-polymode--eieio-childp pm-polymode-child-p))
+        (fmakunbound function))
+      (should-not (find-class 'pm-polymode)))))
 
 (provide 'test-niwa-view-markdown)
 

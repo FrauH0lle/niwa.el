@@ -12,7 +12,7 @@
 
 ;; `eieio'
 (declare-function eieio-object-p "eieio-core" (obj))
-(declare-function find-class "eieio-core" (symbol &optional errorp))
+(declare-function find-class "eieio" (symbol &optional errorp))
 (declare-function object-of-class-p "eieio" (obj class))
 
 ;; `niwa-artifact-backend'
@@ -496,7 +496,8 @@ is loaded first, since only its definition shows a parent or polymode config."
                      (progn (setq mode (major-mode-remap mode))
                             (when (autoloadp (symbol-function mode))
                               (ignore-errors (autoload-do-load (symbol-function mode) mode)))
-                            (and (fboundp mode)
+                            ;; A failed autoload leaves an unusable stub.
+                            (and (fboundp mode) (not (autoloadp (symbol-function mode)))
                                  (not (niwa-view--polymode-p mode))
                                  (not (provided-mode-derived-p mode niwa-view--text-replacing-modes)))))
            return mode))
