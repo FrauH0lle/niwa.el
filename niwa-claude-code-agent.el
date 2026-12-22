@@ -90,18 +90,17 @@ its runtime canceller owns the transport without creating a gptel FSM."
         (niwa-acp-turn-start
          invocation
          (lambda (mcp hook)
-           (plist-put
-            (niwa-claude-code-launch
-             (niwa-claude-code-context-system invocation system selected (plist-get history :id))
-             mcp model effort (plist-get history :id) hook)
-            :restart-prompt
-            (lambda (_owner outcome)
-              (when-let* ((next (niwa-claude-code--native-restart
-                                 invocation session buffer history record outcome
-                                 (plist-get (niwa-engine-info invocation) :niwa-agent-prompt-start)
-                                 nil)))
-                (setq history (car next) record nil restarted t)
-                (cdr next)))))
+           (let ((composed (niwa-claude-code-context-system invocation system selected (plist-get history :id))))
+            (plist-put
+             (niwa-claude-code-launch composed mcp model effort (plist-get history :id) hook)
+             :restart-prompt
+             (lambda (_owner outcome)
+               (when-let* ((next (niwa-claude-code--native-restart
+                                  invocation session buffer history record outcome
+                                  (plist-get (niwa-engine-info invocation) :niwa-agent-prompt-start)
+                                  nil composed)))
+                 (setq history (car next) record nil restarted t)
+                 (cdr next))))))
          (lambda ()
            (niwa-claude-code-agent-next-sample invocation)
            (let* ((info (niwa-engine-info invocation))

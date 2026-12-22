@@ -539,7 +539,7 @@ this collapses both shapes to the delivered text."
                      (niwa-session--create
                       :name "fork" :forked-from-session-id "src")))))
 
-(niwa-deftest niwa-reminders--injection-record
+(niwa-deftest niwa-context-delivery-record
   ()
   ,test
   (test)
@@ -547,12 +547,12 @@ this collapses both shapes to the delivered text."
   (should (equal '(:type injected-reminders
                    :phase turn-start
                    :items ((:type a :body "one") (:type b :body "two")))
-                 (niwa-reminders--injection-record
+                 (niwa-context-delivery-record
                   '((:type a :body "one") (:type b :body "two"))
                   'turn-start)))
   :doc "retains complete large UTF-8 bodies for later reconstruction"
   (let* ((body (concat (make-string 20000 ?x) "€ complete tail"))
-         (record (niwa-reminders--injection-record
+         (record (niwa-context-delivery-record
                   (list (list :type 'big :body body)) 'mid-turn)))
     (should (equal body (plist-get (car (plist-get record :items)) :body)))))
 

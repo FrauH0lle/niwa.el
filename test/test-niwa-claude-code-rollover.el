@@ -208,19 +208,50 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
     (should (niwa-claude-code-rollover-test--prompts trace "retried"))
     (should (= 1 (length (niwa-transcript-audit-buffer-spans 'working-context-edit))))))
 
+(niwa-deftest niwa-claude-code-send/request-meter-seed (:quiet t)
+  ;; Only the replacement attempt and its Retry are measured, never a later seed.
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping)
+            '("replacement" (promptResponse . ((stopReason . "max_tokens")))) '("fresh"))
+    (send "QUESTION-Q1 work")
+    (niwa-claude-code-recover-history)
+    (send "NEXT")
+    (should (niwa-claude-code-rollover-test--prompts trace "fresh"))
+    (should-not (niwa-transcript-audit-buffer-spans 'working-context-edit))))
+
+(niwa-deftest niwa-claude-code-send/request-meter-unacknowledged (:quiet t)
+  ;; The audit waits for its own receipt; it never holds the tool gate.
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping)
+            `("replacement" (promptAcknowledgement . :false)
+              (toolBatches . ,(vector (vector (niwa-claude-code-rollover-test--effect "call-new" "after"))))))
+    (let ((check (symbol-function 'niwa-claude-code-context-check)) gated)
+      (cl-letf (((symbol-function 'niwa-claude-code-context-check)
+                 (lambda (owner)
+                   (push (plist-get (niwa-engine-info owner) :niwa-claude-input-pending) gated)
+                   (funcall check owner))))
+        (send "QUESTION-Q1 work"))
+      (should gated)
+      (should-not (cl-some #'identity gated)))
+    (should-not (niwa-transcript-audit-buffer-spans 'working-context-edit))))
+
 (niwa-deftest niwa-claude-code-send/request-meter (:quiet t)
   (niwa-claude-code-rollover-test--with
       (list (cons "original" niwa-claude-code-rollover-test--stopping) '("replacement"))
     (send "QUESTION-Q1 work")
     (let* ((rows (niwa-transcript-audit-buffer-spans 'working-context-edit))
            (row (plist-get (car rows) :record))
+           (receipt (car (last (niwa-transcript-audit-buffer-spans 'working-context))))
            (text (car (niwa-claude-code-rollover-test--prompts trace "replacement"))))
       (should text)
       (should (= 1 (length rows)))
       (should (eq 'request (plist-get row :scope)))
       (should-not (plist-get row :before-tokens))
       (should-not (plist-get row :actual-input))
-      (should (> (plist-get row :after-tokens) (/ (length text) 4))))))
+      (should (> (plist-get row :after-tokens) (/ (length text) 4)))
+      ;; The row follows the receipt at the edit boundary, before the reply.
+      (should (string-blank-p (buffer-substring (plist-get receipt :end) (plist-get (car rows) :start))))
+      (should (< (plist-get (car rows) :end) (point-max))))))
 
 (niwa-deftest niwa-claude-code-send/verified-seed (:quiet t)
   ,test
@@ -501,7 +532,8 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
            (should receipt)
            (plist-put receipt :selection nil)
            (setq niwa-working-context--pending
-                 (list niwa--current-request (point-marker) receipt '(:type working-context-edit)))
+                 (niwa-working-context-edit-create :owner niwa--current-request :marker (point-marker)
+                                                  :selection receipt :row '(:type working-context-edit)))
            (niwa-working-context-settle (gptel-make-fsm :state 'DONE :info info) info)
            (should (equal receipt (niwa-working-context-record))))))
       (niwa-model-set-session-provider session (niwa-model-resolve-provider "Claude Code:sonnet") buffer)
@@ -1076,6 +1108,12 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
         (should-not (string-search "SENTINEL-DROPPED" fresh)))
       (should (equal '("kept" "dropped" "third") (niwa-claude-code-rollover-test--lines effects)))
       (should (= 1 hooks))
+      ;; Showing the first estimate cannot stale the edit its replacement staged.
+      (let ((rows (niwa-transcript-audit-buffer-spans 'working-context-edit)))
+        (should (= 2 (length rows)))
+        (cl-loop for receipt in (last (niwa-transcript-audit-buffer-spans 'working-context) 2)
+                 for row in rows
+                 do (should (string-blank-p (buffer-substring (plist-get receipt :end) (plist-get row :start))))))
       (should (eq 'success (niwa-session-last-outcome session)))))
 
   :doc "a replacement can compact natively and the next turn can edit again"

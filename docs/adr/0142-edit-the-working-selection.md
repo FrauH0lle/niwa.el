@@ -4,9 +4,8 @@ Status: experimental, opt-in. Extends [ADR 0115](0115-retain-delivered-conversat
 
 ## Draft revision for review: edit the conversation, refresh the reminders
 
-**Compact discovery, current-state rebuilds, incremental delivery, durable replay, Claude seeds and full live editing are implemented.**
-The remaining draft replaces the token audit in the [current decision](#current-decision). It keeps the opt-in,
-admission, cancellation, publication and native stop contracts below.
+**Compact discovery, current-state rebuilds, incremental delivery, durable replay, Claude seeds, full live editing and the request-size edit audit are implemented.**
+The revision keeps the opt-in, admission, cancellation, publication and native stop contracts below.
 
 A long Claude conversation reportedly restarted near 290k input tokens from
 330k. Selecting tools alone could remove only about 38k. Conversely, making
@@ -159,9 +158,13 @@ complete next requests with the same tail, system, tools, media and staged
 deliveries, without firing hooks twice. Include the old reminder chain before
 and the consolidated base after. For Claude anchor the before estimate to
 matching SDK input plus new work, and estimate the replacement from assembled
-parts, images and known fixed overhead. Mark unknowns; separate projected
-sizes from later measured input, cache cost and cumulative usage. Distinguish
-refusal, an unsent replacement and emergency compaction from successful edits.
+parts, images and known fixed overhead. Both engines share one request-size
+estimator. Mark unknowns; separate projected sizes from the successful
+attempt's measured input, cache cost and cumulative usage. Show the row at
+the edit only after its replacement attempt, or that attempt's Retry, is
+acknowledged and succeeds; a failed or unsent replacement leaves the durable
+receipt and its error, and a later seed from that receipt is not measured.
+Distinguish refusal and emergency compaction from successful edits.
 
 **Migration and verification.** Convert legacy tool slots and native
 selections offline to source references, retaining other dialogue and
@@ -334,3 +337,9 @@ or enabling slash commands. It does not establish a quality or cost advantage.
 Requiring a fresh policy for every sample made the denominator disappear on
 resumption and between reads. Keep the last validated window until a matching
 sample supplies a replacement, even when the model stays the same.
+
+The edit row first estimated only the editable exchanges, at characters / 4,
+before and after the edit. That omitted instructions, tool schemas, media,
+the tool tail and reminder deliveries, so it misstated what the next request
+saved. Rows now estimate the complete next request. Older rows keep their
+editor-size meaning.

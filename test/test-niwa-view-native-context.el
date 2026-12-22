@@ -21,7 +21,7 @@
     (niwa-view-test--insert-data
      data-buf
      (niwa--format-hook-audit-record
-      (niwa-reminders--injection-record
+      (niwa-context-delivery-record
        '((:type pending-events :body "Reconcile previous effects.")
          (:type mode-constraints :body "Permission policy.")) 'turn-start))
      'niwa-hook-audit)
@@ -29,7 +29,7 @@
     (niwa-view-test--insert-data
      data-buf
      (niwa--format-hook-audit-record
-      (niwa-reminders--injection-record
+      (niwa-context-delivery-record
        '((:type date-change :body "Date changed.")
          (:type context-environment :body "## Environment\nOBSERVATION-BODY-5521")) 'mid-turn))
      'niwa-hook-audit)

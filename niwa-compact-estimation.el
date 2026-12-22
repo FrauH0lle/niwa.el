@@ -203,12 +203,12 @@ fallback budgets, not provider confirmation or native Claude admission."
 
 (defun niwa-compact-estimation--token-usage-count (tokens)
   "Return total prompt/output TOKENS from a gptel token-usage plist."
-  (when-let* ((input (niwa-compact-estimation--token-usage-input tokens))
+  (when-let* ((input (niwa-compact-estimation-token-usage-input tokens))
               (output (or (plist-get tokens :output) 0))
               ((and (numberp output) (>= output 0))))
     (+ input output)))
 
-(defun niwa-compact-estimation--token-usage-input (tokens)
+(defun niwa-compact-estimation-token-usage-input (tokens)
   "Return input/cached prompt TOKENS from a gptel token-usage plist."
   (let ((keys '(:input :cached :cache-read :cache_read)))
     (when (and (proper-list-p tokens)
@@ -253,7 +253,7 @@ count never becomes the baseline for the chat buffer."
       (let* ((provider-usage (plist-get info :tokens))
              (cumulative-usage (plist-get info :tokens-full))
              (provider-input
-              (niwa-compact-estimation--token-usage-input provider-usage))
+              (niwa-compact-estimation-token-usage-input provider-usage))
              (provider-count
               (niwa-compact-estimation--token-usage-count provider-usage))
              (cumulative-count
@@ -525,62 +525,89 @@ run."
     (cons (niwa-compact-estimation--string-lengths format)
           niwa-compact-estimation-image-token-estimate)))
 
+;; ACP content is an alist, unlike provider plists.
+(defun niwa-compact-estimation--acp-image-block-estimate (block)
+  "Return (CHARS . TOKENS) for ACP image content BLOCK."
+  (when-let* (((consp (car-safe block)))
+              ((equal (alist-get 'type block) "image"))
+              (mime (alist-get 'mimeType block))
+              ((and (stringp mime) (string-prefix-p "image/" mime t)))
+              ((stringp (alist-get 'data block))))
+    (cons (niwa-compact-estimation--string-lengths "image" mime)
+          niwa-compact-estimation-image-token-estimate)))
+
 (defun niwa-compact-estimation--media-block-estimate (block)
   "Return (CHARS . TOKENS) when BLOCK is native media request data."
   (or (niwa-compact-estimation--openai-image-block-estimate block)
       (niwa-compact-estimation--anthropic-image-block-estimate block)
-      (niwa-compact-estimation--bedrock-image-block-estimate block)))
+      (niwa-compact-estimation--bedrock-image-block-estimate block)
+      (niwa-compact-estimation--acp-image-block-estimate block)))
 
-(defun niwa-compact-estimation-estimate-data-tokens (data &optional info prior)
-  "Return a token estimate for realized request DATA.
-Text is still estimated with chars/4.  Native image payloads are counted
-as model-visible images instead of raw base64 text.  Replayed Responses
-reasoning `:encrypted_content' counts only after the last user item: the
-provider drops reasoning of earlier turns.
-With INFO save the gate size of the conversation vector, excluding headers.
-With PRIOR add that saved size to DATA containing only the new tail and
-current headers.  Keep unrounded units and retire old ciphertext separately."
-  (let ((chars (or (plist-get prior :chars) 0)) (cipher 0) message-chars
-        (messages (and info (or (plist-get data :input) (plist-get data :messages))))
-        (media-tokens 0))
+(defun niwa-compact-estimation-request-size (data)
+  "Return the decomposed size of realized request DATA.
+The plist holds :headers and :messages, the characters outside and inside
+the conversation vector; :media, image tokens in that vector; :cipher, the
+characters of replayed Responses reasoning after the last user item; and
+:open, non-nil without a user item, when earlier ciphertext still counts.
+Images count as model-visible images instead of base64 text.  The provider
+drops reasoning of earlier turns."
+  (let* ((key (and (plistp data)
+                   (cl-find-if (lambda (key) (plist-member data key)) '(:messages :input :contents))))
+         (messages (and key (plist-get data key)))
+         (headers 0) (chars 0) (media 0) (cipher 0) inside)
     (cl-labels
         ((walk (value)
            (cond
             ((stringp value)
-             (cl-incf chars (length value)))
+             (if inside (cl-incf chars (length value)) (cl-incf headers (length value))))
             ((vectorp value)
              (if (not (eq value messages)) (mapc #'walk value)
-               (let ((start (+ chars (* 4 media-tokens))))
-                 (mapc #'walk value)
-                 (setq message-chars (- (+ chars (* 4 media-tokens)) start)))))
+               (setq inside t)
+               (mapc #'walk value)
+               (setq inside nil)))
             ((consp value)
              (if (eq (car value) :encrypted_content)
                  (walk (cddr value))
                (if-let* ((estimate
                           (niwa-compact-estimation--media-block-estimate value)))
                    (progn
-                     (cl-incf chars (car estimate))
-                     (cl-incf media-tokens (cdr estimate)))
+                     ;; Header images keep the total exact as character units.
+                     (if inside (cl-incf chars (car estimate))
+                       (cl-incf headers (+ (car estimate) (* 4 (cdr estimate)))))
+                     (when inside (cl-incf media (cdr estimate))))
                  (walk (car value))
                  (walk (cdr value))))))))
-      (walk data)
-      (when-let* ((input (and (consp data) (plist-get data :input)))
-                  ((or (vectorp input) (consp input))))
-        (let ((last-user (cl-position "user" input :from-end t :test #'equal
-                                      :key (lambda (item)
-                                             (and (consp item) (plist-get item :role))))))
-          (unless last-user (setq cipher (or (plist-get prior :cipher) 0)))
-          (seq-doseq (item (seq-drop input (1+ (or last-user -1))))
-            (when-let* (((consp item))
-                        (text (plist-get item :encrypted_content))
-                        ((stringp text)))
-              (cl-incf cipher (length text)))))))
-    (let ((tokens (+ (/ (+ chars cipher) 4) media-tokens)))
-      (when info
-        (plist-put info :niwa-gate-size
-                   (and message-chars (list :chars message-chars :cipher cipher :tokens tokens))))
-      tokens)))
+      (walk data))
+    (let* ((input (and key (plist-get data :input)))
+           (input (and (or (vectorp input) (consp input)) input))
+           (last-user (and input (cl-position "user" input :from-end t :test #'equal
+                                              :key (lambda (item)
+                                                     (and (consp item) (plist-get item :role)))))))
+      (seq-doseq (item (seq-drop input (1+ (or last-user -1))))
+        (when-let* (((consp item))
+                    (text (plist-get item :encrypted_content))
+                    ((stringp text)))
+          (cl-incf cipher (length text))))
+      (list :headers headers :messages chars :media media :cipher cipher :open (not last-user)))))
 
+(defun niwa-compact-estimation-size-tokens (size)
+  "Return the token estimate for request SIZE, text at chars/4."
+  (+ (/ (+ (plist-get size :headers) (plist-get size :messages) (plist-get size :cipher)) 4)
+     (plist-get size :media)))
+
+(defun niwa-compact-estimation-size-append (prior tail)
+  "Return PRIOR's conversation extended by TAIL's messages, under TAIL's headers.
+A user item in TAIL retires PRIOR's ciphertext."
+  (let ((open (plist-get tail :open)))
+    (list :headers (plist-get tail :headers)
+          :messages (+ (plist-get prior :messages) (plist-get tail :messages))
+          :media (+ (plist-get prior :media) (plist-get tail :media))
+          :cipher (+ (if open (plist-get prior :cipher) 0) (plist-get tail :cipher))
+          :open (and open (plist-get prior :open)))))
+
+(defun niwa-compact-estimation-estimate-data-tokens (data)
+  "Return a token estimate for realized request DATA."
+  (niwa-compact-estimation-size-tokens (niwa-compact-estimation-request-size data)))
 
 (provide 'niwa-compact-estimation)
 

@@ -206,11 +206,12 @@ This command does not start a model request or resume a paused Goal."
   "Pending notice for an edit whose turn ended without a confirmed stop.")
 
 (defun niwa-claude-code--native-restart (request session buffer history record outcome
-                                                 prompt-start segment)
+                                                 prompt-start segment system)
   "Commit REQUEST's staged native edit; return (HISTORY . CONTENT) or nil.
 SESSION's native RECORD in BUFFER was opened from HISTORY and ended with
 successful OUTCOME.
-PROMPT-START and SEGMENT locate the submitted prompt.
+PROMPT-START and SEGMENT locate the submitted prompt.  SYSTEM is the
+composed native system prompt the replacement launches with.
 Without a confirmed stop, the turn ends natively: drop the
 edit and keep native history.  Only root edits notify the next root prompt.
 Otherwise publish the edit and detachment together, then return released history
@@ -220,7 +221,7 @@ error: the stopped turn has no answer and must not settle as one."
   (let* ((info (niwa-engine-info request))
          (child (and (niwa-agent-invocation-p request) request))
          (scope (if child (niwa-agent-invocation-require-path child) "root"))
-         expected)
+         expected edit)
     ;; A mid-turn refusal waits here: the transcript is still streaming.
     (when-let* ((failed (plist-get info :niwa-native-edit-failed)))
       (setf (niwa-engine-info request) (plist-put info :niwa-native-edit-failed nil))
@@ -256,7 +257,8 @@ error: the stopped turn has no answer and must not settle as one."
         ;; Roll back the selection only together with its native reference.
         (let (failure)
           (atomic-change-group
-            (setq expected (niwa-claude-code-history-commit-edit request))
+            (let ((committed (niwa-claude-code-history-commit-edit request)))
+              (setq expected (car committed) edit (cdr committed)))
             (let ((inhibit-message t) (message-log-max nil))
               (condition-case err
                   (niwa-claude-code-release-history
@@ -268,7 +270,8 @@ error: the stopped turn has no answer and must not settle as one."
                  (setq failure err)))))
           ;; A selection cannot prove a particular Read range survived intact.
           (unless child (niwa-session-forget-read-ranges session))
-          (when failure (signal (car failure) (cdr failure))))
+          (when failure (signal (car failure) (cdr failure)))
+          (niwa-claude-code-history-show-replacement request))
         (niwa-claude-code-prepare-restart request)
         (setf (niwa-engine-info request)
               (plist-put (plist-put (niwa-engine-info request) :niwa-native-restart nil)
@@ -288,7 +291,7 @@ error: the stopped turn has no answer and must not settle as one."
           (message "niwa: continuing in a fresh Claude conversation from the selected context")
           (cons released
                 (lambda ()
-                  (niwa-claude-code-context-assemble request blocks released (point-max))))))))))
+                  (niwa-claude-code-context-assemble request blocks released (point-max) edit system)))))))))
 
 ;;;###autoload
 (defun niwa-claude-code-send (&optional model-input model-policy prepared-input trigger)
@@ -337,7 +340,7 @@ TRIGGER names the initiator of an automatic root turn."
          (request (or niwa--current-request
                       (niwa-request-begin session)))
          (system-prompt gptel-system-prompt)
-         tools record selected restarted)
+         tools record selected restarted composed)
     (condition-case err
         (progn
           (unless (and (eq session (niwa-request-session request))
@@ -403,8 +406,9 @@ TRIGGER names the initiator of an automatic root turn."
      request
      (lambda (mcp hook-command)
        (let* ((launch (niwa-claude-code-launch
-                       (with-current-buffer buffer
-                         (niwa-claude-code-context-system request system-prompt selected (plist-get history :id)))
+                       (setq composed
+                             (with-current-buffer buffer
+                               (niwa-claude-code-context-system request system-prompt selected (plist-get history :id))))
                        mcp model effort (plist-get history :id) hook-command))
               (prepare (plist-get launch :prepare-session)))
          (setq launch
@@ -412,7 +416,7 @@ TRIGGER names the initiator of an automatic root turn."
                           (lambda (_owner outcome)
                             (when-let* ((next (niwa-claude-code--native-restart
                                                request session buffer history record outcome
-                                               prompt-start segment)))
+                                               prompt-start segment composed)))
                               (setq history (car next) record nil restarted t)
                               (cdr next)))))
          (if (not prepare) launch
@@ -437,7 +441,8 @@ TRIGGER names the initiator of an automatic root turn."
            (niwa-claude-code-history-stage-input
             request prompt-start (alist-get 'text (aref blocks 0)) (cdr (append blocks nil)))))
          (let ((input (niwa-claude-code-context-assemble
-                       request current history (if seed (plist-get seed :end) (and rebuild prompt-start)))))
+                       request current history (if seed (plist-get seed :end) (and rebuild prompt-start))
+                       (plist-get seed :edit) composed)))
            (setf (niwa-engine-info request)
                  (append (niwa-engine-info request)
                          (list :niwa-retry-prompt (copy-sequence prompt)

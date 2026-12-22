@@ -235,9 +235,7 @@ Media submissions already retain the entire serialized message."
               ((buffer-local-value 'niwa--session buffer))
               (key (niwa-history--message-key (plist-get info :data)))
               (marker (niwa--active-response-marker info buffer)))
-    (with-current-buffer buffer
-      (niwa-history--capture-input info)
-      (niwa-working-context-measure info))
+    (with-current-buffer buffer (niwa-history--capture-input info))
     (when-let* ((old (plist-get info :niwa-history-start)))
       (set-marker old nil))
     (plist-put info :niwa-history-start (copy-marker marker nil))

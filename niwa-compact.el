@@ -183,16 +183,23 @@
             (with-current-buffer buffer
               (let* ((policy (niwa-compact-estimation-target-policy info))
                      (usable (niwa-model-usable-input-tokens policy))
-                     (estimate (niwa-compact-estimation-estimate-data-tokens data info)))
+                     (size (niwa-compact-estimation-request-size data))
+                     (estimate (niwa-compact-estimation-size-tokens size)))
+                ;; A context edit compares its replacement with this size.
+                (plist-put info :niwa-request-size size)
                 (when (> estimate usable)
-                  (signal 'niwa-context-too-large (list estimate usable))))))))
+                  (signal 'niwa-context-too-large (list estimate usable)))))))
+        previous delivery)
     (condition-case err
         (progn
           (niwa-context-delivery-stage fsm)
-          (niwa-reminders--handle-inject fsm validate))
+          (setq previous (copy-sequence (plist-get info :data))
+                delivery (niwa-reminders--handle-inject fsm validate)))
       (:success
        ;; A later overflow in this tool loop gets its own summary attempt.
        (plist-put info :niwa-overflow-summary nil)
+       (when (buffer-live-p buffer)
+         (with-current-buffer buffer (niwa-working-context-measure info previous delivery)))
        (niwa--compact-provider-send fsm))
       (niwa-context-too-large
        (with-current-buffer buffer

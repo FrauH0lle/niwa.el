@@ -14,6 +14,8 @@
 (require 'niwa-transcript-audit)
 
 ;; `gptel-request'
+(declare-function gptel--inject-prompt "ext:gptel-request"
+                  (backend data new-prompt &optional position))
 (declare-function gptel-fsm-info "ext:gptel-request" (cl-x) t)
 
 ;; `niwa-agents'
@@ -220,6 +222,41 @@ Selected sections precede path guidance, always from broad to narrow."
   (let ((gptel-cache nil))
     (niwa-history-reminder-messages
      backend (cl-remove-if-not #'niwa-context-delivery-state-p (plist-get record :items)))))
+
+;; Injection can follow the admitted wire state's position in the payload.
+(defun niwa-context-delivery-record (entries phase)
+  "Return the complete delivered reminder record for ENTRIES in PHASE."
+  (list :type 'injected-reminders :phase phase :items (copy-tree entries)))
+
+(defun niwa-context-delivery-inject (backend data record base)
+  "Inject RECORD into DATA for BACKEND, replacing admitted state from BASE.
+Keep instructions before the prefix and one-shot events at the end."
+  (let* ((key (niwa-history--message-key data))
+         (items (plist-get record :items))
+         (state (niwa-context-delivery-state-messages backend record))
+         (events (niwa-history-reminder-messages
+                  backend (cl-remove-if #'niwa-context-delivery-state-p items)))
+         (prefix (plist-get record :state-prefix)))
+    (when prefix
+      (plist-put data key (niwa-context-delivery-without-state (plist-get data key) base)))
+    (when state
+      (gptel--inject-prompt
+       backend data state
+       (when prefix
+         (niwa-context-delivery-slot (plist-get data key)))))
+    (when events (gptel--inject-prompt backend data events))
+    state))
+
+(defun niwa-context-delivery-replay (data delivery)
+  "Append DELIVERY to DATA as updates of the state chain DATA already carries.
+DELIVERY is (:backend :owner :chain :entries :phase), as injected into
+another payload; CHAIN is the admitted state before that.  Return DATA."
+  (let* ((old (niwa-context-delivery--previous nil data (plist-get delivery :owner)
+                                               (plist-get delivery :chain)))
+         (updates (niwa-context-delivery-updates (plist-get delivery :entries) old)))
+    (niwa-context-delivery-inject (plist-get delivery :backend) data
+                                  (niwa-context-delivery-record updates (plist-get delivery :phase)) nil)
+    data))
 
 (defconst niwa-context-delivery--empty-body "None currently available or active."
   "Body of an observation that has nothing to report.")
@@ -456,11 +493,12 @@ cursors.  On cold reads, never replay a chain past a newer full copy."
       (setf (alist-get key niwa-context-delivery--folds nil nil #'equal) (cons records values)))
     values))
 
-(defun niwa-context-delivery--previous (types &optional data owner)
+(defun niwa-context-delivery--previous (types &optional data owner base)
   "Return latest trusted delivered bodies for TYPES in this buffer.
-With DATA, require OWNER's live prefix and use only its retained state slots."
+With DATA, require OWNER's live prefix and use only its retained state slots.
+BASE replaces OWNER's current admitted state."
   (let* ((records (niwa-context-delivery--records))
-         (base (niwa-context-delivery-base (or owner "/root")))
+         (base (or base (niwa-context-delivery-base (or owner "/root"))))
          (messages (and data (plist-get data (niwa-history--message-key data))))
          (result
           (if (not data) (niwa-context-delivery--fold records)

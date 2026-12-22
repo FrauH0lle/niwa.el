@@ -678,9 +678,15 @@ the machine so its next dispatch aborts instead of sampling again."
     (plist-put info :niwa-retry-usage-totalized t)
     (plist-put info :niwa-retry-usage-incomplete
                (or (plist-get state :usage-incomplete) (null (plist-get info :tokens))))
+    (plist-put info :niwa-retry-attempt-tokens (plist-get info :tokens))
     (plist-put info :tokens
                (niwa-gptel-retry--sum-tokens
                 (plist-get state :reported-tokens) (plist-get info :tokens)))))
+
+(defun niwa-gptel-retry-attempt-tokens (info)
+  "Return the usage of INFO's own attempt, without earlier failed attempts."
+  (plist-get info (if (plist-get info :niwa-retry-usage-totalized)
+                      :niwa-retry-attempt-tokens :tokens)))
 
 (defun niwa-gptel-retry--buffer-killed ()
   "Cancel the retry owned by the dying data buffer."

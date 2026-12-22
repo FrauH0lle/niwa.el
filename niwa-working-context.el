@@ -42,8 +42,16 @@
 (autoload 'niwa-claude-code-history-note-selection "niwa-claude-code-history")
 (autoload 'niwa-claude-code-history-editable-p "niwa-claude-code-history")
 
-(autoload 'niwa-compact-estimation-estimate-data-tokens "niwa-compact-estimation")
-(autoload 'niwa-compact-estimation--token-usage-input "niwa-compact-estimation")
+(autoload 'niwa-compact-estimation-request-size "niwa-compact-estimation")
+(autoload 'niwa-compact-estimation-size-append "niwa-compact-estimation")
+(autoload 'niwa-compact-estimation-size-tokens "niwa-compact-estimation")
+(autoload 'niwa-compact-estimation-token-usage-input "niwa-compact-estimation")
+
+;; `niwa-context-delivery'
+(autoload 'niwa-context-delivery-replay "niwa-context-delivery")
+
+;; `niwa-gptel-retry'
+(autoload 'niwa-gptel-retry-attempt-tokens "niwa-gptel-retry")
 
 ;; `niwa-compact-evidence'
 (autoload 'niwa-compact-evidence-agent-task-heading "niwa-compact-evidence")
@@ -92,11 +100,16 @@ live Eval or a supported gptel payload keep automatic summaries."
 (defvar niwa-working-context--eval nil
   "Live Eval transaction, bound only in its owning worker.")
 
+(cl-defstruct (niwa-working-context-edit (:constructor niwa-working-context-edit-create)
+                                         (:copier nil))
+  "An OWNER's edit at MARKER, provisional until the next successful response.
+SELECTION is nil when only a failed edit's ROW is pending.  Until MEASURED,
+PRIOR holds the original messages, COUNT the number of messages after
+splicing, before late deliveries, and SIZE the original request size."
+  owner marker selection row prior count size measured)
+
 (defvar-local niwa-working-context--pending nil
-  "Pending (OWNER MARKER RECORD AUDIT PRIOR COUNT SIZE) until the next response.
-RECORD is nil when only a failed edit's AUDIT row is pending.
-PRIOR holds the original messages until admission; COUNT is the number of
-messages after splicing, before late deliveries.  SIZE is the prior gate size.")
+  "The `niwa-working-context-edit' awaiting this buffer's next response.")
 
 (defun niwa-working-context--begin ()
   "Return the start of owned history, never an inherited transcript."
@@ -172,8 +185,9 @@ an initial edit.  GROUPS can supply already collected tool batches."
              (push (cons (- at (plist-get record :length)) (plist-get span :end)) dispatches))
            (setq project t))
           ('inherited-note (setq project t)))))
-    (when (and (nth 2 pending) (eq (car pending) (or niwa--agent-invocation niwa--current-request)))
-      (setq owned (nth 2 pending)))
+    (when (and pending (niwa-working-context-edit-selection pending)
+               (eq (niwa-working-context-edit-owner pending) (or niwa--agent-invocation niwa--current-request)))
+      (setq owned (niwa-working-context-edit-selection pending)))
     (let ((resolved (niwa-selection-resolve (point-min) end owned groups limit (and niwa--agent-invocation begin))))
       (when project (plist-put resolved :project t))
       (when dispatches (plist-put resolved :dispatches dispatches))
@@ -362,45 +376,53 @@ through the last dispatch.  Both copies expire when this Eval finishes."
 
 (defun niwa-working-context-request-audit (row before after)
   "Describe the request for ROW, separately from later measured input.
-BEFORE and AFTER are complete payloads, token counts or nil when unknown."
-  (let ((size (lambda (value)
-                (if (consp value) (niwa-compact-estimation-estimate-data-tokens value) value))))
-    (setq row (copy-sequence row))
-    (dolist (field '(:before-tokens :after-tokens)) (cl-remf row field))
-    (append row (list :scope 'request :before-tokens (funcall size before)
-                      :after-tokens (funcall size after)))))
+BEFORE and AFTER are request token estimates, or nil when unknown."
+  (setq row (copy-sequence row))
+  (dolist (field '(:before-tokens :after-tokens)) (cl-remf row field))
+  (append row (list :scope 'request :before-tokens before :after-tokens after)))
 
-(defun niwa-working-context-measure (info &optional previous inject)
-  "Estimate INFO's edit from the two payloads, before any provider reply.
-PREVIOUS is the payload before final reminder injection.  INJECT reproduces
-that delivery against the old state chain using already staged observations."
-  (when-let* ((pending niwa-working-context--pending)
-              ((eq (car pending) (niwa-working-context--owner info)))
-              (prior (nth 4 pending)))
-    (let* ((after (plist-get info :data)) (before (copy-sequence (or previous after)))
-           (key (niwa-history--message-key before))
-           (extra (seq-drop (plist-get before key) (nth 5 pending))))
-      (plist-put before key (vconcat prior extra))
-      (when inject (funcall inject before))
-      (when-let* ((size (nth 6 pending)))
-        ;; Only the appended batch and new deliveries have not passed the gate.
-        (plist-put before key (seq-drop (plist-get before key) (plist-get info :niwa-history-count)))
-        (setq before (niwa-compact-estimation-estimate-data-tokens before nil size)))
-      (setf (nth 3 pending) (niwa-working-context-request-audit
-                             (nth 3 pending) before (or (plist-get (plist-get info :niwa-gate-size) :tokens) after))
-            (nth 4 pending) nil))))
+(defun niwa-working-context-measure (info previous delivery)
+  "Estimate INFO's pending edit once, after its replacement passed the gate.
+PREVIOUS is the payload before reminder DELIVERY, which the unedited
+conversation would have received as updates.  A failure leaves both
+sizes unknown."
+  (when-let* ((edit niwa-working-context--pending)
+              ((eq (niwa-working-context-edit-owner edit) (niwa-working-context--owner info)))
+              ((not (niwa-working-context-edit-measured edit))))
+    (let ((size (niwa-working-context-edit-size edit)) (after (plist-get info :niwa-request-size))
+          before)
+      (setf (niwa-working-context-edit-measured edit) t)
+      (condition-case err
+          (when size
+            (let* ((data (copy-sequence previous)) (key (niwa-history--message-key data)))
+              (plist-put data key (vconcat (niwa-working-context-edit-prior edit)
+                                           (seq-drop (plist-get data key) (niwa-working-context-edit-count edit))))
+              (when delivery (niwa-context-delivery-replay data delivery))
+              ;; Only the appended batch and new deliveries have not passed the gate.
+              (plist-put data key (seq-drop (plist-get data key) (plist-get info :niwa-history-count)))
+              (setq before (niwa-compact-estimation-size-append
+                            size (niwa-compact-estimation-request-size data)))))
+        (error (niwa-diagnostic-message (niwa-diagnostic-scope (current-buffer))
+                                        "Context edit estimate failed: %S" err)))
+      (setf (niwa-working-context-edit-prior edit) nil
+            (niwa-working-context-edit-row edit)
+            (niwa-working-context-request-audit
+             (niwa-working-context-edit-row edit)
+             (and before (niwa-compact-estimation-size-tokens before))
+             (and after (niwa-compact-estimation-size-tokens after)))))))
 
 (defun niwa-working-context-failed-audit (reason &optional native)
   "Return the row saying an edit on the NATIVE or gptel engine failed for REASON."
   (list :type 'working-context-edit :status 'failed
         :engine (if native 'claude-code 'gptel) :reason reason))
 
-(defun niwa-working-context-insert-audit (record)
-  "Append audit RECORD to the current transcript."
+(defun niwa-working-context-insert-audit (record &optional at)
+  "Append audit RECORD to the current transcript, or insert it AT a boundary."
   (save-excursion
-    (goto-char (point-max))
+    (goto-char (or at (point-max)))
     (let ((inhibit-read-only t))
-      (insert (niwa--format-hook-audit-record record)))))
+      (if at (insert-before-markers (niwa--format-hook-audit-record record))
+        (insert (niwa--format-hook-audit-record record))))))
 
 (defun niwa-working-context-note-messages (backend note)
   "Serialize NOTE as intermediate assistant text on BACKEND."
@@ -459,12 +481,13 @@ RESOLVED is the revalidated selection, ending just before the Eval batch."
                        (eq start (plist-get tx :start)) (niwa-working-context--owner info))
             (error "Stale working context edit"))
           (setq niwa-working-context--pending
-                (list (or niwa--agent-invocation niwa--current-request) (copy-marker end nil)
-                      (plist-get resolved :record)
-                      (plist-get tx :audit)
-                      (plist-get (plist-get info :data) (car replacement)) (length (cdr replacement))
-                      (plist-get info :niwa-gate-size)))
-          (plist-put info :niwa-gate-size nil)
+                (niwa-working-context-edit-create
+                 :owner (or niwa--agent-invocation niwa--current-request) :marker (copy-marker end nil)
+                 :selection (plist-get resolved :record) :row (plist-get tx :audit)
+                 :prior (plist-get (plist-get info :data) (car replacement))
+                 :count (length (cdr replacement)) :size (plist-get info :niwa-request-size)))
+          ;; The replacement passes the gate before it is measured.
+          (plist-put info :niwa-request-size nil)
           (plist-put (plist-get info :data) (car replacement) (cdr replacement))
           (plist-put info :niwa-refresh-context 'spliced))
       (error
@@ -473,8 +496,9 @@ RESOLVED is the revalidated selection, ending just before the Eval batch."
           (current-buffer) 'working-context "The working context edit did not apply. Context is unchanged.")
          ;; Without a selection, settlement records only the refusal row.
          (setq niwa-working-context--pending
-               (list (or niwa--agent-invocation niwa--current-request) (copy-marker end nil) nil
-                     (niwa-working-context-failed-audit (error-message-string err)))))
+               (niwa-working-context-edit-create
+                :owner (or niwa--agent-invocation niwa--current-request) :marker (copy-marker end nil)
+                :row (niwa-working-context-failed-audit (error-message-string err)) :measured t)))
        (niwa-diagnostic-message (niwa-diagnostic-scope (current-buffer))
                                 "Working context unchanged: %s" (error-message-string err))))))
 
@@ -496,24 +520,27 @@ RESOLVED is the revalidated selection, ending just before the Eval batch."
   "Persist an accepted FSM selection, or drop it on terminal failure in INFO.
 An agent callback can settle with TERMINAL status before gptel enters DONE."
   (when-let* ((pending niwa-working-context--pending)
-              ((eq (car pending) (or (plist-get info :niwa-agent-invocation)
-                                     (plist-get info :niwa-request))))
+              (owner (niwa-working-context-edit-owner pending))
+              ((eq owner (or (plist-get info :niwa-agent-invocation)
+                             (plist-get info :niwa-request))))
               ((gptel-fsm-p fsm)))
-    (let ((marker (cadr pending)) (selection (nth 2 pending)) (record (niwa-working-context-record)))
+    (let ((marker (niwa-working-context-edit-marker pending))
+          (selection (niwa-working-context-edit-selection pending))
+          (record (niwa-working-context-record)))
       (setq niwa-working-context--pending nil)
       (when (and (if terminal (eq terminal 'completed) (memq (gptel-fsm-state fsm) '(TPRE DONE)))
                  ;; A tool-limit stop can reach DONE without another dispatch.
                  (plist-get info :niwa-history-start)
                  (or (not selection) (eq record selection))
-                 (eq (car pending) (niwa-working-context--owner info))
+                 (eq owner (niwa-working-context--owner info))
                  (eq (marker-buffer marker) (current-buffer)) (> marker (point-min)))
         (save-excursion
           (goto-char marker)
           (let ((inhibit-read-only t))
             (when selection (insert-before-markers (niwa--format-hook-audit-record selection)))
-            (let ((row (nth 3 pending)))
-              (when-let* (selection (usage (plist-get info :tokens))
-                          (input (niwa-compact-estimation--token-usage-input usage))
+            (let ((row (niwa-working-context-edit-row pending)))
+              (when-let* (selection (usage (niwa-gptel-retry-attempt-tokens info))
+                          (input (niwa-compact-estimation-token-usage-input usage))
                           ((> input 0)))
                 (plist-put row :actual-input input))
               (insert-before-markers (niwa--format-hook-audit-record row)))))

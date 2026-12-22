@@ -294,8 +294,9 @@ excludes part of it, Niwa stops rather than sending unselected history.
 Retry from the full transcript without a region or branch, restore the
 original transcript, or clear the conversation.
 
-When the next request succeeds, its collapsed row shows the effect of this
-edit: `✂ context edited · request ~331k → ~92k tokens`. Claude Code adds
+When the edit's replacement request is acknowledged and succeeds, a collapsed
+row at the edit shows its effect: `✂ context edited · request ~331k → ~92k
+tokens`. Claude Code adds
 `· fresh Claude conversation`. Expand the row for kept and removed parts,
 new notes and the measured input for that request, when available. Older
 rows still report the size of the editable exchanges, not the request.
@@ -306,13 +307,14 @@ new work, instructions, schemas, media accounting and staged deliveries.
 Claude's before estimate starts at the last matching SDK input and adds
 new work. The after estimate counts the assembled prompt, images and known
 system and tool overhead, not hidden SDK instructions. Missing usage is
-`unknown`. Measured input includes cache reads and writes, not output or
-cumulative usage across requests.
+`unknown`. Measured input is the successful attempt's own, including cache
+reads and writes, not output or usage totalled across retries.
 
 An edit that does not apply shows `✂ context edit not applied: <reason>`.
 A summary, failed request or unsent replacement gets no success row. On
 Claude the selection itself survives a failed replacement: a successful
-Retry can still acknowledge it. The row is a hidden `working-context-edit`
+Retry of that replacement still shows the row, a later fresh conversation
+seeded from the selection does not. The row is a hidden `working-context-edit`
 audit record: it survives save and reload and is never sent to a provider.
 
 The gptel prompt says a request over the limit gets one automatic summary as

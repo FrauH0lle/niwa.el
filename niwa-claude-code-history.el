@@ -137,15 +137,11 @@ If prompt preparation failed after opening RECORD, restore the prior history."
     (unless (eq 'diverged (plist-get record :state))
       (plist-put record :state
                  (if (eq 'success (plist-get outcome :status)) 'ready 'uncertain)))
-    (when-let* ((info (niwa-engine-info owner))
-                (row (plist-get info :niwa-replacement-audit))
-                ((eq 'success (plist-get outcome :status)))
-                (buffer (plist-get info :buffer)) ((buffer-live-p buffer)))
-      (plist-put info :niwa-replacement-audit nil)
-      (with-current-buffer buffer
-        (when (equal (plist-get row :edit-id)
-                     (plist-get (plist-get (niwa-working-context-record) :native-edit) :edit-id))
-          (niwa-working-context-insert-audit row))))
+    ;; A staged edit must commit against the transcript it selected from;
+    ;; its restart shows this estimate afterwards.
+    (when (and (eq 'success (plist-get outcome :status))
+               (not (plist-get (niwa-engine-info owner) :niwa-native-edit)))
+      (niwa-claude-code-history-show-replacement owner))
     (when-let* (((eq 'success (plist-get outcome :status)))
                 (id (plist-get (niwa-engine-info owner) :niwa-native-message-id)))
       (let ((turn (if (niwa-request-p owner) (niwa-request-turn owner)
@@ -237,8 +233,22 @@ other input commitments installed by mention expansion."
                                (plist-put (niwa-engine-info owner) :niwa-retry-dispatch nil)))
                            (when commit (funcall commit)))))))))
 
+(defun niwa-claude-code-history-show-replacement (owner)
+  "Show OWNER's acknowledged replacement estimate once, at its edit boundary.
+Call this only after the replacement succeeded."
+  (when-let* ((audit (plist-get (niwa-engine-info owner) :niwa-replacement-audit))
+              ((plist-get audit :acknowledged))
+              (edit (plist-get audit :edit))
+              ((not (plist-get edit :shown)))
+              (marker (plist-get edit :marker)) ((buffer-live-p (marker-buffer marker))))
+    (plist-put edit :shown t)
+    (with-current-buffer (marker-buffer marker)
+      (niwa-working-context-insert-audit (plist-get audit :row) marker))))
+
 (defun niwa-claude-code-history-commit-edit (request)
-  "Record REQUEST's acknowledged selection before publishing detachment."
+  "Record REQUEST's acknowledged selection before publishing detachment.
+Return (RECEIPT . EDIT).  EDIT holds the edit's :row, the :before estimate
+and the :marker after RECEIPT where the replacement's estimate belongs."
   (let* ((info (niwa-engine-info request)) (tx (plist-get info :niwa-native-edit))
          (limit (plist-get tx :limit)) (groups (plist-get tx :groups)))
     (plist-put info :niwa-native-edit nil)
@@ -256,14 +266,13 @@ other input commitments installed by mention expansion."
       (let* ((end (if next (min limit (+ begin (cadr next))) limit))
              (receipt (plist-get (niwa-working-context-revalidate tx end current) :record))
              (input (niwa-claude-code-usage-input info))
+             ;; The old conversation would have carried the work after END as well.
              (work (and input (niwa-transcript-project-evidence
-                               (list (cons end (point-max))) :omit-state t)))
-             (edit (append (plist-get tx :audit)
-                           (list :edit-id (plist-get (plist-get tx :start) :id)
-                                 :before-tokens (and input (+ input (/ (length work) 4)))))))
-        (plist-put receipt :native-edit edit)
+                               (list (cons end (point-max))) :omit-state t))))
         (niwa-working-context-insert-audit receipt)
-        receipt))))
+        (cons receipt
+              (list :row (plist-get tx :audit) :marker (copy-marker (point-max))
+                    :before (and input (+ input (niwa-compact-estimation-estimate-data-tokens work)))))))))
 
 (defun niwa-claude-code-history--evidence (ranges directory resolved emit)
   "Project RANGES using RESOLVED evidence and media DIRECTORY via EMIT."

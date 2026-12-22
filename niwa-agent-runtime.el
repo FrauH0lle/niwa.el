@@ -239,6 +239,7 @@
 ;; `niwa-working-context'
 (autoload 'niwa-working-context-engine "niwa-working-context")
 (autoload 'niwa-working-context-settle "niwa-working-context")
+(declare-function niwa-working-context-edit-owner "niwa-working-context" (cl-x) t)
 (defvar niwa-compaction)
 (defvar niwa-working-context--pending)
 
@@ -494,7 +495,8 @@ TOKEN is the caller's publication gate ownership, handed to gated writers."
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
           ;; Terminal publication can precede gptel's DONE handler.
-          (when-let* (((eq (car (bound-and-true-p niwa-working-context--pending)) invocation))
+          (when-let* ((pending (bound-and-true-p niwa-working-context--pending))
+                      ((eq (niwa-working-context-edit-owner pending) invocation))
                       (fsm (niwa-agent-invocation-runtime-fsm invocation)))
             (niwa-working-context-settle fsm (gptel-fsm-info fsm) status))
           (niwa-request-end)))

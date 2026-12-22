@@ -167,18 +167,28 @@
                                   :content "abcdefgh"))))
              3))
 
-  :doc "a saved gate size counts only new media, headers and live ciphertext"
-  (let* ((info (list :model 'fixture))
-         (old [(:role "user" :content "a") (:type "reasoning" :encrypted_content "long ciphertext")])
-         (data (list :instructions "old" :input old)))
-    (niwa-compact-estimation-estimate-data-tokens data info)
+  :doc "a retained size extended by a tail matches the complete request"
+  (let ((prior (niwa-compact-estimation-request-size
+                (list :instructions "old"
+                      :input [(:role "user" :content "a") (:type "reasoning" :encrypted_content "long ciphertext")])))
+        (old [(:role "user" :content "a") (:type "reasoning" :encrypted_content "long ciphertext")]))
+    (should (equal (plist-get prior :headers) 3))
     (dolist (tail '([(:type "function_call_output" :output "ok")]
                     [(:role "user" :content [(:type "input_image" :image_url "data:image/png;base64,abc")])
                      (:type "reasoning" :encrypted_content "new")]))
       (let ((whole (list :instructions "a different header" :input (vconcat old tail)))
             (delta (list :instructions "a different header" :input tail)))
         (should (= (niwa-compact-estimation-estimate-data-tokens whole)
-                   (niwa-compact-estimation-estimate-data-tokens delta nil (plist-get info :niwa-gate-size)))))))
+                   (niwa-compact-estimation-size-tokens
+                    (niwa-compact-estimation-size-append
+                     prior (niwa-compact-estimation-request-size delta))))))))
+
+  :doc "counts ACP image content as an image and the explicit system text"
+  (let ((image `((type . "image") (mimeType . "image/png") (data . ,(make-string 4000 ?A))))
+        (text '((type . "text") (text . "abcdefgh"))))
+    (should (= (niwa-compact-estimation-estimate-data-tokens
+                (list :system "12345678" :messages (vector text image)))
+               (+ (/ (+ 8 4 8 5 9) 4) niwa-compact-estimation-image-token-estimate))))
 
   :doc "charges Responses reasoning ciphertext only in the current tool chain"
   (should (= (niwa-compact-estimation-estimate-data-tokens
@@ -287,18 +297,18 @@
     (should (= (niwa-compact-estimation-estimate-data-tokens data)
                (/ (length payload) 4)))))
 
-(niwa-deftest niwa-compact-estimation--token-usage-input ()
+(niwa-deftest niwa-compact-estimation-token-usage-input ()
   ,test
   (test)
   :doc "sums valid prompt token fields"
-  (should (= 10 (niwa-compact-estimation--token-usage-input
+  (should (= 10 (niwa-compact-estimation-token-usage-input
                  '(:input 1 :cached 2 :cache-read 3 :cache_read 4))))
   :doc "treats absent optional fields as zero"
-  (should (= 4 (niwa-compact-estimation--token-usage-input '(:input 4))))
+  (should (= 4 (niwa-compact-estimation-token-usage-input '(:input 4))))
   :doc "rejects absent, malformed, and negative usage"
   (dolist (tokens '(nil (:output 4) (:input "4") (:input -1)
                          (:input . 4)))
-    (should-not (niwa-compact-estimation--token-usage-input tokens))))
+    (should-not (niwa-compact-estimation-token-usage-input tokens))))
 
 (niwa-deftest niwa-compact-estimation--token-usage-count ()
   ,test

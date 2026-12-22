@@ -423,7 +423,7 @@
     (let ((record (test-niwa-compact--receipt)) outcome
           (original (symbol-function 'niwa-selection--sources)) (calls 0))
       (setq-local niwa-working-context--pending
-                  (list niwa--current-request (point-marker) record nil))
+                  (niwa-working-context-edit-create :owner niwa--current-request :marker (point-marker) :selection record))
       (should (eq record (niwa-working-context-record)))
       (cl-letf (((symbol-function 'niwa-selection--sources)
                  (lambda (&rest args) (cl-incf calls) (apply original args)))

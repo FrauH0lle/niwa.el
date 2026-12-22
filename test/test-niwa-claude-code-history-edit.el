@@ -125,7 +125,7 @@
 (niwa-deftest niwa-claude-code-history-commit-edit (:quiet t)
   (niwa-engine-test--with-claude-session
     (setq-local niwa-compaction t)
-    (let* ((tool (niwa-tool-ensure "eval"))
+    (let* ((tool (niwa-tool-ensure "eval")) committed
            (info (list :buffer buffer :external-history t :backend gptel-backend
                        :callback #'gptel--insert-response :niwa-native-eval t
                        :tools (list (niwa-tool-gptel-tool tool))))
@@ -197,7 +197,9 @@
                       (:type goal-budget :body "BUDGET-EVENT")) 'start "old")))
       (plist-put info :niwa-native-restart t)
       (let ((original (buffer-string)))
-        (should (niwa-claude-code-history-commit-edit request))
+        (setq committed (niwa-claude-code-history-commit-edit request))
+        (should (car committed))
+        (should (= (point-max) (plist-get (cdr committed) :marker)))
         (should (string-prefix-p original (buffer-string))))
       (should-not (plist-get info :niwa-native-edit))
       (let ((receipt (niwa-working-context-record)))
@@ -209,7 +211,7 @@
       (setq-local niwa-compaction 'legacy)
       ;; Publishing a selection is not evidence that a replacement was sent.
       (should-not (niwa-transcript-audit-buffer-spans 'working-context-edit))
-      (let ((row (plist-get (niwa-working-context-record) :native-edit)))
+      (let ((row (plist-get (cdr committed) :row)))
         (should (equal (list 'claude-code 1 2)
                        (mapcar (lambda (key) (plist-get row key)) '(:engine :removed :kept))))
         (should-not (string-search (niwa--hook-audit-record-payload row) (funcall excerpt))))
@@ -260,14 +262,14 @@
                                    (niwa-transcript-audit-buffer-spans 'working-context-edit)))))
       ;; Without a confirmed stop the edit dies with the turn, visibly.
       (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :niwa-native-edit '(:groups nil)))
-      (niwa-claude-code--native-restart request session buffer nil nil nil nil nil)
+      (niwa-claude-code--native-restart request session buffer nil nil nil nil nil nil)
       (should (equal '("the turn ended without a confirmed stop") (funcall rows)))
       ;; A mid-turn refusal waits for the turn's end instead of editing a streaming transcript.
       (setf (niwa-engine-info request)
             (plist-put (plist-put (niwa-engine-info request) :buffer buffer) :niwa-native-edit '(:groups nil)))
       (niwa-claude-code--drop-ineligible-edit request)
       (should (= 1 (length (funcall rows))))
-      (niwa-claude-code--native-restart request session buffer nil nil nil nil nil)
+      (niwa-claude-code--native-restart request session buffer nil nil nil nil nil nil)
       (should (= 2 (length (funcall rows)))))))
 
 (provide 'test-niwa-claude-code-history-edit)

@@ -181,12 +181,10 @@ observations that conversation already received."
          (and resumed
               (with-current-buffer (plist-get (niwa-engine-info owner) :buffer)
                 (niwa-context-delivery-native resumed)))))
-  (let ((prompt (string-join (append (when (eq 'system (plist-get selected :mode))
-                                       (list (or (plist-get selected :text) "")))
-                                     (list (or system ""))) "\n\n")))
-    (setf (niwa-engine-info owner)
-          (plist-put (niwa-engine-info owner) :niwa-system-chars (length prompt)))
-    prompt))
+  (string-join (append (when (eq 'system (plist-get selected :mode))
+                         (list (or (plist-get selected :text) "")))
+                       (list (or system "")))
+               "\n\n"))
 
 (defun niwa-claude-code-context--workspace-context (owner &optional previous)
   "Prepare the path instructions learned by OWNER's conversation.
@@ -219,7 +217,7 @@ same receipt as the state prefix."
                         (md5 (format "%s:%s:%s" (emacs-pid) (current-time) (random))))
                 (niwa-claude-code-context--blocks entries))
         (if entries
-            (let ((record (niwa-reminders--injection-record (append entries trailing) phase)))
+            (let ((record (niwa-context-delivery-record (append entries trailing) phase)))
               (niwa--format-hook-audit-record
                (if native (plist-put record :native native) record)))
           "")))
@@ -631,48 +629,31 @@ underlying events remain queued."
             (plist-put (cdr delivery) :content content))
           content)))))
 
-(defun niwa-claude-code-context--measure (owner edit content)
-  "Stage EDIT's request audit with OWNER's exact CONTENT acknowledgement."
-  (let* ((info (niwa-engine-info owner))
-         (pending (or (plist-get info :niwa-claude-input-pending)
-                      (list :content content :commit #'ignore)))
-         (commit (plist-get pending :commit))
-         (chars (or (plist-get info :niwa-system-chars) 0))
-         (images 0))
-    (seq-doseq (part content)
-      (if (equal (alist-get 'type part) "image") (cl-incf images)
-        (cl-incf chars (length (alist-get 'text part)))))
-    (let* ((schema (niwa-mcp-tools-schemas (plist-get info :tools)))
-           (after (+ (/ chars 4) (* images niwa-compact-estimation-image-token-estimate)
-                     (niwa-compact-estimation-estimate-data-tokens schema)))
-           (row (niwa-working-context-request-audit edit (plist-get edit :before-tokens) after)))
-      (plist-put pending :commit
-                 (lambda ()
-                   (funcall commit)
-                   (setf (niwa-engine-info owner)
-                         (plist-put (niwa-engine-info owner) :niwa-replacement-audit row))))
-      (setf (niwa-engine-info owner) (plist-put info :niwa-claude-input-pending pending)))))
-
-(defun niwa-claude-code-context-assemble (owner input history end)
-  "Assemble OWNER's INPUT for HISTORY, with verified evidence through END."
+(defun niwa-claude-code-context-assemble (owner input history end &optional edit system)
+  "Assemble OWNER's INPUT for HISTORY, with verified evidence through END.
+EDIT is the committed edit this replacement attempt carries, measured with
+the composed SYSTEM prompt; its row waits for its own content receipt."
   (let ((child (niwa-agent-invocation-p owner)))
     (niwa-claude-code-history-assemble
      (niwa-claude-code-context--session owner) child end history
      (lambda (prefix receipt)
        (let* ((blocks (vconcat prefix input))
-              (content (niwa-claude-code-context-prompt owner blocks history)))
-         (when-let* ((edit (plist-get receipt :native-edit))
-                     ((not (cl-find (plist-get edit :edit-id)
-                                    (niwa-transcript-audit-buffer-spans 'working-context-edit)
-                                    :key (lambda (span) (plist-get (plist-get span :record) :edit-id))
-                                    :test #'equal))))
-           (niwa-claude-code-context--measure owner edit content))
+              (content (niwa-claude-code-context-prompt owner blocks history))
+              (info (niwa-engine-info owner)))
+         (when edit
+           (let ((after (niwa-compact-estimation-estimate-data-tokens
+                         (list :system system :tools (niwa-mcp-tools-schemas (plist-get info :tools))
+                               :messages content))))
+             (setq info (plist-put info :niwa-replacement-audit
+                                   (list :edit edit :content content
+                                         :row (niwa-working-context-request-audit
+                                               (plist-get edit :row) (plist-get edit :before) after))))))
          (unless child
-           (let ((info (niwa-engine-info owner)))
-             (setq info (plist-put info :niwa-retry-input (copy-tree blocks t)))
-             (setf (niwa-engine-info owner)
-                   (plist-put info :niwa-retry-seed
-                              (when receipt (list :end (copy-marker end) :blocks input))))))
+           (setq info (plist-put info :niwa-retry-input (copy-tree blocks t))
+                 ;; Only the replacement's own Retry inherits its EDIT.
+                 info (plist-put info :niwa-retry-seed
+                                 (when receipt (list :end (copy-marker end) :blocks input :edit edit)))))
+         (setf (niwa-engine-info owner) info)
          content)))))
 
 (defun niwa-claude-code-context-prompt (owner content &optional history)
@@ -758,6 +739,9 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
       (niwa-attachment-delivered owner (plist-get pending :attachments) (plist-get pending :content))
       (funcall (plist-get pending :commit))
       (setq acknowledged t))
+    (when-let* ((audit (plist-get info :niwa-replacement-audit))
+                ((niwa-claude-code-context--input-received-p (plist-get audit :content) message)))
+      (plist-put audit :acknowledged t))
     ;; Restoration first: a continuation sends it first and may patch its state.
     (dolist (key '(:niwa-claude-restoration-pending :niwa-claude-context-pending))
       (let* ((pending (plist-get (niwa-engine-info owner) key))
