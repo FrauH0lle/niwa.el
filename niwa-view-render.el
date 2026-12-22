@@ -4955,18 +4955,20 @@ RAW, when supplied, is the already copied SEG-START..SEG-END text."
 ;;; Segment state
 
 (defun niwa-view--rendered-turn-starts ()
-  "Return rendered turn starts before the input zone."
+  "Return rendered turn starts before the input zone.
+Rows between turns, such as system reminders, carry a turn ID but no role;
+they are not turns."
   (let ((pos (point-min))
         (limit (niwa-view-transcript-tail))
         starts)
     (while (< pos limit)
-      (let ((id (get-text-property pos 'niwa-view-turn-id)))
-        (when id
-          (push pos starts))
-        (setq pos
-              (or (next-single-property-change
-                   pos 'niwa-view-turn-id nil limit)
-                  limit))))
+      (when (and (get-text-property pos 'niwa-view-turn-id)
+                 (get-text-property pos 'niwa-view-turn-role))
+        (push pos starts))
+      (setq pos
+            (or (next-single-property-change
+                 pos 'niwa-view-turn-id nil limit)
+                limit)))
     (nreverse starts)))
 
 (defun niwa-view-render-capture-segment-state ()

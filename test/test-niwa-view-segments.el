@@ -519,7 +519,37 @@ SEGMENT.  RESPONSE-BOUND-LENGTH may simulate a stale persisted response end."
       (should buffer-read-only)
       (should-not (buffer-local-value 'buffer-read-only (niwa-view-composer-buffer)))
       (should (equal draft (niwa-view-composer-draft-text)))
-      (should (= point-offset (niwa-view-segments-test--draft-offset))))))
+      (should (= point-offset (niwa-view-segments-test--draft-offset)))))
+
+  :doc "returns past a background wake's reminder row and keeps the folded turn"
+  (niwa-view-segments-test--with-view
+    ;; A background wake hides its prompt, so its reminder row stands alone.
+    (with-current-buffer data-buf
+      (erase-buffer)
+      (insert "Background work reported.\n"
+              (niwa--format-hook-audit-record '(:type background-event))
+              (niwa--format-hook-audit-record
+               '(:type injected-reminders :phase turn-start
+                 :items ((:type date-change :body "today"))))))
+    (niwa-view-test--insert-data data-buf "Later answer\nmore\n" 'response)
+    (niwa-view--full-rerender)
+    (let ((row (text-property-any (point-min) (point-max)
+                                  'niwa-view-type 'hook-audit)))
+      (should row)
+      (should (get-text-property row 'niwa-view-turn-id))
+      (should (get-text-property row 'niwa-view-collapsed))
+      (should-not (get-text-property row 'niwa-view-turn-role)))
+    (goto-char (car (last (niwa-view--rendered-turn-starts))))
+    (niwa-view--collapse-turn)
+    (niwa-view-previous-segment)
+    (should (niwa-view-segments-current-number))
+    (niwa-view-return-to-latest-segment)
+    (should-not (niwa-view-segments-current-number))
+    (let ((turns (niwa-view--rendered-turn-starts)))
+      (should (= 1 (length turns)))
+      (should (eq 'assistant (get-text-property (car turns)
+                                                'niwa-view-turn-role)))
+      (should (get-text-property (car turns) 'niwa-view-collapsed)))))
 
 (niwa-deftest niwa-view-segments/reentry ()
   ,test
