@@ -1469,6 +1469,15 @@ every byte and error.  Other files are read normally."
         (should-not (text-properties-at (point)))
         (forward-char 1))))
 
+  :doc "gptel does not hand on the role of a hidden record after the text"
+  (with-temp-buffer
+    (insert (propertize "record" 'gptel 'niwa-hook-audit))
+    (add-hook 'after-change-functions #'gptel--inherit-stickiness nil t)
+    (goto-char (point-min))
+    (insert "Mail\n")
+    (niwa--clear-user-turn-gptel-properties (point-min) (point))
+    (should-not (text-property-not-all (point-min) (point) 'gptel nil)))
+
   :doc "clears copied view/tool properties from user transcript text"
   (with-temp-buffer
     (let ((start (point)))

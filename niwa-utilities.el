@@ -1666,6 +1666,10 @@ line by itself."
   "Clear inherited properties from START to END.
 Preserve atomic mention bindings and live structural producer provenance."
   (let* ((inhibit-read-only t)
+         ;; Clearing is a change too: before a hidden record gptel would
+         ;; hand its role straight back.
+         (after-change-functions
+          (remq 'gptel--inherit-stickiness after-change-functions))
          (text (buffer-substring start end))
          (bindings (niwa-mention-bindings-ranges
                     text)))
@@ -1683,8 +1687,8 @@ Preserve atomic mention bindings and live structural producer provenance."
             (when (eq t (get-text-property position property text))
               (add-text-properties
                (+ start position) (+ start next) (list property t)))
-            (setq position next))))))
-  (niwa-transcript-restore-ignored-properties start end))
+            (setq position next)))))
+    (niwa-transcript-restore-ignored-properties start end)))
 
 (defun niwa--insert-user-turn (input)
   "Insert user INPUT at point after the configured gptel separator.
