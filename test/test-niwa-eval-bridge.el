@@ -120,6 +120,80 @@
                              (mapcar (lambda (row) (plist-get row :tool))
                                      (plist-get facts :calls))))
               (should (equal (car received) (plist-get (car (plist-get facts :calls)) :result))))
+            ;; A call returns in the form's own buffer, never in the transcript.
+            (let ((transcript (buffer-string)))
+              (send "(with-temp-buffer
+                       (insert (niwa-call-tool \"read\" :file_path \"input.txt\"))
+                       (list :temp (> (buffer-size) 0)))")
+              (should (string-search "(:temp t)" (car (result))))
+              (should (equal transcript (buffer-string))))
+            ;; In a displayed buffer the form keeps its point, the user theirs.
+            (let ((shown (generate-new-buffer "eval-shown")))
+              (unwind-protect
+                  (save-window-excursion
+                    (with-current-buffer shown (insert "abcdefghij"))
+                    (set-window-buffer nil shown)
+                    (set-window-point nil 3)
+                    (send "(with-current-buffer (window-buffer)
+                             (goto-char 7)
+                             (niwa-call-tool \"read\" :file_path \"input.txt\")
+                             (insert \"X\")
+                             (goto-char 9))")
+                    (result)
+                    (should (equal "abcdefXghij"
+                                   (with-current-buffer shown (buffer-string))))
+                    (should (= 3 (window-point)))
+                    ;; Point the user moves during a wait stays theirs.
+                    (setq wait-callback nil)
+                    (send "(with-current-buffer (window-buffer)
+                             (niwa-call-tool \"EvalWait\"))")
+                    (niwa-eval-test--wait (lambda () wait-callback))
+                    (setq unread-command-events (list ?x))
+                    (read-event)
+                    (set-window-point nil 7)
+                    (set-window-buffer nil (current-buffer))
+                    (funcall wait-callback '(:result "done"))
+                    (result)
+                    (should (= 7 (with-current-buffer shown (point))))
+                    ;; Other input during a wait does not misplace an edit.
+                    (set-window-buffer nil shown)
+                    (setq wait-callback nil)
+                    (send "(with-current-buffer (window-buffer)
+                             (goto-char 9)
+                             (niwa-call-tool \"EvalWait\")
+                             (insert \"Y\"))")
+                    (niwa-eval-test--wait (lambda () wait-callback))
+                    (setq unread-command-events (list ?x))
+                    (read-event)
+                    (funcall wait-callback '(:result "done"))
+                    (result)
+                    (should (equal "abcdefXgYhij"
+                                   (with-current-buffer shown (buffer-string))))
+                    ;; An interrupted form cleans up where it was.
+                    (set-window-point nil 3)
+                    (let ((transcript (buffer-string)))
+                      (dolist (form '("(with-temp-buffer
+                                         (unwind-protect (niwa-call-tool \"EvalWait\")
+                                           (insert \"CLEANUP\")))"
+                                      "(with-current-buffer (window-buffer)
+                                         (goto-char 11)
+                                         (unwind-protect (niwa-call-tool \"EvalWait\")
+                                           (insert \"Z\")))"))
+                        (setq wait-callback nil cancelled 0)
+                        (send form)
+                        (niwa-eval-test--wait (lambda () wait-callback))
+                        (niwa-request-drain-cancellers niwa--current-request)
+                        (niwa-test--await 5 "Interrupted form did not unwind"
+                          (not (cl-some (lambda (thread)
+                                          (equal "Niwa live eval" (thread-name thread)))
+                                        (all-threads))))
+                        (fresh-request))
+                      (should (equal transcript (buffer-string)))
+                      (should (equal "abcdefXgYhZij"
+                                     (with-current-buffer shown (buffer-string))))
+                      (should (= 3 (window-point)))))
+                (setq wait-callback nil)
+                (kill-buffer shown)))
             (let ((niwa-skill-dirs '(".niwa/skills")))
               (niwa-skills-test--write-skill (file-name-concat root ".niwa/skills") "proof"
                                              "name: proof\ndescription: Check" "Prepared proof")

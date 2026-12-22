@@ -204,31 +204,48 @@ registration."
                      (when (eq (plist-get row :status) 'running)
                        (setq pending-cancel cancel))))
                (error (funcall finish (list :status 'error :result (error-message-string err)))))))
-         (call (name args)
+         (call (name args &aux place shown)
            (unless (member name roster)
              (signal 'niwa-tool-error
                      (list (format "Tool %s is not available in this eval" name))))
-           (restore-layout)
+           ;; Restoring the layout also switches the current buffer, where the
+           ;; form's next edit or its cleanup would then land, and moves point
+           ;; in displayed buffers.
+           (setq place (point-marker))
+           (save-current-buffer (restore-layout))
+           (setq shown (point-marker))
            ;; Emacs locks a process to the thread that created it.  The form
            ;; may have started some; this wait cannot serve them.
            (dolist (process (process-list))
              (when (eq (process-thread process) (current-thread))
                (set-process-thread process nil)))
            (let (outcome)
-             (with-mutex mutex
-               (niwa-transport-run-on-main-thread
-                (lambda ()
-                  (unless cancelled
-                    (dispatch name args
-                              (lambda (result)
-                                (with-mutex mutex
-                                  (setq outcome result)
-                                  (condition-notify ready)))))))
-               (while (not (or outcome cancelled)) (condition-wait ready)))
+             (unwind-protect
+                 (with-mutex mutex
+                   (niwa-transport-run-on-main-thread
+                    (lambda ()
+                      (unless cancelled
+                        (dispatch name args
+                                  (lambda (result)
+                                    (with-mutex mutex
+                                      (setq outcome result)
+                                      (condition-notify ready)))))))
+                   (while (not (or outcome cancelled)) (condition-wait ready)))
+               ;; Also when interrupted: the form's cleanup may still edit.
+               (when preserve-ui
+                 ;; A configuration omits the current buffer's point, so capture
+                 ;; from the session's buffer, not from one the form displays.
+                 (save-current-buffer
+                   (when (buffer-live-p buffer) (set-buffer buffer))
+                   (setq layout (cons num-nonmacro-input-events
+                                      (niwa-view-capture-window-configuration)))))
+               ;; Point that moved during the wait is where the user put it.
+               (when (and (eq (current-buffer) (marker-buffer place))
+                          (= (point) shown))
+                 (goto-char place))
+               (set-marker place nil)
+               (set-marker shown nil))
              (when cancelled (signal 'quit nil))
-             (when preserve-ui
-               (setq layout (cons num-nonmacro-input-events
-                                  (niwa-view-capture-window-configuration))))
              (let ((value (plist-get outcome :result)))
                (if (eq (plist-get outcome :status) 'success)
                    value
