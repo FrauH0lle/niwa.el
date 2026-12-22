@@ -260,6 +260,53 @@ A sealed resolution lists only its tail's sources."
          (should niwa-selection-sealed)
          (should-not niwa-session-seal--skipped))))))
 
+;; A parent's command is its own to settle: the inherited copy of its row says
+;; `running' for good, whether the command still runs or has ended.
+(niwa-deftest niwa-session-seal-child-inherited-execution (:quiet t)
+  (niwa-test-journal-capture--with-portable-session
+   (lambda (session parent)
+     (let ((child (generate-new-buffer " *agent-seal*")) (niwa-session-seal-threshold 10) inv)
+       (cl-flet ((row (id execution)
+                   (test-niwa-session-seal-executions--row
+                    id (list :kind 'bash :execution-id execution :state 'running :live-execution-p t)))
+                 (archived (kind)
+                   (mapcar #'car (plist-get (niwa-execution-transcript-prepare-archive child '("p1" "c1")) kind))))
+         (unwind-protect
+             (progn
+               (with-current-buffer parent
+                 (insert "Root conversation\n" (row "p1" "x1") (propertize "Läuft\n" 'gptel 'response))
+                 (test-niwa-session-seal-child--turns parent 0 3))
+               (setq inv (test-niwa-session-seal-child--open session parent "/root/seal" 1 child))
+               (with-current-buffer child
+                 (goto-char (point-max))
+                 (insert (with-current-buffer parent (niwa-compact-evidence-context-snapshot 'all))
+                         (niwa-agent-conversation-task-anchor inv) "Seal the prefix\n")
+                 (test-niwa-session-seal-child--turns child 0 2)
+                 (insert (row "c1" "x2"))
+                 (test-niwa-session-seal-child--turns child 2 8))
+               (when ,ended
+                 (should (niwa-tool-render-data-update parent "p1" '(:state completed :live-execution-p nil))))
+               (with-current-buffer child
+                 (should (string-search ":execution-id \"x1\" :state running" (buffer-string)))
+                 (test-niwa-session-seal-child--save inv)
+                 ;; The child's own command holds the cut and stays live.
+                 (should (equal '("c1") (archived :live)))
+                 (should (equal '("p1") (archived :completed)))
+                 (should (niwa-session-seal-settled-child inv))
+                 (should-not (string-search "x1" (buffer-string)))
+                 (should (string-search ":execution-id \"x2\" :state running" (buffer-string)))
+                 (should (equal '("c1") (archived :live)))
+                 (should-not (niwa-session-seal-settled-child inv))
+                 (should (niwa-tool-render-data-update child "c1" '(:state completed :live-execution-p nil)))
+                 (test-niwa-session-seal-child--save inv)
+                 (should (niwa-session-seal-settled-child inv))
+                 (should-not (string-search "x2" (buffer-string)))
+                 (should-not (archived :live))))
+           (test-niwa-session-seal-child--kill inv child))))))
+  (ended)
+  nil
+  t)
+
 (niwa-deftest niwa-session-seal-child-compaction (:quiet t)
   ,test
   (test)

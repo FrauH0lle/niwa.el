@@ -68,11 +68,8 @@
   "niwa-session-persistence")
 
 ;; `niwa-session-seal'
-(autoload 'niwa-session-seal-execution-ids "niwa-session-seal")
 (autoload 'niwa-session-seal-executions "niwa-session-seal")
-
-;; `niwa-structs'
-(defvar niwa-selection-sealed)
+(autoload 'niwa-session-seal-unawaited-executions "niwa-session-seal")
 
 ;; `niwa-transcript-restore'
 (declare-function niwa-transcript-restore-properties
@@ -426,8 +423,9 @@ TOKEN belongs to the current publication preparation."
     (data-buffer tool-use-ids)
   "Return a compaction plan for TOOL-USE-IDS removed from DATA-BUFFER.
 Inspect archived records once per call, only when a live row is missing.
-A row that polled an execution keeps `running' after it ended; archive it as
-a reopen would, since nothing will settle it."
+A row that polled an execution keeps `running' after it ended, and so does a
+child's copy of its parent's row; archive both as a reopen would, since
+nothing will settle them."
   (niwa-execution-transcript-retry-pending-terminals data-buffer)
   (let (archived live completed)
     (dolist (tool-use-id tool-use-ids)
@@ -468,11 +466,10 @@ a reopen would, since nothing will settle it."
       (with-current-buffer data-buffer
         (save-restriction
           (widen)
-          (let ((ended (append (niwa-session-seal-execution-ids niwa-selection-sealed)
-                               (cl-loop for (_ id . state) in (niwa-session-seal-executions (point-min) (point-max))
-                                        when (eq state 'settled) collect id))))
+          (let ((unawaited (niwa-session-seal-unawaited-executions
+                            (niwa-session-seal-executions (point-min) (point-max)))))
             (dolist (entry live)
-              (when (member (plist-get (cdr entry) :execution-id) ended)
+              (when (gethash (plist-get (cdr entry) :execution-id) unawaited)
                 (setq live (remq entry live))
                 (push (cons (car entry)
                             (plist-put (plist-put (copy-sequence (cdr entry)) :state 'archived)

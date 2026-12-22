@@ -508,7 +508,8 @@ A child epoch's tail is its archive once EXISTS returns non-nil for that name."
 
 (defun niwa-session-seal-execution-ids (frame)
   "Return the ids of the executions sealed in FRAME, reading no part.
-All have ended, as no cut passes a running one.  A nil FRAME seals none."
+None is awaited, as no cut passes a running one the transcript owns.  A nil
+FRAME seals none."
   (cl-loop for (_ _ . stub) in (and frame (niwa-sealed-frame-executions frame))
            when (plist-get stub :execution-id) collect it))
 
@@ -571,21 +572,30 @@ tail starts where the last part ends.  Child epochs are staged in agents/."
               begins)))
     begins))
 
+(defun niwa-session-seal-unawaited-executions (executions)
+  "Return a hash table of ids the current transcript need not wait for.
+EXECUTIONS are its body's, as from `niwa-session-seal-executions'.  Those are
+the ones a row or record says settled, the sealed ones, and in a child those
+named before its own task: they are its parent's, whose copied row never
+changes."
+  (let ((ids (make-hash-table :test #'equal)) (own (or (niwa-working-context--begin) (point-min))))
+    (dolist (id (niwa-session-seal-execution-ids niwa-selection-sealed))
+      (puthash id t ids))
+    (pcase-dolist (`(,at ,id . ,state) executions)
+      (when (and id (or (eq state 'settled) (< at own))) (puthash id t ids)))
+    ids))
+
 (defun niwa-session-seal--live-limit (start end)
   "Return (POSITION . ID) of the first execution from START to END that runs.
 A late completion rewrites the row, or a reopen marks it lost, so it must
 stay in the tail until then.  A nested call's row is not rewritten but gets
-a record, and a poll's row never changes, so an execution runs only while no
-row or record, sealed ones included, says it settled.
+a record, and a poll's row never changes, so
+`niwa-session-seal-unawaited-executions' judges all entries of an id together.
 An agent's start row need not stay: its current status is saved separately."
-  (let ((settled (make-hash-table :test #'equal))
-        (executions (niwa-session-seal-executions start (point-max))) first)
-    (dolist (id (niwa-session-seal-execution-ids niwa-selection-sealed))
-      (puthash id t settled))
-    (pcase-dolist (`(,_ ,id . ,state) executions)
-      (when (eq state 'settled) (puthash id t settled)))
+  (let* ((executions (niwa-session-seal-executions start (point-max)))
+         (unawaited (niwa-session-seal-unawaited-executions executions)) first)
     (pcase-dolist (`(,at ,id . ,state) executions)
-      (when (and (eq state 'live) (not (gethash id settled)) (or (null first) (< at (car first))))
+      (when (and (eq state 'live) (not (gethash id unawaited)) (or (null first) (< at (car first))))
         (setq first (cons at id))))
     (and first (< (car first) end) first)))
 

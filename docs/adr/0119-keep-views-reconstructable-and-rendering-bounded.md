@@ -36,7 +36,7 @@ conversation or a retained child whose buffer body exceeds
 `niwa-session-seal-threshold` (2 MiB),
 seal the prefix before the prompt of the oldest turn compaction would keep
 verbatim (`niwa-compact-evidence-tail-turns`, at least the newest turn). The cut snaps back to
-the start of its dialogue source and never passes a running execution row, nested calls included, so
+the start of its dialogue source and never passes a running execution row, nested calls included but not the parent's rows copied into a child, so
 no provider group, tool batch or live execution is split; a long turn overshoots
 until it settles. Unsent input, the newest turn and any running execution stay
 in the buffer. A running agent's start row may be sealed: views take its status

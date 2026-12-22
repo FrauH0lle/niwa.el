@@ -701,7 +701,9 @@ A running execution does, also one started by an eval call. Its row is rewritten
 record when it finishes, and a restart marks it lost, so its turn and every later one stay in
 the tail until then. Migration follows the same rule. The row of a call that polled an execution keeps the
 state it saw, so an execution counts as running only while no row, completion record or breadcrumb, sealed
-ones included, says it ended. The repair on reopen reads the same evidence. A poll row that is already sealed keeps `running`
+ones included, says it ended. The repair on reopen reads the same evidence. In a child, a command named
+before its own task is its parent's; its copied row never changes, so it neither holds the cut nor stays live
+in a compaction. A poll row that is already sealed keeps `running`
 where a reopen marks an unsealed one `archived`; only its label differs, and compaction archives both alike. While one execution leaves no cut at all, later settled turns skip the
 search until it finishes. Sealing the row anyway would save little, because commands rarely outlast a few turns,
 and a restart would then have to repair a lost command inside a sealed part. A running agent does not
