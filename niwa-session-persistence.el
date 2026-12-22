@@ -250,7 +250,9 @@
 (autoload 'niwa-transcript-restore-properties "niwa-transcript-restore")
 
 ;; `niwa-session-seal'
+(autoload 'niwa-session-seal-execution-ids "niwa-session-seal")
 (autoload 'niwa-session-seal-restore "niwa-session-seal")
+(autoload 'niwa-session-seal-segment-frame "niwa-session-seal")
 
 ;; `niwa-selection-address'
 (autoload 'niwa-selection-base "niwa-selection-address")
@@ -337,16 +339,17 @@ Restoring a transcript is slow, so this looks only for the spellings."
   (or (string-search ":execution-id" text)
       (string-search niwa-session-persistence--execution-record-prefix text)))
 
-(defun niwa-session-persistence--execution-ids (text)
+(defun niwa-session-persistence--execution-ids (text &optional frame)
   "Return (IDS . SETTLED) for the structured executions in transcript TEXT.
-IDS are those a row or record holds as a fact.  SETTLED are those one of
-them says ended."
-  (when (and text (niwa-session-persistence--execution-ids-p text))
-    (with-temp-buffer
-      (insert text)
-      (delay-mode-hooks (org-mode))
-      (niwa-transcript-restore-properties)
-      (let (ids settled)
+IDS are those a row or record holds as a fact, or that the segment's sealed
+FRAME indexes.  SETTLED are those one of them says ended."
+  (let ((ids (niwa-session-seal-execution-ids frame))
+        settled)
+    (when (and text (niwa-session-persistence--execution-ids-p text))
+      (with-temp-buffer
+        (insert text)
+        (delay-mode-hooks (org-mode))
+        (niwa-transcript-restore-properties)
         ;; Nested calls too, as deep as the repair descends.
         (cl-labels ((collect (data)
                       (when-let* ((id (plist-get data :execution-id)))
@@ -374,8 +377,8 @@ them says ended."
                         (end (+ (point-min) (cadr block)))
                         ((niwa-tool-render-data-call-range-p
                           stored begin end)))
-              (collect (niwa-tool-render-data-without-owner stored)))))
-        (cons ids settled)))))
+              (collect (niwa-tool-render-data-without-owner stored)))))))
+    (cons ids settled)))
 
 (defconst niwa-session-persistence--segment-backup-max-bytes
   (* 64 1024 1024)
@@ -446,7 +449,9 @@ ARTIFACT-CALLBACK and LOST-MONITOR have the meanings described by
          (newest
           (and exclude-path
                (niwa-session-persistence--execution-ids
-                (niwa-session-persistence--segment-text session exclude-path))))
+                (niwa-session-persistence--segment-text session exclude-path)
+                (niwa-session-seal-segment-frame
+                 session (niwa-session-current-segment session)))))
          ;; (PATH TEXT IDS), newest first.
          (segments
           (cl-loop for segment downfrom (niwa-session-current-segment session) to 1
@@ -458,7 +463,8 @@ ARTIFACT-CALLBACK and LOST-MONITOR have the meanings described by
                                 (niwa-session-persistence--segment-text session path))
                    when text
                    collect (list path text
-                                 (niwa-session-persistence--execution-ids text))))
+                                 (niwa-session-persistence--execution-ids
+                                  text (niwa-session-seal-segment-frame session segment)))))
          (settled
           (apply #'append (cdr newest)
                  (mapcar (lambda (entry) (cdr (nth 2 entry))) segments)))

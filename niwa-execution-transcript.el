@@ -122,16 +122,18 @@
 (defconst niwa-execution-transcript--segment-breadcrumbs-limit 256
   "Maximum number of archived segments whose breadcrumb keys are retained.")
 
-(defun niwa-execution-transcript--breadcrumb-keys (buffer)
-  "Return (OWNER . EXECUTION-ID) for each completion breadcrumb in BUFFER."
+(defun niwa-execution-transcript-breadcrumb-keys (buffer)
+  "Return (OWNER . EXECUTION-ID) for each completion breadcrumb of BUFFER.
+Sealed ones come from the frame, without reading a part."
   (with-current-buffer buffer
     (save-restriction
       (widen)
       (mapcar (lambda (record)
                 (cons (plist-get record :owner) (plist-get record :execution-id)))
-              (niwa-transcript-audit-records
-               (buffer-substring (point-min) (point-max))
-               'execution-breadcrumb)))))
+              (nconc (niwa-transcript-audit-records
+                      (buffer-substring (point-min) (point-max))
+                      'execution-breadcrumb)
+                     (niwa-transcript-audit-facts 'sealed-breadcrumbs))))))
 
 (defun niwa-execution-transcript--segment-breadcrumb-keys (session descriptor)
   "Return breadcrumb keys of SESSION's archived segment DESCRIPTOR, or nil.
@@ -147,10 +149,10 @@ stat, rather than reread and parsed for every completion."
         cached
       (when-let* ((older (condition-case nil
                              (niwa-session-artifacts-read-transcript-segment
-                              session descriptor)
+                              session descriptor t)
                            (error nil))))
         (let ((keys (unwind-protect
-                        (niwa-execution-transcript--breadcrumb-keys older)
+                        (niwa-execution-transcript-breadcrumb-keys older)
                       (kill-buffer older))))
           (when identity
             (when (>= (hash-table-count niwa-execution-transcript--segment-breadcrumbs)
@@ -164,7 +166,7 @@ stat, rather than reread and parsed for every completion."
 Completion retries after compaction must not create a second breadcrumb in
 the new segment of the same transcript."
   (let ((key (cons (plist-get record :owner) (plist-get record :execution-id))))
-    (or (member key (niwa-execution-transcript--breadcrumb-keys (current-buffer)))
+    (or (member key (niwa-execution-transcript-breadcrumb-keys (current-buffer)))
         (when niwa--session
           (cl-some (lambda (descriptor)
                      (and (eq (plist-get descriptor :status) 'readable)
@@ -288,15 +290,15 @@ only the stale archive so a later retry does not leave two completions."
 
 (defun niwa-execution-transcript--completion-record-p
     (tool-use-id &optional expected)
-  "Return non-nil when the current buffer completed TOOL-USE-ID.
+  "Return non-nil when the current transcript completed TOOL-USE-ID.
 When EXPECTED is non-nil, require the durable record to equal it."
   (cl-some
-   (lambda (record)
-     (and (equal (plist-get record :tool-use-id) tool-use-id)
-          (or (null expected) (equal record expected))))
-   (niwa-transcript-audit-records
-    (buffer-substring (point-min) (point-max))
-    'execution-completion)))
+   (lambda (record) (or (null expected) (equal record expected)))
+   (niwa-transcript-audit-facts
+    'executions
+    (lambda (stub)
+      (and (eq (plist-get stub :type) 'execution-completion)
+           (equal (plist-get stub :tool-use-id) tool-use-id))))))
 
 (defun niwa-execution-transcript--nested-tool-use-id-p (tool-use-id)
   "Return non-nil for a nested child TOOL-USE-ID.

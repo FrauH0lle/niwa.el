@@ -22,6 +22,7 @@
 (require 'niwa-view-markdown)
 (require 'niwa-view-redraw)
 (require 'niwa-view-render)
+(require 'niwa-view-audit)
 (require 'niwa-view-table)
 
 (defmacro niwa-batch-test--with-history (&rest body)
@@ -2402,6 +2403,46 @@ projection."
       (let ((isearch-forward nil))
         (should (isearch-search-string "Frage 03" nil t))
         (should (looking-at "Frage 03"))))))
+
+(niwa-deftest niwa-view-audit-show-result/sealed ()
+  ,test
+  (test)
+  :doc "showing a sealed execution pages its original row in, live and from a rotated segment"
+  (niwa-batch-test--with-sealable
+    (with-current-buffer data-buf
+      (save-excursion
+        (goto-char (point-min))
+        (search-forward "Frage 02")
+        (goto-char (match-beginning 0))
+        (insert (propertize "(:name \"bash\" :args (:command \"printf ü\"))\n\nERGEBNIS — 語\n"
+                            'gptel '(tool . "original"))))
+      (let ((niwa-session-seal-threshold 10))
+        (should (niwa-session-seal-turn session data-buf)))
+      (should-not (string-search "ERGEBNIS" (buffer-string))))
+    (cl-flet ((show ()
+                (goto-char (point-max))
+                (niwa-view--full-rerender)
+                (should-not (string-search "printf ü" (buffer-string)))
+                (cl-letf (((symbol-function 'niwa-view-audit--evidence)
+                           (lambda (_) (ert-fail "Fell back instead of loading the row"))))
+                  (niwa-view-audit-show-result '(:owner "/root" :tool-use-id "original")))
+                (should (equal "original" (get-text-property (point) 'niwa-view-tool-use-id)))
+                (should (search-forward "ERGEBNIS — 語" nil t))))
+      (show)
+      ;; The remembered fold survives a redraw, and folding reads the part again.
+      (niwa-view--full-rerender)
+      (goto-char (point-min))
+      (should (search-forward "ERGEBNIS — 語" nil t))
+      (goto-char (point-min))
+      (goto-char (prop-match-beginning
+                  (text-property-search-forward 'niwa-view-tool-use-id "original" #'equal)))
+      (niwa-view-toggle-section)
+      (goto-char (point-min))
+      (should-not (search-forward "ERGEBNIS — 語" nil t))
+      (with-current-buffer data-buf
+        (should (niwa-session-artifacts-rotate-segment session data-buf "Summary.")))
+      (show)
+      (should (niwa-view-historical-segment-p)))))
 
 (niwa-deftest niwa-view-render--page-index/sealed-targets ()
   ,test

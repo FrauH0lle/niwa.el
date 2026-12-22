@@ -112,6 +112,13 @@ in one integer order; live positions stay unchanged."
   "Return the shift of rendered SOURCE coordinates into the displayed order."
   (if (markerp (car-safe source)) (niwa-view-render-source-shift (marker-buffer (car source))) 0))
 
+(defun niwa-view-render-source-buffer (source)
+  "Return the live buffer rendered SOURCE counts in, or nil.
+A sealed row's markers are in its part's source buffer."
+  (let ((buffer (if (markerp (car-safe source)) (marker-buffer (car source))
+                  (niwa-view-segments-display-buffer))))
+    (and (buffer-live-p buffer) buffer)))
+
 (defun niwa-view-render-source-part (buffer)
   "Return the sealed part whose text BUFFER holds, or nil for a transcript."
   (and (buffer-live-p buffer) (buffer-local-value 'niwa-view-render--sealed-part buffer)))

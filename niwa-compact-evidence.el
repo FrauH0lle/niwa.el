@@ -436,9 +436,7 @@ retained media.  Resolve selection before filtering the delegating call."
                ;; skill results and summary, never a discarded invocation.
                :skill-provenance
                (when (and (not (plist-get resolved :record)) session (niwa-session-invoked-skills session)
-                          (not (if niwa--agent-invocation
-                                   (niwa-compact-evidence-agent-summary-bounds)
-                                 (niwa-selection-leading-summary))))
+                          (not (niwa-selection-leading-summary niwa--agent-invocation)))
                  (niwa-compact-evidence--skill-provenance session turns path)))))
     (cl-flet ((verbatim (regions)
                 (if exclude
@@ -479,8 +477,8 @@ retained media.  Resolve selection before filtering the delegating call."
 
 (defun niwa-compact-evidence--regions-without-isolated-turns (regions)
   "Return REGIONS with shared-item turns removed.
-A sealed turn removes only its live rest here; the sealed prefix is split
-by `niwa-selection-project-regions'."
+A sealed turn removes only its live rest here; `niwa-selection-skip' splits
+the sealed prefix."
   (let ((isolated (let ((body (niwa-session-artifacts-content-start (current-buffer)))
                         (base (niwa-selection-base)))
                     (nconc (cl-loop for range in (niwa-transcript-audit-facts 'shared)
@@ -535,9 +533,11 @@ BODY-START defaults to the main-session body start."
              (if (or (zerop n) (zerop count))
                  limit
                (max body-start
-                    (if (<= count n)
-                        body-start
-                      (nth (- count n) starts))))))
+                    (cond ((> count n) (nth (- count n) starts))
+                          ;; Sealed turns precede the first live one, so the
+                          ;; tail starts at its prompt, not at its separator.
+                          (niwa-selection-sealed (car starts))
+                          (t body-start))))))
         (setq start (start-for turns))
         ;; ponytail: whole-turn granularity, so a lone oversized turn loses
         ;; its tail entirely; cut at a segment boundary inside the turn if
@@ -728,7 +728,8 @@ AGGRESSIVE selects whether to preserve the ordinary recent-turn tail."
   (when (and (plist-get target :resolved)
              (not (equal (plist-get target :source-tick) (buffer-modified-tick))))
     (niwa-selection-fail))
-  (let* ((resolved (niwa-compact-evidence-resolution target))
+  (let* ((resolved (niwa-selection-skip (niwa-compact-evidence-resolution target)
+                                        (niwa-transcript-audit-facts 'shared)))
          (record (plist-get resolved :record))
          (body-start (plist-get target :body-start))
          ;; A reordered selection is one indivisible prefix, including any
@@ -736,11 +737,6 @@ AGGRESSIVE selects whether to preserve the ordinary recent-turn tail."
          (covered (niwa-compact-evidence-cleared-through resolved))
          (body-start (if covered (plist-get resolved :begin) body-start))
          (ordinary (niwa-compact-evidence-tail-start limit aggressive body-start))
-         ;; When every live turn is preserved, the sealed tail still starts
-         ;; after its drawer, where uncut it starts after the previous reply.
-         (ordinary (if niwa-selection-sealed
-                       (max ordinary (niwa-session-artifacts-content-start (current-buffer)))
-                     ordinary))
          ;; Keep moved groups together; an unprojected tail must not resurrect
          ;; a discarded result or split an exchange across the rotation.
          (tail-start (if (and covered (< ordinary covered))

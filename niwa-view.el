@@ -1197,7 +1197,7 @@ An unreadable or stale segment cannot supply a clickable prompt.  A sealed
 ENTRY is read from its part."
   (let ((archive (condition-case nil
                      (niwa-session-artifacts-read-transcript-segment
-                      session (list :number segment :logical (plist-get entry :part)))
+                      session (list :number segment :logical (plist-get entry :part)) t)
                    (error nil)))
         result)
     (when archive

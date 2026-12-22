@@ -930,10 +930,10 @@ ENTRIES is an alist of logical names and their content strings."
   (let ((reader (symbol-function 'niwa-session-artifacts-read-transcript-segment))
         opened borrowed)
     (cl-letf (((symbol-function 'niwa-session-artifacts-read-transcript-segment)
-               (lambda (owner descriptor)
+               (lambda (owner descriptor &rest rest)
                  (push (plist-get descriptor :number) opened)
                  (if (= 2 (car opened)) (user-error "Archive unavailable")
-                   (funcall reader owner descriptor)))))
+                   (apply reader owner descriptor rest)))))
       (should
        (equal 1 (niwa-session-artifacts-find-in-transcript
                  session live

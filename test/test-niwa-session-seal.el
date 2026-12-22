@@ -348,6 +348,71 @@ Return the prompt index of the uncut transcript."
                                           collect (plist-get last key))))
       (test-niwa-session-seal--check-positions session))))
 
+;; Queued input holds text, not transcript positions, so a seal needs no
+;; pending-input condition.
+(niwa-deftest niwa-session-seal-queued-input ()
+  ,test
+  (test)
+  :doc "a seal leaves queued follow-ups and steering as they are"
+  (test-niwa-session-seal--with-session
+    (dolist (category '(follow-up steering))
+      (niwa-session-enqueue-pending-input session category (list :input (format "Später %s — ü" category))))
+    (let ((queued (copy-tree (list (niwa-session-pending-inputs session 'follow-up)
+                                   (niwa-session-pending-inputs session 'steering)))))
+      (should (car queued))
+      (should (niwa-session-seal-turn session buf))
+      (should (equal queued (list (niwa-session-pending-inputs session 'follow-up)
+                                  (niwa-session-pending-inputs session 'steering)))))))
+
+(niwa-deftest niwa-session-seal-guest-cut ()
+  ,test
+  (test)
+  :doc "a tail may start at an attributed prompt that follows a fork point"
+  (test-niwa-session-seal--with-session
+    (delete-region (niwa-session-artifacts-content-start buf) (point-max))
+    (dotimes (i 4)
+      (goto-char (point-max))
+      (niwa--insert-user-turn (format "Frage %d — ü" i))
+      (goto-char (point-max))
+      (insert (niwa--format-hook-audit-record (list :type 'guest-prompt :name "Gast"))
+              (propertize (format "Antwort %d — 日本\n" i) 'gptel 'response)
+              (niwa--format-hook-audit-record (list :type 'fork-point :fork-point-id (format "f%d" i)))))
+    (let ((niwa-session-seal-threshold most-positive-fixnum))
+      (niwa-session-artifacts-save session buf t))
+    (let ((uncut (niwa-session-seal--projection nil)))
+      (should (niwa-session-seal-turn session buf))
+      (should (niwa-session-seal--same-text-p uncut (niwa-session-seal--projection nil))))))
+
+(niwa-deftest niwa-session-seal-text ()
+  ,test
+  (test)
+  :doc "logical text of a part that is no longer decoded is read through the session"
+  (test-niwa-session-seal--with-session
+    (let ((uncut (buffer-substring-no-properties (niwa-session-artifacts-content-start buf) (point-max))))
+      (should (niwa-session-seal-turn session buf))
+      (setq niwa-session-seal--cache nil)
+      (should (equal (substring uncut 2 (- (length uncut) 2))
+                     (substring-no-properties (niwa-session-seal-text 2 (- (length uncut) 2))))))))
+
+;; The seal's own check must not grow with the segment's history.
+(niwa-deftest niwa-session-seal-check-cost ()
+  ,test
+  (test)
+  :doc "each seal checks only the text it moves, however many parts exist"
+  (test-niwa-session-seal--with-session
+    (let ((prepare (symbol-function 'niwa-session-seal-prepare)) reads)
+      (cl-letf (((symbol-function 'niwa-session-seal-prepare)
+                 (lambda (&rest args)
+                   (let ((before niwa-session-seal-reads))
+                     (prog1 (apply prepare args)
+                       (push (- niwa-session-seal-reads before) reads))))))
+        (should (niwa-session-seal-turn session buf))
+        (dolist (turns '((4 . 6) (6 . 8) (8 . 10)))
+          (test-niwa-session-seal--settle session buf (car turns) (cdr turns))
+          (should (niwa-session-seal-turn session buf))))
+      (should (= 4 (length (niwa-selection-sealed-parts))))
+      (should (equal '(1 1 1 1) reads)))))
+
 (niwa-deftest niwa-session-seal-reopen ()
   ,test
   (test)

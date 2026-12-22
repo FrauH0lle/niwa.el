@@ -10,6 +10,10 @@
 (require 'gptel)
 (require 'gptel-openai)
 (require 'gptel-org)
+(require 'niwa-agent-control)
+(require 'niwa-agent-runtime)
+(require 'niwa-chat)
+(require 'niwa-claude-code-history)
 (require 'niwa-history)
 (require 'niwa-selection)
 (require 'niwa-session-seal)
@@ -39,6 +43,55 @@ As a room request it leaves out shared-item turns."
   (let ((resolved (niwa-selection-resolve (point-min) (point-max) (niwa-working-context-record) nil t)))
     (niwa-working-context-insert-audit
      (plist-get (niwa-selection-edit resolved items (point-max)) :record))))
+
+(defun test-niwa-session-seal-child--open (session parent path turn child)
+  "Return SESSION's child at agent PATH below PARENT, spawned in TURN.
+CHILD becomes its empty, configured conversation buffer."
+  (let ((inv (niwa-agent-invocation--create
+              :agent (niwa-agent--create :name "default")
+              :agent-id (concat "default--" (file-name-nondirectory path)) :path path
+              :parent-session session :parent-data-buffer parent
+              :buffer child :parent-turn turn)))
+    (setf (niwa-agent-invocation-frozen-configuration inv)
+          (with-current-buffer parent
+            (niwa-agent-exec-freeze-configuration
+             "default" inv (list :backend gptel-backend :model gptel-model))))
+    (with-current-buffer child
+      (org-mode)
+      (setq-local niwa--session session niwa--agent-invocation inv)
+      (niwa-agent-conversation-configure inv child)
+      (niwa-agent-runtime--setup-transcript inv child))
+    inv))
+
+(defun test-niwa-session-seal-child--kill (inv child)
+  "Stop INV's saves and kill its conversation buffer CHILD unsaved."
+  (when inv (niwa-agent-conversation--cancel-save inv))
+  ;; A view or a Rewind over the child can kill it first.
+  (when (buffer-live-p child)
+    (with-current-buffer child
+      (setq-local kill-buffer-hook nil)
+      (set-buffer-modified-p nil))
+    (kill-buffer child)))
+
+(defun test-niwa-session-seal-child--request (inv)
+  "Return INV's gptel request bytes, Claude Code seed and owned resolution."
+  (save-excursion
+    (goto-char (point-max))
+    (let ((backend gptel-backend) (source (current-buffer))
+          (prompt (niwa-history--prepare-buffer-advice #'gptel--create-prompt-buffer (point-max)))
+          (resolved (niwa-working-context-resolve)))
+      (list
+       (unwind-protect
+           (with-current-buffer prompt
+             (niwa-shared-conversation-transform (gptel-make-fsm :info (list :buffer source)))
+             (encode-coding-string
+              (gptel--json-encode
+               (list :messages (vconcat (niwa-history--parse-buffer-advice #'gptel--parse-buffer backend))))
+              'utf-8))
+         (kill-buffer prompt))
+       (prin1-to-string (niwa-claude-code-history-content niwa--session inv (point-max)))
+       (mapcar (lambda (source) (niwa-session-seal--proof source)) (plist-get resolved :sources))
+       (plist-get resolved :covered)))))
 
 ;; shortcut: compares what an index persists, not caches; extend if a cache must survive restore.
 (defun test-niwa-session-seal--persisted (frame)

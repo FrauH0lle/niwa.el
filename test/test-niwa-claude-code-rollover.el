@@ -28,6 +28,7 @@
 (require 'niwa-session-codec)
 (require 'niwa-session-persistence)
 (require 'niwa-session-publication)
+(require 'niwa-session-seal)
 (require 'niwa-transcript-restore)
 (require 'niwa-working-context)
 
@@ -1566,6 +1567,59 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
       (should (string-search "MODEL NOTE" fresh))
       (should-not (string-search "QUESTION-TO-DROP" fresh))
       (should (string-search "QUESTION-TO-DROP" (buffer-string))))))
+
+(defun niwa-claude-code-rollover-test--submitted (record)
+  "Return the current transcript's logical text before native RECORD's input boundary."
+  (string-trim-right (substring-no-properties
+                      (niwa-session-seal-text 0 (cdr (plist-get record :input-boundary))))))
+
+(niwa-deftest niwa-claude-code-send/sealed-boundary (:quiet t)
+  (niwa-claude-code-rollover-test--with
+      (cl-loop for i below 4 collect
+               (cons "native" `((responseText . ,(format "ANSWER-%d — 語" i)) (responseMessageId . ,(format "msg-%d" i)))))
+    (dotimes (i 3) (send (format "FRAGE-%d — ü日本" i)))
+    (let ((niwa-session-seal-threshold 10))
+      (should (niwa-session-seal-turn session buffer)))
+    (send "FRAGE-3 — ü日本")
+    (should (niwa-selection-sealed-parts))
+    (should (string-suffix-p "FRAGE-3 — ü日本" (niwa-claude-code-rollover-test--submitted
+                                              (niwa-claude-code-rollover-test--root session))))
+    ;; An unsent draft after the last answer is not an edit of native history.
+    (goto-char (point-max))
+    (niwa-engine-record-history-edit (point) (point))
+    (should (eq 'ready (plist-get (niwa-claude-code-rollover-test--root session) :state)))))
+
+(niwa-deftest niwa-agent-control-send-message/claude-sealed-boundary (:quiet t)
+  (niwa-claude-code-rollover-test--with
+      (cl-loop for i below 5 collect
+               (cons "child" `((responseText . ,(format "ANTWORT-%d — 語" i)) (responseMessageId . ,(format "msg-%d" i)))))
+    (niwa-request-end)
+    (unwind-protect
+        (let* ((record (niwa-claude-code-rollover-test--child session))
+               (conversation (niwa-agent-record-conversation-buffer record)))
+          (cl-flet ((settle (left)
+                      (niwa-test--await 15 "Child did not settle"
+                        (and (= left (length scripts)) (not (niwa-agent-control--active-p record)))))
+                    (assign (text) (niwa-agent-control-send-message session "/root/edit" text)))
+            (settle 4)
+            (dotimes (i 3)
+              (assign (format "AUFTRAG-%d — ü" (1+ i)))
+              (settle (- 3 i)))
+            (let ((niwa-session-seal-threshold 10))
+              (should (niwa-session-seal-settled-child
+                       (buffer-local-value 'niwa--agent-invocation conversation))))
+            (assign "AUFTRAG-4 — ü")
+            (settle 0))
+          (with-current-buffer conversation
+            (should (niwa-selection-sealed-parts))
+            (let* ((native (alist-get "/root/edit" (niwa-session-external-conversations session) nil nil #'equal))
+                   (submitted (niwa-claude-code-rollover-test--submitted native)))
+              (should (string-search "AUFTRAG-4 — ü" submitted))
+              (should-not (string-search "ANTWORT-4" submitted))
+              (goto-char (point-max))
+              (niwa-engine-record-history-edit (point) (point))
+              (should (eq 'ready (plist-get native :state))))))
+      (niwa-agent-control-teardown-session session))))
 
 (provide 'test-niwa-claude-code-rollover)
 ;;; test-niwa-claude-code-rollover.el ends here

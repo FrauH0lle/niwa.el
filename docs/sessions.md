@@ -689,6 +689,15 @@ After a seal the view redraws once and keeps every window on the same text;
 a cold reopen renders the sealed segment exactly like the uncut transcript.
 Readers of an archived root segment, such as shared-item history, delivered-question checks and
 room history, read it through `niwa-session-seal-segment-buffer`, which joins its parts with its tail.
+Lookups of an execution's row, evidence, history and owning breadcrumb go through
+`niwa-session-artifacts-find-in-transcript`, which visits each segment's tail and then its parts,
+newest first. A hit in a part names it as `:part`, and its position counts in that part's file.
+Breadcrumb deduplication uses the index and reads no part.
+A native history's `:input-boundary` also counts from the segment or child epoch start, so it
+stays valid across a seal. Queued follow-ups and steering hold no transcript positions, so they do not
+delay a seal. A running execution or agent does: its row still changes, so its turn and every
+later one stay in the tail until it settles. When a settled agent runs again, its sealed start row keeps the
+status it had, as in an older segment.
 
 A retained child seals the same way after a settled turn, with the same
 threshold, cut, verification, skip reporting and one-batch publication. Its
@@ -696,7 +705,7 @@ parts belong to the child's conversation epoch:
 `agents/STEM.eEEEEpKKKK.sealed.org` and `agents/STEM.eEEEEpKKKK.index.eld`,
 also publication artifacts only. Addresses count characters from the epoch's
 start. The first part always holds the child's task heading and any summary
-after it. The frame records the heading's logical offset, so the working
+after it. Compaction carries the latest assignment over from a part as from the tail. The frame records the heading's logical offset, so the working
 selection, inherited history and Claude history checks read the task anchor
 from that part; the sidecar's `:task-offset` stays empty while the heading
 is sealed. Each child tail save records its `:begin`. Compacting a sealed
@@ -724,8 +733,8 @@ them.
 
 Resume marks stale running executions in the restored and all older segments as
 lost or archived and republishes those segments; Fork applies the same repair to its copy. An
-execution that a later segment records, or that any row or record says ended,
-is archived, not lost, also as a nested call; `queued` and `stopping` count as
+execution that a later segment records, in its tail or in its sealed index, or
+that any row or record says ended, is archived, not lost, also as a nested call; `queued` and `stopping` count as
 stale like `running`. Rows already saved as `lost` are not corrected. Repair
 still reads the segment text, but skips restoring transcript properties when
 the text contains neither an execution ID or live-execution field nor the

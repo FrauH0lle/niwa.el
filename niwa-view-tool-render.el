@@ -37,13 +37,7 @@
 (autoload 'niwa-session-output-project "niwa-session-output")
 
 ;; `niwa-session-artifacts'
-(declare-function niwa-session-artifacts-read-transcript-segment
-                  "niwa-session-artifacts" (session descriptor &optional paged))
-(declare-function niwa-session-artifacts-transcript-segments
-                  "niwa-session-artifacts"
-                  (session live-buffer &optional agent-transcript-p))
-(autoload 'niwa-session-artifacts-read-transcript-segment "niwa-session-artifacts")
-(autoload 'niwa-session-artifacts-transcript-segments "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-find-in-transcript "niwa-session-artifacts")
 
 ;; `niwa-tool-registry'
 (declare-function niwa-tool-display-string "niwa-tool-registry"
@@ -1164,7 +1158,7 @@ Share RENDERING with the resident index to avoid re-preparing its result."
     (setq body-start (copy-marker (point)))
     (insert fontified)
     (when (memq vtype '(tool-summary tool-child))
-      (niwa-view-audit-insert-history-link rendering))
+      (niwa-view-audit-insert-history-link rendering source))
     (unless (eq (char-before) ?\n)
       (insert "\n"))
     (add-text-properties ins-start (point)
@@ -1739,22 +1733,12 @@ YIELDED-ID limits older-segment inspection to yielded executions."
                  (not (eq niwa--data-buffer data-buf)))
         (when-let* ((session (buffer-local-value
                               'niwa--session niwa--data-buffer)))
-          (catch 'found
-            (dolist (descriptor (reverse (niwa-session-artifacts-transcript-segments
-                                          session niwa--data-buffer
-                                          niwa-view--agent-transcript-p)))
-              (when (and (eq (plist-get descriptor :status) 'readable)
-                         (not (plist-get descriptor :current-p)))
-                (when-let* ((older (condition-case nil
-                                      (niwa-session-artifacts-read-transcript-segment
-                                       session descriptor)
-                                    (error nil))))
-                  (unwind-protect
-                      (when-let* ((terminal
-                                   (niwa-execution-transcript-pending-render-data
-                                    older tool-use-id)))
-                        (throw 'found terminal))
-                    (kill-buffer older))))))))))
+          (niwa-session-artifacts-find-in-transcript
+           session niwa--data-buffer
+           (lambda (descriptor)
+             (unless (plist-get descriptor :current-p)
+               (niwa-execution-transcript-pending-render-data (current-buffer) tool-use-id)))
+           niwa-view--agent-transcript-p t)))))
 
 (defun niwa-view--render-tool-call (call data-buf &optional collapsed-only)
   "Render parsed CALL from DATA-BUF using the current view and tool registry.

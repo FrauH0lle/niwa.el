@@ -20,6 +20,10 @@
 ;; `gptel'
 (defvar gptel-reasoning-effort)
 
+;; `niwa-selection-address'
+(declare-function niwa-selection-base "niwa-selection-address" ())
+(autoload 'niwa-selection-base "niwa-selection-address")
+
 (defun niwa-claude-code-agent-next-sample (invocation &optional boundary)
   "Prepare INVOCATION's next sample, or stop at BOUNDARY when its cap is spent.
 The initial prompt and each completed tool batch precede one model sample.
@@ -124,10 +128,11 @@ its runtime canceller owns the transport without creating a gptel FSM."
            (setq record (niwa-claude-code-history-open
                          invocation id
                          (cons 0
-                               (- (marker-position
-                                   (plist-get (niwa-engine-info invocation)
-                                              (if restarted :tracking-marker :position)))
-                                  (niwa-session-artifacts-content-start buffer)))
+                               (+ (with-current-buffer buffer (niwa-selection-base))
+                                  (- (marker-position
+                                      (plist-get (niwa-engine-info invocation)
+                                                 (if restarted :tracking-marker :position)))
+                                     (niwa-session-artifacts-content-start buffer))))
                          history))
            (setf (alist-get scope (niwa-session-external-conversations session)
                             nil nil #'equal) record)

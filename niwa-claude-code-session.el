@@ -35,6 +35,10 @@
                   "niwa-note-conversation" (session data))
 (autoload 'niwa-note-conversation-record-input "niwa-note-conversation")
 
+;; `niwa-selection-address'
+(declare-function niwa-selection-base "niwa-selection-address" ())
+(autoload 'niwa-selection-base "niwa-selection-address")
+
 ;; `niwa-session-publication'
 (declare-function niwa-session-publication-barrier "niwa-session-publication" (session &optional token))
 (autoload 'niwa-session-publication-barrier "niwa-session-publication")
@@ -488,9 +492,10 @@ TRIGGER names the initiator of an automatic root turn."
                        (cons (niwa-session-current-segment session)
                              ;; A restarted conversation's input ends where the
                              ;; turn's re-anchored output resumes.
-                             (- (marker-position (plist-get (niwa-engine-info request)
-                                                            (if restarted :tracking-marker :position)))
-                                (niwa-session-artifacts-content-start buffer)))
+                             (+ (with-current-buffer buffer (niwa-selection-base))
+                                (- (marker-position (plist-get (niwa-engine-info request)
+                                                               (if restarted :tracking-marker :position)))
+                                   (niwa-session-artifacts-content-start buffer))))
                        history))
          (setf (alist-get "root" (niwa-session-external-conversations session)
                           nil nil #'equal) record)

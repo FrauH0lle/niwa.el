@@ -632,7 +632,7 @@ only through a publication, never a plain file under the save path."
                           session descriptor))))
       (delete-directory root t))))
 
-(niwa-deftest niwa-execution-transcript--breadcrumb-keys ()
+(niwa-deftest niwa-execution-transcript-breadcrumb-keys ()
   ,test
   (test)
   :doc "lists owner and execution identity of each completion breadcrumb"
@@ -644,7 +644,7 @@ only through a publication, never a plain file under the save path."
              :facts (list :execution-id id :command "true"
                           :state 'completed :outcome 'success))))
     (should (equal '(("/root" . "exec-a") ("/root" . "exec-b"))
-                   (niwa-execution-transcript--breadcrumb-keys (current-buffer))))))
+                   (niwa-execution-transcript-breadcrumb-keys (current-buffer))))))
 
 (niwa-deftest niwa-execution-transcript--record-nested-terminal ()
   ,test

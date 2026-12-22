@@ -78,6 +78,13 @@
 (declare-function niwa-view-render-ensure-source "niwa-view-redraw" (position &optional owned))
 (autoload 'niwa-view-render-ensure-source "niwa-view-redraw")
 
+;; `niwa-execution-transcript'
+(autoload 'niwa-execution-transcript-breadcrumb-keys "niwa-execution-transcript")
+
+;; `niwa-view-sealed-pages'
+(autoload 'niwa-view-render-sealed-position "niwa-view-sealed-pages")
+(autoload 'niwa-view-render-source-buffer "niwa-view-sealed-pages")
+
 ;; `niwa-view-segments'
 (declare-function niwa-view-go-to-segment "niwa-view-segments"
                   (&optional number))
@@ -651,29 +658,20 @@ changes."
         cached
       (when-let* ((older (condition-case nil
                              (niwa-session-artifacts-read-transcript-segment
-                              session descriptor)
+                              session descriptor t)
                            (error nil))))
-        (let ((key (lambda (other)
-                     (cons (plist-get other :execution-id)
-                           (plist-get other :owner))))
-              keys)
-          (unwind-protect
-              (with-current-buffer older
-                (save-restriction
-                  (widen)
-                  (setq keys
-                        (mapcar key (niwa-transcript-audit-records
-                                     (buffer-substring (point-min) (point-max))
-                                     'execution-breadcrumb)))))
-            (kill-buffer older))
+        (let ((keys (unwind-protect
+                        (mapcar (lambda (key) (cons (cdr key) (car key)))
+                                (niwa-execution-transcript-breadcrumb-keys older))
+                      (kill-buffer older))))
           (when identity
             (puthash identity keys cache))
           keys)))))
 
 (defun niwa-view-audit--source-has-tool-p (source tool-use-id)
   "Return non-nil if SOURCE contains a call owning TOOL-USE-ID."
-  (when (and source (buffer-live-p (niwa-view-segments-display-buffer)))
-    (with-current-buffer (niwa-view-segments-display-buffer)
+  (when-let* ((source) (buffer (niwa-view-render-source-buffer source)))
+    (with-current-buffer buffer
       (let ((at (car source)) (end (cdr source)) match)
         (while (and (< at end) (not match))
           (let* ((prop (get-text-property at 'gptel))
@@ -731,7 +729,7 @@ changes."
                             (equal (plist-get child :id) parent-id)))
                    (let* ((parent
                            (if (eq type 'tool-child) child
-                             (with-current-buffer (niwa-view-segments-display-buffer)
+                             (with-current-buffer (niwa-view-render-source-buffer source)
                                (save-restriction
                                  (widen)
                                  (when-let* ((bounds (niwa-tool-render-data-segment-bounds
@@ -746,7 +744,7 @@ changes."
                                    (or (plist-get parent :render-data)
                                        (and parent (eq type 'tool-summary)
                                             (niwa-tool-render-data-for-tool
-                                             (niwa-view-segments-display-buffer)
+                                             (niwa-view-render-source-buffer source)
                                              parent-id)))
                                    (plist-get parent :args))))
                      (and (member (plist-get direct :tool) '("bash" "Bash"))
@@ -792,13 +790,15 @@ the forwarded mailbox message appears only in the parent's current segment."
     (or current
         (niwa-session-artifacts-find-in-transcript
          session data (lambda (descriptor)
-                        (unless (plist-get descriptor :current-p)
+                        (unless (and (plist-get descriptor :current-p) (not (plist-get descriptor :part)))
                           (funcall find-record (current-buffer))))
          niwa-view--agent-transcript-p)
         record)))
 
 (defun niwa-view-audit-locate-source (session live-buffer tool-id &optional agent-transcript-p)
   "Return the descriptor owning TOOL-ID with its absolute `:tool-position'.
+A sealed row's descriptor names its `:part', whose file text the position
+counts in.
 Search SESSION's LIVE-BUFFER and readable archives.
 AGENT-TRANSCRIPT-P selects the child's own compact archives, never root
 history.  Nested ToolCall IDs resolve their outer source.  This read-only
@@ -828,7 +828,7 @@ The completion's source target may be a later segment after compaction."
         (when (niwa-view-historical-segment-p)
           (niwa-view-return-to-latest-segment))
       (niwa-view-go-to-segment (plist-get chosen :number)))
-    (plist-get chosen :tool-position)))
+    (niwa-view-render-sealed-position (plist-get chosen :part) (plist-get chosen :tool-position))))
 
 (defun niwa-view-audit--evidence (record)
   "Display retained read-only evidence or an explicit limitation for RECORD."
@@ -1048,16 +1048,19 @@ AGENT-TRANSCRIPT-P restricts history to this child's own compact archives."
                (if (not (and session facts (niwa-session-output-bindings session))) record
                  (plist-put (copy-sequence record) :facts
                             (niwa-session-output-project session logical id facts)))))))
-      (or (lookup live (when-let* ((save (and session (niwa-session-save-path session)))
-                                   (path (buffer-local-value 'buffer-file-name live)))
-                         (file-relative-name path save)))
-          (niwa-session-artifacts-find-in-transcript
-           session live (lambda (descriptor)
-                          (unless (plist-get descriptor :current-p)
-                            (lookup (current-buffer)
-                                    (or (plist-get descriptor :logical)
-                                        (format "segment-%04d.chat.org" (plist-get descriptor :number))))))
-           agent-transcript-p)))))
+      (let ((logical (when-let* ((save (and session (niwa-session-save-path session)))
+                                 (path (buffer-local-value 'buffer-file-name live)))
+                       (file-relative-name path save))))
+        (or (lookup live logical)
+            (niwa-session-artifacts-find-in-transcript
+             session live (lambda (descriptor)
+                            (let ((current (plist-get descriptor :current-p)))
+                              (unless (and current (not (plist-get descriptor :part)))
+                                (lookup (current-buffer)
+                                        (cond (current logical)
+                                              ((plist-get descriptor :logical))
+                                              (t (format "segment-%04d.chat.org" (plist-get descriptor :number))))))))
+             agent-transcript-p))))))
 
 (defun niwa-view-audit-show-control-result (execution-id)
   "Open EXECUTION-ID's original bash row from an input or stop interaction.
@@ -1228,25 +1231,12 @@ nothing concerning it can be older."
              (nreverse records))))
       (if (and session (buffer-live-p live))
           (let (all)
-            (catch 'origin
-              (dolist (descriptor (reverse
-                                   (niwa-session-artifacts-transcript-segments
-                                    session live niwa-view--agent-transcript-p)))
-                (when (eq (plist-get descriptor :status) 'readable)
-                  (setq all
-                        (append
-                         (if (plist-get descriptor :current-p)
-                             (collect-buffer live)
-                           (when-let* ((older
-                                        (condition-case nil
-                                            (niwa-session-artifacts-read-transcript-segment
-                                             session descriptor)
-                                          (error nil))))
-                             (unwind-protect
-                                 (collect-buffer older)
-                               (kill-buffer older))))
-                         all))
-                  (when origin-p (throw 'origin nil)))))
+            (niwa-session-artifacts-find-in-transcript
+             session live
+             (lambda (_descriptor)
+               (setq all (append (collect-buffer (current-buffer)) all))
+               origin-p)
+             niwa-view--agent-transcript-p)
             all)
         (when (buffer-live-p display)
           (collect-buffer display))))))
@@ -1301,14 +1291,15 @@ nothing concerning it can be older."
         (special-mode)))
     (display-buffer buffer)))
 
-(defun niwa-view-audit-insert-history-link (rendering)
-  "Insert an explicit history action for expanded bash RENDERING, if retained."
+(defun niwa-view-audit-insert-history-link (rendering source)
+  "Insert a history action for SOURCE's expanded bash RENDERING, if retained."
   (when-let* ((tool-id (plist-get rendering :tool-use-id))
               (data (niwa-view-segments-display-buffer))
               ((buffer-live-p data))
               (id (or (plist-get rendering :execution-id)
                       (plist-get
-                       (or (niwa-tool-render-data-for-tool data tool-id)
+                       (or (niwa-tool-render-data-for-tool
+                            (or (niwa-view-render-source-buffer source) data) tool-id)
                            (niwa-execution-transcript-pending-render-data
                             data tool-id))
                        :execution-id))))
@@ -1332,10 +1323,10 @@ nothing concerning it can be older."
                           (get-text-property
                            (car bounds) 'niwa-view-hook-audit-record))
                      (and source
-                          (buffer-live-p niwa--data-buffer)
+                          (niwa-view-render-source-buffer source)
                           (car (niwa-view--hook-audit-records-from-text
                                 (niwa-view-disclosure-data-substring
-                                 niwa--data-buffer
+                                 (niwa-view-render-source-buffer source)
                                  (car source)
                                  (cdr source)))))))
          (collapsed (and bounds

@@ -1402,7 +1402,7 @@ the same source, avoiding a second whole-buffer audit scan.")
 (defun niwa-transcript--finish-segments (segments ranges scan-start scan-end)
   "Apply RANGES and canonical neighbor repairs to SEGMENTS in source bounds."
   (let ((segments (niwa-transcript--overlay-ranges segments ranges))
-        repaired)
+        repaired blanks)
     (dolist (span
              (if niwa-transcript--prepared-audit-spans
                  (cl-remove-if-not
@@ -1419,6 +1419,12 @@ the same source, avoiding a second whole-buffer audit scan.")
                              hook-context render-data prompt))
                      (or (null prompt-end) (< (cadr segment) prompt-end)))
             (setq prompt-end (cadr segment))))
+        ;; Hidden blanks around an audit record are not stale prompt text.
+        (dolist (segment (and prompt-end segments))
+          (when (and (eq (car segment) 'ignored)
+                     (>= (cadr segment) prompt-start) (<= (caddr segment) prompt-end)
+                     (string-blank-p (buffer-substring-no-properties (cadr segment) (caddr segment))))
+            (push segment blanks)))
         (when (and prompt-end
                    (string-match-p
                     "[^ \t\r\n]"
@@ -1430,6 +1436,8 @@ the same source, avoiding a second whole-buffer audit scan.")
     ;; Repair stale prompt properties without changing authoritative controls
     ;; inside that prefix, such as hidden injection records.
     (when repaired
+      (dolist (blank blanks)
+        (setq segments (niwa-transcript--overlay-range segments blank)))
       (setq segments (niwa-transcript--overlay-ranges segments ranges)))
     (niwa-transcript--merge-adjacent-segments
      (niwa-transcript--repair-response-fragment-segments

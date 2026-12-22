@@ -62,7 +62,9 @@ summarize, fire compaction hooks, reset reminder receipts or usage, detach
 Claude or show a compacted row. Before publishing, the seal rebuilds the
 tail with the would-be frame and compares its sources and its projection,
 with and without the current receipt, against the suffix of the uncut
-buffer. Any difference skips the seal and leaves the segment as it was. Each skip records
+buffer. Without a receipt it compares only from the previous cut on: earlier
+parts are immutable and shared by both sides, so a seal's cost follows what it
+moves, not the segment's length. Any difference skips the seal and leaves the segment as it was. Each skip records
 `transcript-seal-skipped` telemetry with a consecutive count. A new skip
 reason is shown once through the diagnostics; a later settled turn tries
 again, and a success resets the count.

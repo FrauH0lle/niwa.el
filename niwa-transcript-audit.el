@@ -516,9 +516,11 @@ The other kinds describe only what precedes the buffer's body:
   `shared'      shared-item turn ranges with logical :start and :end,
                 oldest first, as `niwa-shared-conversation-ranges'.
   `chars'       the model-visible characters.
-  `archived'    the tool-use ids a rotation archives, oldest first.
+  `archived'    the tool-use ids a rotation archives, oldest first, with
+                those in shared-item turns when ARG is non-nil.
   `render-data' tool-use id ARG's execution render data.
   `earlier-executions' as `executions', but only earlier records.
+  `sealed-breadcrumbs' the stubs of its execution breadcrumbs.
 Joined kinds scan the buffer; the others read no part, except
 `render-data' and the executions kinds, which read only the parts that
 hold a match."
@@ -552,12 +554,15 @@ hold a match."
                  collect record)
         (and frame (niwa-session-seal-records arg))))
       ('earlier-executions (and frame (niwa-session-seal-records arg)))
+      ('sealed-breadcrumbs
+       (and frame (cl-loop for (_ _ . stub) in (niwa-sealed-frame-executions frame)
+                           when (eq (plist-get stub :type) 'execution-breadcrumb) collect stub)))
       ('receipt (and frame (niwa-sealed-frame-receipt frame)))
       ('project (and frame (niwa-sealed-frame-project frame)))
       ('task (and frame (niwa-sealed-frame-task frame)))
       ('shared (and frame (niwa-sealed-frame-shared frame)))
       ('chars (or (and frame (niwa-sealed-frame-chars frame)) 0))
-      ('archived (and frame (niwa-session-seal-tool-use-ids)))
+      ('archived (and frame (niwa-session-seal-tool-use-ids arg)))
       ('render-data (and frame (niwa-session-seal-render-data arg)))
       (_ (error "Unknown transcript fact kind: %S" kind)))))
 

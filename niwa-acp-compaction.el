@@ -65,7 +65,9 @@ These identify repeated lifecycle events, not summaries reissued under new IDs."
                  (concat (niwa-transcript-without-state (substring text 0 cut)) (substring text cut))))
          (plan (niwa-execution-transcript-prepare-archive
                 (current-buffer)
-                (niwa-compact-evidence-archived-tool-use-ids (point-min) start))))
+                (delete-dups
+                 (append (niwa-transcript-audit-facts 'archived t)
+                         (niwa-compact-evidence-archived-tool-use-ids (point-min) start))))))
     (setq summary
           (concat (format "%s's retained compaction summary follows. It may refer to context delivered through hooks.\n\n"
                           (if-let* ((backend (plist-get info :backend)))

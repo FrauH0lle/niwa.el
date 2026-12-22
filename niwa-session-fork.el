@@ -30,7 +30,9 @@
 
 ;; `niwa-session-seal'
 (declare-function niwa-session-seal-join "niwa-session-seal" (parts tail))
+(autoload 'niwa-session-seal-execution-ids "niwa-session-seal")
 (autoload 'niwa-session-seal-join "niwa-session-seal")
+(autoload 'niwa-session-seal-segment-frame "niwa-session-seal")
 
 ;; `niwa-engine'
 (declare-function niwa-engine-assert-local-history "niwa-engine" (session operation &optional backend root-only))
@@ -119,7 +121,7 @@
   "niwa-session-durability")
 
 ;; `niwa-session-persistence'
-(declare-function niwa-session-persistence--execution-ids "niwa-session-persistence" (text))
+(declare-function niwa-session-persistence--execution-ids "niwa-session-persistence" (text &optional frame))
 (declare-function niwa-session-persistence--reconcile-lost-execution-file "niwa-session-persistence" (path text &optional successor-execution-ids artifact-callback lost-monitor))
 (declare-function niwa-session-persistence-allocate-session-id "niwa-session-persistence" (sessions-dir))
 (declare-function niwa-session-persistence-find-live-buffer "niwa-session-persistence" (session-id buf-name))
@@ -679,8 +681,9 @@ caches never become fork authority."
             buffer-file-truename nil))
     ;; The private child has staged copies, not an immutable publication yet.
     ;; As on reopen, an execution any copied segment says ended is not lost.
-    (let* ((newest (niwa-session-persistence--execution-ids
-                    (with-current-buffer staging-buffer (buffer-string))))
+    (let* ((newest (with-current-buffer staging-buffer
+                     (niwa-session-persistence--execution-ids
+                      (buffer-string) niwa-selection-sealed)))
            (older
             (cl-loop for segment downfrom (1- picked-segment) to 1
                      for path = (niwa-session-artifacts-segment-path
@@ -695,7 +698,8 @@ caches never become fork authority."
                                       (niwa-session-rewind-retain-path-scopes source child segment))))
                      when text
                      collect (list path text
-                                   (niwa-session-persistence--execution-ids text))))
+                                   (niwa-session-persistence--execution-ids
+                                    text (niwa-session-seal-segment-frame source segment)))))
            (settled
             (apply #'append (cdr newest)
                    (mapcar (lambda (entry) (cdr (nth 2 entry))) older)))

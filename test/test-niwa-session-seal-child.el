@@ -23,6 +23,7 @@
 (require 'niwa-claude-code-history)
 (require 'niwa-compact-target)
 (require 'niwa-session-fork)
+(require 'niwa-session-artifacts)
 (require 'niwa-session-rewind)
 (require 'niwa-session-save-as)
 
@@ -50,20 +51,8 @@
 (defun test-niwa-session-seal-child--spawn (session parent name turn child)
   "Return child NAME of SESSION's PARENT, spawned in TURN, saved in CHILD.
 CHILD holds inherited history, the task and four turns."
-  (let ((inv (niwa-agent-invocation--create
-              :agent (niwa-agent--create :name "default")
-              :agent-id (concat "default--" name) :path (concat "/root/" name)
-              :parent-session session :parent-data-buffer parent
-              :buffer child :parent-turn turn)))
-    (setf (niwa-agent-invocation-frozen-configuration inv)
-          (with-current-buffer parent
-            (niwa-agent-exec-freeze-configuration
-             "default" inv (list :backend gptel-backend :model gptel-model))))
+  (let ((inv (test-niwa-session-seal-child--open session parent (concat "/root/" name) turn child)))
     (with-current-buffer child
-      (org-mode)
-      (setq-local niwa--session session niwa--agent-invocation inv)
-      (niwa-agent-conversation-configure inv child)
-      (niwa-agent-runtime--setup-transcript inv child)
       (goto-char (point-max))
       ;; Inherited history precedes the child's own task.
       (insert "Inherited prompt\n" (propertize "Inherited answer\n" 'gptel 'response)
@@ -71,16 +60,6 @@ CHILD holds inherited history, the task and four turns."
       (test-niwa-session-seal-child--turns child 0 4)
       (test-niwa-session-seal-child--save inv))
     inv))
-
-(defun test-niwa-session-seal-child--kill (inv child)
-  "Stop INV's saves and kill its conversation buffer CHILD unsaved."
-  (when inv (niwa-agent-conversation--cancel-save inv))
-  ;; A view or a Rewind over the child can kill it first.
-  (when (buffer-live-p child)
-    (with-current-buffer child
-      (setq-local kill-buffer-hook nil)
-      (set-buffer-modified-p nil))
-    (kill-buffer child)))
 
 (defun test-niwa-session-seal-child--with-agent (function)
   "Call FUNCTION with SESSION, PARENT, CHILD and INV of a saved four-turn child."
@@ -140,26 +119,6 @@ CHILD holds inherited history, the task and four turns."
                                               :range)
                                    :begin)
                         (niwa-sealed-frame-base niwa-selection-sealed))))))))
-
-(defun test-niwa-session-seal-child--request (inv)
-  "Return INV's gptel request bytes, Claude Code seed and owned resolution."
-  (save-excursion
-    (goto-char (point-max))
-    (let ((backend gptel-backend) (source (current-buffer))
-          (prompt (niwa-history--prepare-buffer-advice #'gptel--create-prompt-buffer (point-max)))
-          (resolved (niwa-working-context-resolve)))
-      (list
-       (unwind-protect
-           (with-current-buffer prompt
-             (niwa-shared-conversation-transform (gptel-make-fsm :info (list :buffer source)))
-             (encode-coding-string
-              (gptel--json-encode
-               (list :messages (vconcat (niwa-history--parse-buffer-advice #'gptel--parse-buffer backend))))
-              'utf-8))
-         (kill-buffer prompt))
-       (prin1-to-string (niwa-claude-code-history-content niwa--session inv (point-max)))
-       (mapcar (lambda (source) (niwa-session-seal--proof source)) (plist-get resolved :sources))
-       (plist-get resolved :covered)))))
 
 (defun test-niwa-session-seal-child--same-request (control sealed)
   "Assert SEALED request bytes, seed and resolution equal uncut CONTROL.
@@ -300,6 +259,107 @@ A sealed resolution lists only its tail's sources."
            (should (equal (niwa-session-seal-settled-child inv)
                           (test-niwa-session-seal-child--name inv 2 1)))
            (should (niwa-session-seal--same-text-p projection (test-niwa-session-seal-child--projection))))))))))
+
+(defun test-niwa-session-seal-child--compacted (setup seal)
+  "Return a child's evidence and compacted transcript after SETUP, sealed by SEAL.
+SETUP is called with the child's invocation in its buffer."
+  (let (result)
+    (test-niwa-session-seal-child--with-agent
+     (lambda (_session _parent child inv)
+       (with-current-buffer child
+         (funcall setup inv)
+         (test-niwa-session-seal-child--save inv)
+         (when seal
+           (should (niwa-session-seal-settled-child inv))
+           (should-not (string-search "Antwort 0" (buffer-string))))
+         (let* ((target (niwa-compact-target-agent-target inv))
+                (content (plist-get (niwa-compact-evidence-select target (point-max) t) :content)))
+           (niwa-compact-target-call target :apply "Zusammenfassung — ü" nil nil nil)
+           (setq result (list content (buffer-substring-no-properties
+                                       (niwa-session-artifacts-content-start child) (point-max))))))))
+    result))
+
+(defun test-niwa-session-seal-child--follow-up (child)
+  "Append a follow-up assignment, its answer and four turns to CHILD."
+  (goto-char (point-max))
+  (insert "* Agent Task: seal\nFolgeauftrag — ü日本\n"
+          (propertize "Verstanden — 語\n" 'gptel 'response))
+  (test-niwa-session-seal-child--turns child 10 14))
+
+(niwa-deftest niwa-session-seal-child-compaction-receipt (:quiet t)
+  ,test
+  (test)
+  :doc "compacting a sealed child never restores history its receipt omitted"
+  (let* ((setup (lambda (_inv)
+                  (test-niwa-session-seal-child--select '("Nur diese Notiz — ü"))
+                  (test-niwa-session-seal-child--turns (current-buffer) 4 8)))
+         (control (test-niwa-session-seal-child--compacted setup nil)))
+    (should (string-search "Nur diese Notiz" (car control)))
+    (should-not (string-search "Antwort 0" (car control)))
+    (should (equal control (test-niwa-session-seal-child--compacted setup t))))
+  :doc "a sealed follow-up assignment survives compaction with and without a receipt"
+  (dolist (receipt '(nil t))
+    (ert-info ((format "receipt %s" receipt))
+      (let* ((setup (lambda (_inv)
+                      (when receipt (test-niwa-session-seal-child--select '(1 "Notiz — ü")))
+                      (test-niwa-session-seal-child--follow-up (current-buffer))))
+             (control (test-niwa-session-seal-child--compacted setup nil)))
+        (should (string-search "Folgeauftrag — ü日本" (cadr control)))
+        (should (equal control (test-niwa-session-seal-child--compacted setup t))))))
+  :doc "an assignment the receipt already covers is not carried over"
+  (let* ((setup (lambda (_inv)
+                  (test-niwa-session-seal-child--follow-up (current-buffer))
+                  (test-niwa-session-seal-child--select '("Notiz — ü"))
+                  (test-niwa-session-seal-child--turns (current-buffer) 20 24)))
+         (control (test-niwa-session-seal-child--compacted setup nil)))
+    (should-not (string-search "Folgeauftrag" (cadr control)))
+    (should (equal control (test-niwa-session-seal-child--compacted setup t)))))
+
+(niwa-deftest niwa-session-seal-child-skill-provenance (:quiet t)
+  ,test
+  (test)
+  :doc "a sealed summary still ends the provenance of skills invoked before it"
+  (test-niwa-session-seal-child--with-agent
+   (lambda (session _parent child inv)
+     (with-current-buffer child
+       (setf (niwa-session-turn-count session) 9
+             (niwa-session-invoked-skills session)
+             (list (niwa-skill-invocation-record--create
+                    :name "grill-me" :role 'instruction :origin 'model :agent-path "/root/seal"
+                    :turn 1 :source-path "/skills/grill-me/SKILL.md" :prepared-body "ALTER-SKILL-TEXT")))
+       (cl-flet ((evidence ()
+                   (plist-get (niwa-compact-evidence-select
+                               (niwa-compact-target-agent-target inv) (point-max) t)
+                              :content)))
+         (should (string-search "ALTER-SKILL-TEXT" (evidence)))
+         (niwa-compact-target-call (niwa-compact-target-agent-target inv) :apply "Kurz — ü" nil nil nil)
+         (test-niwa-session-seal-child--turns child 20 24)
+         (test-niwa-session-seal-child--save inv)
+         (let ((control (evidence)))
+           (should-not (string-search "ALTER-SKILL-TEXT" control))
+           (should (niwa-session-seal-settled-child inv))
+           (should-not (niwa-compact-evidence-agent-summary-bounds inv))
+           (should (equal control (evidence)))))))))
+
+(niwa-deftest niwa-session-seal-child-stale (:quiet t)
+  ,test
+  (test)
+  :doc "a seal aborted by an edit keeps the child's published task offset"
+  (test-niwa-session-seal-child--with-agent
+   (lambda (session _parent child inv)
+     (with-current-buffer child
+       (let* ((assert (symbol-function 'niwa-session-artifacts-assert-mutation-authority))
+              (entry (lambda () (cdr (assoc (niwa-agent-invocation-agent-id inv)
+                                            (niwa-session-agent-transcripts session)))))
+              (offset (plist-get (funcall entry) :task-offset)))
+         (should (integerp offset))
+         (cl-letf (((symbol-function 'niwa-session-artifacts-assert-mutation-authority)
+                    (lambda (&rest args)
+                      (with-current-buffer child (save-excursion (goto-char (point-max)) (insert "x")))
+                      (apply assert args))))
+           (should-not (niwa-session-seal-settled-child inv)))
+         (should-not niwa-selection-sealed)
+         (should (equal offset (plist-get (funcall entry) :task-offset))))))))
 
 (niwa-deftest niwa-session-seal-child-prune ()
   ,test

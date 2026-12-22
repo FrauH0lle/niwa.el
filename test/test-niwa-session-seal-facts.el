@@ -22,6 +22,7 @@
 (require 'niwa-compact-evidence)
 (require 'niwa-compact-run)
 (require 'niwa-compact-target)
+(require 'niwa-view-audit)
 (require 'niwa-session-test-support
          (file-name-concat
           (file-name-directory
@@ -79,7 +80,7 @@
              ((symbol-function 'niwa-collaboration--project-execution)
               (lambda (_buffer _tool facts) facts))
              ((symbol-function 'niwa-session-artifacts-find-in-transcript)
-              (lambda (_session buffer matcher &optional _child)
+              (lambda (_session buffer matcher &rest _)
                 (with-current-buffer buffer
                   (save-restriction (widen) (funcall matcher nil))))))
      ,@body))
@@ -217,6 +218,77 @@
       (let ((cut (niwa-session-seal--cut (current-buffer))))
         (should (integerp cut))
         (should (<= cut (nth 1 prompts)))))))
+
+(defun test-niwa-session-seal-facts--execution (session buf)
+  "Return every explicit lookup of execution x0 in SESSION's BUF."
+  (with-temp-buffer
+    (setq-local niwa--data-buffer buf)
+    (let ((source (niwa-view-audit-locate-source session buf "t0"))
+          (record (niwa-view-audit-execution-record session buf "x0")))
+      (list :source (integerp (plist-get source :tool-position))
+            :record (mapcar (lambda (key) (plist-get record key)) '(:execution-id :tool-use-id :facts))
+            :history (mapcar (lambda (call) (list (plist-get call :name) (plist-get call :result)))
+                             (niwa-view-audit--history-records "x0"))
+            :breadcrumb (and (with-current-buffer buf
+                               (niwa-execution-transcript--breadcrumb-present-p
+                                '(:type execution-breadcrumb :owner "/root" :execution-id "x0")))
+                             t)
+            :missing (list (niwa-view-audit-locate-source session buf "t99")
+                           (niwa-view-audit-execution-record session buf "x99")
+                           (niwa-view-audit--history-records "x99"))))))
+
+(niwa-deftest niwa-session-seal-facts-execution-lookups ()
+  ,test
+  (test)
+  :doc "a sealed execution's row, evidence, history and breadcrumb are found, live and rotated"
+  (cl-destructuring-bind (session . tempdir)
+      (test-niwa-session-persistence--make-materialized-session)
+    (unwind-protect
+        (let ((buf (get-buffer "*test-data-buf*")) (niwa-session-seal-threshold most-positive-fixnum))
+          (with-current-buffer buf
+            (setq-local niwa--session session)
+            (erase-buffer)
+            (test-niwa-session-seal-facts--item-turns)
+            (goto-char (point-min))
+            (search-forward "Fertig 0\n")
+            (insert (niwa--format-hook-audit-record
+                     '(:type execution-breadcrumb :owner "/root" :execution-id "x0" :tool-use-id "t0"
+                       :facts (:state completed :n 0))))
+            (niwa-session-artifacts-save session buf t)
+            (let ((control (test-niwa-session-seal-facts--execution session buf)))
+              (should (plist-get control :source))
+              (should (plist-get control :history))
+              (should (plist-get control :breadcrumb))
+              (should (equal '(nil nil nil) (plist-get control :missing)))
+              (let ((niwa-session-seal-threshold 10))
+                (should (niwa-session-seal-turn session buf)))
+              (should-not (string-search "x0" (buffer-string)))
+              (setq niwa-session-seal--cache nil)
+              (should (equal control (test-niwa-session-seal-facts--execution session buf)))
+              (should (plist-get (niwa-view-audit-locate-source session buf "t0") :part))
+              (should (niwa-session-artifacts-rotate-segment session buf "Summary."))
+              (setf (niwa-session-root-buffer session) buf)
+              (setq niwa-session-seal--cache nil)
+              (clrhash niwa-execution-transcript--segment-breadcrumbs)
+              (should (equal control (test-niwa-session-seal-facts--execution session buf))))))
+      (test-niwa-session-persistence--cleanup tempdir))))
+
+(niwa-deftest niwa-session-seal-facts-completion-retry ()
+  ,test
+  (test)
+  :doc "a retried nested completion finds its sealed record"
+  (with-temp-buffer
+    (org-mode)
+    (test-niwa-session-seal-facts--insert 4)
+    (let ((record (list :type 'execution-completion :tool-use-id "t1"
+                        :render-data (list :execution-id "x1" :state 'completed
+                                           :execution-output "out 1 — 日本"))))
+      (should (niwa-execution-transcript--completion-record-p "t1" record))
+      (test-niwa-session-seal-facts--seal 3)
+      (should niwa-selection-sealed)
+      (should (niwa-execution-transcript--completion-record-p "t1" record))
+      (should-not (niwa-execution-transcript--completion-record-p
+                   "t1" (plist-put (copy-sequence record) :render-data nil))))))
 
 (niwa-deftest niwa-session-seal-facts-request-evidence ()
   ,test

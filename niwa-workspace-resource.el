@@ -541,7 +541,9 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
             matches)
         ;; Parts would exceed the bound; a sealed segment outgrew it.
         (when (memq nil starts) (error "Oversized request evidence"))
-        (when (> segment 1) (narrow-to-region (niwa-history-search-inherited-end) (point-max)))
+        ;; The first seal of a segment takes its whole inherited copy.
+        (when (and (> segment 1) (not niwa-selection-sealed))
+          (narrow-to-region (niwa-history-search-inherited-end) (point-max)))
         (setq matches (cl-remove-if (lambda (start) (< start (point-min))) starts))
         (when matches
           (goto-char (car matches))

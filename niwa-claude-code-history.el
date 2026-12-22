@@ -350,11 +350,11 @@ Without an edit, keep the bounded excerpt.  Reuse RESOLVED if supplied."
          (bounds (and leading bounds))
          ;; A sealed summary is skipped by logical range; what precedes it,
          ;; such as a child's inherited copy, stays.
-         (resolved (if (and leading (not bounds))
-                       (append (list :skip (list (list :start (plist-get leading :begin)
-                                                       :end (plist-get leading :end))))
-                               resolved)
-                     resolved))
+         (resolved (niwa-selection-skip
+                    resolved (and leading (not bounds)
+                                  (list (list :start (plist-get leading :begin) :end (plist-get leading :end))))))
+         ;; Only a room leaves out its shared-item turns.
+         (resolved (if child resolved (niwa-selection-skip resolved (niwa-transcript-audit-facts 'shared))))
          (ranges (if bounds
                      (list (cons (point-min) (plist-get bounds :begin))
                            (cons (plist-get bounds :end) end))

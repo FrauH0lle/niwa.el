@@ -165,6 +165,9 @@
                   "niwa-view-render"
                   (start end &optional default-vtype))
 
+;; `niwa-view-sealed-pages'
+(autoload 'niwa-view-render-source-buffer "niwa-view-sealed-pages")
+
 ;; `niwa-view-segments'
 (declare-function niwa-view-historical-segment-p "niwa-view-segments" ())
 
@@ -1261,8 +1264,8 @@ non-status handle existed but lacked usable source metadata."
 Return non-nil on success."
   (save-excursion
     (goto-char pos)
-    (let* ((data-buf niwa--data-buffer)
-           (source (get-text-property pos 'niwa-view-source))
+    (let* ((source (get-text-property pos 'niwa-view-source))
+           (data-buf (niwa-view-render-source-buffer source))
            (tool-use-id
             (and source (buffer-live-p data-buf)
                  (with-current-buffer data-buf

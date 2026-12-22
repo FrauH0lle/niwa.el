@@ -154,6 +154,21 @@ before the next prompt.  Return the prompt starts, including two later turns."
                                (insert (propertize (format "Antwort %d — ö\n" turn) 'gptel 'response))
                                (test-niwa-seal-request--audits turn))))))
 
+(defun test-niwa-seal-request--selected-shared ()
+  "Fill a transcript with an early receipt and two later shared-item turns.
+Return the prompt starts."
+  (let ((prompts (test-niwa-seal-request--selected)))
+    (append prompts
+            (cl-loop for turn from 7 to 10
+                     collect
+                     (prog1 (niwa--insert-user-turn (format "Frage %d — 後" turn))
+                       (when (cl-oddp turn)
+                         (insert (niwa--format-hook-audit-record
+                                  (list :type 'guest-prompt :name "Gast"
+                                        :shared (list :itemId "seite.html" :questionId (format "q%d" turn)
+                                                      :title "seite.html" :text "Frage")))))
+                       (insert (propertize (format "Antwort %d — ö\n" turn) 'gptel 'response)))))))
+
 (niwa-deftest niwa-session-seal-request/gptel (:quiet t)
   ,test
   (test)
@@ -308,6 +323,9 @@ A frozen edit also verifies against the sealed transcript."
                                     #'test-niwa-seal-request--same-seed)
   (test-niwa-seal-request--each-cut (lambda () (test-niwa-seal-request--fill t t t))
                                     #'test-niwa-seal-request--same-evidence)
+  :doc "shared turns after a receipt split only what follows its selection"
+  (dolist (check (list #'test-niwa-seal-request--same-seed #'test-niwa-seal-request--same-evidence))
+    (test-niwa-seal-request--each-cut #'test-niwa-seal-request--selected-shared check))
   :doc "a steady send reads no part"
   (test-niwa-seal-request--each-cut (lambda () (test-niwa-seal-request--fill t nil t))
                                     #'test-niwa-seal-request--same-wire)

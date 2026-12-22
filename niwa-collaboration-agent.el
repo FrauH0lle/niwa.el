@@ -457,7 +457,7 @@ a client cannot authorize a result by naming another agent or a path."
                        (and (eq (plist-get stub :type) 'execution-breadcrumb)
                             (equal owner (plist-get stub :owner))
                             (equal id (plist-get stub :execution-id)))))))
-                 (not (equal owner "/root"))))))
+                 (not (equal owner "/root")) t))))
     (cons record buffer)))
 
 (defun niwa-collaboration--project-execution (buffer tool-id facts)
@@ -505,7 +505,7 @@ matching tool-use id.  Nested bash children have no separate source row."
            (and (memq (plist-get stub :type) '(execution-completion execution-archive))
                 (equal id (plist-get stub :execution-id))
                 (or (null tool-id) (equal tool-id (plist-get stub :tool-use-id))))))))
-     agent-transcript-p)))
+     agent-transcript-p t)))
 
 (defun niwa-collaboration--child-execution-facts (room owner id)
   "Return source-backed terminal facts for OWNER's ID when the child is live.

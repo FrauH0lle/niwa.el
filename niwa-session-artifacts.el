@@ -106,6 +106,9 @@
 (autoload 'niwa-instruction-store-sync "niwa-persistence")
 (autoload 'niwa-instruction-store-touch "niwa-persistence")
 
+;; `niwa-selection'
+(autoload 'niwa-selection-find-in-parts "niwa-selection")
+
 ;; `niwa-selection-address'
 (autoload 'niwa-selection-identity "niwa-selection-address")
 (autoload 'niwa-selection-base "niwa-selection-address")
@@ -896,30 +899,31 @@ source cannot be identified without reading it."
 
 (defun niwa-session-artifacts-read-transcript-segment (session descriptor &optional paged)
   "Read DESCRIPTOR from SESSION into a disposable, read-only transcript buffer.
-A child archive's sealed parts precede its tail there; with PAGED, the
-buffer holds the tail and their frame, as a live tail does."
-  (if-let* ((logical (plist-get descriptor :logical)))
-      (let ((buffer (niwa-session-artifacts-find-artifact-noselect
-                     session logical t)))
-        (condition-case err
-            (with-current-buffer buffer
-              (niwa-transcript-restore-properties)
-              (funcall (if paged #'niwa-session-seal-restore #'niwa-session-seal-join-buffer)
-                       session (niwa-selection-identity logical nil))
-              (setq buffer-read-only t))
-          (error (kill-buffer buffer)
-                 (signal (car err) (cdr err))))
-        buffer)
-    (niwa-session-artifacts-read-segment
-     session (plist-get descriptor :number))))
+An archive's sealed parts precede its tail there; with PAGED, the buffer
+holds the tail and their frame, as a live tail does."
+  (let* ((logical (plist-get descriptor :logical)) (number (plist-get descriptor :number))
+         (buffer (if logical (niwa-session-artifacts-find-artifact-noselect session logical t)
+                   (niwa-session-artifacts-read-segment session number))))
+    (condition-case err
+        (with-current-buffer buffer
+          (when logical (niwa-transcript-restore-properties))
+          (funcall (if paged #'niwa-session-seal-restore #'niwa-session-seal-join-buffer)
+                   session (if logical (niwa-selection-identity logical nil) number))
+          (setq buffer-read-only t))
+      (error (kill-buffer buffer)
+             (signal (car err) (cdr err))))
+    buffer))
 
 (defun niwa-session-artifacts-find-in-transcript
-    (session live-buffer matcher &optional agent-transcript-p)
+    (session live-buffer matcher &optional agent-transcript-p joined)
   "Search SESSION's readable segments of LIVE-BUFFER, newest first.
 Call MATCHER with each descriptor in its widened transcript buffer and
-return the first non-nil result.  Skip unreadable archives, but propagate
-matcher errors after releasing the buffer.  AGENT-TRANSCRIPT-P restricts
-history to the receiving child's own transcript."
+return the first non-nil result.  A segment's sealed parts follow its tail,
+each in a copy whose descriptor names it as `:part'; positions count there.
+JOINED omits them, for a MATCHER that asks `niwa-transcript-audit-facts'.
+Skip unreadable archives, but propagate matcher errors after releasing the
+buffer.  AGENT-TRANSCRIPT-P restricts history to the receiving child's own
+transcript."
   (when (and session (buffer-live-p live-buffer))
     (cl-some
      (lambda (descriptor)
@@ -927,13 +931,20 @@ history to the receiving child's own transcript."
                    (buffer (if (plist-get descriptor :current-p) live-buffer
                              (ignore-errors
                                (niwa-session-artifacts-read-transcript-segment
-                                session descriptor))))
+                                session descriptor t))))
                    ((buffer-live-p buffer)))
          (unwind-protect
              (with-current-buffer buffer
                (save-restriction
                  (widen)
-                 (funcall matcher descriptor)))
+                 ;; An archive's buffer has no session to read its parts with.
+                 (let ((niwa--session session))
+                   (or (funcall matcher descriptor)
+                       (unless joined
+                         (niwa-selection-find-in-parts
+                          (lambda (part)
+                            (funcall matcher (append (list :part (niwa-sealed-part-logical part))
+                                                     descriptor)))))))))
            (unless (eq buffer live-buffer) (kill-buffer buffer)))))
      (reverse (niwa-session-artifacts-transcript-segments
                session live-buffer agent-transcript-p)))))

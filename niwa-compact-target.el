@@ -113,10 +113,11 @@
 
 ;; `niwa-session-seal'
 (autoload 'niwa-session-seal-archive-child "niwa-session-seal")
-(autoload 'niwa-session-seal-part-text "niwa-session-seal")
 
 ;; `niwa-selection'
+(autoload 'niwa-selection-find-in-parts "niwa-selection")
 (autoload 'niwa-selection-in-task-part "niwa-selection")
+(autoload 'niwa-selection-skip "niwa-selection")
 (defvar niwa-selection-sealed)
 
 ;; `niwa-session-artifacts'
@@ -376,6 +377,19 @@ inherited history.  Neither idle nor parked wake prompts are assignments."
                    (goto-char end)))))))))
     latest))
 
+(defun niwa-compact-target--assignment-after (invocation logical)
+  "Return INVOCATION's latest assignment after LOGICAL, sealed parts included.
+Parts are read newest first, only while no later text holds one."
+  (or (niwa-compact-target--latest-assignment
+       invocation (+ (niwa-session-artifacts-content-start (current-buffer))
+                     (max 0 (- logical (niwa-selection-base)))))
+      (niwa-selection-find-in-parts
+       (lambda (part)
+         (when (< logical (niwa-sealed-part-end part))
+           (niwa-compact-target--latest-assignment
+            invocation (+ (niwa-session-artifacts-content-start (current-buffer))
+                          (max 0 (- logical (niwa-sealed-part-begin part))))))))))
+
 (defun niwa-compact-target--task-fields (invocation heading)
   "Return INVOCATION's anchor fields for its task HEADING in this buffer, or nil.
 Positions are this buffer's; :anchor and :body bound the task anchor and
@@ -419,20 +433,13 @@ later assignment may be in any part or the tail."
                              (let ((start (niwa-session-artifacts-content-start (current-buffer))))
                                (plist-put fields :anchor (- (plist-get fields :anchor) start))
                                (plist-put fields :body (- (plist-get fields :body) start))))))))
-      (let* ((resolved (niwa-working-context-resolve))
-             (assignment
-              (or (niwa-compact-target--latest-assignment invocation (point-min))
-                  (cl-loop for part in (reverse (cdr (niwa-selection-sealed-parts)))
-                           thereis (with-temp-buffer
-                                     (insert (niwa-session-seal-part-text part))
-                                     (niwa-compact-target--latest-assignment
-                                      invocation (niwa-session-artifacts-content-start
-                                                  (current-buffer)))))
-                  (plist-get fields :assignment-text))))
-        (append (list :body-start (point-min) :assignment-text assignment
-                      :resolved (append (list :skip (list (list :start (plist-get fields :anchor)
-                                                                :end (plist-get fields :body))))
-                                        resolved)
+      (let ((resolved (niwa-working-context-resolve)))
+        (append (list :body-start (point-min)
+                      :assignment-text (niwa-compact-target--assignment-after
+                                        invocation (plist-get fields :body))
+                      :resolved (niwa-selection-skip
+                                 resolved (list (list :start (plist-get fields :anchor)
+                                                      :end (plist-get fields :body))))
                       :previous-summary (unless (niwa-compact-evidence-cleared-through resolved)
                                           (plist-get fields :previous-summary)))
                 fields)))))
@@ -521,10 +528,12 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
           (niwa-compact-target--agent-archive-path
            (plist-get target :session) canonical-path))
          (summary (niwa-compact-target--append-hook-audits summary hook-audits))
-         (cleared (niwa-compact-evidence-cleared-through (niwa-compact-evidence-resolution target)))
+         (resolved (niwa-compact-evidence-resolution target))
+         (cleared (niwa-compact-evidence-cleared-through resolved))
          (anchor (if cleared (niwa-agent-conversation-task-anchor invocation)
                    (niwa-transcript-without-state (plist-get target :anchor-text))))
-         (assignment (if cleared (niwa-compact-target--latest-assignment invocation cleared)
+         (assignment (if cleared (niwa-compact-target--assignment-after
+                                  invocation (plist-get resolved :covered))
                        (plist-get target :assignment-text)))
          (execution-archive-text
           (niwa-compact-target--execution-row-archive-text target)))

@@ -595,7 +595,7 @@ so backend parsers read its call metadata once and retain the entire result."
                             (task
                              (let ((texts (niwa-selection-project-regions
                                            (list (cons (point-min) end))
-                                           (append (list :skip (list (list :start task :end task))) resolved)
+                                           (niwa-selection-skip resolved (list (list :start task :end task)))
                                            #'identity)))
                                (concat (propertize (car texts) 'niwa-history-ancestor t)
                                        (apply #'concat (cdr texts)))))

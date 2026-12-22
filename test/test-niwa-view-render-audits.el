@@ -826,7 +826,7 @@
     (unwind-protect
         (progn
           (with-current-buffer live
-            (setq-local niwa--session 'session)
+            (setq-local niwa--session (niwa-session--create))
             (test-niwa-view-audit--insert-history-delivery "exec-1"))
           (with-temp-buffer
             (setq-local niwa--data-buffer live)
@@ -840,7 +840,7 @@
                            (:status readable :current-p t))))
                       ((symbol-function
                         'niwa-session-artifacts-read-transcript-segment)
-                       (lambda (_session descriptor)
+                       (lambda (_session descriptor &rest _)
                          (push (plist-get descriptor :number) read)
                          (with-current-buffer (generate-new-buffer " *older*")
                            (when (= 2 (plist-get descriptor :number))

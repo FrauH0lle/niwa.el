@@ -26,6 +26,10 @@
 (autoload 'niwa-auth-assert-ready "niwa-auth")
 (autoload 'niwa-auth-unready-reason "niwa-auth")
 
+;; `niwa-selection-address'
+(declare-function niwa-selection-base "niwa-selection-address" ())
+(autoload 'niwa-selection-base "niwa-selection-address")
+
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-content-start "niwa-session-artifacts" (buffer))
 (autoload 'niwa-session-artifacts-content-start "niwa-session-artifacts")
@@ -202,7 +206,7 @@ Continuation must reconcile divergence instead of resuming hidden history."
                     (when boundary
                       (if (or child
                               (= (car boundary) (niwa-session-current-segment niwa--session)))
-                          (+ content-start (cdr boundary))
+                          (+ (- content-start (niwa-selection-base)) (cdr boundary))
                         ;; Root rotation replaced the submitted prefix with a summary.
                         (niwa-transcript--skip-leading-summary-block content-start))))
                    ;; Metadata belongs to the editor, not native model history.

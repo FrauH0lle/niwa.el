@@ -36,6 +36,9 @@
 (declare-function niwa-agent-invocation-transcript-relative-path "niwa-agents" (cl-x) t)
 
 ;; `niwa-agent-control'
+(autoload 'niwa-agent-control-active-activity-p "niwa-agent-control")
+(declare-function niwa-agent-record-activity "niwa-agent-control" (cl-x) t)
+(declare-function niwa-agent-record-id "niwa-agent-control" (cl-x) t)
 (declare-function niwa-agent-record-conversation-buffer "niwa-agent-control" (cl-x) t)
 
 ;; `niwa-compact-estimation'
@@ -45,6 +48,7 @@
 (autoload 'niwa-shared-conversation-ranges "niwa-shared-conversation")
 
 ;; `niwa-tool-render-data'
+(autoload 'niwa-tool-render-data-find-agent-block "niwa-tool-render-data")
 (autoload 'niwa-tool-render-data-for-tool "niwa-tool-render-data")
 
 (defconst niwa-session-seal--tail-properties
@@ -175,10 +179,12 @@ Restoring a transcript adds stickiness, which affects insertion, not requests."
                         (equal (plist-get old :record) (plist-get new :record))))
                  expected actual)))
 
-(defun niwa-session-seal--projection (record &optional task)
+(defun niwa-session-seal--projection (record &optional task from)
   "Return the current buffer's body projection with RECORD and its gptel runs.
-TASK is a child's owned-history start."
-  (let* ((resolved (niwa-selection-resolve (point-min) (point-max) record nil nil task))
+TASK is a child's owned-history start.  Without RECORD, FROM leaves out
+the sealed text before that logical position."
+  (let* ((resolved (append (and from (not record) (list :covered from))
+                           (niwa-selection-resolve (point-min) (point-max) record nil nil task)))
          (text (niwa-selection-project (point-min) (point-max) resolved)))
     (substring text (- (niwa-session-artifacts-content-start (current-buffer)) (point-min)))))
 
@@ -287,12 +293,12 @@ record.  Read only the part holding it, and none for an unsealed id."
                                              (equal tool-use-id (plist-get stub :tool-use-id))))))
                    :render-data)))))
 
-(defun niwa-session-seal-tool-use-ids ()
+(defun niwa-session-seal-tool-use-ids (&optional shared)
   "Return ids a rotation archives from the current sealed prefix, oldest first.
 Like `niwa-compact-evidence-archived-tool-use-ids' over the uncut history:
-tool rows with an execution and execution archive records, outside
-shared-item turns.  Read no part."
-  (let ((isolated (niwa-sealed-frame-shared niwa-selection-sealed)))
+tool rows with an execution and execution archive records.  Leave out those
+in shared-item turns unless SHARED.  Read no part."
+  (let ((isolated (unless shared (niwa-sealed-frame-shared niwa-selection-sealed))))
     (delete-dups
      (cl-loop for (_ at . stub) in (reverse (niwa-sealed-frame-executions niwa-selection-sealed))
               when (and (memq (plist-get stub :type) '(tool execution-archive))
@@ -310,11 +316,13 @@ Read only the sealed parts it overlaps."
       (lambda (part)
         (let ((from (max begin (niwa-sealed-part-begin part))) (to (min end (niwa-sealed-part-end part))))
           (if (>= from to) ""
-            (with-temp-buffer
-              (insert (niwa-session-seal-part-text part))
-              (let ((offset (- (niwa-session-artifacts-content-start (current-buffer))
-                               (niwa-sealed-part-begin part))))
-                (buffer-substring (+ offset from) (+ offset to)))))))
+            ;; An uncached part is read through this buffer's session.
+            (let ((text (niwa-session-seal-part-text part)))
+              (with-temp-buffer
+                (insert text)
+                (let ((offset (- (niwa-session-artifacts-content-start (current-buffer))
+                                 (niwa-sealed-part-begin part))))
+                  (buffer-substring (+ offset from) (+ offset to))))))))
       (niwa-selection-sealed-parts) "")
      (if (<= end base) ""
        (buffer-substring (+ start (max 0 (- begin base))) (+ start (- end base)))))))
@@ -346,7 +354,9 @@ naming why the tail would not reproduce the uncut sources and projection."
            (split (niwa-session-seal-split
                    (buffer-substring (point-min) (point-max))
                    buffer-file-coding-system (- cut start) number))
-           (expected (list (niwa-session-seal--projection nil task)
+           ;; Earlier parts are the same immutable files on both sides; reading
+           ;; them again would make each seal dearer than the last.
+           (expected (list (niwa-session-seal--projection nil task base)
                            (and record (niwa-session-seal--projection record task))))
            (sealed-task (or (niwa-sealed-frame-task frame)
                             (and task (< task cut)
@@ -379,7 +389,7 @@ naming why the tail would not reproduce the uncut sources and projection."
              ((not (niwa-session-seal--same-sources-p (seq-drop sources sealed) tail))
               "tail sources differ from the uncut suffix")
              ((not (cl-every #'niwa-session-seal--same-text-p
-                             expected (list (niwa-session-seal--projection nil tail-task)
+                             expected (list (niwa-session-seal--projection nil tail-task base)
                                             (and record (niwa-session-seal--projection record tail-task)))))
               "projection differs from the uncut transcript")
              (t (setf (niwa-sealed-part-text entry) nil)
@@ -458,6 +468,23 @@ A child epoch's tail is its archive once EXISTS returns non-nil for that name."
                            (string-remove-suffix ".chat.org" (car segment)) (cdr segment))))
       (if (funcall exists archive) archive (car segment)))))
 
+(defun niwa-session-seal-segment-frame (session segment)
+  "Return the frame of all SEGMENT's sealed parts in SESSION's head, or nil."
+  (niwa-session-seal-frame
+   session segment
+   (or (cl-loop for (name . _) in (plist-get (niwa-session-publication session) :artifacts)
+                for number = (niwa-session-artifacts-part-number name)
+                when (equal (car number) segment) maximize (cdr number))
+       0)))
+
+(defun niwa-session-seal-execution-ids (frame)
+  "Return the ids of the executions sealed in FRAME, reading no part.
+A nil FRAME seals none."
+  (cl-loop for (_ _ . stub) in (and frame (niwa-sealed-frame-executions frame))
+           when (and (memq (plist-get stub :type) '(tool execution-archive execution-completion))
+                     (plist-get stub :execution-id))
+           collect it))
+
 (defun niwa-session-seal-restore (session &optional segment)
   "Install SEGMENT's sealed frame from SESSION's published head.
 SEGMENT defaults to the current root segment; a child's is its
@@ -466,12 +493,7 @@ SEGMENT defaults to the current root segment; a child's is its
          (artifacts (plist-get (niwa-session-publication session) :artifacts))
          (tail (cdr (assoc (niwa-session-seal--tail-name segment (lambda (name) (assoc name artifacts)))
                            artifacts)))
-         (frame (niwa-session-seal-frame
-                 session segment
-                 (or (cl-loop for (name . _) in artifacts
-                              for number = (niwa-session-artifacts-part-number name)
-                              when (equal (car number) segment) maximize (cdr number))
-                     0)))
+         (frame (niwa-session-seal-segment-frame session segment))
          (last (and frame (car (last (niwa-sealed-frame-parts frame))))))
     (unless (or (null frame)
                 (and (eql (plist-get (plist-get tail :range) :begin) (niwa-sealed-frame-base frame))
@@ -504,8 +526,9 @@ tail starts where the last part ends.  Child epochs are staged in agents/."
     begins))
 
 (defun niwa-session-seal--live-limit (buffer start end)
-  "Return the first position from START to END in BUFFER of a running execution.
-A late completion rewrites its row, so a running row must stay in the tail."
+  "Return the first position from START to END in BUFFER of running work.
+A late completion rewrites an execution's row and an agent's progress its
+start row, so both must stay in the tail while they run."
   (let (rows)
     (pcase-dolist (`(,kind ,from ,to) (niwa-transcript-segments start end))
       (when-let* (((eq kind 'tool)) (id (niwa-transcript--tool-id-in-range from to)))
@@ -516,7 +539,13 @@ A late completion rewrites its row, so a running row must stay in the tail."
                                          buffer (delete-dups (mapcar #'car rows)))
                                         :live)
              minimize (cl-loop for (row . at) in rows when (equal row id) minimize at)
-             into limit finally return (and limit (< limit end) limit))))
+             into limit
+             finally return
+             (cl-loop for (_ . record) in (and niwa--session (niwa-session-agent-registry niwa--session))
+                      for row = (and (niwa-agent-control-active-activity-p (niwa-agent-record-activity record))
+                                     (niwa-tool-render-data-find-agent-block (niwa-agent-record-id record)))
+                      when row do (setq limit (min (car row) (or limit (car row))))
+                      finally return (and limit (< limit end) limit)))))
 
 (defun niwa-session-seal--cut (buffer &optional after)
   "Return the prompt start in BUFFER that may begin its tail, or a reason.
@@ -537,7 +566,7 @@ Prompts up to AFTER, a child's inherited copy, task and summary, are sealed."
            (newest (car (last starts)))
            (limit (and newest (niwa-session-seal--live-limit buffer start newest))))
       (or (car (last (if limit (cl-remove-if (lambda (at) (> at limit)) starts) starts)))
-          (if newest "a running execution precedes every settled prompt"
+          (if newest "a running execution or agent precedes every settled prompt"
             "no settled turn precedes the preserved tail")))))
 
 (defun niwa-session-seal-turn (session buffer &optional invocation)
@@ -616,26 +645,20 @@ batch retries the exact state in memory; any other failure restores it."
            (old (buffer-substring (point-min) cut)) (modified (buffer-modified-p))
            (dir (niwa-session-save-path session)) (coding buffer-file-coding-system)
            (drawer (substring tail 0 (- (length tail) (- (point-max) cut))))
-           (checkpoint (progn
-                         ;; The task heading leaves the tail; its part keeps the mark.
-                         (when invocation
-                           (niwa-session-persistence-update-transcript-entry
-                            session (niwa-agent-invocation-agent-id invocation) (list :task-offset nil)))
-                         (niwa-session-checkpoint-capture
-                          session (if invocation (niwa-agent-invocation-path invocation) "/root")
-                          nil acknowledged)))
            (root (if invocation
                      (or (niwa-session-root-buffer session)
                          (niwa-agent-invocation-parent-data-buffer invocation))
                    buffer))
            ;; The view's rows in the prefix lose their source with it.
            (rebase (and (fboundp 'niwa-view-render-sealing) (niwa-view-render-sealing buffer)))
-           applied committed index)
+           checkpoint applied committed index)
       (condition-case err
           (progn
             (niwa-session-artifacts-refresh-visited-file-modtime-or-error)
             (unless (= (plist-get plan :tick) (buffer-modified-tick))
               (error "Transcript changed while sealing; retry"))
+            (unless invocation
+              (setq checkpoint (niwa-session-checkpoint-capture session "/root" nil acknowledged)))
             (let ((inhibit-read-only t) (buffer-undo-list t))
               (setq applied t)
               (delete-region (point-min) cut)
@@ -645,6 +668,12 @@ batch retries the exact state in memory; any other failure restores it."
             (unless (niwa-session-seal--same-text-p tail (buffer-string))
               (error "Sealed tail does not reproduce the transcript"))
             (setq-local niwa-selection-sealed (plist-get plan :frame))
+            (when invocation
+              ;; The task heading left the tail; its part keeps the mark.
+              (niwa-session-persistence-update-transcript-entry
+               session (niwa-agent-invocation-agent-id invocation) (list :task-offset nil))
+              (setq checkpoint (niwa-session-checkpoint-capture
+                                session (niwa-agent-invocation-path invocation) nil acknowledged)))
             ;; Sealed prompts keep positions in the part's own buffer.  The
             ;; prompt index and the checkpoint's root fields are the root's.
             (unless invocation
@@ -679,7 +708,7 @@ batch retries the exact state in memory; any other failure restores it."
          (let ((inhibit-quit t))
            (cond
             (committed)
-            ((niwa-session-publication-pending-checkpoint-p session checkpoint)
+            ((and checkpoint (niwa-session-publication-pending-checkpoint-p session checkpoint))
              ;; `niwa-session-seal-reconcile' keeps it if the batch lands.
              (setq niwa-session-seal--pending
                    (list :part (niwa-sealed-part-logical entry) :sha256 (niwa-sealed-part-sha256 entry)

@@ -47,6 +47,10 @@
 (declare-function niwa-view--compaction-header
                   "niwa-view-redraw" (&optional open))
 
+;; `niwa-view-sealed-pages'
+(autoload 'niwa-view-render-source-buffer "niwa-view-sealed-pages")
+(autoload 'niwa-view-render-source-offset "niwa-view-sealed-pages")
+
 ;; `niwa-view-segments'
 (declare-function niwa-view-segments-display-buffer
                   "niwa-view-segments" ())
@@ -200,7 +204,8 @@ toggleable.")
                             (marker-position niwa-view--data-turn-start))
                            ((integerp niwa-view--data-turn-start)
                             niwa-view--data-turn-start))))
-    (>= start turn-start)))
+    ;; A sealed row counts in its part, before every live turn.
+    (>= (+ start (niwa-view-render-source-offset source)) turn-start)))
 
 (defvar niwa-view-render-page-bytes)
 (defvar-local niwa-view-disclosure--digests nil
@@ -225,8 +230,8 @@ place, but change when a later rewrite reuses the same numeric start."
              (consp source)
              (integer-or-marker-p (car source))
              (integer-or-marker-p (cdr source))
-             (buffer-live-p (niwa-view-segments-display-buffer)))
-    (let ((data-buf (niwa-view-segments-display-buffer))
+             (niwa-view-render-source-buffer source))
+    (let ((data-buf (niwa-view-render-source-buffer source))
           (in-flight-p (niwa-view-disclosure--in-flight-source-p source)))
       (with-current-buffer data-buf
         (let* ((pmin (point-min))
@@ -1303,7 +1308,7 @@ from signalling `args-out-of-range' on stale source coordinates."
 (defun niwa-view-disclosure--expand-now (source vtype)
   "Expand SOURCE of VTYPE while holding projection ownership."
   (let* ((bounds (niwa-view-disclosure-section-bounds))
-         (data-buf (niwa-view-segments-display-buffer)))
+         (data-buf (niwa-view-render-source-buffer source)))
     (when (and bounds data-buf (buffer-live-p data-buf))
       (let* ((inhibit-read-only t)
              (view-start (car bounds))
@@ -1356,7 +1361,7 @@ from signalling `args-out-of-range' on stale source coordinates."
 (defun niwa-view-disclosure--collapse-now (source vtype)
   "Collapse SOURCE of VTYPE while holding projection ownership."
   (let* ((bounds (niwa-view-disclosure-section-bounds))
-         (data-buf (niwa-view-segments-display-buffer))
+         (data-buf (niwa-view-render-source-buffer source))
          (rendering
           (and data-buf
                (buffer-live-p data-buf)

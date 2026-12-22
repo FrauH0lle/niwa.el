@@ -347,12 +347,24 @@ TASK marks the first owned child prompt after inherited material."
                          (number-sequence (1+ count) (+ sealed (length sources))))))
     resolved))
 
+(defun niwa-selection-find-in-parts (function)
+  "Return FUNCTION's first non-nil value for a sealed part, newest first.
+Call it with each `niwa-sealed-part' in a copy of that part.  A miss reads
+every part, so only explicit lookups and compaction may ask."
+  (cl-loop for (part . older) on (reverse (niwa-selection-sealed-parts))
+           thereis (niwa-selection--in-part
+                    part (if older (niwa-sealed-part-count (car older)) 0)
+                    (lambda () (funcall function part)))))
+
 (defun niwa-selection--sealed-prefix (resolved)
   "Return (TEXTS . REST) for RESOLVED's sealed sources.
 TEXTS maps each selected sealed id to its (TEXT . RECORD); REST holds the
 projected (TEXT . RECORD) items after the covered source, before the logical
 `:until' of RESOLVED if any.  Parts are read only when the receipt or the
 sealed prefix changed."
+  (when-let* ((until (plist-get resolved :until))
+              ((< until (or (plist-get resolved :covered) 0))))
+    (niwa-selection-fail))
   (let* ((frame niwa-selection-sealed) (record (plist-get resolved :record))
          (covered (or (plist-get resolved :covered) 0))
          (until (plist-get resolved :until))
@@ -442,11 +454,21 @@ content start.  This reads the part, so only compaction may call it."
      part 0 (lambda () (when-let* ((heading (niwa-sealed-frame-task-at niwa-selection-sealed)))
                          (funcall function heading))))))
 
+(defun niwa-selection-skip (resolved ranges)
+  "Return RESOLVED leaving logical RANGES out of its projected sealed prefix.
+RANGES are ordered plists with :start and :end."
+  (if ranges
+      (append (list :skip (cl-merge 'list (copy-sequence (plist-get resolved :skip)) (copy-sequence ranges)
+                                    #'< :key (lambda (range) (plist-get range :start))))
+              resolved)
+    resolved))
+
 (defun niwa-selection-project-regions (regions resolved function &optional dispatch)
   "Return FUNCTION applied, in order, to each of REGIONS projected with RESOLVED.
-REGIONS omit live shared-item turns; sealed ones split the sealed prefix the
-same way, each kept window becoming its own projection, as do the logical
-ranges in RESOLVED's :skip.  DISPATCH is passed to `niwa-selection-project'."
+The ranges in RESOLVED's :skip, see `niwa-selection-skip', split the sealed
+prefix as REGIONS split the live tail, each kept window becoming its own
+projection.  A receipt's selection belongs to the first window, and what it
+covers is in none.  DISPATCH is passed to `niwa-selection-project'."
   (let ((body (niwa-session-artifacts-content-start (current-buffer)))
         (base (niwa-selection-base)))
     (cl-loop
@@ -455,20 +477,21 @@ ranges in RESOLVED's :skip.  DISPATCH is passed to `niwa-selection-project'."
      (if (not (and niwa-selection-sealed (<= begin body end)))
          (list (funcall function (niwa-selection-project begin end resolved dispatch)))
        (let ((from (or (plist-get resolved :covered) 0)) results)
-         (dolist (range (cl-sort (append (plist-get resolved :skip) (niwa-sealed-frame-shared niwa-selection-sealed))
-                                 #'< :key (lambda (range) (plist-get range :start))))
+         (cl-flet ((project (end &rest window)
+                     (push (funcall function
+                                    (niwa-selection-project
+                                     begin end
+                                     (append window (and results (list :record nil)) resolved) dispatch))
+                           results)
+                     (setq begin body)))
+         (dolist (range (plist-get resolved :skip))
            (let ((to (plist-get range :start)))
-             (when (or (< begin body) (< from to))
-               (push (funcall function (niwa-selection-project
-                                        begin body (append (list :covered from :until to) resolved) dispatch))
-                     results)
-               (setq begin body))
+             (when (and (<= from to) (or (< begin body) (< from to)))
+               (project body :covered from :until to))
              (setq from (max from (plist-get range :end)))))
          (when (or (< begin body) (< from base) (< body end))
-           (push (funcall function (niwa-selection-project
-                                    begin end (append (list :covered from) resolved) dispatch))
-                 results))
-         (nreverse results))))))
+           (project end :covered from))
+         (nreverse results)))))))
 
 (defun niwa-selection-call-projected (regions resolved function)
   "Call FUNCTION on REGIONS projected with RESOLVED into a temporary transcript.
