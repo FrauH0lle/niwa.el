@@ -656,7 +656,11 @@ A `.lock` or plain sidecar without a lease is not supported.
 
 ### Sealed transcript parts
 
-After a settled save whose root buffer body exceeds 2 MiB of encoded text, the
+A segment ends with compaction or `/clear`, never with a seal. Within a segment, seals move finished turns into
+read-only parts, and the live tail follows the last part. Parts and tail together are the segment's transcript,
+so sealing changes nothing the model sees.
+
+After a settled save whose root buffer body exceeds 512 KiB of encoded text, the
 settled prefix before the turns that compaction keeps verbatim
 (`niwa-compact-evidence-tail-turns`, at least the newest) moves into an immutable sealed
 part and its index ([ADR 0119](adr/0119-keep-views-reconstructable-and-rendering-bounded.md#seal-source-without-summarizing-it)).

@@ -154,8 +154,8 @@ def main():
     parser.add_argument('--counts-only', action='store_true', help='skip the timing runs')
     parser.add_argument('--turns', type=int, default=64)
     parser.add_argument('--turn-kib', type=int, default=128)
-    parser.add_argument('--threshold-kib', type=int, default=2048,
-                        help='tail size that seals; niwa itself uses 2048')
+    parser.add_argument('--threshold-kib', type=int, default=512,
+                        help='tail size that seals; niwa itself uses 512')
     parser.add_argument('--every', type=int, default=8, help='turns between measurements')
     parser.add_argument('--long-mib', type=int, default=4,
                         help='response size of the one long turn; 0 skips that scenario')

@@ -421,8 +421,10 @@ naming why the tail would not reproduce the uncut sources and projection."
 
 ;;; Sealing a settled turn
 
-(defconst niwa-session-seal-threshold (* 2 1024 1024)
-  "Encoded tail bytes after which a settled turn seals its prefix.")
+(defconst niwa-session-seal-threshold (* 512 1024)
+  "Encoded tail bytes after which a settled turn seals its prefix.
+Each seal costs time in proportion to the tail it cuts, and each save in
+proportion to the tail it leaves.")
 
 (defvar-local niwa-session-seal--skipped nil
   "Consecutive skipped seals as (COUNT . REASONS-ALREADY-REPORTED).")

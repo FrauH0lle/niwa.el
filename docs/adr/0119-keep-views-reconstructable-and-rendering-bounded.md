@@ -33,7 +33,7 @@ stop a save from capturing the entire changed segment.
 Measure the encoded size of the active transcript, hidden records included,
 not tokens, turn count or rendered length. After a settled save of the root
 conversation or a retained child whose buffer body exceeds
-`niwa-session-seal-threshold` (2 MiB),
+`niwa-session-seal-threshold` (512 KiB),
 seal the prefix before the prompt of the oldest turn compaction would keep
 verbatim (`niwa-compact-evidence-tail-turns`, at least the newest turn). The cut snaps back to
 the start of its dialogue source and never passes a running execution row, nested calls included but not the parent's rows copied into a child, so
@@ -785,6 +785,10 @@ suffix. Mid-turn cuts would need open-group rebasing for no measured gain.
 The first version cut at the newest prompt, so compaction could keep only
 that one turn verbatim; the cut now leaves the turns compaction preserves in
 the tail, at the cost of that much overshoot.
+
+The threshold was 2 MiB at first. Replaying 490 turns of a real session, a seal
+took 0.2 s at 512 KiB against 0.7 s, and saves and seals together about a third
+less time than without sealing, for 13 seals instead of 2.
 
 ### December 2026: stop after the reader pages
 
