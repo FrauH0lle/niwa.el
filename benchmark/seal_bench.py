@@ -70,12 +70,12 @@ def child_env(build):
     return dict(os.environ, HOME=str(build), TMPDIR=str(build), **roots)
 
 
-def child(build, load_path, variant, counting, sizes, every):
+def child(build, load_path, variant, counting, sizes, every, threshold):
     """Run one VARIANT in a fresh batch Emacs and return its record."""
     output = build / 'record.json'
     form = (f'(niwa-session-seal-bench {json.dumps(str(build / "compiled"))} '
             f'{json.dumps(str(ROOT / "test"))} "{variant}" {"t" if counting else "nil"} '
-            f"'({' '.join(map(str, sizes))}) {every} {json.dumps(str(output))})")
+            f"'({' '.join(map(str, sizes))}) {every} {threshold} {json.dumps(str(output))})")
     command = bench.emacs_command(load_path, DRIVER.stem, form)
     command.insert(1, '--batch')
     result = subprocess.run(command, cwd=build, capture_output=True, text=True, timeout=1800,
@@ -154,12 +154,14 @@ def main():
     parser.add_argument('--counts-only', action='store_true', help='skip the timing runs')
     parser.add_argument('--turns', type=int, default=64)
     parser.add_argument('--turn-kib', type=int, default=128)
+    parser.add_argument('--threshold-kib', type=int, default=2048,
+                        help='tail size that seals; niwa itself uses 2048')
     parser.add_argument('--every', type=int, default=8, help='turns between measurements')
     parser.add_argument('--long-mib', type=int, default=4,
                         help='response size of the one long turn; 0 skips that scenario')
     args = parser.parse_args()
     self_check()
-    small = 64 * 1024
+    small, threshold = 64 * 1024, args.threshold_kib * 1024
     scenarios = [('many turns', [args.turn_kib * 1024] * args.turns, args.every)]
     if args.long_mib:
         scenarios.append(('one long turn (turn 5)',
@@ -169,9 +171,10 @@ def main():
         load_path = bench.compile_build(ROOT, build, DRIVER)
         revision = subprocess.check_output(['git', 'rev-parse', '--short', 'HEAD'],
                                            cwd=ROOT, text=True).strip()
-        print(f'Sealing measurement; revision {revision} plus working changes\n{LIMITS}')
+        print(f'Sealing measurement; revision {revision} plus working changes; '
+              f'threshold {args.threshold_kib} KiB\n{LIMITS}')
         for name, sizes, every in scenarios:
-            sealed, control = (child(build, load_path, v, True, sizes, every)
+            sealed, control = (child(build, load_path, v, True, sizes, every, threshold)
                                for v in ('sealed', 'control'))
             validate([sealed, control])
             if not all(save['transcript'] for run in (sealed, control)
@@ -181,7 +184,7 @@ def main():
                   f'loaded as .elc; {len(sizes)} turns')
             report_counts(name, sealed, control)
             if not args.counts_only:
-                runs = [child(build, load_path, v, False, sizes, every)
+                runs = [child(build, load_path, v, False, sizes, every, threshold)
                         for v in ('sealed', 'control', 'control', 'sealed')]
                 validate([sealed, control, *runs])
                 report_timings(name, runs)

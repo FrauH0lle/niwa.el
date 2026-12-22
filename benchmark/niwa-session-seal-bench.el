@@ -225,18 +225,16 @@ record counts and sizes instead of timings.  Return (CHECKPOINTS . SEALS)."
           (setq saves nil))))
     (cons (nreverse checkpoints) (nreverse seals))))
 
-(defun niwa-session-seal-bench (compiled test-directory variant counting sizes every output)
+(defun niwa-session-seal-bench (compiled test-directory variant counting sizes every threshold output)
   "Run VARIANT over turns of SIZES response bytes and write JSON to OUTPUT.
 VARIANT is \"sealed\" or \"control\".  COMPILED holds the build under test and
 TEST-DIRECTORY the shared helpers.  EVERY and COUNTING are as for
-`niwa-session-seal-bench--run'."
+`niwa-session-seal-bench--run'.  The sealed variant seals at THRESHOLD bytes."
   (add-to-list 'load-path test-directory t)
   (require 'niwa-session-test-support)
   (require 'niwa-session-seal-test-support)
-  (unless (= niwa-session-seal-threshold (* 2 1024 1024))
-    (error "The sealed variant expects the real 2 MiB threshold"))
   (pcase-let* ((niwa-session-seal-threshold (if (equal variant "sealed")
-                                                niwa-session-seal-threshold
+                                                threshold
                                               most-positive-fixnum))
                (`(,session . ,tempdir) (test-niwa-session-persistence--make-materialized-session))
                (buffer (get-buffer "*test-data-buf*"))
