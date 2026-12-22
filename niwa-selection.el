@@ -519,6 +519,10 @@ boundaries stay where `niwa-selection-project-regions' puts them."
                                                           (list :note (substring-no-properties item)))) items)))))
     (plist-put resolved :record record)
     (plist-put resolved :end limit)
+    ;; Else the projection adds the sealed sources again.
+    (plist-put resolved :covered
+               (+ (niwa-selection-base)
+                  (- limit (niwa-session-artifacts-content-start (current-buffer)))))
     resolved))
 
 (defun niwa-selection--change-items (cursor end)

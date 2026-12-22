@@ -169,7 +169,14 @@
           (should (string-search "Antwort 0" (substring-no-properties
                                               (niwa-session-seal--projection fresh))))
           (should-not (string-search "Frage 0" (substring-no-properties
-                                                (niwa-session-seal--projection fresh)))))))))
+                                                (niwa-session-seal--projection fresh)))))
+        ;; The first edit after a seal applies before its receipt is stored.
+        (let ((edit (niwa-selection-edit (niwa-selection-resolve (point-min) (point-max) nil nil t)
+                                         (list 2 5) (point-max))))
+          (should (niwa-session-seal--same-text-p
+                   (niwa-session-seal--projection (plist-get edit :record))
+                   (substring (niwa-selection-project (point-min) (point-max) edit)
+                              (- (niwa-session-artifacts-content-start (current-buffer)) (point-min))))))))))
 
 (defun test-niwa-session-seal--turns (buffer from to)
   "Append multibyte turns FROM below TO to BUFFER."
