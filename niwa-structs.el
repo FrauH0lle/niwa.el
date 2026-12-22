@@ -807,8 +807,8 @@ the dialogue sources sealed before it and PARTS its `niwa-sealed-part's,
 oldest first.  The newest index carries the facts that readers of the whole
 transcript need from the parts: RECEIPT is the latest working-context
 record, PROJECT non-nil when a projection need was sealed, MAIL the mailbox
-receipt ids and GUIDANCE the delivered (KIND ID VERSION) guidance, both
-newest first, EXECUTIONS the (PART LOGICAL . STUB) execution records newest
+receipts as (PART . ID) and GUIDANCE the delivered (KIND ID VERSION)
+guidance, both newest first, EXECUTIONS the (PART LOGICAL . STUB) execution records newest
 first, SHARED the logical shared-item turn ranges oldest first, CHARS the
 model-visible characters and TASK a child's sealed task heading as
 \(LOGICAL . PATH).

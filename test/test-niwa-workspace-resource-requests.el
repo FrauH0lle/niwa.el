@@ -8,6 +8,9 @@
 (require 'niwa-coordination-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-coordination-test-support"))
+(require 'niwa-session-seal-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-session-seal-test-support"))
 (require 'niwa-chat)
 (require 'niwa-coordination)
 (require 'niwa-execution)
@@ -336,6 +339,49 @@
             (should (string-search "Partial search" result))
             (should-not (string-search "Review 739" result))))
         (should-not scanned)))))
+
+(niwa-deftest niwa-workspace-resource-request-sealed
+  (:doc "A sealed assignment and report read as before the seal, live or saved, from their parts alone"
+   :quiet t)
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (third (niwa--chat-buffer "Bystander" t workspace))
+           (request (niwa-requests-test--call chat "delegate" :action "start" :assignment "Prüfe 739 — 日本"))
+           (link (plist-get request :address))
+           (task (niwa-coordination--live-buffer (plist-get request :task_session))))
+      (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
+      (niwa-requests-test--call task "delegate" :action "report" :state "failed" :summary "Fehler — ü")
+      (niwa-test--await 5 "Report never reached requester" (= 2 (length payloads)))
+      (let ((uncut (niwa-requests-test--call chat "read" :file_path link)))
+        (should (string-search "Prüfe 739 — 日本" uncut))
+        (should (string-search "Fehler — ü" uncut))
+        ;; Two seals each: the mail's part and a newer one that need not be read.
+        (dolist (buffer (list task chat))
+          (with-current-buffer buffer
+            ;; The offline transport never answers, so end the turn here.
+            (let ((inhibit-read-only t) (niwa--current-request nil))
+              (dolist (from '(0 5))
+                (test-niwa-session-seal-executions--turns from (+ from 5))
+                (test-niwa-session-seal-executions--settle niwa--session buffer t)))
+            (should (length= (niwa-selection-sealed-parts) 2))
+            (should-not (cl-some #'cdr (niwa-transcript-audit-facts 'mail)))))
+        (let ((reads niwa-session-seal-reads))
+          (should (equal uncut (niwa-requests-test--call chat "read" :file_path link)))
+          (should (= 2 (- niwa-session-seal-reads reads))))
+        (should-error (niwa-requests-test--call third "read" :file_path link))
+        :doc "a part over the limit stays unavailable, though the tail is not"
+        (let ((niwa-workspace-resource--segment-limit
+               (with-current-buffer task (1- (position-bytes (point-max)))))
+              (part (car (niwa-selection-sealed-parts task))))
+          (should (> (- (niwa-sealed-part-end part) (niwa-sealed-part-begin part))
+                     niwa-workspace-resource--segment-limit))
+          (should (string-search "Assignment: unavailable" (niwa-requests-test--call chat "read" :file_path link))))
+        :doc "a closed holder's part is read from its publication"
+        (let (kill-buffer-query-functions) (kill-buffer task))
+        (test-niwa-session-seal--forget)
+        (let ((reads niwa-session-seal-reads))
+          (should (equal uncut (niwa-requests-test--call chat "read" :file_path link)))
+          (should (= 2 (- niwa-session-seal-reads reads))))))))
 
 (niwa-deftest niwa-workspace-resource-request-collision
   (:doc "A colliding unread ID cannot override a consumed delivery" :quiet t)

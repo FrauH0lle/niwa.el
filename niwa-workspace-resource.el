@@ -30,8 +30,9 @@
 
 ;; `niwa-history-search'
 (declare-function niwa-history-search-inherited-end "niwa-history-search" ())
-(declare-function niwa-history-search-restore-artifact "niwa-history-search" (publication logical))
+(autoload 'niwa-history-search--bytes "niwa-history-search")
 (autoload 'niwa-history-search--observed-root "niwa-history-search")
+(autoload 'niwa-history-search--restore "niwa-history-search")
 (autoload 'niwa-history-search-fork-origin "niwa-history-search")
 
 ;; `niwa-outbox-resource'
@@ -44,6 +45,13 @@
 ;; `niwa-session-codec'
 (declare-function niwa-session-codec-progress "niwa-session-codec" (source family))
 (autoload 'niwa-session-codec-progress "niwa-session-codec")
+
+;; `niwa-selection'
+(autoload 'niwa-selection-find-in-parts "niwa-selection")
+
+;; `niwa-session-seal'
+(declare-function niwa-session-seal-restore "niwa-session-seal" (session &optional segment))
+(autoload 'niwa-session-seal-restore "niwa-session-seal")
 
 ;; `niwa-tool-exec'
 (autoload 'niwa-tool-exec--execution-facts-xml "niwa-tool-exec")
@@ -525,10 +533,35 @@ Omit result links under LIMITED inspection."
               (format "  report destination: %s" destination) "")))
 
 (defconst niwa-workspace-resource--segment-limit (* 2 1024 1024)
-  "Maximum transcript bytes per segment for private request inspection.")
+  "Maximum bytes per transcript file read for private request inspection.
+A file is a segment's live tail or one of its sealed parts.")
 
 (defun niwa-workspace-resource--received (mail-id type sender task id segment)
   "Read delivery of MAIL-ID for TYPE, SENDER, TASK and request ID in SEGMENT.
+The current buffer holds the segment's live tail.  Of its sealed parts, read
+only those holding the mail's receipt.  Return `:invalid' for a second
+delivery, and nil for none."
+  (let ((holders (cl-loop for (part . receipt) in (and niwa-selection-sealed
+                                                       (niwa-sealed-frame-mail niwa-selection-sealed))
+                          when (equal receipt mail-id) collect part))
+        found)
+    (cl-flet ((collect (&rest _)
+                (when-let* ((body (niwa-workspace-resource--delivery mail-id type sender task id segment)))
+                  (push body found))
+                nil))
+      (collect)
+      (dolist (number holders)
+        (let ((part (nth (1- number) (niwa-selection-sealed-parts))))
+          ;; A character takes at least one byte, so this needs no read.
+          (when (> (- (niwa-sealed-part-end part) (niwa-sealed-part-begin part))
+                   niwa-workspace-resource--segment-limit)
+            (error "Oversized request evidence"))))
+      (when holders (niwa-selection-find-in-parts #'collect holders)))
+    (if (cdr found) :invalid (car found))))
+
+(defun niwa-workspace-resource--delivery (mail-id type sender task id segment)
+  "Read MAIL-ID's delivery in the current file of SEGMENT, a tail or part.
+TYPE, SENDER, TASK and ID are as for `niwa-workspace-resource--received'.
 Only accept a unique trusted receipt adjacent to the exact message envelope."
   (save-excursion
     (save-restriction
@@ -536,13 +569,11 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
       (when (> (1- (position-bytes (point-max))) niwa-workspace-resource--segment-limit)
         (error "Oversized request evidence"))
       (let ((starts (cl-loop for (receipt . start) in (niwa-transcript-audit-facts 'mail)
-                             when (equal receipt mail-id) collect start))
+                             when (and start (equal receipt mail-id)) collect start))
             (case-fold-search nil)
             matches)
-        ;; Parts would exceed the bound; a sealed segment outgrew it.
-        (when (memq nil starts) (error "Oversized request evidence"))
         ;; The first seal of a segment takes its whole inherited copy.
-        (when (and (> segment 1) (not niwa-selection-sealed))
+        (when (and (> segment 1) (zerop (niwa-selection-base)))
           (narrow-to-region (niwa-history-search-inherited-end) (point-max)))
         (setq matches (cl-remove-if (lambda (start) (< start (point-min))) starts))
         (when matches
@@ -567,14 +598,17 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
               :invalid)))))))
 
 (defun niwa-workspace-resource--restore (publication number)
-  "Restore bounded segment NUMBER from the holder's verified PUBLICATION."
+  "Restore bounded segment NUMBER's tail from the holder's verified PUBLICATION.
+Its sealed parts stay unread behind the buffer's sealed frame."
   (let* ((name (format "segment-%04d.chat.org" number))
          (entry (cdr (assoc name (plist-get publication :artifacts))))
          (file (plist-get entry :published)))
     (unless (and (plist-get entry :sha256)
                  (<= (file-attribute-size (file-attributes file)) niwa-workspace-resource--segment-limit))
       (error "Request evidence unavailable"))
-    (niwa-history-search-restore-artifact publication name)))
+    (niwa-history-search--restore (niwa-history-search--bytes publication name))
+    (setq-local niwa--session (niwa-session--create :save-path (file-name-directory file) :publication publication))
+    (niwa-session-seal-restore niwa--session number)))
 
 (defun niwa-workspace-resource--mail (session row type allowed)
   "Return retained TYPE evidence of SESSION's request ROW within ALLOWED roots."

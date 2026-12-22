@@ -347,14 +347,16 @@ TASK marks the first owned child prompt after inherited material."
                          (number-sequence (1+ count) (+ sealed (length sources))))))
     resolved))
 
-(defun niwa-selection-find-in-parts (function)
+(defun niwa-selection-find-in-parts (function &optional numbers)
   "Return FUNCTION's first non-nil value for a sealed part, newest first.
 Call it with each `niwa-sealed-part' in a copy of that part.  A miss reads
-every part, so only explicit lookups and compaction may ask."
+every part, or those with NUMBERS, so only explicit lookups and compaction
+may ask."
   (cl-loop for (part . older) on (reverse (niwa-selection-sealed-parts))
-           thereis (niwa-selection--in-part
-                    part (if older (niwa-sealed-part-count (car older)) 0)
-                    (lambda () (funcall function part)))))
+           thereis (and (or (not numbers) (memql (1+ (length older)) numbers))
+                        (niwa-selection--in-part
+                         part (if older (niwa-sealed-part-count (car older)) 0)
+                         (lambda () (funcall function part))))))
 
 (defun niwa-selection--sealed-prefix (resolved)
   "Return (TEXTS . REST) for RESOLVED's sealed sources.

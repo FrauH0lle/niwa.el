@@ -119,7 +119,9 @@ isolation: existing file permissions can expose the raw route and open progress.
 
 Collection grep searches the newest 20 visible requests; use an exact ID for
 older work. Body lookup checks committed mail and the holder's last four
-transcript segments (up to 2 MiB each), subject to the caller's Inbox scope.
+transcript segments, subject to the caller's Inbox scope. In a segment with
+sealed parts it reads the live tail and only the part holding the mail, each up
+to 2 MiB.
 Missing, ambiguous, invalid or oversized evidence shows as unavailable and
 grep labels the search partial. Before delivering matches, grep rechecks the
 original participants and Inbox access. An unreadable or malformed request

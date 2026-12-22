@@ -299,7 +299,7 @@
     (org-mode)
     (insert ":PROPERTIES:\n:END:\n\nHallo\n")
     (insert (niwa--format-hook-audit-record '(:type mailbox-receipt :id "request:r")))
-    (setq-local niwa-selection-sealed (niwa-sealed-frame-create :base 10 :mail '("request:r")))
+    (setq-local niwa-selection-sealed (niwa-sealed-frame-create :base 10 :mail '((1 . "request:r"))))
     (should-error (niwa-workspace-resource--received "request:r" 'REQUEST "s" "t" "r" 1))))
 
 (defun test-niwa-session-seal-facts--item-turns ()

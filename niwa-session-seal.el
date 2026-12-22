@@ -225,6 +225,7 @@ Read in one pass: looking up each row by id would search from the start."
 (defun niwa-session-seal--facts (frame part start end)
   "Return FRAME's facts extended by audit records from START to END, as a plist.
 PART numbers the sealed part that will hold them.  Lists are newest first.
+A mailbox receipt is (PART . ID).
 Execution records and tool rows with an execution keep only (PART LOGICAL
 . IDENTITY): their payload can be large, and only explicit lookups need it.
 An execution nested in such a row or record has an identity of type `nested'.
@@ -249,7 +250,7 @@ Shared-item turn ranges are logical and oldest first."
         (pcase (plist-get record :type)
           ('working-context (setq receipt record))
           ((or 'transformed-dispatch 'inherited-note) (setq project t))
-          ('mailbox-receipt (push (plist-get record :id) mail))
+          ('mailbox-receipt (push (cons part (plist-get record :id)) mail))
           ('reply-guidance
            (push (list 'reply-guidance (plist-get record :connection) (plist-get record :version))
                  guidance))

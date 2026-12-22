@@ -527,7 +527,7 @@ hold a match."
   (let ((frame niwa-selection-sealed))
     (pcase kind
       ('mail
-       (nconc (mapcar #'list (and frame (reverse (niwa-sealed-frame-mail frame))))
+       (nconc (cl-loop for (_ . id) in (and frame (reverse (niwa-sealed-frame-mail frame))) collect (list id))
               (cl-loop for span in (niwa-transcript-audit-buffer-spans 'mailbox-receipt)
                        collect (cons (plist-get (plist-get span :record) :id) (plist-get span :start)))))
       ('guidance
