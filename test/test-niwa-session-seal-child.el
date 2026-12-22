@@ -21,6 +21,8 @@
 (require 'niwa-agent-runtime)
 (require 'niwa-session-seal)
 (require 'niwa-claude-code-history)
+(require 'niwa-collaboration-agent)
+(require 'niwa-collaboration-projection)
 (require 'niwa-compact-target)
 (require 'niwa-session-fork)
 (require 'niwa-session-artifacts)
@@ -189,6 +191,49 @@ A sealed resolution lists only its tail's sources."
                           projection (test-niwa-session-seal-child--projection)))
                  (should (equal history (niwa-agent-conversation-project-history restored))))
              (kill-buffer restored))))))))
+
+(niwa-deftest niwa-session-seal-child-browser (:quiet t)
+  ,test
+  (test)
+  :doc "a room shows a sealed child's uncut records, reading each part once"
+  (test-niwa-session-seal-child--with-agent
+   (lambda (session parent child inv)
+     (let* ((path (niwa-agent-invocation-path inv))
+            (room (list :session session :data-buffer parent))
+            (fetch (lambda (&optional segment)
+                     (niwa-collaboration--agent-fetch-records room child path segment)))
+            (uncut (funcall fetch)))
+       (should (cl-find "Frage 1 ü" uncut :key (lambda (r) (plist-get r :text)) :test #'equal))
+       (should (niwa-session-seal-settled-child inv))
+       (should (equal uncut (funcall fetch)))
+       (let ((reads niwa-session-seal-reads))
+         (should (equal uncut (funcall fetch)))
+         (should (= reads niwa-session-seal-reads)))
+       :doc "a second part and a cold reopen keep them"
+       (test-niwa-session-seal-child--turns child 4 8)
+       (test-niwa-session-seal-child--save inv)
+       (let ((grown (funcall fetch)))
+         (should (niwa-session-seal-settled-child inv))
+         (should (equal grown (funcall fetch)))
+         (let ((restored (niwa-agent-conversation-hydrate
+                          (copy-sequence inv) parent (test-niwa-session-seal-child--path inv) t))
+               (reads niwa-session-seal-reads))
+           (unwind-protect
+               (progn
+                 ;; The fixture's child buffer was not made in its directory.
+                 (with-current-buffer restored
+                   (setq default-directory (buffer-local-value 'default-directory child)))
+                 (should (equal grown (niwa-collaboration--agent-fetch-records room restored path nil)))
+                 ;; Only the tail is new to the room.
+                 (should (= reads niwa-session-seal-reads)))
+             (kill-buffer restored)))
+         :doc "compaction archives the sealed records and drops the child's cache"
+         (with-current-buffer child
+           (niwa-compact-target-call (niwa-compact-target-agent-target inv) :apply "Zusammenfassung — ü" nil nil nil))
+         (funcall fetch)
+         (should-not (assoc path (plist-get room :agent-caches)))
+         (should (equal (mapcar (lambda (r) (plist-get r :text)) grown)
+                        (mapcar (lambda (r) (plist-get r :text)) (funcall fetch 1)))))))))
 
 (niwa-deftest niwa-session-seal-child-skip (:quiet t)
   ,test

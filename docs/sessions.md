@@ -699,6 +699,13 @@ delay a seal. A running execution or agent does: its row still changes, so its t
 later one stay in the tail until it settles. When a settled agent runs again, its sealed start row keeps the
 status it had, as in an older segment.
 
+A collaboration room projects the whole logical transcript. Each sealed part is read and projected once per room and
+cached by its SHA-256; entries whose part leaves the frame are dropped. Occurrence numbering, execution
+deduplication, scopes, attribution and activity groups carry across parts, so record identities do not
+change when a seal commits. A publish rechecks live inputs, such as artifact files and late completions,
+without reading a part, and rereads a part only when such a change needs its text. A sealed child's
+transcript is cached the same way for each room. Explicit result and source lookups may read parts.
+
 A retained child seals the same way after a settled turn, with the same
 threshold, cut, verification, skip reporting and one-batch publication. Its
 parts belong to the child's conversation epoch:
@@ -2973,7 +2980,19 @@ The `v0.14.0` step seeds `:ancestor-checkout-roots` from the saved
 It records `:canonical-working-directory` only for a local session whose
 directory lies inside the saved workspace root and whose checkout still
 exists; otherwise the field stays absent.
-It indexes each retained publication, verifies each old
+
+The step also seals the authoritative head's current root segment when its file
+exceeds `niwa-session-seal-threshold`, with the same cut and verification as a
+live seal. It writes the part, index, tail and sidecar as new files and changes
+only the head manifest, so older manifests keep the uncut segment. The files
+are read back and compared with the uncut transcript first; on a refusal or
+difference the session migrates unsealed and the report names the reason. The
+report gives the sealing time per session and in total, and warns when the
+turns kept in the tail still exceed the threshold. Sealing expires old
+citations of the active segment, as a later save would. Retained children are
+not sealed here; they seal at their next settled turn.
+
+The step indexes each retained publication, verifies each old
 working-context edit against that conversation's tool groups, merges native
 and gptel choices in transcript order and converts the hidden records into
 source selections. Before the verified task heading of a retained child,

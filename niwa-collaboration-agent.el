@@ -61,6 +61,8 @@
                   (data-buffer &optional completion-buffer completions cache own-path))
 (declare-function niwa-collaboration--forwarded-execution
                   "niwa-collaboration-projection" (segment &optional events))
+(declare-function niwa-collaboration--projection-cache-create
+                  "niwa-collaboration-projection" (&rest slots))
 (declare-function niwa-collaboration--reuse-record-ids
                   "niwa-collaboration-projection" (old new))
 (declare-function niwa-collaboration--truncate-bytes
@@ -68,6 +70,8 @@
 (autoload 'niwa-collaboration--canonical-records
   "niwa-collaboration-projection")
 (autoload 'niwa-collaboration--forwarded-execution
+  "niwa-collaboration-projection")
+(autoload 'niwa-collaboration--projection-cache-create
   "niwa-collaboration-projection")
 (autoload 'niwa-collaboration--reuse-record-ids
   "niwa-collaboration-projection")
@@ -99,6 +103,7 @@
                   "niwa-collaboration-transport" (transport peer frame))
 
 ;; `niwa-structs'
+(declare-function niwa-selection-sealed-parts "niwa-structs" (&optional buffer))
 (declare-function niwa-session-agent-registry "niwa-structs" (session))
 (declare-function niwa-session-output-bindings "niwa-structs" (session))
 (declare-function niwa-session-save-path "niwa-structs" (session))
@@ -255,6 +260,21 @@ A failure is remembered, so later guest polls are refused, not retried."
         (dolist (entry ready)
           (funcall (plist-get entry :resume)))))))
 
+(defun niwa-collaboration--agent-cache (room buffer path)
+  "Return ROOM's projection cache for PATH's live BUFFER while it is sealed.
+A viewer polls a child's transcript, and each poll would read every sealed
+part again.  An unsealed child keeps none."
+  (let* ((caches (plist-get room :agent-caches))
+         (known (assoc path caches)))
+    (cond
+     ((not (niwa-selection-sealed-parts buffer))
+      (when known (plist-put room :agent-caches (remq known caches)))
+      nil)
+     (known (cdr known))
+     (t (let ((cache (niwa-collaboration--projection-cache-create)))
+          (plist-put room :agent-caches (cons (cons path cache) caches))
+          cache)))))
+
 (defun niwa-collaboration--agent-fetch-records (room live-buffer path segment)
   "Project PATH's LIVE-BUFFER or child archive SEGMENT for ROOM.
 SEGMENT is nil for the current transcript.  Archive buffers are disposable;
@@ -292,7 +312,9 @@ only canonical child descriptors can select them, never root history."
                  (plist-put copy :id
                             (format "agent-history-%d-%s" segment (plist-get copy :id))))
                copy))
-           (niwa-collaboration--canonical-records buffer nil nil nil path)))
+           (niwa-collaboration--canonical-records
+            buffer nil nil
+            (unless segment (niwa-collaboration--agent-cache room buffer path)) path)))
       (when (and segment (buffer-live-p buffer) (not (eq buffer live-buffer)))
         (kill-buffer buffer)))))
 

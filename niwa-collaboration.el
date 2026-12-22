@@ -1808,9 +1808,10 @@ Runs from a buffer-local hook, so the current buffer names the room."
                          :presentation nil
                          :identity-fixed t
                          :call-key call-key
+                         ;; A marker, as a seal moves the text it follows.
                          :baseline-buffer-end
                          (with-current-buffer (plist-get room :data-buffer)
-                           (point-max))
+                           (point-max-marker))
                          :baseline-tool-count
                          (length (niwa-collaboration--tool-records canonical))
                          :baseline-record-count (length canonical)

@@ -6,8 +6,8 @@ Status: accepted
 
 ## Draft revision for review: page the original conversation
 
-**Reader paging and root and agent sealing implemented; browser part
-projection and offline migration not implemented.**
+**Reader paging, root and agent sealing, browser projection of sealed parts
+and offline sealing of the current root segment implemented.**
 The reader uses the existing displayed data buffer and the parser, single view
 writer, disclosure ownership and reader preservation in the
 [current decision](#current-decision).
@@ -97,7 +97,7 @@ the frame records its logical offset for readers that start at the task.
 Compaction archives the tail after the epoch's parts and republishes the
 live transcript uncut as the next epoch in one batch, so the head never
 holds a tail without its parts; the next epoch starts unsealed. The browser
-projection of sealed parts is not implemented yet. Full archive
+projects each sealed part once per room and does not page history. Full archive
 disk usage and session-wide registry and manifest metadata still grow. This is
 not a constant bound on total session size.
 
@@ -150,9 +150,10 @@ reader. Back to bottom, search, citations and jumps load the target range.
 Real archive boundaries retain explicit inspection. Root and agent inspectors share the renderer; browser
 readers navigate the same canonical coordinates independently of Emacs.
 
-**Storage migration and verification (not implemented).** Build page indexes for saved conversations
-offline, preserving existing summary boundaries, role proofs and citations.
-Check paged order against uncut controls across cold reopen, local and TRAMP
+**Storage migration and verification.** The `v0.14.0` migration seals an oversized current root
+segment offline with the live cut and verification, preserving summary boundaries and role proofs. A
+segment that fails the verification stays uncut and is reported. Retained children seal at their next
+settled turn. The acceptance checks are: check paged order against uncut controls across cold reopen, local and TRAMP
 takeover, Fork, Rewind, Redo, Save As and cleanup. Interrupt cuts with pending
 mail, execution settlement and publication failure. Exercise split readers,
 reverse scrolling during preparation, streaming, resizing and drag selection

@@ -22,7 +22,9 @@
                            "niwa-roster-test-support"))
 (require 'niwa-session-artifacts)
 (require 'niwa-session-durability)
+(require 'niwa-session-persistence)
 (require 'niwa-session-rewind)
+(require 'niwa-session-seal)
 (require 'niwa-view-history)
 (require 'niwa-view-markdown)
 (require 'niwa-workspace-inbox)
@@ -33,6 +35,9 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-session-test-support"))
 (require 'niwa-workspace-schedule)
+(require 'niwa-session-seal-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-session-seal-test-support"))
 ;; Name the source: stale bytecode beside the script would otherwise shadow the
 ;; converter under test.
 (require 'niwa-migrate-session
@@ -393,6 +398,252 @@ Native auto-compaction can still occur."))
   (niwa-migration-test--backfill 'unknown)
   :doc "refuse offsets inside rewritten receipts"
   (niwa-migration-test--backfill 'interior))
+
+(defun niwa-migration-test--seal-source ()
+  "Return (SESSION-DIRECTORY WORKSPACE . TEMPDIR) of a closed v0.13.0 session.
+Its real saves publish one head per multibyte turn, with fork points and an
+old working-context edit.  An older manifest names the head's exact files."
+  (pcase-let* ((`(,session . ,tempdir) (test-niwa-session-persistence--make-materialized-session))
+               (directory (directory-file-name (niwa-session-save-path session)))
+               (buf (get-buffer "*test-data-buf*"))
+               (niwa-session-seal-threshold most-positive-fixnum))
+    (with-current-buffer buf
+      (setq-local niwa--session session)
+      ;; `gptel-mode' persists the bounds from this hook in a chat buffer.
+      (add-hook 'before-save-hook #'niwa-session-artifacts-stabilize-gptel-bounds nil t)
+      (delete-region (niwa-session-artifacts-content-start buf) (point-max))
+      (dotimes (i 6)
+        (goto-char (point-max))
+        (insert (format "Frage %d — ü日本\n" i)
+                (propertize (format "Antwort %d — ä語 %s\n" i (make-string (- 2000 (* 300 i)) ?ö))
+                            'gptel 'response))
+        (when (= i 1) (niwa-migration-test--old-edit 'working-context "first" '(("Notiz — 要約"))))
+        (niwa-session-artifacts-save session buf t))
+      (setf (niwa-session-external-conversations session)
+            (list (list "root" :engine 'claude-code :state 'ready :host "host" :directory "/tmp/" :id "native"
+                        :input-boundary
+                        (cons 1 (- (save-excursion (goto-char (point-max)) (search-backward "Antwort 5"))
+                                   (niwa-session-artifacts-content-start buf))))))
+      (niwa-session-artifacts-save session buf t))
+    (let ((head (niwa-session-publication-valid-head-p
+                 (niwa-session-durability-publication-head directory)))
+          (relative (niwa-session-durability-publication-head directory))
+          (workspace (niwa-session-workspace session)) sidecars)
+      (should head)
+      (test-niwa-session-persistence--release-and-kill buf session)
+      ;; Spell every retained generation as v0.13.0 published it.
+      (dolist (file (directory-files-recursively (file-name-concat directory ".publications") "\\`manifest\\.eld\\'"))
+        (let ((manifest (niwa-migrate-session--read file)))
+          (dolist (entry (plist-get manifest :artifacts))
+            (cl-remf (cdr entry) :range)
+            (when (equal (car entry) "session.meta.eld")
+              (let ((path (file-name-concat directory (plist-get (cdr entry) :published))))
+                (unless (member path sidecars)
+                  (push path sidecars)
+                  (let ((data (niwa-migrate-session--read path)))
+                    (dolist (key '(:source-index :ancestor-checkout-roots :canonical-working-directory))
+                      (cl-remf data key))
+                    (niwa-migrate-session--write path (plist-put data :version "v0.13.0"))))
+                (setf (plist-get (cdr entry) :sha256) (niwa-migrate-session--hash path)))))
+          (niwa-migrate-session--write file manifest)))
+      (let ((twin (file-name-concat directory ".publications/generation-00000000000000000000/manifest.eld")))
+        (make-directory (file-name-directory twin))
+        (copy-file (file-name-concat directory relative) twin))
+      (cons directory (cons workspace tempdir)))))
+
+(defun niwa-migration-test--seal-run (directory threshold)
+  "Migrate a copy of DIRECTORY with sealing THRESHOLD in place of the original.
+Return (REPORT . TREE) and leave the migrated session at DIRECTORY."
+  (let* ((niwa-session-seal-threshold threshold)
+         (report (cdar (niwa-migrate-sessions directory))))
+    (should (equal '(migrated nil) (list (plist-get report :status) (plist-get report :reason))))
+    (cons report (niwa-migration-test--tree directory))))
+
+(defmacro niwa-migration-test--with-seal (&rest body)
+  "Run BODY with a v0.13.0 seal fixture at `directory' and its control.
+`control' is the (REPORT . TREE) of an unsealed migration, `reset' puts the
+original back at `directory', and `size' is the converted segment's size."
+  (declare (indent 0) (debug t))
+  `(pcase-let* ((`(,directory ,workspace . ,tempdir) (niwa-migration-test--seal-source))
+                (original (file-name-concat tempdir "original")))
+     (ignore workspace)
+     (unwind-protect
+         (cl-flet ((reset ()
+                     (delete-directory directory t)
+                     (copy-directory original directory t t t)))
+           (copy-directory directory original t t t)
+           (let* ((control (niwa-migration-test--seal-run directory most-positive-fixnum))
+                  (size (plist-get (niwa-migration-test--seal-entry directory "segment-0001.chat.org") :size)))
+             (ignore control size)
+             ,@body))
+       (test-niwa-session-persistence--cleanup tempdir))))
+
+(defun niwa-migration-test--seal-entry (directory name &optional head)
+  "Return NAME's manifest properties at HEAD of DIRECTORY, with its file :size."
+  (when-let* ((entry (cdr (assoc name (plist-get (niwa-session-publication-read directory head) :artifacts)))))
+    (append (list :size (file-attribute-size (file-attributes (plist-get entry :published)))) entry)))
+
+(defun niwa-migration-test--seal-prompts (session)
+  "Return SESSION's prompts with the texts their positions name in their files."
+  (dolist (prompt (cdr (assoc 1 (niwa-session-prompt-index session))))
+    (should (eq (and (plist-get prompt :part) t)
+                (< (plist-get prompt :turn)
+                   (plist-get (cl-find-if-not (lambda (p) (plist-get p :part))
+                                              (cdr (assoc 1 (niwa-session-prompt-index session)))) :turn)))))
+  (cl-loop for prompt in (cdr (assoc 1 (niwa-session-prompt-index session)))
+           for text = (if-let* ((name (plist-get prompt :part)))
+                          (niwa-session-seal-part-text
+                           (cl-find name (niwa-selection-sealed-parts)
+                                    :key #'niwa-sealed-part-logical :test #'equal))
+                        (buffer-string))
+           for at = (1- (plist-get prompt :pos)) for cutoff = (1- (plist-get prompt :transcript-cutoff))
+           collect (list (cl-loop for (key value) on prompt by #'cddr
+                                  unless (memq key '(:pos :transcript-cutoff :part)) append (list key value))
+                         (substring-no-properties text at (+ at 12))
+                         (substring-no-properties text (- cutoff 80) cutoff))))
+
+(defun niwa-migration-test--seal-view (directory workspace)
+  "Reopen DIRECTORY in WORKSPACE through the real restore path and describe it.
+Return a plist of what readers of the whole conversation get."
+  (let ((niwa-session-seal--cache nil) restored)
+    (unwind-protect
+        (progn
+          (setq restored (niwa-session-persistence-restore directory nil nil workspace))
+          (with-current-buffer restored
+            (setq-local gptel-backend (gptel--make-openai) gptel-model 'fixture)
+            (let* ((resolved (niwa-working-context-resolve))
+                   (publication (niwa-session-publication niwa--session))
+                   (draft (point-max)))
+              (list :parts (length (niwa-selection-sealed-parts))
+                    :wire (test-niwa-seal-request--wire)
+                    :seed (prin1-to-string (niwa-claude-code-history-content niwa--session nil (point-max)))
+                    :record (plist-get resolved :record)
+                    :projection (substring-no-properties
+                                 (niwa-session-seal--projection (plist-get resolved :record)))
+                    :prompts (niwa-migration-test--seal-prompts niwa--session)
+                    :history (with-temp-buffer
+                               (niwa-history-search-restore-artifact publication "segment-0001.chat.org")
+                               (niwa-agent-conversation-project-history (current-buffer)))
+                    :draft-state (progn
+                                   (niwa-engine-record-history-edit draft draft)
+                                   (plist-get (cdar (niwa-session-external-conversations niwa--session)) :state))
+                    :input-state (progn
+                                   (goto-char (point-max))
+                                   (search-backward "Frage 5")
+                                   (remove-text-properties (point) (point-max) '(gptel nil))
+                                   (niwa-engine-record-history-edit (point) (point))
+                                   (plist-get (cdar (niwa-session-external-conversations niwa--session)) :state))))))
+      (test-niwa-session-persistence--release-and-kill
+       restored (and (buffer-live-p restored) (buffer-local-value 'niwa--session restored))))))
+
+(niwa-deftest niwa-migrate-session--v0.13.0-seal (:quiet t)
+  ,test
+  (test)
+  :doc "a sealed head reopens like the uncut control and leaves older manifests alone"
+  (niwa-migration-test--with-seal
+    (let ((uncut (niwa-migration-test--seal-view directory workspace)) sealed)
+      (reset)
+      (let* ((result (niwa-migration-test--seal-run directory (1- size)))
+             (head (niwa-session-durability-publication-head directory))
+             (part (niwa-migration-test--seal-entry directory "segment-0001.p0001.sealed.org"))
+             (tail (niwa-migration-test--seal-entry directory "segment-0001.chat.org")))
+        (should (numberp (plist-get (car result) :seal-seconds)))
+        (should-not (plist-get (car result) :unsealed))
+        (should-not (plist-get (car result) :oversized-tail))
+        (should-not (plist-member (car control) :seal-seconds))
+        (should part)
+        (should (niwa-migration-test--seal-entry directory "segment-0001.p0001.index.eld"))
+        (should (< 0 (plist-get (plist-get part :range) :end)))
+        (should (equal (plist-get (plist-get part :range) :end) (plist-get (plist-get tail :range) :begin)))
+        ;; Only the head manifest changes; every other migrated file keeps its bytes.
+        (dolist (file (cdr control))
+          (unless (equal (car file) head)
+            (should (equal file (assoc (car file) (cdr result))))))
+        (let ((older 0))
+          (dolist (file (cdr result))
+            (when (and (string-suffix-p "/manifest.eld" (car file)) (not (equal head (car file))))
+              (cl-incf older)
+              (should-not (niwa-migration-test--seal-entry directory "segment-0001.p0001.sealed.org" (car file)))
+              (with-temp-buffer
+                (niwa-history-search-restore-artifact
+                 (niwa-session-publication-read directory (car file)) "segment-0001.chat.org")
+                (should (string-search "Frage 0" (buffer-string))))))
+          (should (> older 1))))
+      (setq sealed (niwa-migration-test--seal-view directory workspace))
+      (should (equal '(0 1) (list (plist-get uncut :parts) (plist-get sealed :parts))))
+      (should (string-search "Notiz — 要約" (decode-coding-string (plist-get uncut :wire) 'utf-8)))
+      (should (equal '(ready diverged) (list (plist-get uncut :draft-state) (plist-get uncut :input-state))))
+      (cl-loop for (key value) on uncut by #'cddr
+               unless (eq key :parts)
+               do (ert-info ((format "%s" key)) (should (equal value (plist-get sealed key)))))))
+
+  :doc "a segment at the threshold migrates byte for byte as before"
+  (niwa-migration-test--with-seal
+    (reset)
+    (let ((result (niwa-migration-test--seal-run directory size)))
+      (should-not (plist-member (car result) :seal-seconds))
+      (should (equal (cdr control) (cdr result)))))
+
+  :doc "preserved turns above the threshold stay in the tail and are reported"
+  (niwa-migration-test--with-seal
+    (reset)
+    (let ((report (car (niwa-migration-test--seal-run directory 10))))
+      (should (equal (plist-get report :oversized-tail)
+                     (plist-get (niwa-migration-test--seal-entry directory "segment-0001.chat.org") :size)))))
+
+  :doc "a refusal, a mismatch in the written files or an error leaves the session unsealed but migrated"
+  (niwa-migration-test--with-seal
+    (dolist (fault '(refused index part))
+      (ert-info ((format "%s" fault))
+        (reset)
+        (let* ((index (symbol-function 'niwa-session-seal--index-text))
+               (prepare (symbol-function 'niwa-session-seal-prepare))
+               (result
+                (cl-letf (((symbol-function 'niwa-session-seal-prepare)
+                           (lambda (&rest args)
+                             (if (eq fault 'refused) "forced mismatch"
+                               (let ((plan (apply prepare args)))
+                                 (when (eq fault 'part)
+                                   ;; Same length, other text: only the comparison can see it.
+                                   (let ((text (string-replace "Frage 0" "Frage 9" (plist-get plan :part))))
+                                     (plist-put plan :part text)
+                                     (setf (niwa-sealed-part-sha256 (plist-get plan :entry))
+                                           (secure-hash 'sha256 (encode-coding-string text 'utf-8-unix)))))
+                                 plan))))
+                          ((symbol-function 'niwa-session-seal--index-text)
+                           (lambda (&rest args)
+                             (if (eq fault 'index) "(:version 1 :parts nil)" (apply index args)))))
+                  (niwa-migration-test--seal-run directory 10))))
+          (should (stringp (plist-get (car result) :unsealed)))
+          (when (eq fault 'refused) (should (equal "forced mismatch" (plist-get (car result) :unsealed))))
+          (should (equal (cdr control) (cdr result)))))))
+
+  :doc "the command line reports each session's sealing time, reason and the total"
+  (niwa-migration-test--with-seal
+    (reset)
+    (let ((sealed (niwa-migration-test--cli directory '(setq niwa-session-seal-threshold 10))))
+      (should (zerop (car sealed)))
+      (should (string-match-p "MIGRATED (.*; sealed in [0-9.]+ s; WARNING: [0-9]+ bytes stay in the live segment)" (cdr sealed)))
+      (should (string-match-p "^Sealing took [0-9.]+ s in total\\.$" (cdr sealed))))
+    (reset)
+    (let ((refused (niwa-migration-test--cli
+                    directory '(progn (setq niwa-session-seal-threshold 10)
+                                      (advice-add 'niwa-session-seal-prepare :override
+                                                  (lambda (&rest _) "forced mismatch"))))))
+      (should (zerop (car refused)))
+      (should (string-match-p "; WARNING: left unsealed after [0-9.]+ s: forced mismatch)" (cdr refused))))
+    (reset)
+    (should-not (string-match-p "[Ss]eal" (cdr (niwa-migration-test--cli directory)))))
+
+  :doc "an interruption after the parts are written leaves the source untouched"
+  (niwa-migration-test--with-seal
+    (reset)
+    (let ((before (niwa-migration-test--tree directory)))
+      (should (= 71 (car (niwa-migration-test--cli
+                          directory '(progn (setq niwa-session-seal-threshold 10)
+                                            (advice-add 'niwa-session-seal-restore :before
+                                                        (lambda (&rest _) (kill-emacs 71))))))))
+      (should (equal before (niwa-migration-test--tree directory))))))
 
 (niwa-deftest niwa-session-codec-validate-current-sidecar/epoch (:quiet t)
   (niwa-migration-test--with-source niwa-session-codec-format-version

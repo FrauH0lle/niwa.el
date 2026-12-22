@@ -925,6 +925,12 @@ repeatability evidence live in
 [`benchmark/profiler-optimization-results.md`](https://github.com/FrauH0lle/niwa.el/blob/master/benchmark/profiler-optimization-results.md).
 ERT covers counter arithmetic and path guards, not absolute budgets.
 
+### Sealed transcript report
+
+`python benchmark/seal_bench.py` compares sealing at the 2 MiB threshold with an unsealed control over a
+synthetic multibyte transcript; `--counts-only` reports bytes, counts and sizes without timings. It
+counts local file operations, not remote round trips.
+
 ### Minimal-edit twin report
 
 ```bash

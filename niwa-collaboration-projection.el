@@ -27,6 +27,10 @@
 (declare-function niwa-session-artifacts-fork-point-spans
                   "niwa-session-artifacts" (buffer))
 (autoload 'niwa-session-artifacts-fork-point-spans "niwa-session-artifacts")
+(autoload 'niwa-session-artifacts-content-start "niwa-prompt-index")
+
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-part-text "niwa-session-seal")
 
 ;; `niwa-session-durability'
 (declare-function niwa-session-durability-lease-owned-p
@@ -57,6 +61,8 @@
 
 (require 'niwa-activity-group)
 (require 'niwa-collaboration-artifact-projection)
+(require 'niwa-selection-address)
+(require 'niwa-structs)
 (require 'xml)
 (require 'niwa-shared-conversation)
 (require 'niwa-tool-registry)
@@ -251,10 +257,13 @@ an artifact only by its record id, never by a filesystem path."
 An entry is reused only while its source characters and text properties,
 the projection context, and every live lookup it made are unchanged, so a
 retained projection equals a full one.  A segment's projection may
-therefore read only its source text, that context and observed lookups."
+therefore read only its source text, that context and observed lookups.
+PARTS maps the SHA-256 of each sealed part to its (SCAN . ENTRIES), so a
+part is read once: SCAN is its `niwa-collaboration--projection-scan'."
   context tick bounds segments
   (transcript (niwa-transcript-cache-create))
-  (entries (make-hash-table :test #'equal)))
+  (entries (make-hash-table :test #'equal))
+  (parts (make-hash-table :test #'equal)))
 
 (defvar niwa-collaboration--observed nil
   "Cell whose car collects one segment's live lookups, or nil.")
@@ -268,13 +277,19 @@ that is not `equal' to the one it was projected from."
       (push (list function args value) (car niwa-collaboration--observed)))
     value))
 
+(defun niwa-collaboration--plan-mode-p ()
+  "Return non-nil while the current buffer's session plans.
+Plan mode hides an unclosed proposed plan in a response."
+  (and (bound-and-true-p niwa--session)
+       (niwa-session-plan-mode niwa--session) t))
+
 (defun niwa-collaboration--projection-context ()
-  "Return the current buffer's non-text inputs shared by all records."
+  "Return the current buffer's non-text inputs shared by all records.
+The first element also covers sealed parts; the rest covers the buffer."
   (let ((session (bound-and-true-p niwa--session)))
-    (list session (and session (niwa-session-save-path session))
-          major-mode default-directory
-          ;; Plan mode hides an unclosed proposed plan in a response.
-          (and session (niwa-session-plan-mode session) t))))
+    (list (list session (and session (niwa-session-save-path session))
+                major-mode default-directory)
+          (current-buffer) (niwa-collaboration--plan-mode-p))))
 
 (defun niwa-collaboration--source (from to)
   "Return the buffer's FROM..TO with snapshots of its property values."
@@ -295,12 +310,10 @@ Its characters and text properties, compared by value, must match."
     (and (<= (point-min) from) (<= to (point-max))
          (equal-including-properties source (buffer-substring from to)))))
 
-(defun niwa-collaboration--projection-entry (cache key unchanged)
-  "Return CACHE's entry for segment KEY while it remains valid.
-UNCHANGED means the buffer was not modified since CACHE was last filled."
-  (when-let* ((entry (and cache
-                          (gethash key (niwa-collaboration--projection-cache-entries
-                                        cache))))
+(defun niwa-collaboration--projection-entry (entries key unchanged)
+  "Return the entry for segment KEY in ENTRIES while it remains valid.
+UNCHANGED means its source was not modified since ENTRIES was last filled."
+  (when-let* ((entry (and entries (gethash key entries)))
               ((or unchanged
                    (niwa-collaboration--source-unchanged-p
                     (plist-get entry :from) (plist-get entry :source))))
@@ -370,6 +383,39 @@ An empty string is meaningful: a completed command may produce no output."
        (cl-find id (niwa-execution-list-user niwa--session)
                 :key (lambda (record) (plist-get record :execution-id))
                 :test #'equal)))
+
+(defvar-local niwa-collaboration--sealed-completions nil
+  "Sealed execution completions of this transcript as (FRAME . TABLE).
+TABLE maps a tool-use id to its newest entry in FRAME's executions.")
+
+(defun niwa-collaboration--completion-source (buffer id)
+  "Return what supplies tool-use ID's completion data in BUFFER, or nil.
+It is the data itself while BUFFER's text or pending table holds it, and
+otherwise the (PART LOGICAL . STUB) entry of a sealed completion.  This is
+checked on every publish, so it reads no part."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (or (let ((niwa-selection-sealed nil))
+            (niwa-execution-transcript-pending-render-data buffer id))
+          (when-let* ((frame niwa-selection-sealed))
+            (unless (eq frame (car niwa-collaboration--sealed-completions))
+              (let ((table (make-hash-table :test #'equal)))
+                (dolist (entry (niwa-sealed-frame-executions frame))
+                  (pcase-let ((`(,_ ,_ . ,stub) entry))
+                    (when (and (eq (plist-get stub :type) 'execution-completion)
+                               (not (gethash (plist-get stub :tool-use-id) table)))
+                      (puthash (plist-get stub :tool-use-id) entry table))))
+                (setq niwa-collaboration--sealed-completions (cons frame table))))
+            (gethash id (cdr niwa-collaboration--sealed-completions)))))))
+
+(defun niwa-collaboration--completion-data (buffer id)
+  "Return tool-use ID's completion data in BUFFER, sealed parts included."
+  (when buffer
+    (let ((source (niwa-collaboration--observe
+                   #'niwa-collaboration--completion-source buffer id)))
+      (if (integerp (car-safe source))
+          (niwa-execution-transcript-pending-render-data buffer id)
+        source))))
 
 (defun niwa-collaboration--live-bash-data (parsed)
   "Return PARSED with the owner's live bash tail when its process is running.
@@ -451,12 +497,9 @@ Keep the raw parsed model value and transcript metadata unchanged."
                                   (stringp (plist-get child :id))
                                   (or (and (hash-table-p completions)
                                            (gethash (plist-get child :id) completions))
-                                      (and (buffer-live-p completion-buffer)
-                                           (niwa-collaboration--observe
-                                            #'niwa-execution-transcript-pending-render-data
-                                            completion-buffer (plist-get child :id)))
-                                      (niwa-collaboration--observe
-                                       #'niwa-execution-transcript-pending-render-data
+                                      (niwa-collaboration--completion-data
+                                       completion-buffer (plist-get child :id))
+                                      (niwa-collaboration--completion-data
                                        data-buffer (plist-get child :id)))))
                             (missing (and (equal (plist-get child :tool) "bash")
                                           (not terminal)
@@ -614,7 +657,9 @@ are exported, with one shared text/structure budget across the entire tree."
   "Return an allowlisted tool record from PARSED and transcript RAW text."
   (let* ((name (plist-get parsed :name))
          (result (or (plist-get parsed :result) ""))
-         (tool-use-id (plist-get parsed :tool-use-id)))
+         ;; Saved bounds restore a missing id as an empty one.
+         (tool-use-id (unless (equal "" (plist-get parsed :tool-use-id))
+                        (plist-get parsed :tool-use-id))))
     (unless (stringp name)
       (error "Canonical tool projection failed"))
     (unless (or (niwa-collaboration--routine-poll-p
@@ -663,8 +708,9 @@ are exported, with one shared text/structure budget across the entire tree."
               name (plist-get parsed :args)))))))
 
 (defun niwa-collaboration--tool-segment-records
-    (data-buffer segment &optional occurrence completion-buffer render-end completions)
+    (data-buffer segment &optional occurrence completion-buffer render-end completions call)
   "Return canonical records for tool SEGMENT in DATA-BUFFER.
+CALL is its (PARSED . RAW) call when a sealed part, not DATA-BUFFER, holds it.
 A settled apply-patch may produce several artifact cards.  A patch touching
 only artifact destinations reuses its ordinary tool record as the first card;
 a mixed patch retains the ordinary row and adds child cards.
@@ -673,19 +719,17 @@ RENDER-END includes a following, separately classified hidden metadata block."
   (with-current-buffer data-buffer
     (let* ((start (cadr segment))
            (end (caddr segment))
-           (parsed (niwa-view--tool-call-parse
-                    data-buffer start (or render-end end)))
+           (parsed (if call (car call)
+                     (niwa-view--tool-call-parse
+                      data-buffer start (or render-end end))))
            (terminal (and (equal (plist-get parsed :name) "bash")
                           (plist-get parsed :tool-use-id)
                           (or (and (hash-table-p completions)
                                    (gethash (plist-get parsed :tool-use-id)
                                             completions))
-                              (and (buffer-live-p completion-buffer)
-                                   (niwa-collaboration--observe
-                                    #'niwa-execution-transcript-pending-render-data
-                                    completion-buffer (plist-get parsed :tool-use-id)))
-                              (niwa-collaboration--observe
-                               #'niwa-execution-transcript-pending-render-data
+                              (niwa-collaboration--completion-data
+                               completion-buffer (plist-get parsed :tool-use-id))
+                              (niwa-collaboration--completion-data
                                data-buffer (plist-get parsed :tool-use-id)))))
            (parsed (if terminal
                        (plist-put (copy-sequence parsed) :render-data terminal)
@@ -698,7 +742,7 @@ RENDER-END includes a following, separately classified hidden metadata block."
            (parsed (niwa-collaboration--reconcile-ptc-children
                     data-buffer parsed completion-buffer completions))
            (base (niwa-collaboration--tool-record
-                  parsed (buffer-substring-no-properties start end)
+                  parsed (if call (cdr call) (buffer-substring-no-properties start end))
                   occurrence))
            (direct (niwa-tool-render-data-direct-call
                     (plist-get parsed :name) (plist-get parsed :render-data)
@@ -758,40 +802,36 @@ the main conversation, so a viewer can filter and reply per discussion."
           fields (cddr fields)))
   record)
 
-(defun niwa-collaboration--attribute-guest-prompts (user-starts)
+(defun niwa-collaboration--attribute-guest-prompts (user-starts attributions)
   "Attach guest names and return background user records to omit.
-USER-STARTS is an ordered list of (SEGMENT-START . RECORD).  Each guest
-attribution record names the last user turn starting at or before it.
+USER-STARTS is an ordered list of (SEGMENT-START . RECORD).  Each of the
+ordered ATTRIBUTIONS, (START . RECORD) audits, names the last user turn
+starting at or before it.
 Starts are the stable anchor: segment repair can grow a user turn's end
 over the audit blocks that follow it, or reclassify trailing text, but
 the turn always begins before its own attribution block."
-  (let (background)
-    (dolist (attribution (niwa-transcript-audit-turn-attributions))
-      (let (owner)
-        (dolist (entry user-starts)
-          (when (<= (car entry) (car attribution))
-            (setq owner (cdr entry))))
-        (when owner
-          (if (eq (plist-get (cdr attribution) :type) 'background-event)
-              (push owner background)
-            (when-let* ((name (plist-get (cdr attribution) :name)))
-              (plist-put owner :guest name))
-            (when-let* ((shared (plist-get (cdr attribution) :shared)))
-              (plist-put owner :shared shared))))))
-    background))
+  (let (owner background)
+    (dolist (attribution attributions background)
+      (while (and user-starts (<= (caar user-starts) (car attribution)))
+        (setq owner (cdr (pop user-starts))))
+      (when owner
+        (if (eq (plist-get (cdr attribution) :type) 'background-event)
+            (push owner background)
+          (when-let* ((name (plist-get (cdr attribution) :name)))
+            (plist-put owner :guest name))
+          (when-let* ((shared (plist-get (cdr attribution) :shared)))
+            (plist-put owner :shared shared)))))))
 
-(defun niwa-collaboration--attribute-fork-points (response-starts)
+(defun niwa-collaboration--attribute-fork-points (response-starts fork-points)
   "Name each settled turn's fork point on its last assistant record.
 RESPONSE-STARTS is an ordered list of (SEGMENT-START . RECORD) for the
-current buffer's assistant records.  A fork-point audit closes the turn
-it follows, so it belongs to the last assistant record starting after
-the previous fork point and before it; a turn without one gets none.
-Both lists are in source order, so one pass pairs them."
-  (let ((floor 0))
-    (dolist (point (niwa-session-artifacts-fork-point-spans
-                    (current-buffer)))
-      (let ((start (plist-get point :record-start))
-            (id (plist-get point :fork-point-id))
+transcript's assistant records and FORK-POINTS its ordered fork-point
+audits as (START . RECORD).  An audit closes the turn it follows, so it
+belongs to the last assistant record starting after the previous fork
+point and before it; a turn without one gets none."
+  (let ((floor most-negative-fixnum))
+    (pcase-dolist (`(,start . ,point) fork-points)
+      (let ((id (plist-get point :fork-point-id))
             owner)
         (while (and response-starts (< (caar response-starts) start))
           (when (>= (caar response-starts) floor)
@@ -1050,6 +1090,11 @@ mailboxes are not guest completion records."
                                   (plist-get block :body-start) (plist-get block :body-end))
                                  :exit-code (and code (string-to-number code))))))))))))
 
+(defun niwa-collaboration--execution-record-id (owner id)
+  "Return the record identity of OWNER's execution ID."
+  (concat "forwarded-execution-"
+          (substring (secure-hash 'sha256 (concat owner "\0" id)) 0 24)))
+
 (defun niwa-collaboration--forwarded-execution-record (completion &optional own-path)
   "Project trusted COMPLETION as a linked breadcrumb in transcript OWN-PATH."
   (let* ((owner (plist-get completion :owner))
@@ -1068,8 +1113,7 @@ mailboxes are not guest completion records."
                    (car (split-string (or (plist-get completion :command)
                                           (plist-get facts :command) "bash") "\n")) 200)))
     (niwa-collaboration--record
-     (concat "forwarded-execution-"
-             (substring (secure-hash 'sha256 (concat owner "\0" id)) 0 24))
+     (niwa-collaboration--execution-record-id owner id)
      "execution" :revision 0 :identity-fixed t :status status
      :verb (cdr class)
      :execution (list :owner owner :ownPath (or own-path "/root")
@@ -1135,9 +1179,100 @@ which is already unique, so it stays stable with it."
                             "request-summary" :revision 0 :text line
                             (and details (list :details details))))))))
 
+(defun niwa-collaboration--part-buffer (part)
+  "Return a new buffer holding sealed PART of the current live transcript.
+Only text is read there; records are built in the live buffer."
+  (let ((text (niwa-session-seal-part-text part))
+        (session niwa--session) (directory default-directory)
+        (buffer (generate-new-buffer " *niwa projected part*" t)))
+    (with-current-buffer buffer
+      (niwa--transcript-org-mode)
+      (setq-local niwa--session session default-directory directory)
+      (insert text))
+    buffer))
+
+(defun niwa-collaboration--projection-scan (segments offset reasoning &optional summary-p child)
+  "Return the facts that projecting SEGMENTS of the current buffer needs.
+They derive from text alone, so a sealed part is scanned only once.  OFFSET
+turns buffer positions into positions of the whole transcript, and REASONING
+is non-nil when an earlier source left a reasoning block open.  SUMMARY-P
+means the transcript starts here, so its compaction summary may lead; CHILD
+says that it is an agent's.  The value is a plist:
+  :summary       the summary's (TEXT . SCOPE), or nil.
+  :steps         in source order, (execution SCOPE RECORD) for a breadcrumb
+                 and (segment SCOPE TYPE SEGMENT RENDER-END GAP), where GAP
+                 says how an ignored segment ends tool activity: `separator'
+                 for a displayed audit, `detach' for other substance.
+  :attributions  turn attributions as (POSITION . RECORD).
+  :fork-points   fork points as (POSITION . RECORD).
+  :offset        OFFSET.
+  :reasoning     non-nil when a reasoning block stays open."
+  (let* ((buffer (current-buffer))
+         ;; A malformed attribution leaves records in the main
+         ;; conversation instead of failing.
+         (items (ignore-errors (niwa-shared-conversation-ranges)))
+         (breadcrumbs (niwa-transcript-audit-buffer-spans 'execution-breadcrumb))
+         (following-render-data (make-hash-table :test #'eql))
+         ;; The segmenter skips a compacted segment's leading summary, the
+         ;; one the model received, so it is projected ahead of the segments.
+         (source (and summary-p
+                      (car (niwa-transcript-summary-source
+                            (niwa-transcript--skip-leading-properties-drawer (point-min))
+                            child))))
+         (summary (and source (niwa-transcript-summary-body source)))
+         steps)
+    (cl-flet ((breadcrumbs-before (limit)
+                (while (and breadcrumbs
+                            (or (null limit) (< (plist-get (car breadcrumbs) :start) limit)))
+                  (let ((span (pop breadcrumbs)))
+                    (push (list 'execution
+                                (niwa-collaboration--scope-at items (plist-get span :start))
+                                (plist-get span :record))
+                          steps)))))
+      ;; On reload gptel classifies the hidden render-data block separately
+      ;; from its preceding tool row.  Include it when parsing the row, but
+      ;; leave the raw model-visible result and transcript segments intact.
+      (dolist (segment segments)
+        (when (eq (car segment) 'render-data)
+          (puthash (cadr segment) (caddr segment) following-render-data)))
+      (dolist (segment segments)
+        (pcase-let* ((`(,kind ,start ,end) segment)
+                     (in-reasoning (niwa-collaboration--reasoning-context-p
+                                    segment reasoning))
+                     (type (if (and in-reasoning (not (eq kind 'tool)))
+                               'reasoning
+                             kind)))
+          (breadcrumbs-before start)
+          (cond
+           ;; Structural reasoning is already closed and classified by
+           ;; the parser, including spans on both sides of nested tools.
+           ((eq kind 'reasoning) (setq reasoning nil))
+           (in-reasoning (setq reasoning t))
+           ((and reasoning (eq type 'user)
+                 (not (niwa-view--blank-segment-p buffer start end)))
+            (setq reasoning nil)))
+          (push (list 'segment (niwa-collaboration--scope-at items start) type segment
+                      (and (eq kind 'tool) (gethash end following-render-data))
+                      (when (eq type 'ignored)
+                        (cond
+                         ((niwa-transcript-audit-buffer-only-p start end)
+                          (and (niwa-collaboration--activity-separator-p start end) 'separator))
+                         ((not (niwa-view--scaffolding-only-p buffer start end)) 'detach))))
+                steps)))
+      (breadcrumbs-before nil))
+    (list :summary (and summary (not (string-empty-p summary))
+                        (cons summary (niwa-collaboration--scope-at items (car source))))
+          :steps (nreverse steps)
+          :attributions (mapcar (lambda (entry) (cons (+ (car entry) offset) (cdr entry)))
+                                (niwa-transcript-audit-turn-attributions))
+          :fork-points (mapcar (lambda (point) (cons (+ (plist-get point :record-start) offset) point))
+                               (niwa-session-artifacts-fork-point-spans buffer))
+          :offset offset :reasoning reasoning)))
+
 (defun niwa-collaboration--canonical-records
     (data-buffer &optional completion-buffer completions cache own-path)
   "Return allowlisted records reconstructed from DATA-BUFFER.
+They cover the whole transcript: its sealed parts, then the buffer's text.
 Records inside a shared-item turn carry that item's id, so a viewer can
 filter the transcript to one discussion client-side; user records
 attributed to a collaboration guest carry that guest's name.
@@ -1145,19 +1280,23 @@ COMPLETION-BUFFER and COMPLETIONS supply later terminal evidence for archived
 segments.  CACHE, a `niwa-collaboration--projection-cache' for a live
 transcript, retains each segment's records between calls; a segment is
 reprojected only when its source, the shared context, or a live lookup it
-made has changed.  The result is the same as without CACHE, and its records
-are fresh copies the caller may modify.  OWN-PATH identifies the transcript
-owner; omitted means the root transcript."
+made has changed.  With CACHE a sealed part is read once.  The result is the
+same as without CACHE, and its records are fresh copies the caller may
+modify.  OWN-PATH identifies the transcript owner; omitted means the root
+transcript."
   (when (buffer-live-p data-buffer)
     (with-current-buffer data-buffer
-      (when (and cache (not (equal (niwa-collaboration--projection-context)
-                                   (niwa-collaboration--projection-cache-context
-                                    cache))))
-        (setf (niwa-collaboration--projection-cache-context cache)
-              (niwa-collaboration--projection-context)
-              (niwa-collaboration--projection-cache-tick cache) nil
-              (niwa-collaboration--projection-cache-entries cache)
-              (make-hash-table :test #'equal)))
+      (when cache
+        (let ((context (niwa-collaboration--projection-context))
+              (known (niwa-collaboration--projection-cache-context cache)))
+          (unless (equal context known)
+            (unless (equal (car context) (car known))
+              (setf (niwa-collaboration--projection-cache-parts cache)
+                    (make-hash-table :test #'equal)))
+            (setf (niwa-collaboration--projection-cache-context cache) context
+                  (niwa-collaboration--projection-cache-tick cache) nil
+                  (niwa-collaboration--projection-cache-entries cache)
+                  (make-hash-table :test #'equal)))))
       (let* ((tick (buffer-modified-tick))
              (bounds (cons (point-min) (point-max)))
              (unchanged
@@ -1167,29 +1306,55 @@ owner; omitted means the root transcript."
                           (niwa-collaboration--projection-cache-bounds cache))))
              (entries (and cache (make-hash-table :test #'equal)))
              (niwa-transcript--tool-block-index (make-hash-table :test #'eq))
-             ;; A malformed attribution leaves records in the main
-             ;; conversation instead of failing.
-             (items (ignore-errors (niwa-shared-conversation-ranges)))
              (segments (if unchanged
                            (niwa-collaboration--projection-cache-segments cache)
                          (if cache
                              (niwa-transcript-cached-segments
                               (niwa-collaboration--projection-cache-transcript cache))
                            (niwa-transcript-segments (point-min) (point-max)))))
-             (following-render-data (make-hash-table :test #'eql))
-             (breadcrumbs (niwa-transcript-audit-buffer-spans
-                           'execution-breadcrumb))
+             (sealed (niwa-selection-sealed-parts))
+             ;; Only parts still in the frame are carried over.
+             (parts (make-hash-table :test #'equal))
+             ;; The source being projected: a sealed part and its projected
+             ;; entries, or nil for this buffer.  A part's own buffer exists
+             ;; only while something not yet cached must be read from it.
+             part part-entries part-buffer scan
              (forwarded-executions (make-hash-table :test #'equal))
              (prior-executions (and completions
                                     (gethash :prior-executions completions)))
              (prior-ready (and completions t))
-             records user-starts response-starts live-reasoning
+             ;; Everything below carries on from one source into the next, so
+             ;; a cut changes no identity, scope or activity group.
+             records user-starts response-starts attributions fork-points live-reasoning
              ;; Track audit attachment before splitting breadcrumbs out of their
              ;; source tool.  Deferred summaries never replace either pointer.
              activity-tool activity-record activity-scope
              (occurrences (make-hash-table :test #'equal)))
         (cl-labels
-            ((enter-activity-scope (scope)
+            ((in-source (function)
+               (if (not part) (funcall function)
+                 (with-current-buffer
+                     (or part-buffer
+                         (setq part-buffer (niwa-collaboration--part-buffer part)))
+                   (funcall function))))
+             (scan-part ()
+               (in-source
+                (lambda ()
+                  (niwa-collaboration--projection-scan
+                   (niwa-transcript-segments (point-min) (point-max))
+                   (- (niwa-sealed-part-begin part)
+                      (niwa-session-artifacts-content-start (current-buffer)))
+                   live-reasoning (eq part (car sealed)) (and own-path t)))))
+             (read-call (segment render-end)
+               ;; Retained output is bound to the transcript's live name.
+               (let ((file buffer-file-name))
+                 (in-source
+                  (lambda ()
+                    (let ((buffer-file-name file))
+                      (cons (niwa-view--tool-call-parse
+                             (current-buffer) (cadr segment) (or render-end (caddr segment)))
+                            (buffer-substring-no-properties (cadr segment) (caddr segment))))))))
+             (enter-activity-scope (scope)
                (unless (equal scope activity-scope)
                  (setq activity-scope scope
                        activity-tool nil
@@ -1237,17 +1402,27 @@ owner; omitted means the root transcript."
              (project-segment (segment render-end compute-value occurrence-key
                                        compute-records)
                ;; Return (VALUE . RECORDS) for SEGMENT.  COMPUTE-VALUE reads
-               ;; only buffer text and returns (VALUE FROM . TO), the source
-               ;; range it depends on, with a nil FROM when that range is
-               ;; open-ended.  OCCURRENCE-KEY names repeated identical
+               ;; only its source's text and returns (VALUE FROM . TO), the
+               ;; source range it depends on, with a nil FROM when that range
+               ;; is open-ended.  OCCURRENCE-KEY names repeated identical
                ;; values; COMPUTE-RECORDS builds records from the value and
                ;; its occurrence, recording its live lookups.
                (let* ((key (list (car segment) (cadr segment) (caddr segment)
                                  render-end))
+                      (known (if part part-entries
+                               (and cache (niwa-collaboration--projection-cache-entries cache))))
                       (old (niwa-collaboration--projection-entry
-                            cache key unchanged))
-                      (computed (unless old (funcall compute-value)))
-                      (value (if old (plist-get old :value) (car computed)))
+                            known key (or part unchanged)))
+                      ;; A sealed call's text is fixed: changed lookups rebuild
+                      ;; its records, not its value.
+                      (stale (and part (not old) (eq (car segment) 'tool)
+                                  (gethash key known)))
+                      (observed (list nil))
+                      (niwa-collaboration--observed (and cache observed))
+                      (computed (unless (or old stale)
+                                  (in-source compute-value)))
+                      (value (if computed (car computed)
+                               (plist-get (or old stale) :value)))
                       (occurrence-key (funcall occurrence-key value))
                       (occurrence (when occurrence-key
                                     (let ((count (gethash occurrence-key
@@ -1257,233 +1432,238 @@ owner; omitted means the root transcript."
                                       count)))
                       (reuse (and old (eql occurrence
                                            (plist-get old :occurrence))))
-                      (observed (list nil))
                       (result (if reuse
                                   (plist-get old :records)
-                                (let ((niwa-collaboration--observed
-                                       (and cache observed)))
-                                  (funcall compute-records value occurrence))))
+                                (funcall compute-records value occurrence)))
                       (from (if old (plist-get old :from) (cadr computed))))
-                 (when (and entries from)
+                 (when (and cache (or part from))
                    (puthash key
                             (list :value value :from from
-                                  :source (if old
-                                              (plist-get old :source)
-                                            (niwa-collaboration--source
-                                             from (cddr computed)))
+                                  ;; A sealed part cannot change.
+                                  :source (cond (part nil)
+                                                (old (plist-get old :source))
+                                                (t (niwa-collaboration--source
+                                                    from (cddr computed))))
                                   :occurrence occurrence :records result
                                   :live (if reuse (plist-get old :live)
                                           (car observed)))
-                            entries))
-                 (cons value result))))
-        ;; On reload gptel classifies the hidden render-data block separately
-        ;; from its preceding tool row.  Include it when parsing the row, but
-        ;; leave the raw model-visible result and transcript segments intact.
-        (dolist (segment segments)
-          (when (eq (car segment) 'render-data)
-            (puthash (cadr segment) (caddr segment) following-render-data)))
-        ;; A compacted segment starts with the summary the model received.
-        ;; The segmenter skips that block, so project it here, ahead of the
-        ;; segment's own records.  It is bounded like any record's text.
-        (when-let* ((source (car (niwa-transcript-summary-source
-                                  (niwa-transcript--skip-leading-properties-drawer
-                                   (point-min))
-                                  ;; An owner path marks an agent transcript.
-                                  (and own-path t))))
-                    (text (niwa-transcript-summary-body source))
-                    ((not (string-empty-p text))))
-          (push (niwa-collaboration--scoped
-                 (niwa-collaboration--record
-                  (niwa-collaboration--stable-record-id "compaction" text)
-                  "compaction" :revision 0
-                  :text (niwa-collaboration--truncate-bytes
-                         text niwa-collaboration--max-record-text-bytes))
-                 (niwa-collaboration--scope-at items (car source)))
-                records))
-        (dolist (segment segments)
-          (while (and breadcrumbs (< (plist-get (car breadcrumbs) :start)
-                                     (cadr segment)))
-            (let* ((span (pop breadcrumbs))
-                   (record (plist-get span :record)))
-              (add-execution record
-                             (niwa-collaboration--scope-at
-                              items (plist-get span :start)))))
-          (let* ((scope (niwa-collaboration--scope-at
-                         items (cadr segment)))
-                 (start (cadr segment))
-                 (end (caddr segment))
-                 (in-reasoning (niwa-collaboration--reasoning-context-p
-                                segment live-reasoning))
-                 (type (if (and in-reasoning (not (eq (car segment) 'tool)))
-                           'reasoning
-                         (car segment))))
-            (enter-activity-scope scope)
-            (cond
-             ((eq (car segment) 'reasoning)
-              ;; Structural reasoning is already closed and classified by
-              ;; the parser, including spans on both sides of nested tools.
-              (setq live-reasoning nil))
-             (in-reasoning (setq live-reasoning t))
-             ((and live-reasoning (eq type 'user)
-                   (not (niwa-view--blank-segment-p data-buffer start end)))
-              (setq live-reasoning nil)))
-            (cond
-             ((memq type '(user response reasoning))
-              (setq activity-tool nil)
-              (let* ((userp (eq type 'user))
-                     (kind (pcase type
+                            (if part part-entries entries)))
+                 (cons value result)))
+             (project-step (step)
+               (pcase step
+                 (`(execution ,scope ,record) (add-execution record scope))
+                 (`(segment ,scope ,type ,segment ,render-end ,gap)
+                  (enter-activity-scope scope)
+                  (let ((start (cadr segment)) (end (caddr segment)))
+                    (cond
+                     ((memq type '(user response reasoning))
+                      (project-text type start end scope))
+                     ((memq type '(ignored render-data))
+                      (project-ignored segment gap scope))
+                     ((eq type 'mailbox) (project-mailbox segment scope))
+                     ((eq type 'tool) (project-tool segment render-end scope)))))))
+             (project-text (type start end scope)
+               (setq activity-tool nil)
+               (let ((kind (pcase type
                              ('user "user")
                              ('reasoning "thinking")
-                             (_ "assistant"))))
-                (dolist (record
-                         (cdr (project-segment
-                               (list type start end) nil
-                               (lambda ()
-                                 (cons (pcase type
-                                         ('user
-                                          (niwa-collaboration--clean-user
-                                           segment data-buffer))
-                                         ('reasoning
-                                          (string-trim
-                                           (niwa-view--clean-reasoning-text
-                                            (buffer-substring start end))))
-                                         (_
-                                          (niwa-collaboration--clean-response
-                                           (buffer-substring start end))))
-                                       (cons start end)))
-                               (lambda (text)
-                                 (unless (string-empty-p text) (list kind text)))
-                               (lambda (text occurrence)
-                                 (unless (string-empty-p text)
-                                   (list (niwa-collaboration--record
-                                          (niwa-collaboration--stable-record-id
-                                           kind text occurrence)
-                                          kind
-                                          :revision 0
-                                          :text (niwa-collaboration--truncate-bytes
-                                                 text
-                                                 niwa-collaboration--max-record-text-bytes))))))))
+                             (_ "assistant")))
+                     (position (+ start (plist-get scan :offset))))
+                 (dolist (record
+                          (cdr (project-segment
+                                (list type start end) nil
+                                (lambda ()
+                                  (cons (pcase type
+                                          ('user
+                                           (niwa-collaboration--clean-user
+                                            (list type start end) (current-buffer)))
+                                          ('reasoning
+                                           (string-trim
+                                            (niwa-view--clean-reasoning-text
+                                             (buffer-substring start end))))
+                                          (_
+                                           (let ((text (buffer-substring start end)))
+                                             ;; The buffer's context covers its own responses.
+                                             (when (and part (string-search "<proposed_plan>" text))
+                                               (niwa-collaboration--observe
+                                                #'niwa-collaboration--plan-mode-p))
+                                             (niwa-collaboration--clean-response text))))
+                                        (cons start end)))
+                                (lambda (text)
+                                  (unless (string-empty-p text) (list kind text)))
+                                (lambda (text occurrence)
+                                  (unless (string-empty-p text)
+                                    (list (niwa-collaboration--record
+                                           (niwa-collaboration--stable-record-id
+                                            kind text occurrence)
+                                           kind
+                                           :revision 0
+                                           :text (niwa-collaboration--truncate-bytes
+                                                  text
+                                                  niwa-collaboration--max-record-text-bytes))))))))
+                   (push (niwa-collaboration--scoped
+                          (copy-sequence record) scope)
+                         records)
+                   (setq activity-record (car records))
+                   (pcase type
+                     ('user (push (cons position (car records)) user-starts))
+                     ('response (push (cons position (car records)) response-starts))))))
+             (project-ignored (segment gap scope)
+               (let* ((start (cadr segment)) (end (caddr segment))
+                      (summary (project-segment
+                                segment nil
+                                (lambda ()
+                                  (cons (niwa-collaboration--request-summary
+                                         (buffer-substring start end))
+                                        (cons start end)))
+                                #'niwa-collaboration--request-summary-key
+                                #'niwa-collaboration--request-summary-records)))
+                 (dolist (record (cdr summary))
+                   ;; The view shows request summaries after the activity they
+                   ;; close, so they neither join nor split it.
+                   (push (niwa-collaboration--scoped
+                          (plist-put (copy-sequence record)
+                                     :activity-role 'transparent)
+                          scope)
+                         records))
+                 ;; Substantive ignored text ends source attachment, unlike audit
+                 ;; side channels, deferred summaries and tool metadata/glue.
+                 (when (and (eq gap 'detach) (not (car summary)))
+                   (setq activity-tool nil))
+                 ;; Use the source owner, not the latest projected record: splitting
+                 ;; a completion out of a tool cannot hide that tool from an audit.
+                 (when-let* (((eq gap 'separator))
+                             (previous (or activity-tool activity-record)))
+                   (plist-put previous
+                              (if activity-tool :activity-role :activity-break-after)
+                              (if activity-tool 'boundary t)))))
+             (project-mailbox (segment scope)
+               ;; Even hidden or deduplicated mail is a source boundary: the
+               ;; view cannot merge its following audit into the preceding tool.
+               (setq activity-tool nil)
+               (when-let* ((completion
+                            (car (project-segment
+                                  segment nil
+                                  (lambda ()
+                                    (cons (or (niwa-collaboration--forwarded-execution
+                                               segment t)
+                                              (niwa-collaboration--agent-mailbox segment))
+                                          (cons (cadr segment) (caddr segment))))
+                                  #'ignore #'ignore))))
+                 (cond
+                  ((eq (plist-get completion :type) 'agent-notice)
+                   (let* ((key (list "agent-notice" completion))
+                          (occurrence (gethash key occurrences 0)))
+                     (puthash key (1+ occurrence) occurrences)
+                     (push (niwa-collaboration--scoped
+                            (apply #'niwa-collaboration--record
+                                   (niwa-collaboration--stable-record-id
+                                    "agent-notice" (prin1-to-string completion) occurrence)
+                                   "agent-notice" :revision 0 (cddr completion))
+                            scope) records)
+                     (setq activity-record (car records))))
+                  ((eq (plist-get completion :type) 'monitor-event)
+                   (let* ((text (plist-get completion :text))
+                          (key (list "monitor-event" completion))
+                          (occurrence (gethash key occurrences 0)))
+                     (puthash key (1+ occurrence) occurrences)
+                     (push (niwa-collaboration--scoped
+                            (niwa-collaboration--record
+                             (niwa-collaboration--stable-record-id
+                              "monitor-event" (prin1-to-string completion) occurrence)
+                             "monitor-event" :revision 0
+                             :text (niwa-collaboration--truncate-bytes text 2000)
+                             :description (plist-get completion :description))
+                            scope)
+                           records)
+                     (setq activity-record (car records))))
+                  ;; The transcript's own completion mail renders nothing in
+                  ;; the view; its breadcrumb is the completion line.
+                  (t (add-execution
+                      completion scope
+                      (and (equal (plist-get completion :owner) own-path)
+                           'transparent))))))
+             (project-tool (segment render-end scope)
+               (setq activity-tool nil)
+               (let ((start (cadr segment)) (end (caddr segment)))
+                 (dolist (record
+                          (cdr (project-segment
+                                segment render-end
+                                (lambda ()
+                                  ;; The parse also reads the enclosing tool
+                                  ;; block; an unclosed one may grow later.
+                                  (let ((block (niwa-view--tool-block-bounds
+                                                start (or render-end end))))
+                                    (cons (list (secure-hash
+                                                 'sha256 (buffer-substring-no-properties start end)))
+                                          (and block
+                                               (cons (min start (car block))
+                                                     (max (or render-end end)
+                                                          (cdr block)))))))
+                                (lambda (value) (list "tool" (car value)))
+                                (lambda (value occurrence)
+                                  (let* ((call (or (cdr value) (read-call segment render-end)))
+                                         (projected (niwa-collaboration--tool-segment-records
+                                                     data-buffer segment occurrence completion-buffer
+                                                     render-end completions call)))
+                                    ;; Files a patch wrote keep changing.  Keep its
+                                    ;; call, so its card follows them without
+                                    ;; reading a sealed part again.
+                                    (when (and part (assq #'niwa-collaboration--artifact-fields
+                                                          (car niwa-collaboration--observed)))
+                                      (setcdr value call))
+                                    projected)))))
+                   (push (niwa-collaboration--scoped
+                          (copy-sequence record) scope)
+                         records)
+                   (setq activity-tool (or activity-tool (car records))
+                         activity-record (car records)))))
+             (project-source ()
+               (pcase (plist-get scan :summary)
+                 (`(,text . ,scope)
                   (push (niwa-collaboration--scoped
-                         (copy-sequence record) scope)
-                        records)
-                  (setq activity-record (car records))
-                  (when userp
-                    (push (cons start (car records)) user-starts))
-                  (when (eq type 'response)
-                    (push (cons start (car records)) response-starts)))))
-             ((memq (car segment) '(ignored render-data))
-              (let ((summary (project-segment
-                              segment nil
-                              (lambda ()
-                                (cons (niwa-collaboration--request-summary
-                                       (buffer-substring start end))
-                                      (cons start end)))
-                              #'niwa-collaboration--request-summary-key
-                              #'niwa-collaboration--request-summary-records)))
-                (dolist (record (cdr summary))
-                  ;; The view shows request summaries after the activity they
-                  ;; close, so they neither join nor split it.
-                  (push (niwa-collaboration--scoped
-                         (plist-put (copy-sequence record)
-                                    :activity-role 'transparent)
+                         (niwa-collaboration--record
+                          (niwa-collaboration--stable-record-id "compaction" text)
+                          "compaction" :revision 0
+                          ;; It is bounded like any record's text.
+                          :text (niwa-collaboration--truncate-bytes
+                                 text niwa-collaboration--max-record-text-bytes))
                          scope)
-                        records))
-                ;; Substantive ignored text ends source attachment, unlike audit
-                ;; side channels, deferred summaries and tool metadata/glue.
-                (when (and (eq (car segment) 'ignored)
-                           (not (car summary))
-                           (not (niwa-transcript-audit-buffer-only-p start end))
-                           (not (niwa-view--scaffolding-only-p data-buffer start end)))
-                  (setq activity-tool nil))
-                ;; Use the source owner, not the latest projected record: splitting
-                ;; a completion out of a tool cannot hide that tool from an audit.
-                (when-let* (((eq (car segment) 'ignored))
-                            ((niwa-collaboration--activity-separator-p start end))
-                            (previous (or activity-tool activity-record)))
-                  (plist-put previous
-                             (if activity-tool :activity-role :activity-break-after)
-                             (if activity-tool 'boundary t)))))
-             ((eq (car segment) 'mailbox)
-              ;; Even hidden or deduplicated mail is a source boundary: the
-              ;; view cannot merge its following audit into the preceding tool.
-              (setq activity-tool nil)
-              (when-let* ((completion
-                           (car (project-segment
-                                 segment nil
-                                 (lambda ()
-                                   (cons (or (niwa-collaboration--forwarded-execution
-                                              segment t)
-                                             (niwa-collaboration--agent-mailbox segment))
-                                         (cons start end)))
-                                 #'ignore #'ignore))))
-                (cond
-                 ((eq (plist-get completion :type) 'agent-notice)
-                  (let* ((key (list "agent-notice" completion))
-                         (occurrence (gethash key occurrences 0)))
-                    (puthash key (1+ occurrence) occurrences)
-                    (push (niwa-collaboration--scoped
-                           (apply #'niwa-collaboration--record
-                                  (niwa-collaboration--stable-record-id
-                                   "agent-notice" (prin1-to-string completion) occurrence)
-                                  "agent-notice" :revision 0 (cddr completion))
-                           scope) records)
-                    (setq activity-record (car records))))
-                 ((eq (plist-get completion :type) 'monitor-event)
-                    (let* ((text (plist-get completion :text))
-                           (key (list "monitor-event" completion))
-                           (occurrence (gethash key occurrences 0)))
-                      (puthash key (1+ occurrence) occurrences)
-                      (push (niwa-collaboration--scoped
-                             (niwa-collaboration--record
-                              (niwa-collaboration--stable-record-id
-                               "monitor-event" (prin1-to-string completion) occurrence)
-                              "monitor-event" :revision 0
-                              :text (niwa-collaboration--truncate-bytes text 2000)
-                              :description (plist-get completion :description))
-                             scope)
-                            records)
-                      (setq activity-record (car records))))
-                 ;; The transcript's own completion mail renders nothing in
-                 ;; the view; its breadcrumb is the completion line.
-                 (t (add-execution
-                     completion scope
-                     (and (equal (plist-get completion :owner) own-path)
-                          'transparent))))))
-             ((eq (car segment) 'tool)
-              (setq activity-tool nil)
-              (let ((render-end (gethash end following-render-data)))
-                (dolist (record
-                         (cdr (project-segment
-                               segment render-end
-                               (lambda ()
-                                 ;; The parse also reads the enclosing tool
-                                 ;; block; an unclosed one may grow later.
-                                 (let ((block (niwa-view--tool-block-bounds
-                                               start (or render-end end))))
-                                   (cons (buffer-substring-no-properties start end)
-                                         (and block
-                                              (cons (min start (car block))
-                                                    (max (or render-end end)
-                                                         (cdr block)))))))
-                               (lambda (raw) (list "tool" raw))
-                               (lambda (_raw occurrence)
-                                 (niwa-collaboration--tool-segment-records
-                                  data-buffer segment occurrence completion-buffer
-                                  render-end completions)))))
-                  (push (niwa-collaboration--scoped
-                         (copy-sequence record) scope)
-                        records)
-                  (setq activity-tool (or activity-tool (car records))
-                        activity-record (car records))))))))
-        (dolist (span breadcrumbs)
-          (add-execution (plist-get span :record)
-                         (niwa-collaboration--scope-at
-                          items (plist-get span :start))))
+                        records)))
+               (mapc #'project-step (plist-get scan :steps))
+               (push (plist-get scan :attributions) attributions)
+               (push (plist-get scan :fork-points) fork-points)
+               (setq live-reasoning (plist-get scan :reasoning))))
+          (dolist (next sealed)
+            (setq part next)
+            (let* ((sha (niwa-sealed-part-sha256 part))
+                   (kept (and cache (gethash sha (niwa-collaboration--projection-cache-parts
+                                                  cache)))))
+              (unwind-protect
+                  (progn
+                    (setq scan (if kept (car kept) (scan-part))
+                          part-entries (if kept (cdr kept) (make-hash-table :test #'equal)))
+                    (project-source)
+                    (puthash sha (cons scan part-entries) parts))
+                (when part-buffer (kill-buffer part-buffer))
+                (setq part-buffer nil))))
+          (setq part nil
+                scan (niwa-collaboration--projection-scan
+                      segments
+                      (if sealed
+                          (- (niwa-selection-base)
+                             (niwa-session-artifacts-content-start (current-buffer)))
+                        0)
+                      live-reasoning (not sealed) (and own-path t)))
+          (project-source))
         (let ((background
-               (niwa-collaboration--attribute-guest-prompts (nreverse user-starts))))
+               (niwa-collaboration--attribute-guest-prompts
+                (nreverse user-starts) (apply #'append (nreverse attributions)))))
           (setq records (cl-delete-if (lambda (record) (memq record background)) records)))
-        (niwa-collaboration--attribute-fork-points (nreverse response-starts))
+        (niwa-collaboration--attribute-fork-points
+         (nreverse response-starts) (apply #'append (nreverse fork-points)))
         (when cache
+          (setf (niwa-collaboration--projection-cache-parts cache) parts)
           ;; Projection does not edit the transcript; if anything did, the
           ;; retained sources describe no single state, so start over.
           (let ((current (eql tick (buffer-modified-tick))))
@@ -1493,7 +1673,7 @@ owner; omitted means the root transcript."
                   (niwa-collaboration--projection-cache-segments cache) segments
                   (niwa-collaboration--projection-cache-entries cache)
                   (if current entries (make-hash-table :test #'equal)))))
-        (niwa-collaboration--activity-records (nreverse records)))))))
+        (niwa-collaboration--activity-records (nreverse records))))))
 
 (defun niwa-collaboration--activity-separator-p (start end)
   "Return non-nil when START..END holds only audits and one is displayed.

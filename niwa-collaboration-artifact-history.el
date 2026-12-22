@@ -36,6 +36,9 @@
 (declare-function niwa-session-persistence-list-sessions "niwa-session-catalog" (workspace &optional cached observe-sidecar))
 (autoload 'niwa-session-persistence-list-sessions "niwa-session-catalog")
 
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-segment-buffer "niwa-session-seal")
+
 ;; `niwa-session-publication'
 (declare-function niwa-session-publication-read "niwa-session-publication" (session-dir &optional head names))
 (autoload 'niwa-session-publication-read "niwa-session-publication")
@@ -114,7 +117,7 @@ Keep archive-read diagnostics local; browser errors name only logical segments."
     (let* ((number (or (niwa-session-current-segment session) 1))
            (cold (unless (buffer-live-p live)
                    (condition-case err
-                       (niwa-session-artifacts-read-segment session number)
+                       (niwa-session-seal-segment-buffer session number)
                      (error (unavailable err number))))))
       (unwind-protect
           (let* ((history

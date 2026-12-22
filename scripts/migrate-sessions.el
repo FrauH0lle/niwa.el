@@ -29,12 +29,17 @@
 (require 'niwa-selection)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-output)
+(require 'niwa-session-seal)
 (require 'niwa-resource)
 (require 'niwa-tool-render-data)
 (require 'niwa-collaboration-projection)
 (require 'niwa-transcript-audit)
 (require 'niwa-journal-capture)
 (require 'niwa-workspace-schedule)
+
+;; `niwa-prompt-index'
+(autoload 'niwa-prompt-index-seal "niwa-prompt-index")
+(autoload 'niwa-session-artifacts-update-prompt-index "niwa-prompt-index")
 
 (defvar niwa-migrate-session--progress nil
   "Non-nil for command-line progress on standard error.")
@@ -1193,10 +1198,123 @@ current task offset.  Only use an offset proved for those very bytes."
             (setq converted data)))
         (niwa-migrate-session--write file (niwa-session-codec-validate-current-sidecar converted))))))
 
+(defun niwa-migrate-session--seal-view (record)
+  "Return the current transcript's body and projections, plain and under RECORD."
+  (list (niwa-session-seal-text 0 (+ (niwa-selection-base)
+                                     (- (point-max) (niwa-session-artifacts-content-start (current-buffer)))))
+        (niwa-session-seal--projection nil)
+        (and record (niwa-session-seal--projection record))))
+
+(defun niwa-migrate-session--seal-segment (directory path manifest number)
+  "Seal root segment NUMBER of MANIFEST, stored at PATH in private DIRECTORY.
+Older manifests may name the same files, so write only new ones beside PATH
+and point MANIFEST at them after they read back as the uncut transcript.
+Return the tail's encoded size, or a string naming why nothing was sealed."
+  (let* ((artifacts (plist-get manifest :artifacts))
+         (name (niwa-session-artifacts-segment-path "" number))
+         (data (niwa-migrate-session--read
+                (file-name-concat directory (plist-get (cdr (assoc "session.meta.eld" artifacts)) :published))))
+         (session (niwa-session--create
+                   :save-path (file-name-as-directory directory) :current-segment number
+                   :prompt-index (plist-get data :prompt-index)
+                   :publication (niwa-session-publication--capture-publication directory manifest)))
+         (niwa-session-seal--cache nil) (index 0) written plan record view)
+    (cl-labels ((restore ()
+                  (niwa-history-search--restore (niwa-session-artifacts-read-artifact session name t))
+                  (setq-local niwa--session session)
+                  (setq buffer-file-coding-system 'utf-8-unix))
+                (store (write)
+                  (let (file)
+                    (while (file-exists-p
+                            (setq file (file-name-concat (file-name-directory path)
+                                                         (format "%06d.data" (cl-incf index))))))
+                    (push file written)
+                    (funcall write file)
+                    (list :published (file-relative-name file directory)
+                          :sha256 (niwa-migrate-session--hash file))))
+                (artifact (logical text &optional begin)
+                  (cons logical
+                        (append (store (lambda (file) (niwa-migrate--replace file text)))
+                                (when begin
+                                  (list :range (niwa-session-artifacts-source-range
+                                                logical (niwa-session-artifacts-source-length text)
+                                                number begin)))))))
+      (with-temp-buffer
+        (restore)
+        ;; Stored positions can be stale; a live seal follows a save that refreshes them.
+        (niwa-session-artifacts-update-prompt-index session (current-buffer))
+        (setq record (niwa-working-context-record)
+              view (niwa-migrate-session--seal-view record)
+              plan (niwa-session-seal--cut (current-buffer)))
+        (unless (stringp plan)
+          (setq plan (niwa-session-seal-prepare number plan record))))
+      (if (stringp plan) plan
+        (condition-case err
+            (let* ((entry (plist-get plan :entry)) (cut (plist-get plan :cut))
+                   (new (list (artifact (niwa-sealed-part-logical entry) (plist-get plan :part)
+                                        (niwa-sealed-part-begin entry))
+                              (artifact (niwa-sealed-part-index entry)
+                                        (niwa-session-seal--index-text entry (plist-get plan :frame)))
+                              (artifact name (plist-get plan :tail) (niwa-sealed-part-end entry)))))
+              (setq artifacts (append (cl-remove name artifacts :key #'car :test #'equal) new)
+                    ;; Read the parts back from their files.
+                    niwa-session-seal--cache nil)
+              (setf (niwa-session-publication session)
+                    (niwa-session-publication--capture-publication
+                     directory (list :sidecar "session.meta.eld" :artifacts artifacts)))
+              (niwa-prompt-index-seal session (niwa-sealed-part-logical entry) cut
+                                      (- (1+ (length (plist-get plan :part))) cut))
+              (with-temp-buffer
+                (restore)
+                (niwa-session-seal-restore session number)
+                (unless (and (equal record (niwa-working-context-record))
+                             (cl-every #'niwa-session-seal--same-text-p
+                                       view (niwa-migrate-session--seal-view record)))
+                  (error "Sealed files differ from the uncut transcript"))
+                (niwa-session-artifacts-update-prompt-index session (current-buffer)))
+              (setf (plist-get data :prompt-index) (niwa-session-prompt-index session))
+              (niwa-session-codec-validate-current-sidecar data)
+              (setq artifacts
+                    (cons (cons "session.meta.eld"
+                                (store (lambda (file) (niwa-migrate-session--write file data))))
+                          (cl-remove "session.meta.eld" artifacts :key #'car :test #'equal)))
+              (niwa-session-publication--validate-manifest
+               (list :sidecar "session.meta.eld" :artifacts artifacts) path)
+              (setf (plist-get manifest :artifacts) artifacts)
+              (string-bytes (plist-get plan :tail)))
+          (error (mapc #'delete-file (cl-remove-if-not #'file-exists-p written))
+                 (error-message-string err)))))))
+
+(defun niwa-migrate-session--v0.13.0-seal (directory path manifest)
+  "Seal the oversized current root segment of authoritative MANIFEST.
+PATH is its file in the private copy DIRECTORY.  Return nil at or below
+`niwa-session-seal-threshold'.  Otherwise return :seal-seconds with
+:unsealed and a reason, or :oversized-tail and its bytes when the turns kept
+in the tail still exceed the threshold.  Retained children seal when they next
+settle."
+  (let* ((artifacts (plist-get manifest :artifacts))
+         (published (lambda (name)
+                      (when-let* ((entry (cdr (assoc name artifacts))))
+                        (file-name-concat directory (plist-get entry :published)))))
+         (number (or (plist-get (niwa-migrate-session--read (funcall published "session.meta.eld"))
+                                :current-segment)
+                     1))
+         (file (funcall published (niwa-session-artifacts-segment-path "" number)))
+         (start (float-time)))
+    (when (and file (> (file-attribute-size (file-attributes file)) niwa-session-seal-threshold))
+      (when niwa-migrate-session--progress (message "Sealing segment %d" number))
+      (let ((tail (condition-case err
+                      (niwa-migrate-session--seal-segment directory path manifest number)
+                    (error (error-message-string err)))))
+        (append (list :seal-seconds (- (float-time) start))
+                (cond ((stringp tail) (list :unsealed tail))
+                      ((> tail niwa-session-seal-threshold) (list :oversized-tail tail))))))))
+
 (defun niwa-migrate-session-copy (source destination &optional report)
   "Copy closed local SOURCE to new DESTINATION and convert its metadata.
 Retain session identity, transcripts, artifacts and every publication head.
-When supplied, update REPORT with the active native selection counts.
+When supplied, update REPORT with the active native selection counts and
+the outcome of `niwa-migrate-session--v0.13.0-seal'.
 Return the count of distinct converted sidecar files.  Failure removes only
 the new copy.  The caller must keep SOURCE closed throughout conversion."
   (setq source (directory-file-name (expand-file-name source))
@@ -1293,7 +1411,10 @@ the new copy.  The caller must keep SOURCE closed throughout conversion."
                     (push file dropped)))))
              sidecars)
             (dolist (file dropped) (remhash file sidecars))
-            (niwa-migrate-session--v0.13.0-backfill destination legacy (cdr (assoc head manifests)) report))
+            (let ((manifest (cdr (assoc head manifests))))
+              (niwa-migrate-session--v0.13.0-backfill destination legacy manifest report)
+              (when (cl-some (lambda (item) (memq manifest (cdr item))) legacy)
+                (nconc report (niwa-migrate-session--v0.13.0-seal destination head manifest)))))
           (clrhash hashes)
           (dolist (row manifests)
             (dolist (entry (plist-get (cdr row) :artifacts))
@@ -1477,6 +1598,8 @@ The caller owns serialization and reports ordinary failures per session."
   "Migrate supported sessions under local DIRECTORY to the current format.
 DIRECTORY is a session, project, or `.niwa/sessions' directory.  Return
 rows with :status, :backup, :no-selection and :unverifiable counts or :reason.
+A row whose active segment was oversized adds :seal-seconds and possibly
+:unsealed or :oversized-tail, as `niwa-migrate-session--v0.13.0-seal' says.
 STATUS is migrated, current, empty, or failed.  Failed sessions stay in place;
 independent sessions continue.  Unsafe ownership aborts before any writes."
   (let* ((directories (niwa-migrate-session--directories directory))
@@ -1858,6 +1981,16 @@ Return the session rows of `niwa-migrate-sessions', followed by a
                                              :reason (error-message-string err)))))))
         report))))
 
+(defun niwa-migrate-session--seal-summary (result)
+  "Return the sealing part of migrated RESULT's command-line row, or \"\"."
+  (let ((seconds (plist-get result :seal-seconds)))
+    (cond ((not seconds) "")
+          ((plist-get result :unsealed)
+           (format "; WARNING: left unsealed after %.2f s: %s" seconds (plist-get result :unsealed)))
+          (t (format "; sealed in %.2f s%s" seconds
+                     (if-let* ((bytes (plist-get result :oversized-tail)))
+                         (format "; WARNING: %d bytes stay in the live segment" bytes) ""))))))
+
 (defun niwa-migrate-session-main ()
   "Migrate the DIRECTORY, or with `--user' the user state, from the command line."
   (let ((args command-line-args-left)
@@ -1884,11 +2017,12 @@ Return the session rows of `niwa-migrate-sessions', followed by a
                            (pcase status
                              ('migrated
                               (if (plist-get result :backup)
-                                  (format " (backup: %s; %d native histories with no selection%s)"
+                                  (format " (backup: %s; %d native histories with no selection%s%s)"
                                           (plist-get result :backup) (or (plist-get result :no-selection) 0)
                                           (if (zerop (or (plist-get result :unverifiable) 0)) ""
                                             (format "; WARNING: %d unverifiable native histories"
-                                                    (plist-get result :unverifiable))))
+                                                    (plist-get result :unverifiable)))
+                                          (niwa-migrate-session--seal-summary result))
                                 (format " (%d files renamed%s%s%s%s)" (plist-get result :files)
                                         (if (plist-get result :expiry)
                                             (format ", %d expiry records rewritten"
@@ -1910,6 +2044,8 @@ Return the session rows of `niwa-migrate-sessions', followed by a
               (princ "Left .niwa/plugins.eld in place: Git could not determine whether it is tracked.\n"))
             (when (plist-get result :plugin-base-removed)
               (princ "Removed obsolete .niwa/state/plugins-legacy.eld.\n"))))
+        (when-let* ((times (delq nil (mapcar (lambda (row) (plist-get (cdr row) :seal-seconds)) report))))
+          (princ (format "Sealing took %.2f s in total.\n" (apply #'+ times))))
         (princ (format "%d items checked; %d failed; target %s.\n"
                        (length report) failed niwa-session-codec-format-version))
         (when (> failed 0)
