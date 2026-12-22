@@ -81,6 +81,7 @@
 
 (defun test-niwa-session-seal--insert-turns (count)
   "Insert a segment drawer and COUNT settled multibyte turns; return prompt starts."
+  (unless niwa--session (setq-local niwa--session (niwa-session--create)))
   (let (prompts)
     (insert ":PROPERTIES:\n:NIWA_SEGMENT_NUMBER: 1\n:END:\n\n")
     (dotimes (i count)
@@ -122,6 +123,7 @@
           (let ((copy (buffer-string)))
             (with-temp-buffer
               (org-mode)
+              (setq-local niwa--session (niwa-session--create))
               (insert copy)
               (let ((plan (niwa-session-seal-prepare 1 cut nil)))
                 (should (consp plan))
@@ -313,7 +315,7 @@ Return the prompt index of the uncut transcript."
     (let* ((name (plist-get prompt :part))
            (text (if name
                      (niwa-session-seal-part-text
-                      (cl-find name (niwa-selection-sealed-parts)
+                      session (cl-find name (niwa-selection-sealed-parts)
                                :key #'niwa-sealed-part-logical :test #'equal))
                    (buffer-string)))
            (points (with-temp-buffer
@@ -590,7 +592,7 @@ after TURN's response and before its audits.")
 (defun test-niwa-session-seal--operate (cuts operation)
   "Return OPERATION's result for a session of ten settled turns.
 The session seals after each turn count in CUTS.  OPERATION receives the
-session and its root buffer."
+session and its root buffer, with no decoded parts, as after a reopen."
   (test-niwa-session-seal--with-session
     (delete-region (niwa-session-artifacts-content-start buf) (point-max))
     (let ((from 0))
@@ -604,6 +606,7 @@ session and its root buffer."
         (when (< to 10) (should (niwa-session-seal-turn session buf)))
         (setq from to)))
     (should (= (length cuts) (length (niwa-selection-sealed-parts))))
+    (test-niwa-session-seal--forget)
     (funcall operation session buf)))
 
 (defun test-niwa-session-seal--state (session buffer)
@@ -647,8 +650,8 @@ session and its root buffer."
           (lambda (session buffer)
             (let ((reads niwa-session-seal-reads))
               (test-niwa-session-seal--rewind session buffer id boundary)
-              ;; A Rewind inside the tail reads only the first prompt's part.
-              (when (= parts 2) (should (= (1+ reads) niwa-session-seal-reads))))
+              ;; A Rewind inside the tail reads no part.
+              (when (= parts 2) (should (= reads niwa-session-seal-reads))))
             (with-current-buffer buffer
               (should (= parts (length (niwa-selection-sealed-parts)))))
             (test-niwa-session-seal--state session buffer)))))))
@@ -793,7 +796,8 @@ BUFFER is SESSION's data buffer."
             (destination (file-name-concat (file-name-directory
                                             (directory-file-name (niwa-session-save-path session)))
                                            "copy"))
-            (result (niwa-session-save-as-run session buffer "copy" "copy" destination))
+            (result (progn (test-niwa-session-seal--forget)
+                           (niwa-session-save-as-run session buffer "copy" "copy" destination)))
             (copy (plist-get result :session)) restored)
        (should (eq 'committed (plist-get result :status)))
        (test-niwa-session-persistence--release-and-kill buffer copy)

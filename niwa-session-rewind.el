@@ -68,7 +68,7 @@
 ;; `niwa-session-seal'
 (declare-function niwa-session-seal-restore "niwa-session-seal" (session &optional segment))
 (declare-function niwa-session-seal-frame "niwa-session-seal" (session segment parts))
-(declare-function niwa-session-seal-part-text "niwa-session-seal" (part))
+(declare-function niwa-session-seal-part-text "niwa-session-seal" (session part))
 (declare-function niwa-session-seal-join "niwa-session-seal" (parts tail))
 (declare-function niwa-session-seal-begins "niwa-session-seal" (directory))
 (autoload 'niwa-session-seal-restore "niwa-session-seal")
@@ -87,7 +87,7 @@
 (autoload 'niwa-session-artifacts-part-name "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-part-number "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-segment-number "niwa-session-artifacts")
-(declare-function niwa-session-artifacts--live-sidecar "niwa-session-artifacts" (session &optional data-buffer))
+(declare-function niwa-session-artifacts--live-sidecar "niwa-session-artifacts" (session buffer &optional source))
 (declare-function niwa-session-artifacts--read-published-artifact "niwa-session-artifacts" (publication logical))
 (declare-function niwa-session-artifacts-assert-mutation-authority "niwa-session-artifacts" (session &optional buffer))
 (declare-function niwa-session-artifacts-collect-prompts "niwa-session-artifacts" (buffer &optional preview-length))
@@ -444,8 +444,7 @@ When BEFORE-TURN is non-nil, discard TARGET itself as well as later text."
                (pos (plist-get target :pos)))
           ;; A target in a sealed part unseals that part and every later one.
           (when kept
-            (let ((texts (let ((niwa--session session))
-                           (mapcar #'niwa-session-seal-part-text (nthcdr kept parts))))
+            (let ((texts (mapcar (apply-partially #'niwa-session-seal-part-text session) (nthcdr kept parts)))
                   (part (nth kept parts))
                   (tail (buffer-string)))
               (setq pos (- pos (- (1+ (length (car texts)))
@@ -1072,7 +1071,7 @@ publication control directories are never copied."
     (niwa-session-codec-write
      (niwa-session-artifacts-sidecar-path staging-path)
      (niwa-session-checkpoint-add-receipts
-      candidate (niwa-session-artifacts--live-sidecar candidate staging-buffer) ids)))
+      candidate (niwa-session-artifacts--live-sidecar candidate staging-buffer session) ids)))
   (let ((decoded
          (niwa-session-codec-deserialize
           (niwa-session-codec-read

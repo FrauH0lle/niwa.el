@@ -496,7 +496,7 @@ original back at `directory', and `size' is the converted segment's size."
   (cl-loop for prompt in (cdr (assoc 1 (niwa-session-prompt-index session)))
            for text = (if-let* ((name (plist-get prompt :part)))
                           (niwa-session-seal-part-text
-                           (cl-find name (niwa-selection-sealed-parts)
+                           session (cl-find name (niwa-selection-sealed-parts)
                                     :key #'niwa-sealed-part-logical :test #'equal))
                         (buffer-string))
            for at = (1- (plist-get prompt :pos)) for cutoff = (1- (plist-get prompt :transcript-cutoff))

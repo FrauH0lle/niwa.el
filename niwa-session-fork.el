@@ -72,7 +72,7 @@
 
 ;; `niwa-selection-address'
 (autoload 'niwa-selection-identity "niwa-selection-address")
-(declare-function niwa-session-artifacts--live-sidecar "niwa-session-artifacts" (session &optional data-buffer))
+(declare-function niwa-session-artifacts--live-sidecar "niwa-session-artifacts" (session buffer &optional source))
 (declare-function niwa-session-artifacts-artifact-present-p "niwa-session-artifacts" (session logical &optional committed-only))
 (declare-function niwa-session-artifacts-assert-mutation-authority "niwa-session-artifacts" (session &optional buffer))
 (declare-function niwa-session-artifacts-read-artifact "niwa-session-artifacts" (session logical &optional committed-only))
@@ -762,7 +762,7 @@ caches never become fork authority."
     (niwa-session-fork-record-copy-boundary child staging-path)
     (niwa-session-codec-write
      (niwa-session-artifacts-sidecar-path staging-path)
-     (niwa-session-artifacts--live-sidecar child staging-buffer))
+     (niwa-session-artifacts--live-sidecar child staging-buffer source))
     (let* ((saved
             (niwa-session-codec-read
              (niwa-session-artifacts-sidecar-path staging-path)))

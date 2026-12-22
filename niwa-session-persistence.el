@@ -248,12 +248,8 @@
   "niwa-transcript-restore")
 (autoload 'niwa-transcript-restore-properties "niwa-transcript-restore")
 
-;; `niwa-selection'
-(autoload 'niwa-selection-sealed-parts "niwa-selection")
-
 ;; `niwa-session-seal'
 (autoload 'niwa-session-seal-execution-ids "niwa-session-seal")
-(autoload 'niwa-session-seal-part-text "niwa-session-seal")
 (autoload 'niwa-session-seal-restore "niwa-session-seal")
 (autoload 'niwa-session-seal-segment-frame "niwa-session-seal")
 
@@ -722,15 +718,9 @@ synchronous commit lands first."
 Use the same canonical prompt derivation as the live and restored prompt
 index, excluding structural mailbox deliveries, metadata, summaries and
 tool/reasoning scaffolding.  Keep the first non-empty line, truncated to
-120 characters.  The first sealed part, if any, holds the first prompt."
-  (cl-flet ((preview (buffer)
-              (plist-get (car (niwa-session-artifacts-collect-prompts buffer 120)) :preview)))
-    (or (when-let* (((buffer-live-p buffer))
-                    (part (car (niwa-selection-sealed-parts buffer))))
-          (with-temp-buffer
-            (insert (niwa-session-seal-part-text part))
-            (preview (current-buffer))))
-        (preview buffer))))
+120 characters."
+  (plist-get (car (niwa-session-artifacts-collect-prompts buffer 120))
+             :preview))
 
 
 ;;

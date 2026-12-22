@@ -20,6 +20,16 @@
 (require 'niwa-shared-conversation)
 (require 'niwa-working-context)
 
+(defun test-niwa-session-seal--forget ()
+  "Drop everything decoded from the current transcript's sealed parts.
+The next reader starts cold, as after a reopen or a full cache."
+  (setq niwa-session-seal--cache nil)
+  (when niwa-selection-sealed
+    (setf (niwa-sealed-frame-verified niwa-selection-sealed) nil
+          (niwa-sealed-frame-prefix niwa-selection-sealed) nil))
+  (dolist (part (niwa-selection-sealed-parts))
+    (setf (niwa-sealed-part-proofs part) nil)))
+
 (defun test-niwa-seal-request--wire ()
   "Return the serialized gptel request for the whole current transcript.
 As a room request it leaves out shared-item turns."

@@ -229,7 +229,11 @@ so TRANSACTION captures the new one."
     (niwa-session-fork-record-copy-boundary child staging-path)
     (niwa-session-codec-write
      (niwa-session-artifacts-sidecar-path staging-path)
-     (niwa-session-artifacts--live-sidecar child buffer))
+     (niwa-session-artifacts--live-sidecar
+      child buffer (plist-get transaction :session)))
+    ;; Publication projects the sidecar again, without the source session.
+    (niwa-session-checkpoint-seed
+     child (niwa-session-codec-read (niwa-session-artifacts-sidecar-path staging-path)))
     (plist-put transaction :stage 'materialized)))
 
 (defun niwa-session-save-as--publish-child (transaction)

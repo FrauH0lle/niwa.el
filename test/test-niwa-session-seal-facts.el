@@ -53,6 +53,7 @@
 
 (defun test-niwa-session-seal-facts--insert (count)
   "Insert a drawer and COUNT multibyte turns with audit records; return prompts."
+  (unless niwa--session (setq-local niwa--session (niwa-session--create)))
   (let (prompts)
     (insert ":PROPERTIES:\n:NIWA_SEGMENT_NUMBER: 1\n:END:\n\n")
     (dotimes (i count)
@@ -134,7 +135,7 @@
     ;; A committed seal leaves its part decoded; tests have no published copy.
     (let ((part (copy-sequence (plist-get plan :entry))))
       (setf (niwa-sealed-part-text part) (plist-get plan :part))
-      (niwa-session-seal-part-text part))))
+      (niwa-session-seal-part-text niwa--session part))))
 
 (niwa-deftest niwa-session-seal-facts ()
   ,test
@@ -149,7 +150,7 @@
       (pcase-dolist (`(,first . ,second) '((1) (2) (3) (4) (1 . 3) (2 . 4)))
         (with-temp-buffer
           (org-mode)
-          (setq-local niwa--session 'fixture)
+          (setq-local niwa--session (niwa-session--create))
           (insert text)
           (let ((steady (test-niwa-session-seal-facts--steady))
                 (executions (test-niwa-session-seal-facts--executions))
@@ -303,6 +304,7 @@
 
 (defun test-niwa-session-seal-facts--item-turns ()
   "Insert a drawer and seven turns, some about shared items, some running commands."
+  (unless niwa--session (setq-local niwa--session (niwa-session--create)))
   (insert ":PROPERTIES:\n:NIWA_SEGMENT_NUMBER: 1\n:END:\n\n")
   (cl-loop for (item question) in '((nil) ("doc" "q1") (nil) ("doc" "q2") (nil) ("doc" "q3") ("board" "q4"))
            for i from 0 do

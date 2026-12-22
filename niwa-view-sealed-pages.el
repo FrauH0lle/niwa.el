@@ -159,9 +159,7 @@ Decode the part into a read-only source buffer parsed like the live one."
   (let* ((tail (plist-get index :data)) (view (current-buffer))
          (session (niwa-view-segments--session))
          ;; An archived segment's buffer carries no session of its own.
-         (text (with-current-buffer tail
-                 (let ((niwa--session (or niwa--session session)))
-                   (niwa-session-seal-part-text part))))
+         (text (niwa-session-seal-part-text (or (buffer-local-value 'niwa--session tail) session) part))
          (buffer (generate-new-buffer (format " *niwa sealed %s*" (niwa-sealed-part-logical part))))
          niwa-view-render--transforms)
     (add-hook 'kill-buffer-hook #'niwa-view-render--drop-parts nil t)

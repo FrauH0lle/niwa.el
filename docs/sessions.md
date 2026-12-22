@@ -735,7 +735,7 @@ covers retained children too.
 
 Rewinding to a prompt in a sealed part turns that part and every later part
 back into the live tail and keeps the earlier parts sealed; a Rewind within
-the tail reads at most the first part, for the session's first prompt. Redo republishes the earlier head with its parts
+the tail reads no part. Redo republishes the earlier head with its parts
 unchanged. A Conversation or Worktree Fork copies the parts before its cutoff
 unchanged, so the child keeps the whole conversation up to the cutoff and
 stays sealed; a cutoff inside a part moves that part's remaining text into

@@ -2694,7 +2694,7 @@ turn ids are fresh per render."
             (should (niwa-session-seal-turn session data-buf)))
           (should (string-search "#+begin_summary"
                                  (niwa-session-seal-part-text
-                                  (car (niwa-selection-sealed-parts))))))
+                                  session (car (niwa-selection-sealed-parts))))))
         :doc "the tail alone shows no sealed row"
         (goto-char (point-max))
         (niwa-view--full-rerender)

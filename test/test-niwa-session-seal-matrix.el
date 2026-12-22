@@ -129,7 +129,8 @@ A child starts with inherited SNAPSHOT.  Seal it when SEAL."
   "Assert that the sealed transcript of the root or INV is what CELL names."
   (let* ((parts (plist-get cell :parts))
          (texts (cl-mapcar #'cons (append (take parts '(part-1 part-2)) '(tail))
-                           (append (mapcar #'niwa-session-seal-part-text (niwa-selection-sealed-parts))
+                           (append (mapcar (apply-partially #'niwa-session-seal-part-text niwa--session)
+                                           (niwa-selection-sealed-parts))
                                    (list (buffer-string)))))
          (leading (niwa-selection-leading-summary inv)))
     (cl-flet ((places (predicate) (cl-loop for (place . text) in texts
@@ -152,11 +153,13 @@ A child starts with inherited SNAPSHOT.  Seal it when SEAL."
 
 (defun test-niwa-seal-matrix--observe (inv)
   "Return what readers of the current root or INV answer, compacting it last.
-A reader that signals answers with its error, so the others still compare."
+Each starts without decoded parts, as after a reopen.  One that signals
+answers with its error, so the others still compare."
   (cl-labels ((target () (if inv (niwa-compact-target-agent-target inv) (niwa-compact-target-main-target)))
               (evidence (target aggressive)
                 (plist-get (niwa-compact-evidence-select target (point-max) aggressive) :content))
               (answer (reader function)
+                (test-niwa-session-seal--forget)
                 (cons reader (condition-case err (funcall function)
                                (error (format "ERROR %S" err)))))
               (request () (decode-coding-string (if inv (car (test-niwa-session-seal-child--request inv))

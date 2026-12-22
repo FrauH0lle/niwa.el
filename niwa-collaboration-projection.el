@@ -1197,7 +1197,7 @@ which is already unique, so it stays stable with it."
 (defun niwa-collaboration--part-buffer (part)
   "Return a new buffer holding sealed PART of the current live transcript.
 Only text is read there; records are built in the live buffer."
-  (let ((text (niwa-session-seal-part-text part))
+  (let ((text (niwa-session-seal-part-text niwa--session part))
         (session niwa--session) (directory default-directory)
         (buffer (generate-new-buffer " *niwa projected part*" t)))
     (with-current-buffer buffer

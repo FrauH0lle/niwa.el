@@ -69,7 +69,7 @@
 (defvar niwa-view-render-page-target)
 
 ;; `niwa-session-seal'
-(declare-function niwa-session-seal-part-text "niwa-session-seal" (part))
+(declare-function niwa-session-seal-part-text "niwa-session-seal" (session part))
 (declare-function niwa-session-seal-restore "niwa-session-seal" (session &optional segment))
 (autoload 'niwa-session-seal-part-text "niwa-session-seal")
 (autoload 'niwa-session-seal-restore "niwa-session-seal")
@@ -235,9 +235,8 @@ which is read to verify the prompt."
           (when-let* ((entry (cl-find part (niwa-selection-sealed-parts buffer)
                                       :key #'niwa-sealed-part-logical :test #'equal))
                       (session (niwa-view-segments--session))
-                      (text (with-current-buffer buffer
-                              (let ((niwa--session (or niwa--session session)))
-                                (niwa-session-seal-part-text entry)))))
+                      (text (niwa-session-seal-part-text
+                             (or (buffer-local-value 'niwa--session buffer) session) entry)))
             (with-temp-buffer
               (insert text)
               (niwa--transcript-org-mode)

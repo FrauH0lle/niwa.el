@@ -262,7 +262,7 @@ part holding a child's task heading supplies it."
   "Call FUNCTION in a copy of sealed PART after PREVIOUS sealed sources.
 A child's task heading in PART is marked, as in its live transcript.  The
 copy's frame holds only its base, count and task heading position."
-  (let ((text (niwa-session-seal-part-text part))
+  (let ((text (niwa-session-seal-part-text niwa--session part))
         (task (niwa-sealed-frame-task niwa-selection-sealed))
         (begin (niwa-sealed-part-begin part)))
     (with-temp-buffer
@@ -283,7 +283,7 @@ copy's frame holds only its base, count and task heading position."
     (cl-loop for part in (niwa-selection-sealed-parts)
              for count = (niwa-sealed-part-count part)
              when (<= id count)
-             return (aref (niwa-session-seal-part-proofs part) (- id previous 1))
+             return (aref (niwa-session-seal-part-proofs niwa--session part) (- id previous 1))
              do (setq previous count))))
 
 (defun niwa-selection--validate (record actual)

@@ -747,7 +747,7 @@ and private media paths therefore do not become history content."
             (niwa-agent-conversation-project-range
              (point-min) (point-max) session (and private (point-min)))
           ;; A sealed transcript projects its parts too, uncut.
-          (let ((text (niwa-session-seal-transcript-text session buffer)))
+          (let ((text (niwa-session-seal-transcript-text (or session niwa--session) buffer)))
             (with-temp-buffer
               (niwa--transcript-org-mode)
               (insert text)

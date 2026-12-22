@@ -94,11 +94,10 @@ One part plus its neighbours covers scrolling and a changed selection.")
 (defvar niwa-session-seal-reads 0
   "Count of sealed part text lookups, cached or not.")
 
-(defun niwa-session-seal--decode (part)
-  "Return PART's text with persisted properties restored."
+(defun niwa-session-seal--decode (session part)
+  "Return the text of SESSION's PART with persisted properties restored."
   (let ((bytes (unless (niwa-sealed-part-text part)
-                 ;; Read in the caller's buffer, where its session is bound.
-                 (niwa-session-artifacts-read-artifact niwa--session (niwa-sealed-part-logical part) t))))
+                 (niwa-session-artifacts-read-artifact session (niwa-sealed-part-logical part) t))))
     (with-temp-buffer
       (insert (or (niwa-sealed-part-text part) (decode-coding-string bytes 'utf-8-unix)))
       (let ((org-agenda-file-menu-enabled nil))
@@ -110,12 +109,16 @@ One part plus its neighbours covers scrolling and a changed selection.")
         (error "Sealed part %s does not match its range" (niwa-sealed-part-logical part)))
       (buffer-string))))
 
-(defun niwa-session-seal-part-text (part)
-  "Return sealed PART's text with properties, decoded once while cached."
+(defun niwa-session-seal-part-text (session part)
+  "Return the text of SESSION's sealed PART with properties.
+It is decoded once while cached.  SESSION's publication must hold PART: a
+staged copy has none yet."
+  ;; Also when cached, so a caller without a session never works by chance.
+  (cl-check-type session niwa-session)
   (cl-incf niwa-session-seal-reads)
   (let* ((sha (niwa-sealed-part-sha256 part))
          (entry (or (assoc sha niwa-session-seal--cache)
-                    (cons sha (niwa-session-seal--decode part))))
+                    (cons sha (niwa-session-seal--decode session part))))
          (kept (list entry)) (bytes (string-bytes (cdr entry))))
     (dolist (other niwa-session-seal--cache)
       (unless (eq other entry)
@@ -128,12 +131,12 @@ One part plus its neighbours covers scrolling and a changed selection.")
   "Return the bytes held by decoded sealed parts."
   (cl-loop for (_ . text) in niwa-session-seal--cache sum (string-bytes text)))
 
-(defun niwa-session-seal-part-proofs (part)
-  "Return sealed PART's source proofs, reading its index once."
+(defun niwa-session-seal-part-proofs (session part)
+  "Return the source proofs of SESSION's sealed PART, reading its index once."
   (or (niwa-sealed-part-proofs part)
       (let ((index (car (read-from-string
                          (decode-coding-string
-                          (niwa-session-artifacts-read-artifact niwa--session (niwa-sealed-part-index part) t)
+                          (niwa-session-artifacts-read-artifact session (niwa-sealed-part-index part) t)
                           'utf-8-unix)))))
         (unless (and (vectorp (plist-get index :proofs))
                      (equal (plist-get index :chain) (niwa-sealed-part-chain part)))
@@ -277,7 +280,7 @@ only the parts that hold one."
            for (part _ . stub) in (niwa-sealed-frame-executions niwa-selection-sealed)
            when (and (not (memq (plist-get stub :type) '(tool nested))) (funcall predicate stub))
            collect (cl-find stub (reverse (niwa-transcript-audit-records
-                                           (niwa-session-seal-part-text (nth (1- part) parts))
+                                           (niwa-session-seal-part-text niwa--session (nth (1- part) parts))
                                            (plist-get stub :type)))
                             :key #'niwa-transcript-audit-execution-stub :test #'equal)))
 
@@ -291,7 +294,7 @@ record.  Read only the part holding it, and none for an unsealed id."
                                        (niwa-sealed-frame-executions niwa-selection-sealed))))
     (if-let* ((row (sealed 'tool)))
         (let ((text (niwa-session-seal-part-text
-                     (nth (1- (car row)) (niwa-sealed-frame-parts niwa-selection-sealed)))))
+                     niwa--session (nth (1- (car row)) (niwa-sealed-frame-parts niwa-selection-sealed)))))
           (with-temp-buffer
             (insert text)
             (niwa-tool-render-data-for-tool (current-buffer) tool-use-id)))
@@ -324,8 +327,7 @@ Read only the sealed parts it overlaps."
       (lambda (part)
         (let ((from (max begin (niwa-sealed-part-begin part))) (to (min end (niwa-sealed-part-end part))))
           (if (>= from to) ""
-            ;; An uncached part is read through this buffer's session.
-            (let ((text (niwa-session-seal-part-text part)))
+            (let ((text (niwa-session-seal-part-text niwa--session part)))
               (with-temp-buffer
                 (insert text)
                 (let ((offset (- (niwa-session-artifacts-content-start (current-buffer))
@@ -345,7 +347,7 @@ CUT moves back to the start of the dialogue source holding it.  Return
 naming why the tail would not reproduce the uncut sources and projection."
   (save-restriction
     (widen)
-    (let* ((frame (or niwa-selection-sealed (niwa-sealed-frame-create)))
+    (let* ((frame (or niwa-selection-sealed (niwa-sealed-frame-create))) (session niwa--session)
            (start (niwa-session-artifacts-content-start (current-buffer)))
            (base (niwa-selection-base)) (previous (niwa-sealed-frame-count frame))
            (number (1+ (length (niwa-sealed-frame-parts frame))))
@@ -387,7 +389,7 @@ naming why the tail would not reproduce the uncut sources and projection."
           (let ((org-agenda-file-menu-enabled nil))
             (org-mode))
           (niwa-transcript-restore-properties)
-          (setq-local niwa-selection-sealed next)
+          (setq-local niwa--session session niwa-selection-sealed next)
           ;; The tail of a sealed task holds only owned history.
           (let* ((tail-task (and task (point-min)))
                  (tail (niwa-selection--sources (niwa-selection-groups (point-min) (point-max))
@@ -863,7 +865,7 @@ explicit inspection and search: it reads every part."
     (save-restriction
       (widen)
       (niwa-session-seal-join
-       (mapcar #'niwa-session-seal-part-text (niwa-selection-sealed-parts))
+       (mapcar (apply-partially #'niwa-session-seal-part-text session) (niwa-selection-sealed-parts))
        (buffer-string)))))
 
 (defun niwa-session-seal-join-buffer (session segment)
@@ -874,7 +876,7 @@ transcript then see the whole logical transcript and handle no parts."
     (niwa-session-seal-restore session segment)
     (when-let* ((parts (niwa-selection-sealed-parts))
                 (text (niwa-session-seal-join
-                       (mapcar #'niwa-session-seal-part-text parts)
+                       (mapcar (apply-partially #'niwa-session-seal-part-text session) parts)
                        (save-restriction (widen) (buffer-string))))
                 (inhibit-read-only t))
       (erase-buffer)

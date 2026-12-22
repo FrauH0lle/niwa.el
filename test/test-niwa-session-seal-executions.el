@@ -23,6 +23,9 @@
 (require 'niwa-compact-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-compact-test-support"))
+(require 'niwa-session-seal-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-session-seal-test-support"))
 (require 'niwa-session-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-session-test-support"))
@@ -57,12 +60,14 @@ One turn precedes turn 0."
       (test-niwa-session-persistence--cleanup tempdir))))
 
 (defun test-niwa-session-seal-executions--settle (session buffer seal)
-  "Save SESSION's root BUFFER, sealing its settled turns when SEAL."
+  "Save SESSION's root BUFFER, sealing its settled turns when SEAL.
+The sealed part is then not decoded, as after a reopen."
   ;; gptel's save hook writes the bounds a reload restores records from.
   (niwa-session-artifacts-stabilize-gptel-bounds)
   (niwa-session-artifacts-save session buffer t)
   (when seal
-    (let ((niwa-session-seal-threshold 10)) (should (niwa-session-seal-turn session buffer)))))
+    (let ((niwa-session-seal-threshold 10)) (should (niwa-session-seal-turn session buffer)))
+    (test-niwa-session-seal--forget)))
 
 (defun test-niwa-session-seal-executions--succeeded (session buffer seal &optional nested)
   "Fill SESSION's BUFFER with a monitor of segment 1 that finishes in segment 2.
@@ -144,6 +149,7 @@ and polled its end."
     (test-niwa-compact--with-persisted-agent
         (agent-buffer invocation session canonical-path parent-buffer)
       (with-current-buffer parent-buffer (niwa-session-artifacts-save session parent-buffer t))
+      (setq-local niwa--session session)
       (test-niwa-compact--insert-agent-task invocation "original" "Preserve the task — ü.")
       (insert (test-niwa-session-seal-executions--row
                "t0" '(:kind bash :execution-id "x0" :state completed :execution-output "Ausgabe — 語"))
@@ -321,15 +327,19 @@ seal may pass it, else the reopen loses it."
   nil t (nil "completed")
   t t (nil "completed"))
 
-(niwa-deftest niwa-session-persistence-first-user-message/sealed-fork (:quiet t)
-  (dolist (seal '(nil t))
+(niwa-deftest niwa-session-artifacts--live-sidecar/fork-first-prompt (:quiet t)
+  (pcase-dolist (`(,seal ,rotate) '((nil nil) (t nil) (nil t) (t t)))
     ;; Turn 6 keeps the sealed part, turn 2 cuts inside it.
     (dolist (id '("fork-6" "fork-2"))
-      (ert-info ((format "%s, sealed %S" id seal))
+      (ert-info ((format "%s, sealed %S, compacted %S" id seal rotate))
         (test-niwa-session-seal-executions--with-root
          (lambda (session buffer)
            (niwa--insert-user-turn (concat "Erste Frage — ü" (make-string 90 ?x)))
            (insert (propertize "Antwort\n" 'gptel 'response))
+           (when rotate
+             (setf (niwa-session-turn-count session) 1)
+             (test-niwa-session-seal-executions--settle session buffer nil)
+             (should (niwa-session-artifacts-rotate-segment session buffer "Zusammenfassung — ü")))
            (test-niwa-session-seal-executions--turns 0 7)
            (setf (niwa-session-turn-count session) 8)
            (test-niwa-session-seal-executions--settle session buffer seal)

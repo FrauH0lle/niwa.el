@@ -1380,13 +1380,19 @@ authority gate; callers use this narrower guard at admission boundaries."
 ;;
 ;;; Sidecar build helper
 
-(defun niwa-session-artifacts--live-sidecar (session buffer)
+(defun niwa-session-artifacts--live-sidecar (session buffer &optional source)
   "Serialize live SESSION using BUFFER for ancillary fields.
+SOURCE is the session that SESSION was copied from.  Its committed first
+prompt still holds when BUFFER keeps text from before its live one.
 Only transcript checkpoint writers and explicit history replacement use the
 raw root fields.  Ordinary writers use
 `niwa-session-artifacts-build-sidecar'."
   (let* ((first-preview
           (or (niwa-session-checkpoint-first-user-message session)
+              (and source
+                   (or (niwa-selection-sealed-parts buffer)
+                       (< 1 (or (niwa-session-current-segment session) 1)))
+                   (niwa-session-checkpoint-first-user-message source))
               (niwa-session-persistence-first-user-message buffer)))
          (latest-preview
           (or (niwa-session-artifacts--latest-user-message-from-index
