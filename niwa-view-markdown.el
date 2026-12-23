@@ -17,6 +17,9 @@
 (declare-function find-class "eieio" (symbol &optional errorp))
 (declare-function object-of-class-p "eieio" (obj class))
 
+;; `image.c', absent from builds without graphics
+(declare-function image-size "image.c" (spec &optional pixels frame))
+
 ;; `niwa-artifact-backend'
 (declare-function niwa-artifact-backend-kind "niwa-artifact-backend" (workspace id))
 (autoload 'niwa-artifact-backend-kind "niwa-artifact-backend")
