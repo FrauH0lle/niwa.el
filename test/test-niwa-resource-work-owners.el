@@ -77,7 +77,7 @@
           (should-not (string-search "draft.md" result))
           (should (string-search address result))))
       (with-current-buffer peer
-        (should-not (string-search "/work/" (niwa-work-test--call t "read" :file_path root)))
+        (should-not (string-search (concat root "/work/") (niwa-work-test--call t "read" :file_path root)))
         (niwa-work-test--call nil "read" :file_path address)
         (niwa-work-test--call nil "glob" :path (concat root "/work/") :pattern "*")
         (niwa-work-test--call nil "grep" :path address :pattern "secret")

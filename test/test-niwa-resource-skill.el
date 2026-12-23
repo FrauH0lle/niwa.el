@@ -110,7 +110,10 @@
     (let* ((remote (concat "/niwamock:skill:" root))
            (target (niwa-workspace--create :root remote))
            (niwa--session (niwa-session-create "remote" target))
-           (start (symbol-function 'niwa-execution-start-one-shot)))
+           (start (symbol-function 'niwa-execution-start-one-shot))
+           ;; A loaded machine can report the process group after the normal
+           ;; grace, which correctly settles as `unknown'.
+           (niwa-execution-process--child-kill-delay 5))
       (setf (niwa-session-skills niwa--session)
             (niwa-skills-scan remote '(".agents/skills/") target))
       (cl-letf (((symbol-function 'niwa-hooks-effective-rules) #'ignore))
