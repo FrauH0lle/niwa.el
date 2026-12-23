@@ -1979,8 +1979,8 @@ projection."
         (should-not (niwa-view-table-rerender (selected-window)))
         (should (equal before (buffer-string)))))
     (should-not (get-text-property (point) 'niwa-view-table-source)))
-  :doc "wide split tables preserve cell order, search and selection; ordinary tables still wrap cells"
-  (let* ((row (concat (make-string 120 ?x) "LAST"))
+  :doc "wide split tables wrap cells like ordinary ones and keep selection and later text"
+  (let* ((row (concat (apply #'concat (make-list 24 "xxxx ")) "LAST"))
          (text (concat "| Left | Right |\n|---|---|\n| " row " | TOKEN |\n\n" (make-string 180 ?y))))
     (cl-letf (((symbol-function 'niwa-view-table--usable-columns) (lambda (&rest _) 60)))
       (with-temp-buffer
@@ -1989,13 +1989,37 @@ projection."
         (should (string-search "│" (buffer-string)))
         (should-not (string-search row (buffer-string))))
       (niwa-batch-test--paged-reply text
-        (should (isearch-search-string row nil t))
-        (should (equal row (match-string-no-properties 0)))
-        (let ((isearch-forward t))
-          (should (isearch-search-string "TOKEN" nil t)))
+        (should (isearch-search-string "TOKEN" nil t))
+        (should (string-search "│" (buffer-string)))
+        (should-not (string-search "|---|" (buffer-string)))
+        (unless isearch-forward (goto-char (match-end 0)))
         (set-mark (- (point) 5)) (setq mark-active t)
         (niwa-view--full-rerender)
         (should (equal "TOKEN" (buffer-substring-no-properties (point) (mark)))))))
+  :doc "a resize lays out a paged table again for its view's window, not the selected one"
+  (niwa-batch-test--paged-reply
+      (concat "| Left | Right |\n|---|---|\n| " (apply #'concat (make-list 24 "xxxx ")) "| TOKEN |\n\n" (make-string 120 ?y))
+    (save-window-excursion
+      (delete-other-windows)
+      (cl-flet ((table-width ()
+                  (save-excursion
+                    (goto-char (point-min))
+                    (search-forward "│ Left")
+                    (- (line-end-position) (line-beginning-position)))))
+        (let ((other (split-window-right 20)) (view (current-buffer)) before)
+          (set-window-buffer other view)
+          (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+          (with-current-buffer view
+            (set-window-point other (point-min))
+            (niwa-view--full-rerender)
+            (setq before (table-width))
+            (should (< 20 before (window-body-width other)))
+            (window-resize other -20 t)
+            (cl-letf (((symbol-function 'niwa-view-render-batched-full) #'niwa-view--full-rerender)
+                      ((symbol-function 'niwa-view--unattended-p) #'ignore))
+              (niwa-view-render-page-update view))
+            (should (< (table-width) before))
+            (should (< (table-width) (window-body-width other))))))))
   :doc "padding after a removal retains the first surviving source character"
   (with-temp-buffer
     (insert "A    B")
@@ -2143,7 +2167,7 @@ projection."
   (let ((width 80))
     (cl-letf (((symbol-function 'niwa-view-table--usable-columns) (lambda (&rest _) width)))
       (niwa-batch-test--paged-reply
-          (concat "| Left | Right |\n|---|---|\n| " (make-string 40 ?x) " | TOKEN |\n\n" (make-string 120 ?y))
+          (concat "| Left | Right |\n|---|---|\n| " (apply #'concat (make-list 8 "xxxx ")) "| TOKEN |\n\n" (make-string 120 ?y))
         (niwa-view-render-ensure-source 10)
         (niwa-view-render-ensure-source 80)
         (goto-char (point-min)) (search-forward "TOKEN")
@@ -2185,13 +2209,14 @@ projection."
       (niwa-batch-test--stream-background-turn
        data-buf view-buf "Choose"
        (concat "| Left | Right |\n|---|---|\n"
-               (mapconcat (lambda (n) (format "| row-%d | %s |" n (make-string 120 ?x))) (number-sequence 1 32) "\n")
+               (mapconcat (lambda (n) (format "| row-%d | %s|" n (apply #'concat (make-list 24 "xxxx ")))) (number-sequence 1 32) "\n")
                "\n\n" (make-string 1200 ?z)))
       (goto-char (point-min)) (search-forward "row-20")
       (set-mark (match-beginning 0)) (setq mark-active t)
       (niwa-view-render-batched-full)
       (cl-loop repeat 200 while niwa-view-render--batch do (niwa-view-render--batch-step view-buf niwa-view-render--batch))
-      (should (equal "row-20" (buffer-substring-no-properties (point) (mark))))
+      ;; Settling lays out the raw table, so its selection grows to the table.
+      (should (string-search "row-20" (buffer-substring-no-properties (point) (mark))))
       (should (string-search "row-1 " (buffer-string)))
       (should (string-search "row-32 " (buffer-string)))))
   :doc "a link is loaded with its full button, never just a prefix"

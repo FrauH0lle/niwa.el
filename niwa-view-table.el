@@ -103,6 +103,9 @@ Every cell needs a dash; a row of empty cells is data.")
 (defvar niwa-view-table--paged-p nil
   "Non-nil when cell order must match a paged source offset map.")
 
+(defvar niwa-view-table--target-window nil
+  "Window supplying the width for tables decorated in a private buffer.")
+
 (defvar niwa-view-table--streaming-p nil
   "Non-nil while decorating an unfinished streamed response.")
 
@@ -735,10 +738,12 @@ Falls back to 80 columns when WINDOW is not usable."
   (max 10 (- (if (niwa-view-table--pixel-capable-p window)
                  (floor (/ (window-body-width window t)
                            (niwa-view-table--char-pixel-width window)))
-               (or (ignore-errors (window-body-width window)) 80))
+               (or (ignore-errors
+                     (window-body-width (or window niwa-view-table--target-window)))
+                   80))
              inset)))
 
-(cl-defun niwa-view-table--render-source (source window inset)
+(defun niwa-view-table--render-source (source window inset)
   "Render Markdown table SOURCE into an aligned box-drawing string.
 WINDOW supplies font metrics for pixel measurement and the width
 target; INSET is the column width consumed by line prefixes at the
@@ -798,14 +803,8 @@ table's position."
                                 window (+ inset (length indent)))
                                niwa-view-table--max-width-fraction)))
              (wide (> (niwa-view-table--total-width natural-widths) target))
-             ;; Wrapping columns independently interleaves source offsets.
-             ;; Do not pad every row to the width of one giant cell either.
              (col-widths
-              (cond
-               ((not wide) natural-widths)
-               (niwa-view-table--paged-p
-                (cl-return-from niwa-view-table--render-source (buffer-string)))
-               (t
+              (if (not wide) natural-widths
                  (let ((minima
                         (niwa-view-table--column-maxima
                          parsed-rows
@@ -821,7 +820,7 @@ table's position."
                             (lambda (cell)
                               (niwa-view-table--widest-glyph cell window)))))
                    (niwa-view-table--allocate-widths
-                    natural-widths minima target)))))
+                    natural-widths minima target))))
              (rendered-rows nil))
         (dolist (entry parsed-rows)
           (let* ((row (car entry))
@@ -1255,7 +1254,14 @@ lookup."
     ;; Cell/offset relocation avoids an expensive whole-table text diff.
     ;; Identical text only needs its display properties refreshed.
     (unless (equal (buffer-substring-no-properties start end) rendered)
-      (niwa-view-table--splice start end rendered entry))
+      (if (not niwa-view-table--paged-p)
+          (niwa-view-table--splice start end rendered entry)
+        ;; A private buffer has no reader positions to relocate, and mapping
+        ;; them is quadratic in the length of a wrapped cell.
+        (save-excursion
+          (goto-char start)
+          (delete-region start end)
+          (insert (substring-no-properties rendered)))))
     (let ((pos 0))
       (while (< pos (length rendered))
         (let ((next (next-property-change pos rendered (length rendered))))

@@ -231,6 +231,7 @@
 ;; `niwa-view-table'
 (defvar niwa-view-table--streaming-p)
 (defvar niwa-view-table--paged-p)
+(defvar niwa-view-table--target-window)
 
 ;; `niwa-view-viewport'
 (declare-function niwa-view-response-map "niwa-view-viewport" (start end))
@@ -4407,14 +4408,15 @@ A tool BODY is not a mailbox message."
 (defun niwa-view-render-decoration-style ()
   "Return the decoration settings shared by paged responses and tools."
   (list niwa-view-fontify-responses (niwa-view--markdown-fontify-mode)
-        fill-column (window-body-width) custom-enabled-themes niwa--session default-directory
+        fill-column (window-body-width (get-buffer-window nil t)) custom-enabled-themes niwa--session default-directory
         (niwa-view-path-revision)))
 
 (defun niwa-view-render-decoration (text &optional inset)
   "Return (DISPLAY . MAP) for complete fontified TEXT before slicing.
 INSET is the indentation of an expanded tool.  The temporary buffer must
 leave neither live markers nor idle whole-table rewrites on its slices."
-  (let ((view (current-buffer)) (niwa-view-table--paged-p (not inset)))
+  (let ((view (current-buffer)) (niwa-view-table--paged-p (not inset))
+        (niwa-view-table--target-window (get-buffer-window nil t)))
     (with-temp-buffer
       (niwa-view-render-inherit-context view)
       (insert text)

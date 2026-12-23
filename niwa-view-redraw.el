@@ -834,7 +834,12 @@ Resume at the newly loaded source, not a possibly unrelated separator."
                                 (let ((current (plist-get niwa-view-render--pages :demand))
                                       (next (niwa-view-render--page-demand niwa-view-render--pages readers)))
                                   (and (= (hash-table-count current) (hash-table-count next))
-                                       (cl-loop for page being the hash-keys of next always (gethash page current))))))
+                                       (cl-loop for page being the hash-keys of next always (gethash page current))))
+                                ;; A resize changes table layout, not the page demand.
+                                (let ((width (window-body-width (get-buffer-window nil t))))
+                                  (cl-loop for run in (plist-get niwa-view-render--pages :transforms)
+                                           always (or (not (plist-get run :text))
+                                                      (eql width (nth 3 (plist-get run :style))))))))
                        (equal (seq-filter (lambda (address) (natnump (cadr address))) readers)
                               (plist-get niwa-view-render--pages :bodies)))
             (niwa-view-render-batched-full)))))))

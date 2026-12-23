@@ -464,9 +464,9 @@ Reader positions translate through a compact map of source runs. Within a
 rendered table or code label, positions also retain the offset into the
 generated text. If layout changes its length, a selection snaps outward to
 the generated run’s boundaries. Empty display slices merge into their
-neighbours. In split assistant responses, rows too wide for aligned display
-stay on one physical Markdown line each and wrap with the view. Ordinary
-responses and expanded tools still wrap each column separately. Search and
+neighbours. Wide tables wrap each column separately, for the width of the
+window showing the view, and a resize lays them out again. A search phrase
+that spans such a wrap is not found. Search and
 fold summaries can reconstruct one complete turn in a temporary buffer;
 they reuse that decoration. An expanded oversized result shares its body,
 decorated text (only if different) and chunk index across pages. Each child has its own address. Collapse or eviction releases the
