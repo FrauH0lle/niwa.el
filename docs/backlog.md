@@ -148,39 +148,9 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   draft MR publication, inline feedback, branch updates, merge notices and
   binding release. Document gaps by server version, API and permissions.
   Explain unavailable actions without weakening access or approval checks.
-- **Stranded agents: detect, recover and prevent.** In one session tree
-  with about 20 retained agents (2026-12-01), turns repeatedly stopped
-  without anyone noticing: a fail-closed PreToolUse hook timed out under
-  event-loop lag and stopped the turn; a pending session publication blocked
-  every tool tree-wide; mail sent to a running agent was not acted on; agents
-  exhausted their context mid-task. `ListAgents` still showed them as
-  `running`, so stalls surfaced only after 40-90 minutes, by checking for
-  live processes and recent file changes in their worktrees. Consider: an
-  agent-level liveness signal (last tool call or model output time) shown in
-  the roster; a built-in watchdog that reports stalled turns to the parent;
-  a resumable "turn stopped by hook" state instead of a silent stop; and
-  backpressure that limits concurrent agents by Emacs event-loop lag rather
-  than by a fixed `agent-turn-capacity`.
-  A nested grandchild reviewer (`/root/fix-3de/review3e-dispatch`) stayed
-  `running` for about 11 hours after its parent had finished, keeping the
-  sleep inhibitor active and blocking standby. It had no worktree, so a
-  worktree-based watchdog never saw it. Consider ending or flagging a child's
-  descendants when the child's own turn completes.
-  It recurred the next day with `/root/fidelity-a/gateway` (3 hours, after its
-  parent had already reported); interrupting it woke the finished parent again.
-  The workspace watchdog (`niwa-watchdog.el`) now recovers stalled unattended
-  workspace sessions. Retained agents now show `quiet_seconds` in
-  `sessions://current/agents/`. Descendants end when the parent consumes the
-  final result. A turn quiet for `niwa-agent-stall-report-minutes` sends
-  its parent one notice, and an agent stopped by a niwa hook ends with a note
-  naming the stop so the parent can resume it (2026-12-12). Turns the Claude
-  Code hook bridge stops after its 30 s wait are now labelled from Claude's
-  `hook_response` receipt, and a workspace-wide lag gate (`niwa-admission.el`)
-  delays new agents, agent mail starts and background root turns while
-  Emacs lags (2026-12-12). `ask` is no longer offered to unattended roots or
-  their agents until the owner sends a turn, nor in a turn that took up Router
-  mail; blocked tasks report their question instead (2026-12-12). Still open:
-  `ask` has no timeout.
+- **`ask` has no timeout.** A blocked question can strand its agent. Unattended
+  roots and their agents are no longer offered `ask`; the other causes of
+  stranded agents found in December 2026 are fixed.
 - **Micro-VM execution for unattended tasks** (needs planning first): run
   Inbox, Router and scheduled sessions in a local micro-VM such as
   [Gondolin](https://github.com/earendil-works/gondolin) (libkrun/QEMU; see its
@@ -207,8 +177,8 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Browser verification
 
-- **Run complete browser integration in CI.** Add a dedicated Chromium job
-  for the full shared-editor suite and live local browser, relay and remote
+- **Run complete browser integration in CI.** The Chromium job runs 12 of the
+  30 browser test files. Add the rest and live local browser, relay and remote
   artifact scenarios. Exercise HTML **Discuss** under the actual response
   headers from Emacs and the rebuilt relay. Fail the job on missing prerequisites.
 - **Consolidate browser checks.** Give local development and CI one browser
@@ -276,12 +246,14 @@ Model-directed context and its meter are the default since 2026-12-23.
   edit through real ACP. Check that the replacement conversation uses only the
   child's selected history, queued mail survives and the parent receives one
   result. Test cancellation and recovery after reopening the session.
-- **Exact continuation replay.** The [paired calibration](compaction.md#continuation-estimate-calibration)
-  found more Codex undercounts with both alternatives. Existing logs lack
-  complete request pairs with measured usage. On suitable approved recordings,
-  verify prefix and output replay before adding only new material to previous
-  input and output. Check encrypted reasoning, images, changed prefixes,
-  missing usage and worst near-window deficits before changing admission.
+- **Exact continuation replay with images and near the limit.** One recorded
+  GPT-6.3 Astra session (2026-12-23) repeated 70 of 71 requests exactly; the
+  exception was a context edit. Adding only new material to the previous input
+  and output was off by 177 tokens on average and 2,289 at worst. It had no
+  images and reached 159,636 of 252,000 tokens. The [offline calibration](compaction.md#continuation-estimate-calibration)
+  cannot check newer sessions, because only `legacy` records its estimates.
+  Changing the size check before sending needs a recording with images near
+  the limit, made with `niwa-session-debug`.
 - **Retire the `legacy` option.** Wait for one to two weeks of real sessions
   (from 2026-12-20) without overflows, forced or native compactions, or models
   losing track after trims, on both engines. On 2026-12-21 gptel requests were
