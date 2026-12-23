@@ -1466,7 +1466,7 @@ MODE is the buffer's `niwa-compaction'."
       (should (= 1 (niwa-engine-test--count-evidence "\\[harness\\] turn 1"))))
     (let ((body (niwa-claude-code-context-test--meter-turn
                  request (niwa-claude-code-context-test--sample "m2" 12 40 7))))
-      (should (string-search "[harness] turn 2 | context 52 / 367,000 tokens" body))
+      (should (string-search "[harness] turn 2 | context 52 / 367,000 tokens (77% cached)" body))
       (should (string-search "total in 92 (cached 70) out 12" body))
       (niwa-claude-code-context-observe
        request (niwa-claude-code-context-test--hook-receipt body))))

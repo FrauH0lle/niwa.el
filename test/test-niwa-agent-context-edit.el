@@ -328,7 +328,7 @@
       (let* ((items (plist-get data :input)) (n (length items)))
         (should (equal "one" (plist-get (aref items (- n 2)) :call_id)))
         (should (equal "developer" (plist-get (aref items (1- n)) :role)))
-        (should (string-search "[harness] turn 1 | context 127 / 252,000" (prin1-to-string items))))
+        (should (string-search "[harness] turn 1 | context 127 / 252,000 tokens (3% cached)" (prin1-to-string items))))
       (should-not (niwa-reminder-last-fired meter))))
   :doc "release before or after DONE counts the final sample once for an idle follow-up"
   (dolist (early '(nil t))

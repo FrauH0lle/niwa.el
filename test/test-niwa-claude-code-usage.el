@@ -289,25 +289,39 @@
       (should (= 40 (plist-get sum :context)))
       (should-not (plist-get sum :window))))
 
+  :doc "the latest sample includes writes; terminal totals never replace its cache reading"
+  (niwa-engine-test--with-session
+    (setq-local niwa-compaction t)
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    (niwa-claude-code-usage-test--observe
+     request (niwa-claude-code-usage-test--sample "m1" 100 0 0 5)
+     (niwa-claude-code-usage-test--sample "m2" 4 6 20 5))
+    (niwa-claude-code-usage-test--finish request '(:input 110 :cached 20 :output 10 :cache 6))
+    (let ((line (niwa-reminders-context-meter-format (niwa-claude-code-usage-meter-snapshot))))
+      (should (string-search "tokens (67% cached) | total in 130 (cached 20)" line))))
+
   :doc "unknown cached reads stay nil instead of becoming 0"
   (niwa-engine-test--with-session
     (setq-local niwa-compaction t)
     (setf (niwa-engine-info request) (list :buffer buffer))
     (niwa-claude-code-usage-test--observe
-     request '((method . "_claude/sdkMessage")
-               (params . ((message . ((type . "assistant")
-                                     (message . ((id . "no-read") (model . "sonnet")
-                                                 (usage . ((input_tokens . 7)
-                                                           (cache_creation_input_tokens . 1)
-                                                           (output_tokens . 5)))))))))))
-    (niwa-claude-code-usage-test--finish request '(:input 8 :output 5))
+     request (niwa-claude-code-usage-test--sample "m1" 2 0 8 1)
+     '((method . "_claude/sdkMessage")
+       (params . ((message . ((type . "assistant")
+                             (message . ((id . "no-read") (model . "sonnet")
+                                         (usage . ((input_tokens . 7)
+                                                   (cache_creation_input_tokens . 1)
+                                                   (output_tokens . 5)))))))))))
+    (niwa-claude-code-usage-test--finish request '(:input 10 :output 6))
     (should-not (niwa-claude-code-usage-meter-reading request))
+    (should-not (plist-get niwa-claude-code-usage--meter :context-cached))
     (niwa-claude-code-usage-test--observe
      request (niwa-claude-code-usage-test--sample "m2" 3 0 4 1))
     (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
       (should (= 7 (plist-get sum :context)))
-      (should (= 11 (plist-get sum :input)))
-      (should (= 6 (plist-get sum :output)))
+      (should (string-search "tokens (57% cached) |" (niwa-reminders-context-meter-format sum)))
+      (should (= 13 (plist-get sum :input)))
+      (should (= 7 (plist-get sum :output)))
       (should-not (plist-get sum :cached))))
 
   :doc "replays do not add turns or totals, delivery is once per new sample"
@@ -335,13 +349,18 @@
       (niwa-claude-code-usage-observe
        request (niwa-claude-code-usage-test--sample (number-to-string i) 10 0 2 1)))
     (niwa-claude-code-usage-meter-compacted request)
+    (should-not (plist-get niwa-claude-code-usage--meter :context-cached))
     (niwa-claude-code-usage-observe request (niwa-claude-code-usage-test--sample "0" 10 0 2 1))
     (should-not (niwa-claude-code-usage-meter-reading request))
-    (niwa-claude-code-usage-observe request (niwa-claude-code-usage-test--sample "new" 30 1 4 2))
+    (niwa-claude-code-usage-observe request (niwa-claude-code-usage-test--sample "new" 30 1 0 2))
     (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
       (should (= 66 (plist-get sum :turn)))
-      (should (= 35 (plist-get sum :context)))
-      (should (= 681 (plist-get sum :input)))))
+      (should (= 31 (plist-get sum :context)))
+      (should (string-search "tokens (0% cached) |" (niwa-reminders-context-meter-format sum)))
+      (should (= 681 (plist-get sum :input))))
+    (niwa-claude-code-usage-observe request (niwa-claude-code-usage-test--sample "empty" 0 0 0 1))
+    (should (string-search "tokens |" (niwa-reminders-context-meter-format
+                                      (niwa-claude-code-usage-meter-snapshot)))))
 
   :doc "totals accumulate over requests without reset, compaction or double count"
   (niwa-engine-test--with-session

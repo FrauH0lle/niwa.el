@@ -585,7 +585,7 @@
                                           (string-trim (buffer-string))))))
                    (body (concat (make-string 20000 ?x)
                                  "\n<system-reminder>\nquoted\n</system-reminder>\nEnd."))
-                   (line (concat "[harness] turn 2 | context 3,000 / 272,000 tokens | "
+                   (line (concat "[harness] turn 2 | context 3,000 / 272,000 tokens (67% cached) | "
                                  "total in 53,000 (cached 2,000) out 200 | $0.42 | 0.0 min elapsed"))
                    (fsm (gptel-make-fsm
                          :info (list :buffer (current-buffer) :backend backend :data data

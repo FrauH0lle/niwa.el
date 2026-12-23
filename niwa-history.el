@@ -294,7 +294,9 @@ The source digest prevents replay after edits or partial context selection."
 
 (defconst niwa-history--meter-pattern
   (rx string-start "[harness] turn " (+ digit) " | context " (+ (any "0-9,"))
-      (optional " / " (or "unknown" (+ (any "0-9,")))) " tokens | total in " (+ (any "0-9,"))
+      (optional " / " (or "unknown" (+ (any "0-9,")))) " tokens"
+      (optional " (" (or "100" (** 1 2 digit)) "% cached)")
+      " | total in " (+ (any "0-9,"))
       " (cached " (+ (any "0-9,")) ") out " (+ (any "0-9,"))
       (optional " | $" (+ digit) "." (= 2 digit))
       " | " (+ digit) "." digit " min elapsed" string-end)

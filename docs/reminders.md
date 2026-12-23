@@ -336,10 +336,10 @@ captured backend, model and response reserve, including Plan or skill overrides
 on a Claude-default chat. For an undeclared window the gate uses
 `niwa-model-context-limit` or, if unset, 128,000 tokens before the reserve.
 The first request has no reading. Subsequent gptel requests, including tool
-continuations, end with [Freehand's status line](https://github.com/microsoft/FreeHand/blob/f0e2395f46d07c3b55b51c285fd200db9df9979c/src/freehand/runtime/agent.py#L1703-L1712):
+continuations, end with a meter based on [Freehand's status line](https://github.com/microsoft/FreeHand/blob/f0e2395f46d07c3b55b51c285fd200db9df9979c/src/freehand/runtime/agent.py#L1703-L1712):
 
 ```
-[harness] turn 2 | context 3,000 / 272,000 tokens | total in 53,000 (cached 2,000) out 200 | $0.42 | 2.3 min elapsed
+[harness] turn 2 | context 3,000 / 272,000 tokens (67% cached) | total in 53,000 (cached 2,000) out 200 | $0.42 | 2.3 min elapsed
 ```
 
 Responses gets a separate developer message; Chat Completions gets plain
@@ -351,6 +351,13 @@ conversation replays its retained footers but starts new counters.
 `turn` counts model responses in that conversation, not user prompts. `context`
 reports its previous input including cache hits, not output or a forecast. A shorter
 prompt therefore shows up one request later. On gptel, missing input reads as zero.
+
+On both engines, `(67% cached)` means the last request read 2,000 of its
+3,000 input tokens from cache. Input includes cache reads and writes.
+Unlike the cumulative `total in` and `cached` counts, this share shows a
+recent cache miss. A known zero shows `0%`; only a full hit shows `100%`.
+The percentage is omitted if reads are unknown or input is unknown or zero.
+
 Compaction summaries add to totals without advancing the turn or changing the
 reading. The admission estimate is independent. Elapsed time starts at the first request.
 

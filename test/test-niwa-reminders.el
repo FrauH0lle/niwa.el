@@ -2064,16 +2064,30 @@ this collapses both shapes to the delivered text."
       (should-not (niwa-reminders--context-meter-line))
       (setq niwa-compaction t)
       (should-not (niwa-reminders--should-fire-p r 0 nil)) ; negative control
-      (niwa-compact-estimation-record-token-baseline (funcall mk 1000 500 20))
-      (niwa-compact-estimation-record-token-baseline (funcall mk 2000 1000 30))
+      (niwa-compact-estimation-record-token-baseline (funcall mk 50000 0 20))
+      (niwa-compact-estimation-record-token-baseline (funcall mk 1000 2000 30))
       (should (niwa-reminders--should-fire-p r 1 nil))
       (let ((line (funcall (niwa-reminder-content r) nil)))
-        (should (string-prefix-p (concat "[harness] turn 2 | context 3,000 / 180,000 tokens | "
-                                         "total in 4,500 (cached 1,500) out 50 | ") line))
+        (should (string-prefix-p (concat "[harness] turn 2 | context 3,000 / 180,000 tokens (67% cached) | "
+                                         "total in 53,000 (cached 2,000) out 50 | ") line))
         (should-not (string-search "$" line))
         (should (string-suffix-p " min elapsed" line)))
       (setq niwa-compaction 'legacy)
       (should-not (niwa-reminders--should-fire-p r 2 nil))))
+
+  :doc "only measured reads and input yield a rate; only a full hit reaches 100%"
+  (with-temp-buffer
+    (let ((niwa-compaction t) (niwa-reminders--current-chat-buffer (current-buffer)))
+      (dolist (case '(((:input 10 :cache 6 :cached 20) "tokens (67% cached) |")
+                      ((:input 1 :cached 999) "tokens (99% cached) |")
+                      ((:input 0 :cached 999) "tokens (100% cached) |")
+                      ((:input 1000) "tokens |")
+                      ((:input 1000 :cached 0) "tokens (0% cached) |")
+                      ((:cached 1000) "tokens |")
+                      ((:input 0 :cached 0) "tokens |")))
+        (niwa-compact-estimation-record-token-baseline
+         (gptel-make-fsm :info (list :buffer (current-buffer) :model 'm :tokens (car case))))
+        (should (string-search (cadr case) (niwa-reminders--context-meter-line))))))
 
   :doc "Plan and skill gptel overrides still send the meter on a Claude-default chat"
   (dolist (source '(planning skill))
@@ -2169,10 +2183,10 @@ this collapses both shapes to the delivered text."
         (should (= 9 (length messages)))
         (should (equal "last" (plist-get (aref messages 3) :content)))
         ;; The denominator is the usable limit the size check enforces.
-        (should (equal (concat "[harness] turn 1 | context 30,000 / 180,000 tokens | "
+        (should (equal (concat "[harness] turn 1 | context 30,000 / 180,000 tokens (67% cached) | "
                                "total in 30,000 (cached 20,000) out 2,500 | $0.05 | 2.3 min elapsed")
                        (plist-get (aref messages 4) :content)))
-        (should (equal (concat "[harness] turn 2 | context 30,000 / 180,000 tokens | "
+        (should (equal (concat "[harness] turn 2 | context 30,000 / 180,000 tokens (67% cached) | "
                                "total in 60,000 (cached 40,000) out 5,000 | $0.10 | 2.3 min elapsed")
                        (plist-get (aref messages 8) :content))))
       (should (= 2 (length (niwa-transcript-audit-spans (buffer-string)))))
@@ -2189,7 +2203,7 @@ this collapses both shapes to the delivered text."
            (niwa-model-reserve-tokens 20000) (gptel-max-tokens nil)
            (gptel-backend (gptel--make-openai))
            (niwa--session (niwa-session--create))
-           (niwa-context-meter-pricing (list (list gptel-backend gptel-model '(:input 1 :output 1))))
+           (niwa-context-meter-pricing (list (list gptel-backend gptel-model '(:input 1 :cache_read 1 :output 1))))
            (data (list :messages [(:role "user" :content "next")]))
            (fsm (gptel-make-fsm :info (list :buffer (current-buffer) :backend gptel-backend :model gptel-model
                                              :position (point-marker) :data data :tokens nil))))
@@ -2200,19 +2214,19 @@ this collapses both shapes to the delivered text."
                                    :tokens '(:input 10000 :cached 0 :output 20))))
       (niwa-reminders--transform fsm)
       (niwa-compact-estimation-record-summary-usage
-       (list :backend gptel-backend :model gptel-model :input-tokens 20000 :cached-tokens 0 :output-tokens 30))
+       (list :backend gptel-backend :model gptel-model :input-tokens 5000 :cached-tokens 15000 :output-tokens 30))
       (niwa-compact-estimation-clear-baseline)
       (plist-put data :messages [(:role "user" :content "rebuilt")])
       (niwa-reminders--handle-inject fsm)
       (should (= 2 (length (plist-get data :messages))))
       (let ((line (plist-get (aref (plist-get data :messages) 1) :content)))
-        (should (string-prefix-p "[harness] turn 1 | context 10,000 / 180,000 tokens" line))
-        (should (string-search "total in 30,000 (cached 0) out 50 | $0.03 |" line)))
+        (should (string-prefix-p "[harness] turn 1 | context 10,000 / 180,000 tokens (0% cached)" line))
+        (should (string-search "total in 30,000 (cached 15,000) out 50 | $0.03 |" line)))
       (niwa-compact-estimation-record-token-baseline fsm)
       (niwa-compact-estimation-record-token-baseline fsm)
       (niwa-reminders--handle-inject fsm)
       (let ((line (plist-get (aref (plist-get data :messages) 2) :content)))
-        (should (string-prefix-p "[harness] turn 2 | context 0 / 180,000 tokens" line))
+        (should (string-prefix-p "[harness] turn 2 | context 0 / 180,000 tokens |" line))
         (should-not (string-search "$" line)))))
 
   :doc "disabled meter keeps no counters and installs no reminder"

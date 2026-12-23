@@ -118,6 +118,8 @@ TPRE and DONE can observe the same usage object; count it once."
          (plist-get info :backend) model (if input usage (plist-put (copy-sequence usage) :input nil)))
         (cl-incf (plist-get niwa-compact-estimation--usage-totals :turn))
         (setf (plist-get niwa-compact-estimation--usage-totals :context) input
+              (plist-get niwa-compact-estimation--usage-totals :context-cached)
+              (and input (natnump (plist-get usage :input)) (plist-get usage :cached))
               (plist-get niwa-compact-estimation--usage-totals :window)
               (niwa-compact-estimation-meter-window (niwa-compact-estimation-target-policy info)))))))
 

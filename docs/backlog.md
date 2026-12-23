@@ -272,9 +272,6 @@ Model-directed context and its meter are the default since 2026-12-23.
   passed its 367,000-token limit without an edit and was compacted; its meter
   showed the limit as unknown and its prompt only offered editing. Add a
   one-time reminder if this still happens with the limit shown and the new wording.
-- **Last-request cache hit rate in the meter.** The cumulative `cached` share
-  hides a recent cache invalidation, which is what matters when deciding
-  whether another edit pays off. Evaluate adding the previous request's hit rate.
 - **Live Claude Code child acceptance.** Exercise a retained agent's context
   edit through real ACP. Check that the replacement conversation uses only the
   child's selected history, queued mail survives and the parent receives one

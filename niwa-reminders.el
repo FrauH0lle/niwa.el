@@ -1112,6 +1112,7 @@ context and INTERVAL defaults to 4 turns."
 Normalized input includes cache writes but excludes cached reads."
   (when-let* ((context (plist-get sum :context)) ((natnump context)))
     (let ((window (plist-get sum :window))
+          (reads (plist-get sum :context-cached))
           (input (plist-get sum :input))
           (cached (plist-get sum :cached))
           (output (plist-get sum :output))
@@ -1120,6 +1121,9 @@ Normalized input includes cache writes but excludes cached reads."
                       (plist-get sum :turn) (niwa-reminders--group context))
               " / " (if window (niwa-reminders--group window) "unknown")
               " tokens"
+              (when (and (> context 0) (natnump reads) (<= reads context))
+                (format " (%d%% cached)"
+                        (if (= reads context) 100 (min 99 (round (* 100 reads) context)))))
               (when (and (natnump input) (natnump cached) (natnump output))
                 (format " | total in %s (cached %s) out %s%s"
                         (niwa-reminders--group (+ input cached))

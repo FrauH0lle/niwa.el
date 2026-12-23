@@ -188,7 +188,9 @@ SESSION and MODEL identify the native sample eligible for a policy read."
             (cl-loop for key in '(input_tokens cache_creation_input_tokens cache_read_input_tokens)
                      for n = (alist-get key row)
                      unless (natnump n) return nil
-                     sum n)))
+                     sum n)
+            (plist-get meter :context-cached)
+            (and (plist-get meter :context) (alist-get 'cache_read_input_tokens row))))
     (let* ((info (niwa-engine-info owner))
            (id (niwa-request-id admission))
            (current (plist-get meter :current))
@@ -242,6 +244,7 @@ The adapter's own post-compaction figure can be a 0 fallback; the next
 measured sample re-arms the reading."
   (niwa-claude-code-usage--with-meter owner
     (setf (plist-get meter :context) nil
+          (plist-get meter :context-cached) nil
           (plist-get meter :last-id) nil
           (plist-get meter :capacity) nil
           (plist-get meter :policy-key) nil)))
@@ -257,6 +260,7 @@ An unchanged configured alias still uses the exact SDK model of the sample."
                     (niwa-claude-code--with-selector id selected)))))
     (when (natnump context)
       (append (list :turn (plist-get meter :turn) :context context
+                    :context-cached (plist-get meter :context-cached)
                     :window (niwa-claude-code-usage--window model)
                     :capacity (plist-get meter :capacity)
                     :started (plist-get meter :started))
