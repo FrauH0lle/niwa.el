@@ -16,6 +16,7 @@
 (require 'niwa-transcript)
 (require 'niwa-compact-evidence)
 (require 'niwa-turn)
+(require 'niwa-utilities)
 (require 'niwa-working-context)
 
 ;; `niwa-agent-conversation'
@@ -363,7 +364,9 @@ Without an edit, keep the bounded excerpt.  Reuse RESOLVED if supplied."
          (emit (if (not record) #'niwa-transcript--summary-evidence-item
                  (lambda (role text &optional images)
                    (push `((type . "text")
-                           (text . ,(decode-coding-string (json-serialize (list :role role :text (string-trim text))) 'utf-8))) parts)
+                           (text . ,(decode-coding-string
+                                     (niwa--encode-request #'json-serialize (list :role role :text (string-trim text)))
+                                     'utf-8))) parts)
                    (dolist (id images)
                      (let ((image (niwa-selection-image session id)))
                        (push `((type . "image") (mimeType . ,(plist-get image :mime))

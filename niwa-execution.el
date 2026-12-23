@@ -806,6 +806,7 @@ retained in the transcript and output artifacts."
     (when (zerop (niwa-execution--record-output-chars record))
       (niwa-execution--telemetry
        record 'execution-first-output :chunk-bytes (string-bytes chunk)))
+    (setq chunk (niwa--normalize-message-text chunk t))
     (if (eq (niwa-execution--record-kind record) 'monitor)
         (unless (or stderr (niwa-execution--record-stop-p record))
           (niwa-execution--monitor-frame record chunk))
@@ -831,7 +832,7 @@ is."
     (condition-case err
         (when-let* ((collected (niwa-execution-process-collect-stderr child)))
           (unless (string-empty-p (car collected))
-            (niwa-execution--retain-text record (car collected)))
+            (niwa-execution--retain-text record (niwa--normalize-message-text (car collected) t)))
           (when (cdr collected)
             (setf (niwa-execution--record-output-limit-p record) t)
             ;; Preview only: the spool is full, and the model must not

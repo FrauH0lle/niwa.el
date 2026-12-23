@@ -1164,6 +1164,9 @@ PREPARE, if supplied, stages related changes under the same gate for each
 record; nil omits that record (for example, a wake-up that just expired)."
   (when (niwa-session-publication-stopping-p session)
     (user-error "Session publication is stopping"))
+  (dolist (record records)
+    (when-let* ((payload (plist-get record :payload)))
+      (plist-put record :payload (niwa--normalize-message-text payload t))))
   ;; All producers enter here, including recovery RESULTs and batched monitor
   ;; records.  Assign once before committing; a retry of these same records
   ;; retains their identities.  Readers never manufacture missing identities.
@@ -1321,7 +1324,7 @@ agent whose last turn overflowed its context has a smaller transcript."
                      (progn (setq idle 'lag) nil)))
             (progn
               (niwa-agent-control--activate
-               session record message parent-tool-use-id)
+               session record (niwa--normalize-message-text message t) parent-tool-use-id)
               (list :path recipient :delivery 'started))
           (niwa-agent-control--enqueue
            session recipient

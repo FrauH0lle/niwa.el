@@ -13,6 +13,45 @@
 
 (require 'gptel-openai-oauth)
 (require 'niwa-agents)
+(require 'niwa-context-summary)
+(require 'url-vars)
+
+(niwa-deftest niwa-engine--encode-request ()
+  ,test
+  (test)
+  :doc "curl and URL encode retained dialogue, explicit summary and tool continuation once"
+  (with-temp-buffer
+    (let* ((gptel--known-backends nil)
+           (gptel-backend (gptel-make-openai "Wire" :key "fixture" :models '(gpt-4o)))
+           (gptel-model 'gpt-4o)
+           (gptel-use-tools nil)
+           (gptel--request-alist nil)
+           (raw (decode-coding-string (unibyte-string #o200 #o231) 'utf-8-unix))
+           (text (concat "old\u03bb" raw)))
+      (insert text)
+      (dolist (kind '(dialogue summary tool))
+        (let* ((prompt (pcase kind
+                         ('summary (niwa-context-summary--input (buffer-string) 'continuation nil nil nil))
+                         ('tool "Inspect")))
+               (fsm (gptel-request prompt :dry-run t :stream nil :system "fixture"))
+               (info (gptel-fsm-info fsm))
+               (data (plist-get info :data))
+               (calls 0) body)
+          (when (eq kind 'tool)
+            (gptel--inject-prompt gptel-backend data
+                                  (gptel--parse-tool-results gptel-backend
+                                                             (list (list :id "call" :result text)))))
+          (should-error (gptel--json-encode data) :type 'wrong-type-argument)
+          (let ((config (gptel-curl--get-config info "fixture")))
+            (with-temp-buffer
+              (cl-letf (((symbol-function 'url-retrieve)
+                         (lambda (&rest _) (cl-incf calls) (setq body url-request-data) (current-buffer))))
+                (gptel--url-get-response fsm)))
+            (should (= calls 1))
+            (should (string-suffix-p body config))
+            (should (string-search "old\u03bb\ufffd\ufffd" (decode-coding-string body 'utf-8-unix))))
+          (should (equal text (buffer-string)))
+          (should-error (gptel--json-encode data) :type 'wrong-type-argument))))))
 
 (ert-deftest niwa-engine-codex-sends-session-cache-key ()
   "The realized request carries the cache key and the Codex session routing.

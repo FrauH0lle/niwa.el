@@ -11,6 +11,7 @@
 (require 'gptel-openai-responses)
 (require 'gptel-request)
 (require 'niwa-structs)
+(require 'niwa-utilities)
 
 ;; `niwa-agents'
 (declare-function niwa-agent-invocation-require-path "niwa-agents" (invocation))
@@ -99,6 +100,21 @@ instructions remain and this does nothing."
                                      (plist-get data :input)))))
     data))
 
+(defun niwa-engine--encode-request (original source &rest args)
+  "Run ORIGINAL on SOURCE and ARGS with JSON recovery for its payload only.
+Curl already has a process waiting for this config.  Retry the encoder,
+never the transport.  The URL transport receives an FSM instead of INFO."
+  (let ((info (if (gptel-fsm-p source) (gptel-fsm-info source) source))
+        (encode (symbol-function 'json-serialize)))
+    (cl-letf (((symbol-function 'json-serialize)
+               (lambda (value &rest options)
+                 (if (eq value (plist-get info :data))
+                     (apply #'niwa--encode-request encode value options)
+                   (apply encode value options)))))
+      (apply original source args))))
+
+(advice-add 'gptel-curl--get-config :around #'niwa-engine--encode-request)
+(advice-add 'gptel--url-get-response :around #'niwa-engine--encode-request)
 (advice-add 'gptel--realize-query :before #'niwa-engine--codex-cache-key)
 (advice-add 'gptel--openai-oauth-header :around #'niwa-engine--codex-session-headers)
 

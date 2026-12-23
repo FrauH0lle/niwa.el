@@ -9,6 +9,7 @@
          (file-name-concat
           (file-name-directory (or load-file-name buffer-file-name))
           "niwa-engine-test-support"))
+(require 'niwa-mcp)
 (require 'niwa-mcp-tools)
 
 (niwa-deftest niwa-mcp-tools-schemas
@@ -29,6 +30,13 @@
                              (plist-get (plist-get input :properties) :file_path)
                              :type)))
     (should (member "file_path" (append (plist-get input :required) nil)))))
+
+(niwa-deftest niwa-mcp-tools--result
+  (:doc "serializes failure text outside the normal handler result path")
+  (let* ((raw (decode-coding-string (unibyte-string #o200 #o231) 'utf-8-unix))
+         (result (niwa-mcp-tools--result (list :status 'error :result (concat "\u03bb" raw))))
+         (wire (json-parse-string (niwa-mcp--encode result) :object-type 'plist)))
+    (should (equal "\u03bb\ufffd\ufffd" (plist-get (aref (plist-get wire :content) 0) :text)))))
 
 (niwa-deftest niwa-mcp-tools-call (:quiet t)
   ,test

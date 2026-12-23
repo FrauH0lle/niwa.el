@@ -261,7 +261,7 @@
       (should-not (plist-get (response 10) :error))
       (should (equal '(1 2) (reverse seen)))))
 
-  :doc "an unserializable result still answers the call with an error"
+  :doc "raw text is repaired but a non-JSON result still answers with an error"
   (let (finish)
     (niwa-mcp-test--with-client
         (lambda () [(:name "T" :inputSchema (:type "object"))])
@@ -270,7 +270,12 @@
       (send '(:jsonrpc "2.0" :id 2 :method "tools/call" :params (:name "T")))
       (niwa-test--await 5 "Call was not dispatched" finish)
       (funcall finish (list :content (vector (list :type "text" :text "a\377b"))))
-      (should (= -32603 (plist-get (plist-get (response 2) :error) :code))))))
+      (should (equal '(:content [(:type "text" :text "a\ufffdb")]) (plist-get (response 2) :result)))
+      (setq finish nil)
+      (send '(:jsonrpc "2.0" :id 3 :method "tools/call" :params (:name "T")))
+      (niwa-test--await 5 "Call was not dispatched" finish)
+      (funcall finish (list :content (vector (list :type "text" :text (make-marker)))))
+      (should (= -32603 (plist-get (plist-get (response 3) :error) :code))))))
 
 (niwa-deftest niwa-mcp-stop ()
   ,test

@@ -13,6 +13,7 @@
 (require 'niwa-claude-code-context)
 (require 'niwa-execution-transcript)
 (require 'niwa-mentions)
+(require 'niwa-mcp)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-checkpoint)
 (require 'niwa-session-publication)
@@ -404,6 +405,18 @@ EVENT names the hook, PostToolBatch by default."
 (niwa-deftest niwa-claude-code-context-generation (:quiet t)
   ,test
   (test)
+  :doc "an exact hook receipt after wire repair releases the next tool batch"
+  (niwa-claude-code-context-test--acknowledged "BEFORE-RAW"
+    (niwa-reminders-queue-turn-event buffer 'pending-events
+                                     (decode-coding-string (unibyte-string #o200 #o231) 'utf-8-unix))
+    (let* ((body (niwa-claude-code-context-prepare request))
+           (sent (plist-get (json-parse-string (niwa-mcp--encode (list :additionalContext body))
+                                               :object-type 'plist) :additionalContext)))
+      (should (string-search "\ufffd\ufffd" sent))
+      (should (niwa-claude-code-context-observe
+               request (niwa-claude-code-context-test--hook-receipt sent "native")))
+      (should-not (niwa-claude-code-context-check request))))
+
   :doc "an unsent continuation rendered before compaction is sent against the new baseline"
   (dolist (signal '(sdk acp hook))
     (niwa-claude-code-context-test--acknowledged "BEFORE-6113"
@@ -1054,6 +1067,13 @@ EVENT names the hook, PostToolBatch by default."
 (niwa-deftest niwa-claude-code-context--input-received-p ()
   ,test
   (test)
+  :doc "an exact echo of repaired wire text can release pending context"
+  (let* ((raw (decode-coding-string (unibyte-string #o200 #o231) 'utf-8-unix))
+         (content `[((type . "text") (text . ,raw))])
+         (echo (json-parse-string (acp--serialize-json content) :object-type 'alist)))
+    (should (equal raw (alist-get 'text (aref content 0))))
+    (should (niwa-claude-code-context--input-received-p
+             content `((type . "user") (message (role . "user") (content . ,echo))))))
   :doc "accepts an image Claude Code resized and re-encoded before echoing"
   (let* ((text '((type . "text") (text . "look")))
          (sent '((type . "image") (mimeType . "image/png") (data . "T1JJRw==")))
@@ -1134,6 +1154,27 @@ EVENT names the hook, PostToolBatch by default."
             (should (equal (secure-hash 'sha256 "ITEM-PATH-9225")
                            (cdr (assoc key (niwa-request-workspace-instruction-hashes request)))))
             (should (equal "room-hash" (cdar (niwa-session-workspace-instruction-hashes session)))))))))
+
+  :doc "workspace and path instructions agree with native receipts and gptel reminders"
+  (niwa-engine-test--with-session
+    (let* ((file (file-name-concat root "AGENTS.md"))
+           (key (list "/root" file))
+           (raw (concat "-*- coding: utf-8 -*-\nrule" (unibyte-string #o200 #o231)))
+           (clean "-*- coding: utf-8 -*-\nrule\ufffd\ufffd"))
+      (setq-local niwa-context-components '(workspace-config))
+      (let ((coding-system-for-write 'no-conversion)) (write-region raw nil file nil 'silent))
+      (setf (niwa-session-workspace-instruction-hashes session) (list (cons key nil))
+            (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)))
+      (let* ((body (plist-get (niwa-system--workspace-config-observation
+                               (niwa-session-workspace session) root) :body))
+             (messages (niwa-history-reminder-messages (gptel--make-openai) (list (list :body body))))
+             (content (niwa-claude-code-context-prompt request [((type . "text") (text . "Task"))]))
+             (echo (json-parse-string (acp--serialize-json content) :object-type 'alist)))
+        (should (string-search clean body))
+        (should (gptel--json-encode (vconcat messages)))
+        (niwa-claude-code-context-observe request (niwa-claude-code-context-test--user-receipt echo))
+        (should-not (niwa-claude-code-context-check request))
+        (should (equal (secure-hash 'sha256 clean) (cdr (assoc key (niwa-session-workspace-instruction-hashes session))))))))
 
   :doc "a fresh path snapshot supersedes queued guidance; only the full echo commits mail and paths"
   (niwa-engine-test--with-session

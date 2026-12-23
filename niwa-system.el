@@ -550,7 +550,7 @@ present."
                               (lambda ()
                                 (with-temp-buffer
                                   (insert-file-contents file)
-                                  (buffer-string)))))
+                                  (niwa--normalize-message-text (buffer-string) t)))))
                   files)))
         (when files
           (setq files (nreverse files))

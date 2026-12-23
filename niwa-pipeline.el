@@ -1249,15 +1249,6 @@ explicit `:status' must be `success' or `error'."
       (plist-get context :status)
       'success))
 
-(defun niwa-pipeline--normalize-tool-string (value)
-  "Return VALUE as JSON-safe model text when VALUE is a string."
-  (if (stringp value)
-      ;; Handlers using `json-serialize' return unibyte UTF-8, which the
-      ;; normalizer would otherwise treat as plain ASCII-width text.
-      (niwa--normalize-message-text
-       (if (multibyte-string-p value) value (decode-coding-string value 'utf-8)))
-    value))
-
 (defun niwa-pipeline--step-handler (context next fail)
   "Run the tool handler.
 
@@ -1289,8 +1280,7 @@ buffer."
          (cancelling nil)
          (store (lambda (raw)
                   (let ((result
-                         (niwa-pipeline--normalize-tool-string
-                          (plist-get raw :result)))
+                         (niwa--normalize-message-text (plist-get raw :result) t))
                         (status
                          (or (plist-get raw :status)
                              (and (stringp (plist-get raw :result))

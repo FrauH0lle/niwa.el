@@ -14,6 +14,7 @@
 (require 'subr-x)
 
 ;; `niwa-utilities'
+(autoload 'niwa--encode-request "niwa-utilities")
 (autoload 'niwa-library-source-directory "niwa-utilities")
 
 ;; `niwa-transport'
@@ -46,7 +47,7 @@ CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT default."
 
 (defun niwa-mcp--encode (message)
   "Return MESSAGE as one newline-terminated JSON line."
-  (concat (json-serialize message :null-object :null :false-object :json-false)
+  (concat (niwa--encode-request #'json-serialize message :null-object :null :false-object :json-false)
           "\n"))
 
 (defun niwa-mcp--write (client line &optional reply carried)

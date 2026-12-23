@@ -34,6 +34,7 @@
 (require 'niwa-transcript)
 (require 'niwa-mentions)
 (require 'niwa-attachment)
+(require 'niwa-utilities)
 (require 'gptel-context)
 
 ;; `niwa-acp-turn'
@@ -146,7 +147,11 @@ messages cannot acknowledge a submitted user attachment."
                   (cl-loop for tail on texts
                            thereis (cl-loop for (text . remaining) on tail
                                             for echoed = text then (concat echoed text)
-                                            while (and text (string-prefix-p echoed sent))
+                                            ;; A repaired wire copy differs from the pending text.
+                                            while (and text
+                                                       (or (string-prefix-p echoed sent)
+                                                           (string-prefix-p
+                                                            echoed (setq sent (niwa--normalize-message-text sent t)))))
                                             when (equal echoed sent)
                                             return (progn (setq texts remaining) t))))))
           content))))
@@ -764,8 +769,10 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
                                                                :object-type 'plist)))
                                   (specific (plist-get output :hookSpecificOutput)))
                              (and (equal (plist-get pending :event) (plist-get specific :hookEventName))
-                                  (equal (plist-get pending :body)
-                                         (plist-get specific :additionalContext))))))))
+                                  (let ((body (plist-get pending :body))
+                                        (echo (plist-get specific :additionalContext)))
+                                    (or (equal body echo)
+                                        (equal (niwa--normalize-message-text body t) echo)))))))))
           (let ((buffer (plist-get info :buffer)))
             (with-current-buffer buffer
               (when (and (plist-get pending :images) (not (plist-get info :niwa-native-isolated)))

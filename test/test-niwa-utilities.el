@@ -4,6 +4,7 @@
 
 ;;; Code:
 
+(require 'gptel)
 (require 'saveplace)
 (require 'niwa-execution)
 (require 'niwa-execution-target)
@@ -1173,6 +1174,24 @@ every byte and error.  Other files are read normally."
              (string #xd800 #x110000)
              "z")))))
 
+(niwa-deftest niwa--encode-request ()
+  ,test
+  (test)
+  :doc "clean payloads need one encoding, unrelated errors are not retried"
+  (dolist (value (list "\u03bb" (make-marker)))
+    (let ((calls 0))
+      (cl-flet ((encode (payload) (cl-incf calls) (json-serialize payload)))
+        (if (stringp value) (should (niwa--encode-request #'encode (vector value)))
+          (should-error (niwa--encode-request #'encode (vector value)) :type 'wrong-type-argument)))
+      (should (= calls 1))))
+  :doc "repairs nested hash keys and values without mutating retained data"
+  (let ((table (make-hash-table :test #'equal))
+        (raw (test-niwa-utilities--raw-bytes #o200 #o231)))
+    (puthash raw raw table)
+    (let ((wire (json-parse-string (niwa--encode-request #'json-serialize table))))
+      (should (equal "\ufffd\ufffd" (gethash "\ufffd\ufffd" wire))))
+    (should (eq raw (gethash raw table)))))
+
 (niwa-deftest niwa--normalize-message-text ()
   ,test
   (test)
@@ -1199,6 +1218,7 @@ every byte and error.  Other files are read normally."
                (lambda (char) (cl-incf calls) (funcall predicate char))))
       (should (eq text (niwa--normalize-message-text text))))
     (should (eq 'response (get-text-property 15 'gptel text)))
+    (should (eq text (niwa--normalize-message-text text t)))
     (should (< calls 10)))
 
   :doc "decodes raw UTF-8 bytes into normal Unicode"
@@ -1216,6 +1236,10 @@ every byte and error.  Other files are read normally."
          (normalized (niwa--normalize-message-text raw)))
     (should (equal "lambda λ — dash" normalized))
     (should-not (test-niwa-utilities--raw-byte-string-p normalized)))
+
+  :doc "request text decodes unibyte UTF-8 before replacing stray bytes"
+  (let ((text (niwa--normalize-message-text (unibyte-string #xce #xbb #o200 #o231) t)))
+    (should (equal "\u03bb\ufffd\ufffd" (aref (json-parse-string (json-serialize (vector text))) 0))))
 
   :doc "escapes invalid raw bytes visibly"
   (let* ((raw (concat "bad "

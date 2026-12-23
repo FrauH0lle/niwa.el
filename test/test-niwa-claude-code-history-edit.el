@@ -56,9 +56,12 @@
         (should (plist-get receipt :selection))
         (unless keep (plist-put receipt :selection nil))
         (insert (niwa--format-hook-audit-record receipt)
-                (propertize "Later work\n" 'gptel 'response)))
+                (propertize (concat "Later work" (decode-coding-string
+                                                   (unibyte-string #o200 #o231) 'utf-8-unix) "\n")
+                            'gptel 'response)))
       (let ((excerpt (niwa-claude-code-history-test--text session)))
         (should (string-search "Later work" excerpt))
+        (when keep (should (string-search "Later work\ufffd\ufffd" excerpt)))
         (should (eq keep (and (string-search "Covered answer" excerpt) t)))
         (with-temp-buffer
           (insert excerpt)

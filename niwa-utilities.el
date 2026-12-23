@@ -1376,14 +1376,17 @@ never worth failing a tool call over."
   "Return non-nil when CHAR is an Emacs raw byte character."
   (eq (char-charset char) 'eight-bit))
 
+(defconst niwa--invalid-message-char-regexp "[^\0-\uD7FF\uE000-\U0010FFFF]"
+  "Match a character that JSON cannot encode, including an Emacs raw byte.")
+
 (defun niwa--invalid-message-char-p (char)
   "Return non-nil when CHAR is not a Unicode scalar value."
   (or (niwa--raw-byte-char-p char)
       (<= #xd800 char #xdfff)
       (> char #x10ffff)))
 
-(defun niwa--escape-invalid-message-chars (text)
-  "Return TEXT with non-Unicode characters rendered as hex byte escapes."
+(defun niwa--escape-invalid-message-chars (text &optional for-request)
+  "Render invalid characters in TEXT as hex escapes or U+FFFD for FOR-REQUEST."
   (let ((start 0)
         (index 0)
         parts)
@@ -1394,11 +1397,12 @@ never worth failing a tool call over."
               (push (substring text start index) parts))
             (let ((char (aref text index)))
               (push
-               (if (niwa--raw-byte-char-p char)
-                   (format "\\x%02X" (logand char #xff))
-                 (mapconcat
-                  (lambda (byte) (format "\\x%02X" byte))
-                  (encode-coding-string (string char) 'utf-8-unix t) ""))
+               (cond
+                (for-request "\ufffd")
+                ((niwa--raw-byte-char-p char) (format "\\x%02X" (logand char #xff)))
+                (t (mapconcat
+                    (lambda (byte) (format "\\x%02X" byte))
+                    (encode-coding-string (string char) 'utf-8-unix t) "")))
                parts))
             (setq index (1+ index)
                   start index))
@@ -1461,21 +1465,25 @@ Only newlines are trimmed on the left: leading spaces are significant
 alignment, e.g. the right-aligned line numbers Read prepends."
   (string-trim (or text "") "[\n\r]+"))
 
-(defun niwa--normalize-message-text (text)
+(defun niwa--normalize-message-text (text &optional for-request)
   "Return TEXT with raw UTF-8 byte sequences decoded for display/storage.
 
 This repairs strings where valid UTF-8 bytes reached Emacs as raw
 `eight-bit' characters.  Invalid bytes, surrogate code points, and characters
 beyond Unicode's maximum are kept visible as `\\xNN' byte escapes.  Normal
 ASCII and Unicode text, including text properties on unaffected ranges, is
-preserved."
+preserved.  With FOR-REQUEST, decode unibyte text as UTF-8 and replace
+each remaining non-Unicode character with U+FFFD instead of escaping it."
+  (when (and for-request (stringp text) (not (multibyte-string-p text))
+             (string-match-p "[\200-\377]" text))
+    (setq text (decode-coding-string text 'utf-8-unix)))
   (if (or (not (stringp text))
           ;; Equal byte and character counts imply ASCII in a multibyte
           ;; string.  Unibyte characters also cannot be invalid code points.
           (= (length text) (string-bytes text))
           ;; Raw-byte characters lie above Unicode's maximum.  Search in C
           ;; instead of allocating Lisp iteration state for every character.
-          (not (string-match-p "[^\0-\uD7FF\uE000-\U0010FFFF]" text)))
+          (not (string-match-p niwa--invalid-message-char-regexp text)))
       text
     (niwa--escape-invalid-message-chars
      (let ((start 0)
@@ -1499,7 +1507,31 @@ preserved."
            (setq index (1+ index))))
        (when (< start index)
          (push (substring text start index) parts))
-       (apply #'concat (nreverse parts))))))
+       (apply #'concat (nreverse parts)))
+     for-request)))
+
+(defun niwa--encode-request (encode payload &rest options)
+  "Call ENCODE on PAYLOAD with OPTIONS, repairing old raw text on failure.
+Only retry a rejected JSON string.  Copy containers so the original request,
+including any shared transcript or proof data, remains untouched."
+  (condition-case err
+      (apply encode payload options)
+    (wrong-type-argument
+     (unless (and (eq (cadr err) 'json-value-p) (stringp (nth 2 err)))
+       (signal (car err) (cdr err)))
+     (cl-labels ((clean (value)
+                   (cond
+                    ((stringp value) (niwa--normalize-message-text value t))
+                    ((vectorp value) (vconcat (mapcar #'clean value)))
+                    ((hash-table-p value)
+                     (let ((copy (make-hash-table :test (hash-table-test value))))
+                       (maphash (lambda (k v) (puthash (clean k) (clean v) copy)) value)
+                       copy))
+                    ((consp value)
+                     (if (proper-list-p value) (mapcar #'clean value)
+                       (cons (clean (car value)) (clean (cdr value)))))
+                    (t value))))
+       (apply encode (clean payload) options)))))
 
 (defun niwa--color-name-to-rgb (color-name)
   "Return RGB components for COLOR-NAME.

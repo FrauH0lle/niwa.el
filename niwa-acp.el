@@ -37,6 +37,7 @@ The preceding response can start another prompt during that same drain."
     (puthash object t niwa-acp--incoming))
   object)
 
+(advice-add 'acp--serialize-json :around #'niwa--encode-request)
 (advice-add 'acp--parse-json :filter-return #'niwa-acp--remember-frame)
 
 (defun niwa-acp--owned-filter (connection filter)

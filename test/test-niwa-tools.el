@@ -39,6 +39,7 @@
 (require 'niwa-tool-ui)
 (require 'niwa-tool-web)
 (require 'niwa-tool-introspect)
+(require 'niwa-utilities)
 (require 'niwa-view)
 (require 'niwa-view-render)
 (require 'helpers
@@ -1597,6 +1598,28 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   (:after-each (niwa-workspace-clear-registry))
   ,test
   (test)
+
+  :doc "execution, monitor and agent mail serialize in the next sample"
+  (let* ((session (niwa-tools-test--make-session))
+         (data (list :messages []))
+         (raw (decode-coding-string (unibyte-string #o200 #o231) 'utf-8-unix)))
+    (with-temp-buffer
+      (setq-local niwa--session session)
+      (niwa-agent-control--enqueue-records
+       session "/root"
+       (cl-loop for type in '(EXECUTION MONITOR MONITOR_TERMINAL MAIL RESULT)
+                collect (list :id (symbol-name type) :type type :sender "/root/worker"
+                              :recipient "/root" :payload (concat "\u03bb" raw))))
+      (niwa-agent-control-send-message session "/root" (encode-coding-string "\u03bb" 'utf-8-unix))
+      (niwa-tools--handle-message-inject
+       (gptel-make-fsm :info (list :buffer (current-buffer) :backend nil :data data)))
+      (let ((messages (plist-get (json-parse-string (gptel--json-encode data)
+                                                    :object-type 'plist) :messages)))
+        (should (= 6 (length messages)))
+        (dotimes (i 5)
+          (should (string-search "\u03bb\ufffd\ufffd" (plist-get (aref messages i) :content))))
+        (should (string-search "\n\u03bb\n" (plist-get (aref messages 5) :content))))
+      (should-not (string-search raw (buffer-string)))))
 
   :doc "mail arriving during injection remains unread for the next sample or wake"
   (let* ((session (niwa-tools-test--make-session))

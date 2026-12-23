@@ -1711,7 +1711,9 @@ Saved history returns a canceller while preparation continues asynchronously."
 During DISCOVERY, skip a known file with the same hash.
 Only a missing file withdraws instructions; other failures must not."
   (let* ((content (condition-case nil
-                      (with-temp-buffer (insert-file-contents file) (buffer-string))
+                      (with-temp-buffer
+                        (insert-file-contents file)
+                        (niwa--normalize-message-text (buffer-string) t))
                     (file-missing nil)))
          ;; A missing file and a present empty file are distinct observations.
          (hash (if content (secure-hash 'sha256 content) (make-string 64 ?0)))

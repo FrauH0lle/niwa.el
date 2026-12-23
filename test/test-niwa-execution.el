@@ -646,6 +646,17 @@
 (niwa-deftest niwa-execution--managed-append ()
   ,test
   (test)
+  :doc "clean monitor lines and collected stderr before delivery"
+  (let ((record (niwa-execution--record-create :kind 'monitor :child 'child :newline-count 0
+                                               :telemetry-context (niwa-execution-telemetry-context-create)))
+        (raw (decode-coding-string (unibyte-string #o200 #o231) 'utf-8-unix)))
+    (niwa-execution--managed-append record raw)
+    (niwa-execution--monitor-line record t)
+    (should (equal '("\ufffd\ufffd") (niwa-execution--record-monitor-lines record)))
+    (cl-letf (((symbol-function 'niwa-execution-process-collect-stderr)
+               (lambda (_) (cons raw nil))))
+      (niwa-execution--collect-stderr record))
+    (should (equal (make-string 4 ?\ufffd) (plist-get (niwa-execution--unread-preview record 4) :output))))
   :doc "ignores process-filter output delivered after terminal settlement"
   (let ((record (niwa-execution--record-create :finished-p t)))
     (niwa-execution--managed-append record "late output\n")

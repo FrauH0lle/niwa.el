@@ -124,6 +124,19 @@
 (niwa-deftest niwa-acp-prompt ()
   ,test
   (test)
+  :doc "sends raw bytes in transcript excerpts as replacement characters"
+  (niwa-acp-test--with-connection nil
+    (let ((raw (decode-coding-string (unibyte-string #o200 #o231) 'utf-8-unix))
+          text done)
+      (niwa-acp-prompt
+       connection `[((type . "text") (text . ,(concat "\u03bb" raw)))]
+       (lambda (notification)
+         (let ((update (alist-get 'update (alist-get 'params notification))))
+           (setq text (concat text (alist-get 'text (alist-get 'content update))))))
+       (lambda (outcome) (setq done outcome)))
+      (await (lambda () done))
+      (should (equal "answer:\u03bb\ufffd\ufffd" text))))
+
   :doc "streams only the owned session and settles each prompt once"
   (niwa-acp-test--with-connection nil
     (should ready)
