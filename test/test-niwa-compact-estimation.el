@@ -773,6 +773,55 @@ missing or zero prompt-side usage cannot become the active baseline"
     (niwa-compact-estimation-clear-baseline)
     (should-not niwa-compact-estimation--known-token-baseline)))
 
+;; A measured request replaces the estimate of everything it contained.
+(niwa-deftest niwa-compact-estimation-continuation-tokens ()
+  ,test
+  (test)
+  :doc "adds only later items the model did not write to measured usage"
+  (cl-letf* (((symbol-function 'niwa-model-usable-input-tokens) (lambda (_) 100000))
+             (data (list :instructions "head" :input (vector (list :role "user" :content "question"))))
+             (info (list :data data :tokens '(:input 9 :output 9)
+                         :niwa-request-size (niwa-compact-estimation-request-size data)))
+             (tail (list (list :type "reasoning" :encrypted_content (make-string 4000 ?A))
+                         (list :type "function_call" :arguments (make-string 4000 ?B))
+                         (list :type "function_call_output" :output (make-string 380 ?C))))
+             (next (list :instructions "head" :input (vconcat (plist-get data :input) tail))))
+    (should-not (niwa-compact-estimation-continuation-tokens info next))
+    (niwa-compact-estimation-dispatched info)
+    ;; The usage still belongs to an earlier request.
+    (should-not (niwa-compact-estimation-continuation-tokens info next))
+    (plist-put info :tokens (list :input 1000 :cached 5000 :output 700))
+    ;; 6,700 measured, 100 for the tool result and its type, 2,000 margin.
+    (should (= 8800 (niwa-compact-estimation-continuation-tokens info next)))
+    (dolist (changed (list (list :instructions "other head" :input (plist-get next :input))
+                           (list :instructions "head"
+                                 :input (vconcat (list (list :role "user" :content "edited")) tail))
+                           (list :instructions "head" :input [])))
+      (should-not (niwa-compact-estimation-continuation-tokens info changed)))
+    (plist-put info :tokens (list :input 0 :output 0))
+    (should-not (niwa-compact-estimation-continuation-tokens info next))))
+
+(niwa-deftest niwa-compact-estimation--png-tile-tokens ()
+  ,test
+  (test)
+  :doc "charges Responses PNGs by dimensions and others the flat estimate"
+  (cl-flet ((url (width height)
+              (concat "data:image/png;base64,"
+                      (base64-encode-string
+                       (apply #'unibyte-string
+                              (append '(137 80 78 71 13 10 26 10 0 0 0 13 73 72 68 82)
+                                      (list 0 0 (/ width 256) (% width 256) 0 0 (/ height 256) (% height 256))
+                                      '(8 6 0 0 0)))
+                       t)))
+            (media (block) (plist-get (niwa-compact-estimation-request-size (list :input (vector block))) :media)))
+    (pcase-dolist (`(,width ,height ,tokens)
+                   '((320 240 96) (1920 1080 2448) (800 800 750) (6400 3200 24000)))
+      (should (= tokens (media (list :type "input_image" :image_url (url width height))))))
+    (dolist (block (list (list :type "image_url" :image_url (list :url (url 320 240)))
+                         '(:type "input_image" :image_url "data:image/jpeg;base64,abc")
+                         '(:type "input_image" :image_url "data:image/png;base64,abc")))
+      (should (= niwa-compact-estimation-image-token-estimate (media block))))))
+
 (provide 'test-niwa-compact-estimation)
 
 ;;; test-niwa-compact-estimation.el ends here

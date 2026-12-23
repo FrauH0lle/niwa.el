@@ -185,7 +185,8 @@
               (let* ((policy (niwa-compact-estimation-target-policy info))
                      (usable (niwa-model-usable-input-tokens policy))
                      (size (niwa-compact-estimation-request-size data))
-                     (estimate (niwa-compact-estimation-size-tokens size)))
+                     (estimate (or (niwa-compact-estimation-continuation-tokens info data)
+                                   (niwa-compact-estimation-size-tokens size))))
                 ;; A context edit compares its replacement with this size.
                 (plist-put info :niwa-request-size size)
                 (when (> estimate usable)
@@ -201,6 +202,7 @@
        (plist-put info :niwa-overflow-summary nil)
        (when (buffer-live-p buffer)
          (with-current-buffer buffer (niwa-working-context-measure info previous delivery)))
+       (niwa-compact-estimation-dispatched info)
        (niwa--compact-provider-send fsm))
       (niwa-context-too-large
        (with-current-buffer buffer

@@ -30,6 +30,9 @@
 (defvar gptel-model)
 (defvar gptel-reasoning-effort)
 
+;; `niwa-history'
+(autoload 'niwa-history--message-key "niwa-history")
+
 ;; `niwa-agent-conversation'
 (autoload 'niwa-agent-conversation-fenced-p "niwa-agent-conversation")
 
@@ -495,6 +498,20 @@ run."
                (niwa-compact-estimation--image-data-url-payload-start url)))
     (cons payload-start niwa-compact-estimation-image-token-estimate)))
 
+(defun niwa-compact-estimation--png-tile-tokens (url)
+  "Return the Codex token cost of PNG data URL string URL, or nil.
+Measured on GPT-6.3 Astra: 1.2 tokens for each started 32x32 tile."
+  (when-let* ((start (niwa-compact-estimation--image-data-url-payload-start url))
+              ((<= (+ start 32) (length url)))
+              ;; Signature, IHDR length and type, then width and height.
+              (head (ignore-errors (base64-decode-string (substring url start (+ start 32)))))
+              ((string-prefix-p "\211PNG\r\n\032\n" head)))
+    (cl-flet ((tiles (at)
+                (ceiling (cl-reduce (lambda (n byte) (+ (* 256 n) byte))
+                                    (substring head at (+ at 4)) :initial-value 0)
+                         32)))
+      (ceiling (* 6 (tiles 16) (tiles 20)) 5))))
+
 (defun niwa-compact-estimation--openai-image-block-estimate (block)
   "Return (CHARS . TOKENS) for OpenAI native image BLOCK."
   (when-let* (((consp block))
@@ -508,7 +525,9 @@ run."
               (estimate (niwa-compact-estimation--image-data-url-estimate url)))
     (cons (+ (niwa-compact-estimation--string-lengths type)
              (car estimate))
-          (cdr estimate))))
+          (or (and (equal type "input_image")
+                   (niwa-compact-estimation--png-tile-tokens url))
+              (cdr estimate)))))
 
 (defun niwa-compact-estimation--anthropic-image-block-estimate (block)
   "Return (CHARS . TOKENS) for Anthropic native image BLOCK."
@@ -622,6 +641,51 @@ A user item in TAIL retires PRIOR's ciphertext."
 (defun niwa-compact-estimation-estimate-data-tokens (data)
   "Return a token estimate for realized request DATA."
   (niwa-compact-estimation-size-tokens (niwa-compact-estimation-request-size data)))
+
+(defun niwa-compact-estimation-dispatched (info)
+  "Remember INFO's admitted request for the next size check in its tool loop."
+  (let* ((data (plist-get info :data))
+         (key (and (plistp data) (niwa-history--message-key data))))
+    (plist-put info :niwa-request-base
+               (and key (plist-get info :niwa-request-size)
+                    (list :count (length (plist-get data key))
+                          :size (plist-get info :niwa-request-size)
+                          ;; gptel replaces this object with each measured response.
+                          :stale (plist-get info :tokens))))))
+
+(defun niwa-compact-estimation--model-item-p (item)
+  "Return non-nil when the model wrote conversation ITEM."
+  (and (consp item)
+       (or (member (plist-get item :role) '("assistant" "model"))
+           (member (plist-get item :type) '("reasoning" "function_call")))))
+
+(defun niwa-compact-estimation-continuation-tokens (info data)
+  "Estimate DATA from INFO's last measured request, or return nil.
+Add that request's input and output to an estimate of the later items the
+model did not write, plus a margin.  Return nil without usage for that
+request, or when DATA no longer extends it."
+  (when-let* ((base (plist-get info :niwa-request-base))
+              (usage (plist-get info :tokens))
+              ((not (eq usage (plist-get base :stale))))
+              (input (niwa-compact-estimation-token-usage-input usage))
+              ((> input 0))
+              (measured (niwa-compact-estimation--token-usage-count usage))
+              (key (niwa-history--message-key data))
+              (items (plist-get data key))
+              (count (plist-get base :count))
+              ((<= count (length items)))
+              ;; An edit, summary or new header changes the prefix's size.
+              ((equal (plist-get base :size)
+                      (niwa-compact-estimation-request-size
+                       (plist-put (copy-sequence data) key (seq-take items count))))))
+    (+ measured
+       (niwa-compact-estimation-estimate-data-tokens
+        (list key (vconcat (seq-remove #'niwa-compact-estimation--model-item-p
+                                       (seq-drop items count)))))
+       ;; Recorded sessions came up to 2,411 tokens short; small windows get 2%.
+       (min 3000 (/ (niwa-model-usable-input-tokens
+                     (niwa-compact-estimation-target-policy info))
+                    50)))))
 
 (provide 'niwa-compact-estimation)
 

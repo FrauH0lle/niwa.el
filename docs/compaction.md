@@ -166,8 +166,15 @@ uses model-directed context. Eligible Claude children can [edit their own
 selection](#working-selection-on-claude-code) without changing the history
 of a parent or sibling. Claude's automatic compaction stays on.
 
+#### Realized request size
+
 In both strategies the root and agent chat dispatchers check the realized
 request, including staged reminders and tool results, against usable input.
+Inside a tool loop the check starts from the last request's measured input and
+output, adds an estimate of the later items the model did not write, and adds a
+margin of 3,000 tokens or 2% of usable input, whichever is less. It estimates
+the whole request at chars/4 for a turn's first request, without usage for the
+last one, and when a context edit, summary or new header changed the prefix.
 Replayed Responses reasoning ciphertext (`encrypted_content`) counts only after
 the last user item, in the current tool chain; the provider drops reasoning of
 earlier turns. An over-budget estimate records `context-refused` with the
@@ -408,7 +415,8 @@ usage to trigger compaction.
 Realized request estimates are media-aware. Inline image payloads in
 OpenAI data URLs, Anthropic base64 image blocks, and Bedrock image byte
 blocks are not counted as raw base64 text. They are replaced with the
-local `niwa-compact-estimation-image-token-estimate` heuristic. This estimate
+local `niwa-compact-estimation-image-token-estimate` heuristic, except PNGs in
+Responses requests, which are charged [by dimensions](#exact-replay). This estimate
 only decides whether to compact before a continuation request; the next
 provider-reported usage baseline remains authoritative.
 
@@ -524,7 +532,7 @@ contain complete requests and their measured usage. The first is a coding
 session at extra-high effort without images. The second, at low effort, read
 synthetic text and six PNG images up to 250,005 of 252,000 tokens.
 
-**Full** estimates the whole request, as the size check before sending does.
+**Full** estimates the whole request, as the size check does for a turn's first request.
 **Continuation** adds the previous request's measured input and output to an
 estimate of only the new material. It needs an unchanged prefix, which held for
 every follow-up with usage on both sides except one after a context edit.
@@ -533,16 +541,18 @@ Errors are estimate minus measured input, in tokens; negative is an undercount.
 | Session | Estimate | Requests | Mean absolute error | Lowest | Highest |
 | --- | --- | --- | --- | --- | --- |
 | Coding | Full | 72 | 6,213 | -11,112 | +18,367 |
-| Coding | Continuation | 70 | 187 | -2,411 | +1,619 |
-| Near limit | Full | 28 | 2,350 | -5,081 | +2,431 |
-| Near limit | Continuation | 26 | 551 | -2,676 | +1,727 |
+| Coding | Continuation | 70 | 186 | -2,411 | +1,619 |
+| Near limit | Full | 28 | 2,676 | -6,229 | +725 |
+| Near limit | Continuation | 26 | 262 | -427 | -20 |
 
-Near the limit the full estimate was about 5,000 tokens too low, so it would
-not have caught a slight overflow. Continuation missed by at most 427 tokens on
-text; its larger errors there all came from images. Their measured cost
-matched `1.2 * ceil(width/32) * ceil(height/32) + 165` within 4 tokens, from 261
-tokens at 320x240 to 4,665 at 2400x1600, against a flat estimate of 1,844. Larger
-images, other models and Claude are not measured.
+The [size check](#realized-request-size) therefore uses continuation inside a tool loop, with a
+margin above the worst undercount. The table charges images by tile and leaves
+the margin out. With the former flat 1,844 tokens per image, continuation near
+the limit was off by up to 2,676 tokens.
+
+A PNG costs `1.2 * ceil(width/32) * ceil(height/32)` tokens, measured from
+320x240 to 6400x3200 without downscaling. Other models, including Claude, are
+not measured.
 
 ## Request flow
 

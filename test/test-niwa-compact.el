@@ -253,6 +253,43 @@
           (should-not (plist-get (gptel-fsm-info fsm) :niwa-overflow-summary)))
       (kill-buffer buffer))))
 
+;; The full estimate alone would refuse the second request.
+(niwa-deftest niwa--compact-provider-dispatch/measured-continuation
+  (:doc "checks a tool loop's next request against measured usage")
+  (with-temp-buffer
+    (let* ((big (make-string 6000 ?x))
+           (data (list :input (vector (list :role "user" :content "start"))))
+           (info (list :buffer (current-buffer) :data data))
+           (fsm (gptel-make-fsm :info info)) (sent 0) refused)
+      (cl-letf (((symbol-function 'niwa-context-delivery-stage) #'ignore)
+                ((symbol-function 'niwa-model-usable-input-tokens) (lambda (_) 2000))
+                ((symbol-function 'niwa-compact-estimation-target-policy) #'ignore)
+                ((symbol-function 'niwa-reminders--handle-inject)
+                 (lambda (fsm validate) (funcall validate (plist-get (gptel-fsm-info fsm) :data)) nil))
+                ((symbol-function 'niwa--compact-overflow-retry) #'ignore)
+                ((symbol-function 'niwa-goal-pause-runtime-failure) #'ignore)
+                ((symbol-function 'niwa--compact-terminate-request) (lambda (&rest _) (setq refused t)))
+                ((symbol-function 'niwa--compact-provider-send) (lambda (_) (cl-incf sent))))
+        (niwa--compact-provider-dispatch fsm)
+        (cl-flet ((continue (input)
+                    (plist-put info :tokens (list :input input :output 100))
+                    (plist-put data :input
+                               (vconcat (plist-get data :input)
+                                        (list (list :type "function_call" :arguments big)
+                                              (list :type "function_call_output" :output "ok"))))
+                    (niwa--compact-provider-dispatch fsm)))
+          (continue 500)
+          (continue 900)
+          (should (equal '(3 nil) (list sent refused)))
+          ;; Measured usage also refuses what the full estimate would admit.
+          (setq data (plist-put info :data (list :input (vector (list :role "user" :content "start"))))
+                data (plist-get info :data))
+          (plist-put info :niwa-request-base nil)
+          (niwa--compact-provider-dispatch fsm)
+          (setq big "small")
+          (continue 1900)
+          (should (equal '(4 t) (list sent refused))))))))
+
 (niwa-deftest niwa--compact-provider-dispatch/overflow-image-resume
   (:quiet t :vars ((installed (advice-member-p #'niwa-history--prepare-buffer-advice
                                                'gptel--create-prompt-buffer)))
