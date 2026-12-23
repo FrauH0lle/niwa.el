@@ -1063,8 +1063,15 @@ the sources or in a package build, where it could shadow later edits:
   (dolist (file '("niwa-view-composer.el"))
     (let ((source (expand-file-name file "~/Projekte/niwa/")))
       (byte-compile-file source)
+      ;; Modules find `scripts/' and other package files through this link.
+      (make-symbolic-link source (file-name-concat dir file) t)
       (load (funcall byte-compile-dest-file-function source) nil t))))
 ```
+
+Without the link, a module such as `niwa-claude-code` looks for its helper files
+in the temporary directory; Claude then silently stops reporting its compaction
+limit. `niwa-remote-artifact`, `niwa-shared-editing` and `niwa-shared-library`
+do not follow the link: restart Emacs to load changes to them.
 
 A package build without `.elc` files loads every module from source. Check
 with `(interpreted-function-p (symbol-function 'niwa-transcript-segments))`.
