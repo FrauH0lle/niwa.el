@@ -207,6 +207,8 @@
             (should-not (buffer-live-p working))
             (should-not (buffer-live-p originals))
             (should (eq (plist-get (niwa-working-context-stage one) :status) 'success))
+            (should (string-prefix-p "Context edit accepted." (plist-get one :result)))
+            (should-not (string-search "edited" (plist-get one :result)))
             (should (string-search "literal assistant commentary" (plist-get one :result)))
             (should (eq (plist-get (niwa-working-context-stage two) :status) 'error))))
         (when (eq state 'stale)

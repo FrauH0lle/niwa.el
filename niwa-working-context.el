@@ -360,6 +360,8 @@ through the last dispatch.  Both copies expire when this Eval finishes."
           (plist-put tx :native nil)
           (plist-put tx :info nil)
           (plist-put tx :visible nil)
+          ;; Returned conversation text would undo the edit's savings.
+          (plist-put result :result "Context edit accepted.")
           (when (cl-some (lambda (item) (and (stringp item) (not (member item (plist-get tx :old)))))
                          (plist-get tx :new))
             (plist-put result :result
