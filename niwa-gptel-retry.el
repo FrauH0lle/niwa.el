@@ -903,17 +903,18 @@ STATE owns the logical sample; CALLBACK-INFO is gptel's callback context."
           (plist-put state :timer
                      (niwa-transport-run-at-time delay #'niwa-gptel-retry--resend state)))))))
 
-(defun niwa-gptel-retry--handle-wait (fsm)
-  "Send FSM's sample with gptel, from the directory of its own buffer.
-gptel starts Curl in the current buffer.  After an earlier sample that can
-be any buffer, and Curl cannot start when its directory was deleted.  The
-request's own can be deleted too; a remote one is not checked."
+(defun niwa-gptel-retry--handle-wait (original fsm)
+  "Send FSM's sample with ORIGINAL, from the directory of its own buffer.
+gptel starts Curl in the current buffer.  After an earlier sample, or once
+gptel killed a new request's prompt buffer, that can be any buffer, and Curl
+cannot start when its directory was deleted.  The request's own can be
+deleted too; a remote one is not checked."
   (let* ((buffer (plist-get (gptel-fsm-info fsm) :buffer))
          (own (and (buffer-live-p buffer) (buffer-local-value 'default-directory buffer)))
          (default-directory (if (and own (or (file-remote-p own) (file-directory-p own)))
                                 own
                               default-directory)))
-    (gptel--handle-wait fsm)))
+    (funcall original fsm)))
 
 (defun niwa-gptel-retry--send (fsm)
   "Dispatch one physical attempt of FSM through gptel's native helper."
@@ -931,7 +932,7 @@ request's own can be deleted too; a remote one is not checked."
     (niwa-gptel-retry--watch state info)
     (let ((sent nil))
       (unwind-protect
-          (progn (niwa-gptel-retry--handle-wait fsm) (setq sent t))
+          (progn (gptel--handle-wait fsm) (setq sent t))
         (if sent
             (plist-put info :niwa-retry-process nil)
           ;; Any non-local exit, including a throw from a filter run while
@@ -974,7 +975,7 @@ invocation has settled, aborts instead: its owner no longer accepts output."
               (niwa-gptel-retry--close previous)
               (plist-put info :callback (plist-get previous :callback))
               (plist-put info :niwa-retry-state nil))
-            (niwa-gptel-retry--handle-wait fsm))
+            (gptel--handle-wait fsm))
         (let* ((callback (if (eq (plist-get info :callback) (plist-get info :niwa-usage-wrapper))
                              (plist-get info :niwa-usage-original)
                            (plist-get info :callback)))
@@ -1288,6 +1289,7 @@ ORIGINAL still owns native transitions and all their handlers."
                   (gptel-curl--parse-response . niwa-gptel-retry--parse-http)
                   (gptel--url-parse-response . niwa-gptel-retry--parse-http)
                   (gptel--fsm-transition . niwa-gptel-retry--transition)
+                  (gptel--handle-wait . niwa-gptel-retry--handle-wait)
                   (gptel--stream-convert-markdown->org . niwa-gptel-retry--converter)
                   (gptel--parse-response . niwa-gptel-retry--parse-response)
                   (gptel-curl--stream-filter . niwa-gptel-retry--filter)
@@ -1312,6 +1314,7 @@ ORIGINAL still owns native transitions and all their handlers."
                   (gptel-curl--parse-response . niwa-gptel-retry--parse-http)
                   (gptel--url-parse-response . niwa-gptel-retry--parse-http)
                   (gptel--fsm-transition . niwa-gptel-retry--transition)
+                  (gptel--handle-wait . niwa-gptel-retry--handle-wait)
                   (gptel--stream-convert-markdown->org . niwa-gptel-retry--converter)
                   (gptel--parse-response . niwa-gptel-retry--parse-response)
                   (gptel-curl--stream-filter . niwa-gptel-retry--filter)
