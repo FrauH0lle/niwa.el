@@ -3040,9 +3040,10 @@ working-context edit against that conversation's tool groups, merges native
 and gptel choices in transcript order and converts the hidden records into
 source selections. Before the verified task heading of a retained child,
 migration replaces the copied prefix with the parent's selected evidence.
-It omits deselected tools and current-state deliveries, preserves literal
-assistant notes, and keeps the child's own selection independent. It does
-not modify the parent through this copy. Historical edit-size rows stay intact.
+It omits deselected tools and, even if the parent never edited its context,
+current-state deliveries; it keeps their events, preserves literal assistant
+notes, and keeps the child's own selection independent. It does not modify
+the parent through this copy. Historical edit-size rows stay intact.
 It resets instruction acknowledgements and preserves native delivery IDs as
 historical only; it creates no dispatch evidence or new grants. Missing or
 ambiguous source proofs stop migration before installation.

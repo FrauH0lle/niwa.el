@@ -556,6 +556,11 @@ Return the planned renames."
   (cl-loop for step in niwa-migrate-session--steps
            when (nth 3 step) append (funcall (nth 3 step) directory apply)))
 
+(defun niwa-migrate-session--pending-steps (data)
+  "Return the format steps that sidecar DATA still needs."
+  (member (assoc (plist-get data :version) niwa-migrate-session--steps)
+          niwa-migrate-session--steps))
+
 (defun niwa-migrate-session--sidecar (data &optional directory manifests)
   "Return DATA migrated step by step to the current runtime format.
 For published sidecars, DIRECTORY and verified MANIFESTS prove ownership.
@@ -567,8 +572,7 @@ guessing a path."
     (error "Migration chain does not target the current session format"))
   (setq data (copy-tree data))
   (let* ((version (plist-get data :version))
-         (steps (member (assoc version niwa-migrate-session--steps)
-                        niwa-migrate-session--steps)))
+         (steps (niwa-migrate-session--pending-steps data)))
     (unless (or steps (equal version niwa-session-codec-format-version))
       (signal 'niwa-migrate-session-unconvertible
               (list (format "unsupported version %s; minimum supported is %s"
@@ -893,15 +897,22 @@ no exact inherited prefix, so cannot prove a whole exchange."
 (defvar niwa-migrate-session--stale-selections 0
   "Number of old selections the last converted receipt had to ignore.")
 
-(defun niwa-migrate-session--selection (begin end records)
+(defun niwa-migrate-session--sources (previous from end task)
+  "Return PREVIOUS sources through FROM extended to END, for a child's TASK.
+FROM is the start or a converted receipt, which no source spans."
+  (let ((count (length previous)))
+    (vconcat previous
+             (mapcar (lambda (source) (plist-put source :id (+ count (plist-get source :id))))
+                     (niwa-selection--sources (niwa-selection-groups from end) from end (or task (point-min)))))))
+
+(defun niwa-migrate-session--selection (begin end records sources)
   "Convert old batch slots in RECORDS for the dialogue owned from BEGIN to END.
+SOURCES are all dialogue sources through END.
 Like v0.13.0, ignore a selection that no longer matches its transcript: its
 kind of exchange then stays in full."
-  (let* ((task (and (> begin (point-min)) begin))
-         (view (niwa-selection-resolve (point-min) end nil nil t task))
+  (let* ((view (list :sources sources))
          (offset (- begin (niwa-session-artifacts-content-start (current-buffer))))
-         (parts (plist-get view :sources))
-         (owned (cl-loop for part across parts when (eq (plist-get part :role) 'batch)
+         (owned (cl-loop for part across sources when (eq (plist-get part :role) 'batch)
                          append (cond ((>= (plist-get part :begin) offset) (list part))
                                       ((> (plist-get part :end) offset) (error "Tool batch crosses task boundary")))))
          (slots (make-hash-table :test #'eql)))
@@ -928,13 +939,14 @@ kind of exchange then stays in full."
                                             (push item seen) (plist-get (aref batches item) :id))
                                            (t (error "Invalid working context selection"))))
                             slots)))))
-    (let ((items (cl-loop for id in (plist-get view :old) append (gethash id slots (list id)))))
+    (let ((items (cl-loop for part across sources for id = (plist-get part :id)
+                          append (gethash id slots (list id)))))
       (plist-get (niwa-selection-edit view items end) :record))))
 
 (defun niwa-migrate-session--receipts (begin limit base)
   "Convert trusted records from BEGIN to LIMIT relative to original BASE.
 Return ordered (FROM TO DELTA) edits in original body coordinates."
-  (let (records edits (shift 0))
+  (let (records edits sources (from (point-min)) (shift 0))
     (dolist (span (niwa-transcript-audit-buffer-spans nil begin limit #'niwa-selection-fail))
       (let* ((record (plist-get span :record)) (kind (plist-get record :type))
              (at (plist-get span :start)) (end (plist-get span :end))
@@ -942,8 +954,11 @@ Return ordered (FROM TO DELTA) edits in original body coordinates."
               (pcase kind
                 ((or 'working-context 'native-selection)
                  (setq records (cons record (cl-remove kind records :key (lambda (r) (plist-get r :type)))))
-                 (niwa-migrate-session--selection
-                  begin (niwa-transcript--audit-block-start (current-buffer) (+ at shift)) records))
+                 (let ((stop (niwa-transcript--audit-block-start (current-buffer) (+ at shift))))
+                   (setq sources (niwa-migrate-session--sources
+                                  sources from stop (and (> begin (point-min)) begin))
+                         from stop)
+                   (niwa-migrate-session--selection begin stop records sources)))
                 ('injected-reminders
                  (when-let* ((id (plist-get record :native)))
                    (setq record (copy-sequence record))
@@ -972,23 +987,26 @@ With STALE, an OFFSET inside a rewritten receipt moves to its end."
 
 (defun niwa-migrate-session--inherit (origin task inherited)
   "Project copied evidence from ORIGIN to TASK, preserving INHERITED proof.
+Drop its current-state deliveries, which described the parent.
 Return the replacement map for the old prefix, before converting owned edits."
   (save-restriction
     (narrow-to-region (point-min) task)
     (let* ((edits (niwa-migrate-session--receipts (point-min) task origin))
            (record (plist-get (car (last (niwa-transcript-audit-buffer-spans
                                           'working-context (point-min) (point-max)))) :record)))
-      (if (not record) edits
-        (let ((resolved (niwa-selection-resolve (point-min) (point-max) record))
-              (offset (- task origin)))
-          (cl-flet ((project (end)
-                      (niwa-selection-inherit
-                       (niwa-transcript-without-state (niwa-selection-project (point-min) end resolved)))))
-            (let* ((text (project (point-max)))
-                   (delta (- (length text) (1- task)))
-                   (split (and inherited (< 0 inherited offset)))
-                   (prefix (and split (project (+ origin (niwa-migrate-session--offset inherited edits)))))
-                   (shift (and prefix (- (length prefix) (1- origin) inherited))))
+      (let ((resolved (and record (niwa-selection-resolve (point-min) (point-max) record)))
+            (offset (- task origin)))
+        (cl-flet ((project (end)
+                    (niwa-selection-inherit
+                     (niwa-transcript-without-state
+                      (if resolved (niwa-selection-project (point-min) end resolved)
+                        (buffer-substring (point-min) end))))))
+          (let* ((text (project (point-max)))
+                 (delta (- (length text) (1- task)))
+                 (split (and inherited (< 0 inherited offset)))
+                 (prefix (and split (project (+ origin (niwa-migrate-session--offset inherited edits)))))
+                 (shift (and prefix (- (length prefix) (1- origin) inherited))))
+            (if (and (not record) (= (length text) (buffer-size))) edits
               (unless (and (string-prefix-p (buffer-substring-no-properties (point-min) origin) text)
                            (or (not prefix) (string-prefix-p prefix text)))
                 (error "Cannot verify projected inherited prefix"))
@@ -1027,7 +1045,7 @@ Return the new extent, anchors and digest for all manifests sharing PATH."
              (heading (niwa-migrate-session--task-heading-p
                        (and (car task) (+ origin (car task))) agent))
              (offset (and (or heading (not (caddr task))) (car task)))
-             (task (and offset (+ origin offset)))
+             (task (and heading (+ origin offset)))
              (fork (and proof (- (niwa-history-search--prefix-end proof) origin)))
              (inherited (and (niwa-transcript-leading-property "NIWA_INHERITED")
                              (- (niwa-history-search-inherited-end) origin)))
@@ -1035,7 +1053,7 @@ Return the new extent, anchors and digest for all manifests sharing PATH."
              changes applied)
         (when (and child (or (niwa-transcript-audit-buffer-spans 'native-selection)
                              (niwa-transcript-audit-buffer-spans 'working-context)))
-          (unless (and task heading)
+          (unless task
             (error "Cannot prove working context task boundary: %s" path)))
         (let* ((prefix (and task (niwa-migrate-session--inherit origin task inherited)))
                (begin (if task (+ origin (niwa-migrate-session--offset offset prefix)) (point-min)))
@@ -1437,7 +1455,7 @@ the new copy.  The caller must keep SOURCE closed throughout conversion."
                      (when (and (eq 'portable (plist-get data :authority-mode)) (not lease))
                        (error "Portable session is missing its released lease"))
                      (niwa-migrate-session--write file data)
-                     (when (and heads (not (equal (plist-get old :version) niwa-session-codec-format-version)))
+                     (when (and heads (assoc "v0.13.0" (niwa-migrate-session--pending-steps old)))
                        (push (cons file heads) legacy)))
                  (niwa-migrate-invalid-permission-policy (signal (car err) (cdr err)))
                  (error

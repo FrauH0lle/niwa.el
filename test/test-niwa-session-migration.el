@@ -25,6 +25,7 @@
 (require 'niwa-session-durability)
 (require 'niwa-session-persistence)
 (require 'niwa-session-rewind)
+(require 'niwa-selection)
 (require 'niwa-session-seal)
 (require 'niwa-view-history)
 (require 'niwa-view-markdown)
@@ -226,6 +227,21 @@ Any other CASE is refused, leaving no DESTINATION.  NAME is the root transcript 
     (should-not (apply #'= positions))
     (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status)))))
 
+(defun niwa-migration-test--later-step (source head name)
+  "Check that a step after v0.14.0 leaves NAME, published by HEAD in SOURCE, as it is."
+  (let* ((later (concat source "-later")) (current niwa-session-codec-format-version)
+         (niwa-session-codec-format-version "v0.14.1")
+         (niwa-migrate-session--steps
+          (append niwa-migrate-session--steps (list (list current "v0.14.1" #'identity))))
+         (text (lambda (directory)
+                 (let ((manifest (niwa-migrate-session--read (file-name-concat directory head))))
+                   (niwa-migrate-session--hash
+                    (file-name-concat directory (plist-get (cdr (assoc name (plist-get manifest :artifacts)))
+                                                           :published)))))))
+    (niwa-migrate-session-copy source later)
+    (should (equal (funcall text source) (funcall text later)))
+    (delete-directory later t)))
+
 (defun niwa-migration-test--backfill (case)
   "Migrate a publication containing mixed edits for CASE."
   (let ((native (memq case '(native-root native-child unknown interior beyond))))
@@ -234,7 +250,7 @@ Any other CASE is refused, leaving no DESTINATION.  NAME is the root transcript 
              (manifest (niwa-migrate-session--read file))
              (meta (car (plist-get manifest :artifacts)))
              (chat (cadr (plist-get manifest :artifacts)))
-             (child (memq case '(child native-child archived displaced)))
+             (child (memq case '(child native-child archived displaced state)))
              (name (if child "agents/a.chat.org" (car chat)))
              (path (file-name-concat source (plist-get (cdr chat) :published)))
              (sidecar (file-name-concat source (plist-get (cdr meta) :published)))
@@ -252,7 +268,12 @@ Any other CASE is refused, leaving no DESTINATION.  NAME is the root transcript 
         (with-temp-buffer
           (niwa--transcript-org-mode)
           (insert "User question \u03bb\n")
-          (niwa-migration-test--old-edit 'working-context "first" '(("Literal note")) (eq case 'stale))
+          (if (eq case 'state)
+              (insert (niwa--format-hook-audit-record
+                       '(:type injected-reminders :native "old" :state-prefix t :items
+                         ((:type context-workspace-config :body "Obsolete state")
+                          (:type hook-context :body "One event")))))
+            (niwa-migration-test--old-edit 'working-context "first" '(("Literal note")) (eq case 'stale)))
           (let ((task (point-marker)))
             (when child
               (when native (insert "Tail after the copy\n") (set-marker task (point)))
@@ -351,6 +372,14 @@ Any other CASE is refused, leaving no DESTINATION.  NAME is the root transcript 
           (let* ((pub (niwa-session-publication-read destination head))
                  (data (niwa-migrate-session--read (plist-get pub :sidecar))))
             (should (eq 'current (plist-get (cdar (niwa-migrate-sessions destination)) :status)))
+            (niwa-migration-test--later-step destination head name)
+            (when (eq case 'state)
+              (dolist (copy (list name "agents/a.compact-0001.chat.org"))
+                (with-temp-buffer
+                  (niwa-history-search-restore-artifact pub copy)
+                  (should (equal '((:type hook-context :body "One event"))
+                                 (plist-get (car (niwa-transcript-audit-records (buffer-string) 'injected-reminders))
+                                            :items))))))
             (when child
               (with-temp-buffer
                 (niwa-history-search-restore-artifact pub "agents/a.compact-0001.chat.org")
@@ -439,7 +468,7 @@ Any other CASE is refused, leaving no DESTINATION.  NAME is the root transcript 
                   (should-not (plist-member row :keys))
                   (should (= (plist-get row :frontier) (length (plist-get row :sources)))))
                 (should (equal (niwa-transcript-audit-records (buffer-string) 'working-context-edit)
-                               (make-list 2 '(:type working-context-edit :before 123 :after 45)))))
+                               (make-list (if (eq case 'state) 1 2) '(:type working-context-edit :before 123 :after 45)))))
               (if child
                   (progn (goto-char (+ (niwa-session-artifacts-content-start (current-buffer))
                                        (plist-get (cdar (plist-get data :agent-transcripts)) :task-offset)))
@@ -465,6 +494,8 @@ Any other CASE is refused, leaving no DESTINATION.  NAME is the root transcript 
   (niwa-migration-test--backfill 'root)
   :doc "use the full history for a selection its transcript no longer matches"
   (niwa-migration-test--backfill 'stale)
+  :doc "drop inherited current state without a parent edit, keeping its event"
+  (niwa-migration-test--backfill 'state)
   :doc "project the parent's selected evidence independently from the child's"
   (niwa-migration-test--backfill 'child)
   :doc "rebase root submitted inputs and historical answer boundaries"
@@ -781,6 +812,28 @@ Return a plist of what readers of the whole conversation get."
         (if (memq number '(1 2))
             (should (niwa-session-codec-validate-current-sidecar data))
           (should-error (niwa-session-codec-validate-current-sidecar data)))))))
+
+(niwa-deftest niwa-migrate-session--receipts (:quiet t)
+  ,test
+  (test)
+  :doc "reads each part of a transcript once, however many edits it holds"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (insert "Question \u03bb\n")
+    (niwa-migration-test--old-edit 'working-context "first" '(("Literal note")))
+    (insert "Next\n")
+    (niwa-migration-test--old-edit 'native-selection "second" '(nil))
+    (insert "Last\n")
+    (let ((groups (symbol-function 'niwa-selection-groups)) (niwa-migrate-session--stale-selections 0) (seen (list (point-min))))
+      (cl-letf (((symbol-function 'niwa-selection-groups)
+                 (lambda (begin end)
+                   (should (= begin (car seen)))
+                   (push end seen)
+                   (funcall groups begin end))))
+        (should (= 2 (length (niwa-migrate-session--receipts (point-min) (point-max) (point-min)))))
+        (should (= 3 (length seen))))
+      (dolist (record (niwa-transcript-audit-records (buffer-string) 'working-context))
+        (should (niwa-selection-resolve (point-min) (point-max) record))))))
 
 (niwa-deftest niwa-migrate-sessions/retired-fields (:quiet t)
   ,test
