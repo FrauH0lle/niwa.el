@@ -711,57 +711,36 @@ When SUPPRESS-RERENDER is non-nil, do not schedule a parent view refresh."
   (with-current-buffer buffer
     (+ (niwa-selection-base) (- (point-max) (niwa-session-artifacts-content-start buffer)))))
 
-(defun niwa-agent-conversation--prompt-marker (invocation)
-  "Return the marker of INVOCATION's current prompt in the current buffer, or nil."
-  (when-let* ((marker (plist-get (niwa-agent-invocation-runtime-context invocation)
-                                 :niwa-agent-prompt-start))
-              ((eq (current-buffer) (marker-buffer marker))))
-    marker))
-
-(defun niwa-agent-conversation-prompt-address (invocation)
-  "Return the logical position of INVOCATION's current prompt, or 0.
-A cut after the prompt leaves its marker at the start of the tail."
-  (let ((marker (niwa-agent-conversation--prompt-marker invocation))
-        (start (niwa-session-artifacts-content-start (current-buffer))))
-    (cond ((not marker) 0)
-          ((< start marker) (+ (niwa-selection-base) (- marker start)))
-          (niwa-selection-sealed (or (niwa-sealed-frame-prompt niwa-selection-sealed)
-                                     (niwa-selection-base)))
-          (t 0))))
-
-(defun niwa-agent-conversation-restore-prompt (invocation address)
-  "Point INVOCATION's prompt marker, if any, at logical ADDRESS again."
-  (when-let* ((marker (niwa-agent-conversation--prompt-marker invocation)))
-    (set-marker marker (+ (niwa-session-artifacts-content-start (current-buffer))
-                          (max 0 (- address (niwa-selection-base)))))))
-
-(defun niwa-agent-conversation--last-response (address)
-  "Return the current buffer's last response after logical ADDRESS, or nil."
-  (let ((position (+ (niwa-session-artifacts-content-start (current-buffer))
-                     (max 0 (- address (niwa-selection-base)))))
-        start end)
-    (while (< position (point-max))
-      (let ((next (next-single-property-change position 'gptel nil (point-max))))
-        (when (niwa-agent-conversation--response-property-p (get-text-property position 'gptel))
-          (setq start position end next))
-        (setq position next)))
-    (and start (string-trim (buffer-substring-no-properties start end)))))
+(defun niwa-agent-conversation--last-response ()
+  "Return the current buffer's last response, trimmed.
+Return \"\" when a prompt follows it, and nil when there is neither.  A
+turn's prompt is user text with an Agent Task heading, which mail that
+arrives during the turn does not have."
+  (save-excursion
+    (let ((end (point-max)) answer)
+      (while (and (not answer) (< (point-min) end))
+        (let ((start (previous-single-property-change end 'gptel nil (point-min))))
+          (goto-char start)
+          (cond ((niwa-agent-conversation--response-property-p (get-text-property start 'gptel))
+                 (setq answer (string-trim (buffer-substring-no-properties start end))))
+                ((and (not (get-text-property start 'gptel))
+                      (re-search-forward "^\\* Agent Task: " end t))
+                 (setq answer "")))
+          (setq end start)))
+      answer)))
 
 (defun niwa-agent-conversation-final-response (invocation)
   "Return INVOCATION's final assistant response since its current prompt.
-A turn can end on tool calls after a seal took its last response."
+The transcript alone tells where that is, so an empty continuation does not
+return a previous answer, in a recovered turn either.  Sealed parts are read
+back only to the prompt."
   (when-let* (((niwa-agent-invocation-p invocation))
               (buffer (niwa-agent-invocation-buffer invocation))
               ((buffer-live-p buffer)))
     (with-current-buffer buffer
-      ;; An empty continuation must not return a previous answer.
-      (let* ((address (niwa-agent-conversation-prompt-address invocation))
-             (text (or (niwa-agent-conversation--last-response address)
-                       (and (< address (niwa-selection-base))
-                            (niwa-selection-find-in-parts
-                             (lambda (part)
-                               (and (< address (niwa-sealed-part-end part))
-                                    (niwa-agent-conversation--last-response address))))))))
+      (let ((text (or (niwa-agent-conversation--last-response)
+                      (niwa-selection-find-in-parts
+                       (lambda (_part) (niwa-agent-conversation--last-response))))))
         (unless (string-empty-p (or text "")) text)))))
 
 (defun niwa-agent-conversation-project-history (buffer &optional session)

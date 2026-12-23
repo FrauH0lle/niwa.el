@@ -516,29 +516,28 @@ SETUP is called with the child's invocation in its buffer."
 (niwa-deftest niwa-agent-conversation-final-response/sealed (:quiet t)
   ,test
   (test)
-  :doc "the answer stays bounded by its prompt after a seal, a failed seal and a compaction's archive"
+  :doc "a sealed answer is read back to its prompt, never from an older part"
   (test-niwa-session-seal-child--with-agent
-   (lambda (session _parent child inv)
+   (lambda (_session _parent child inv)
      (with-current-buffer child
-       (let* ((at (save-excursion (goto-char (point-min)) (search-forward "Frage 1 ü") (line-beginning-position)))
-              (address (- at (niwa-session-artifacts-content-start child)))
-              (marker (copy-marker at)))
-         (setf (niwa-agent-invocation-runtime-context inv) (list :niwa-agent-prompt-start marker))
-         (cl-letf (((symbol-function 'niwa-session-publication-publish) (lambda (&rest _) (error "No space"))))
-           (should-not (niwa-session-seal-child inv)))
-         (should (= at marker))
+       (cl-flet ((answer ()
+                   (test-niwa-session-seal--forget)
+                   (let ((before niwa-session-seal-reads))
+                     (cons (niwa-agent-conversation-final-response inv) (- niwa-session-seal-reads before)))))
          (should (niwa-session-seal-child inv))
-         (should (< marker at))
-         (let ((inhibit-read-only t))
-           (remove-text-properties (point-min) (point-max) '(gptel nil)))
-         ;; Only parts hold an answer now.
-         (should (equal "Antwort 1 — 日本" (niwa-agent-conversation-final-response inv)))
-         (setf (niwa-sealed-frame-prompt niwa-selection-sealed) (niwa-selection-base))
-         (should-not (niwa-agent-conversation-final-response inv))
-         (setf (niwa-sealed-frame-prompt niwa-selection-sealed) address)
-         (niwa-session-seal-archive-child
-          session inv (niwa-compact-target--agent-archive-path session buffer-file-name))
-         (should (string-prefix-p "Frage 1 ü" (buffer-substring marker (point-max)))))))))
+         (let ((part (length (niwa-selection-sealed-parts))) (inhibit-read-only t))
+           ;; Only parts hold an answer now.
+           (remove-text-properties (point-min) (point-max) '(gptel nil))
+           (should (equal '("Antwort 1 — 日本" . 1) (answer)))
+           (goto-char (point-max))
+           (insert "* Agent Task: seal\nFolgeauftrag — ü\n")
+           (should (equal '(nil . 0) (answer)))
+           (test-niwa-session-seal-child--turns child 10 14)
+           (test-niwa-session-seal-child--save inv)
+           (should (niwa-session-seal-child inv))
+           (should (< part (length (niwa-selection-sealed-parts))))
+           (remove-text-properties (point-min) (point-max) '(gptel nil))
+           (should (equal '("Antwort 11 — 日本" . 1) (answer)))))))))
 
 (niwa-deftest niwa-agent-conversation--write-idle ()
   ,test

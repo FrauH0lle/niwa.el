@@ -30,6 +30,12 @@
 (autoload 'niwa-compact-estimation-usable-tokens
   "niwa-compact-estimation")
 
+;; `niwa-prompt-index'
+(autoload 'niwa-session-artifacts-content-start "niwa-prompt-index")
+
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-text "niwa-session-seal")
+
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-segment-summary-bounds
                   "niwa-session-artifacts" ())
@@ -39,7 +45,6 @@
   "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-strip-summary-handoff-prefix
   "niwa-session-artifacts")
-(autoload 'niwa-compact-target--task-fields "niwa-compact-target")
 
 (defcustom niwa-compact-evidence-tail-turns 2
   "Target number of recent complete turns to preserve verbatim."
@@ -345,21 +350,43 @@ is historical evidence, not an activation or assertion of current applicability.
          buf))
    gptel--request-alist))
 
+(defun niwa-compact-evidence-shift ()
+  "Return what turns a logical address into a position in the current buffer.
+A sealed address gives a position before the body.  Compaction works with
+such positions, and `niwa-compact-evidence-text' reads from them."
+  (- (niwa-session-artifacts-content-start (current-buffer)) (niwa-selection-base)))
+
+(defun niwa-compact-evidence-text (begin &optional end)
+  "Return the transcript from BEGIN, perhaps sealed, to END or its end."
+  (let ((end (or end (point-max))) (shift (niwa-compact-evidence-shift)))
+    (if (< begin (+ shift (niwa-selection-base)))
+        (niwa-session-seal-text (- begin shift) (- end shift))
+      (buffer-substring begin end))))
+
+(defun niwa-compact-evidence--find-in-parts (function)
+  "Return FUNCTION's position from the newest sealed part where it finds one."
+  (when-let* ((address (niwa-selection-find-in-parts
+                        (lambda (_part)
+                          (when-let* ((position (funcall function)))
+                            (- position (niwa-compact-evidence-shift)))))))
+    (+ address (niwa-compact-evidence-shift))))
+
 (defun niwa-compact-evidence-find-boundary ()
-  "Find the compaction boundary in the current buffer.
+  "Find the compaction boundary in the current transcript.
 Return the later of the last response end and completed fork-point end,
 or nil when neither exists.  Tool/error history through a completed
 fork point belongs to the predecessor, not to the pending request.
-When only sealed parts hold one, the sealed prefix is the predecessor."
-  (let (boundary)
-    (dolist (seg (niwa-transcript-segments (point-min) (point-max)))
-      (when (eq (car seg) 'response)
-        (setq boundary (caddr seg))))
-    (dolist (span (niwa-transcript-audit-buffer-spans
-                  'fork-point (point-min) (point-max)))
-      (setq boundary (max (or boundary (point-min)) (plist-get span :end))))
-    (or boundary
-        (and niwa-selection-sealed (niwa-session-artifacts-content-start (current-buffer))))))
+The boundary may be sealed, see `niwa-compact-evidence-shift'."
+  (cl-flet ((find ()
+              (let (boundary)
+                (dolist (seg (niwa-transcript-segments (point-min) (point-max)))
+                  (when (eq (car seg) 'response)
+                    (setq boundary (caddr seg))))
+                (dolist (span (niwa-transcript-audit-buffer-spans
+                               'fork-point (point-min) (point-max)))
+                  (setq boundary (max (or boundary (point-min)) (plist-get span :end))))
+                boundary)))
+    (or (find) (niwa-compact-evidence--find-in-parts #'find))))
 
 (defun niwa-compact-evidence-turn-starts-before (limit &optional body-start)
   "Return complete turn start positions before LIMIT, oldest first.
@@ -512,22 +539,30 @@ the sealed prefix."
         (setq result (nconc result pieces))))
     result))
 
-(defun niwa-compact-evidence-tail-chars ()
-  "Return how many characters the turns that compaction preserves may hold."
-  (* 4 (round (* niwa-compact-evidence-tail-budget (niwa-compact-estimation-usable-tokens)))))
-
-(defun niwa-compact-evidence--sealed-turn-p ()
-  "Return non-nil when a complete turn start is sealed.
-A child's first turn has none, as its task is no prompt of the history."
-  (let ((invocation niwa--agent-invocation))
-    (or (not invocation)
-        (niwa-selection-find-in-parts
-         (lambda (_part)
-           (let ((task (niwa-sealed-frame-task-at niwa-selection-sealed)))
-             (niwa-compact-evidence-turn-starts-before
-              (point-max)
-              (or (and task (plist-get (niwa-compact-target--task-fields invocation task) :body))
-                  (point-min)))))))))
+(defun niwa-compact-evidence--turns (from limit body)
+  "Return (WHOLE . STARTS), the turn starts from FROM to LIMIT, oldest first.
+They may be sealed and may include earlier ones.  WHOLE is where history
+starts: BODY, or nil unless all sealed parts were read.  Parts are read back
+only until a response before FROM settles which prompts start a turn."
+  (if (not niwa-selection-sealed)
+      (cons body (niwa-compact-evidence-turn-starts-before limit body))
+    (let ((shift (niwa-compact-evidence-shift)) (child niwa--agent-invocation))
+      (cl-loop
+       for (begin . older) on (cons (niwa-selection-base)
+                                    (reverse (mapcar #'niwa-sealed-part-begin (niwa-selection-sealed-parts))))
+       for origin = (+ begin shift)
+       thereis
+       (and (or (not older) (< origin from))
+            (let ((text (niwa-compact-evidence-text origin limit)))
+              (with-temp-buffer
+                (insert text)
+                (let* ((offset (- origin (point-min)))
+                       (whole (cond (older nil) (child (- body offset))
+                                    (t (niwa-compact-evidence-body-start)))))
+                  (when (or whole (assq 'response (niwa-transcript-segments (point-min) (- from offset))))
+                    (mapcar (lambda (at) (and at (+ at offset)))
+                            (cons whole (niwa-compact-evidence-turn-starts-before
+                                         (point-max) (or whole (point-min))))))))))))))
 
 (defun niwa-compact-evidence-tail-start (limit aggressive &optional body-start)
   "Return tail start before LIMIT, or LIMIT when AGGRESSIVE.
@@ -536,42 +571,35 @@ If keeping `niwa-compact-evidence-tail-turns' turns would exceed
 `niwa-compact-evidence-tail-budget', older preserved turns are dropped,
 down to none: a single agentic turn can outgrow the budget on its own, and
 preserving it verbatim would leave nothing for compaction to reclaim.
-BODY-START defaults to the main-session body start."
-  (if aggressive
-      limit
-    (let* ((body-start (or body-start (niwa-compact-evidence-body-start)))
-           (starts (niwa-compact-evidence-turn-starts-before limit body-start))
-           (count (length starts))
-           (max-turns (max 0 niwa-compact-evidence-tail-turns))
-           (budget-chars (niwa-compact-evidence-tail-chars))
-           (turns (min max-turns count))
-           start)
-      (cl-labels
-          ((start-for (n)
-             (if (or (zerop n) (zerop count))
-                 limit
-               (max body-start
-                    (cond ((> count n) (nth (- count n) starts))
-                          ((not niwa-selection-sealed) body-start)
-                          ;; Sealed turns precede the first live one, so the
-                          ;; tail starts at its prompt, not at its separator.
-                          ((niwa-compact-evidence--sealed-turn-p) (car starts))
-                          ;; This many turns include a child's first, which
-                          ;; is cut only when it exceeds the budget.
-                          (t limit))))))
-        (setq start (start-for turns))
-        ;; ponytail: whole-turn granularity, so a lone oversized turn loses
-        ;; its tail entirely; cut at a segment boundary inside the turn if
-        ;; keeping the most recent tool calls verbatim turns out to matter.
-        (while (and (> turns 0)
-                    (> (- limit start) budget-chars))
-          (cl-decf turns)
-          (setq start (start-for turns))))
-      (or (cl-loop for range in (niwa-shared-conversation-ranges)
-                   when (and (> start (plist-get range :start))
-                             (< start (plist-get range :end)))
-                   return (plist-get range :start))
-          start))))
+BODY-START defaults to the main-session body start.  The tail may start in
+a sealed part, see `niwa-compact-evidence-shift'."
+  (let ((max-turns (max 0 niwa-compact-evidence-tail-turns)))
+    (if (or aggressive (zerop max-turns))
+        limit
+      (pcase-let*
+          ((budget-chars
+            (* 4 (round (* niwa-compact-evidence-tail-budget
+                           (niwa-compact-estimation-usable-tokens)))))
+           (`(,whole . ,starts)
+            (niwa-compact-evidence--turns (- limit budget-chars) limit
+                                          (or body-start (niwa-compact-evidence-body-start))))
+           ;; Text before the first start, as a child's own task turn, is
+           ;; kept only together with all later turns.
+           ;; ponytail: whole-turn granularity, so a lone oversized turn loses
+           ;; its tail entirely; cut at a segment boundary inside the turn if
+           ;; keeping the most recent tool calls verbatim turns out to matter.
+           (start (or (cl-find-if (lambda (start) (<= (- limit start) budget-chars))
+                                  (append (and whole starts (<= (length starts) max-turns) (list whole))
+                                          (last starts max-turns)))
+                      limit)))
+        (or (cl-loop with shift = (niwa-compact-evidence-shift)
+                     for (from . to) in
+                     (nconc (cl-loop for range in (niwa-transcript-audit-facts 'shared)
+                                     collect (cons (+ shift (plist-get range :start)) (+ shift (plist-get range :end))))
+                            (cl-loop for range in (niwa-shared-conversation-ranges)
+                                     collect (cons (plist-get range :start) (plist-get range :end))))
+                     when (< from start to) return from)
+            start)))))
 
 (defun niwa-compact-evidence-pending-text-from-prompt-buffer ()
   "Return pending request text from the current prompt buffer.
@@ -710,17 +738,17 @@ forward by an earlier compaction."
 (defun niwa-compact-evidence-current-tool-batch-start (info body-start)
   "Return the start of INFO's current transcript tool batch.
 Only search from BODY-START so inherited parent history cannot become the
-pending continuation."
+pending continuation.  The batch before it may be sealed."
   (let ((ids
          (delq nil
                (mapcar
                 (lambda (call)
                   (and (listp call) (plist-get call :id)))
                 (plist-get info :tool-use))))
-        (batch-start body-start)
+        batch-start
         found)
     (dolist (segment
-             (niwa-transcript-segments body-start (point-max)))
+             (niwa-transcript-segments (max body-start (point-min)) (point-max)))
       (when (and (not found) (eq (car segment) 'tool))
         (if (cl-some
              (lambda (id)
@@ -728,7 +756,13 @@ pending continuation."
                        (niwa-compact-evidence-archived-tool-use-ids
                         (cadr segment) (caddr segment))))
              ids)
-            (setq found batch-start)
+            (setq found (or batch-start
+                            (max body-start
+                                 (or (niwa-compact-evidence--find-in-parts
+                                      (lambda ()
+                                        (caddr (assq 'tool (nreverse (niwa-transcript-segments
+                                                                      (point-min) (point-max)))))))
+                                     body-start))))
           (setq batch-start (caddr segment)))))
     found))
 
@@ -755,19 +789,29 @@ AGGRESSIVE selects whether to preserve the ordinary recent-turn tail."
          (body-start (plist-get target :body-start))
          ;; A reordered selection is one indivisible prefix, including any
          ;; inherited task and prior summary.  Neither may be restored twice.
-         (covered (niwa-compact-evidence-cleared-through resolved))
-         (body-start (if covered (plist-get resolved :begin) body-start))
+         (shift (niwa-compact-evidence-shift))
+         (covered (and (niwa-compact-evidence-cleared-through resolved)
+                       (+ shift (plist-get resolved :covered))))
+         (body-start (cond ((not covered) body-start)
+                           (niwa-selection-sealed shift)
+                           (t (plist-get resolved :begin))))
          (ordinary (niwa-compact-evidence-tail-start limit aggressive body-start))
          ;; Keep moved groups together; an unprojected tail must not resurrect
          ;; a discarded result or split an exchange across the rotation.
          (tail-start (if (and covered (< ordinary covered))
                          (or (cl-find-if (lambda (pos) (>= pos covered))
-                                         (niwa-compact-evidence-turn-starts-before limit body-start))
+                                         (cdr (niwa-compact-evidence--turns covered limit body-start)))
                              limit)
                        ordinary))
+         (body (+ shift (niwa-selection-base)))
+         (resolved (niwa-selection-skip
+                    resolved (and niwa-selection-sealed (< tail-start body)
+                                  (list (list :start (- tail-start shift) :end (niwa-selection-base))))))
          (regions (niwa-compact-evidence--regions-without-isolated-turns
                    (append (unless covered (plist-get target :history-prefix-regions))
-                           (list (cons body-start (max body-start tail-start))))))
+                           (list (if niwa-selection-sealed
+                                     (cons (point-min) (max body tail-start))
+                                   (cons body-start (max body-start tail-start)))))))
          (turns (niwa-compact-evidence-preserved-tail-turn-count tail-start limit aggressive)))
     (when (and record (or (not (eq (plist-get target :invocation) niwa--agent-invocation))
                           (> covered limit)))
@@ -783,10 +827,10 @@ TAIL-START and LIMIT delimit the retained tail.  AGGRESSIVE means no
 tail is retained."
   (if aggressive
       0
-    (length
-     (cl-remove-if-not
-      (lambda (start) (>= start tail-start))
-      (niwa-compact-evidence-turn-starts-before limit)))))
+    (let ((text (niwa-compact-evidence-text tail-start limit)))
+      (with-temp-buffer
+        (insert text)
+        (length (niwa-compact-evidence-turn-starts-before (point-max) (point-min)))))))
 
 (provide 'niwa-compact-evidence)
 

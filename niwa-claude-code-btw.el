@@ -90,7 +90,9 @@
                 (not (plist-get history :start-failed))))
       (user-error "/btw needs settled, current Claude history; finish a parent turn first"))
      (foreign
-      (let ((end (or (niwa-compact-evidence-find-boundary)
+      (let ((end (or (when-let* ((boundary (niwa-compact-evidence-find-boundary)))
+                       ;; A sealed prefix is given whole.
+                       (max boundary (niwa-session-artifacts-content-start (current-buffer))))
                      (plist-get (niwa-session-artifacts-segment-summary-bounds) :end))))
         (list :parent-id (plist-get history :id)
               :prefix (or (and end (niwa-claude-code-history-assemble

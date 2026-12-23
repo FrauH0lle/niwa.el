@@ -906,10 +906,12 @@ STATE owns the logical sample; CALLBACK-INFO is gptel's callback context."
 (defun niwa-gptel-retry--handle-wait (fsm)
   "Send FSM's sample with gptel, from the directory of its own buffer.
 gptel starts Curl in the current buffer.  After an earlier sample that can
-be any buffer, and Curl cannot start when its directory was deleted."
+be any buffer, and Curl cannot start when its directory was deleted.  The
+request's own can be deleted too; a remote one is not checked."
   (let* ((buffer (plist-get (gptel-fsm-info fsm) :buffer))
-         (default-directory (if (buffer-live-p buffer)
-                                (buffer-local-value 'default-directory buffer)
+         (own (and (buffer-live-p buffer) (buffer-local-value 'default-directory buffer)))
+         (default-directory (if (and own (or (file-remote-p own) (file-directory-p own)))
+                                own
                               default-directory)))
     (gptel--handle-wait fsm)))
 

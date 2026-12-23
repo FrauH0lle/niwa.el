@@ -45,9 +45,9 @@ from the session's saved agent entry, not from the row.
 A child also seals inside its running turn, from the deferred save two idle
 seconds after its last change. If the prompt cut leaves the tail over the
 threshold, the cut moves on to the newest closed tool batch that leaves 128 KiB
-live, or else to the one before the last batch. It never enters a turn that
-compaction would preserve verbatim, so with a large context window a turn is cut
-only once it exceeds that budget. The verification against the
+live, or else to the one before the last batch. The cut does not consider what a
+later compaction would keep: compaction reads its preserved tail from the parts
+and the live tail together. The verification against the
 uncut text is the same. While a tool runs or a context edit is staged the
 seal is held, and a change between preparation and commit aborts it, so a
 collision costs a skipped seal and never a refused edit. Of the children whose
@@ -815,11 +815,14 @@ view matched the uncut run.
 The parent's RESULT did not at first. The turn's latest answer was kept beside the
 transcript when a seal took it, and that copy outlived a failed sample that gptel's Retry
 removed and the prompt it belonged to, and was lost in a crash. The answer is
-now read from the parts, back to the turn's own prompt. Compaction also has to see
-where the uncut history would end: when only parts hold an answer, all
-sealed text is history to summarize. Finished tool results after that answer are
-then summarized instead of carried along verbatim, which an uncut transcript
-would do however large they are.
+now read from the transcript, back to the turn's own prompt and no further.
+
+Compaction differed too, as it looked for its boundary and its recent turns in the
+live tail only. Keeping the cut out of every turn that compaction might preserve did
+not repair that: it let the tail grow with the context window, read all parts
+in the idle save, and still lost a recent turn after a long sealed task. Compaction
+now finds both in the whole segment. It reads parts from the newest backwards
+until the preserved tail's budget is covered, and only when it runs.
 
 ### December 2026: stop after the reader pages
 

@@ -762,7 +762,7 @@ state machine."
                          "No compactable history remains at target pressure")
                       (continue-with-snapshot))
                   (let ((source-pending-text
-                         (buffer-substring pending-start (point-max)))
+                         (niwa-compact-evidence-text pending-start))
                         (prompt-history-start
                          (when (buffer-live-p prompt-buffer)
                            (with-current-buffer prompt-buffer

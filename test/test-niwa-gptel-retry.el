@@ -541,6 +541,18 @@
           (should (= 1 (length requests))))
       (kill-buffer stale))))
 
+(ert-deftest niwa-gptel-retry-dispatch/request-directory-deleted ()
+  "A retry starts elsewhere when the request's own directory is gone."
+  (niwa-retry-test--with-http (list niwa-retry-test--failure niwa-retry-test--success)
+    (with-current-buffer data-buf
+      (setq default-directory (file-name-as-directory (make-temp-file "retry-gone-" t))))
+    (gptel--fsm-transition fsm)
+    (niwa-test--await 10 "No retry was scheduled" scheduled)
+    (delete-directory (buffer-local-value 'default-directory data-buf))
+    (niwa-retry-test--drain-native)
+    (should (= 2 (length requests)))
+    (should (eq 'DONE (gptel-fsm-state fsm)))))
+
 (ert-deftest niwa-gptel-retry--rollback/exhaustion-removes-final-partial ()
   (let* ((split (string-match "event: response.failed" niwa-retry-test--failure))
          (chunks (list (substring niwa-retry-test--failure 0 split)

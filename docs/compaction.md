@@ -821,6 +821,14 @@ compacted rather than preserved: preserving it would leave the summarizer an
 empty history region and fail the request with "No compactable history
 remains at target pressure".
 
+The text before the first turn start, such as a child's own task and the work on
+it, is preserved only together with every later turn.
+
+In a [sealed transcript](sessions.md#sealed-transcript-parts) the boundary and the
+tail may lie in the parts. Compaction reads these from the newest backwards until
+the budget is covered. A transcript without a response or completed fork point has
+nothing to compact, sealed or not.
+
 Response boundaries and preserved-tail turn starts are derived from
 `niwa-transcript-segments`. A turn start is the first real
 user prompt line after an assistant response, excluding gptel-owned

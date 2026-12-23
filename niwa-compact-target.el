@@ -434,7 +434,8 @@ later assignment may be in any part or the tail."
                                (plist-put fields :anchor (- (plist-get fields :anchor) start))
                                (plist-put fields :body (- (plist-get fields :body) start))))))))
       (let ((resolved (niwa-working-context-resolve)))
-        (append (list :body-start (point-min)
+        (append (list :body-start (+ (niwa-session-artifacts-content-start (current-buffer))
+                                     (- (plist-get fields :body) (niwa-selection-base)))
                       :assignment-text (niwa-compact-target--assignment-after
                                         invocation (plist-get fields :body))
                       :resolved (niwa-selection-skip

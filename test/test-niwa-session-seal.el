@@ -7,6 +7,7 @@
 ;;; Code:
 
 (require 'niwa-selection)
+(require 'niwa-compact-estimation)
 (require 'niwa-compact-evidence)
 (require 'niwa-session-seal)
 (require 'niwa-chat)
@@ -187,9 +188,7 @@
   (with-temp-buffer
     (insert (make-string 40 ?x))
     (cl-letf (((symbol-function 'niwa-selection-groups)
-               (lambda (&rest _) '((a 0 10) (b 10 20) (c 20 30))))
-              ((symbol-function 'niwa-compact-evidence-tail-start)
-               (lambda (limit &rest _) (should (= limit 21)) limit)))
+               (lambda (&rest _) '((a 0 10) (b 10 20) (c 20 30)))))
       (pcase-dolist (`(,live ,limits ,cut)
                      '((12 nil 21) (25 nil 11) (100 nil 21) (12 (15) 11) (12 (11) 11) (12 (5) nil)))
         (let ((niwa-session-seal--live-bytes live))
@@ -527,6 +526,46 @@ Return the prompt index of the uncut transcript."
                                    :begin)))
         (should (assoc (niwa-session-artifacts-part-name 1 1) artifacts))
         (should (assoc (niwa-session-artifacts-part-name 1 1 t) artifacts))))))
+
+(defun test-niwa-session-seal--tails (seal)
+  "Return where compaction's tail starts for several limits, as (ADDRESS . READS).
+The segment holds ten short turns, the seventh one shared.  SEAL puts all but
+the last into a part of its own each."
+  (test-niwa-session-seal--with-session
+    (dotimes (n 4)
+      (when (= n 1)
+        (goto-char (point-max))
+        ;; Right after an answer, the range begins before the prompt.
+        (test-niwa-session-seal--turns buf 90 91)
+        (insert "\n\n")
+        (niwa--insert-user-turn "Geteilt ü")
+        (insert (niwa--format-hook-audit-record
+                 (list :type 'guest-prompt :name "Guest"
+                       :shared (list :itemId "doc" :questionId "q" :title "doc")))
+                (propertize "Antwort — 日本\n" 'gptel 'response)))
+      (test-niwa-session-seal--settle session buf (+ 4 n) (+ 5 n))
+      (when seal (should (niwa-session-seal-turn session buf))))
+    (when seal (should (= 4 (length (niwa-selection-sealed-parts)))))
+    (cl-letf (((symbol-function 'niwa-compact-estimation-usable-tokens) (lambda () 10000)))
+      (cl-loop
+       for (turns chars) in '((9 40) (1 300) (9 600) (4 1200) (20 4000))
+       collect
+       (let ((niwa-compact-evidence-tail-turns turns)
+             (niwa-compact-evidence-tail-budget (/ chars 40000.0))
+             (reads niwa-session-seal-reads))
+         (test-niwa-session-seal--forget)
+         (cons (- (niwa-compact-evidence-tail-start (point-max) nil) (niwa-compact-evidence-shift))
+               (- niwa-session-seal-reads reads)))))))
+
+(niwa-deftest niwa-compact-evidence-tail-start/sealed ()
+  ,test
+  (test)
+  :doc "the tail starts where the uncut one does, reading no part before its budget"
+  (let* ((niwa-compact-evidence-tail-turns 1)
+         (control (test-niwa-session-seal--tails nil)) (sealed (test-niwa-session-seal--tails t)))
+    (should (equal (mapcar #'car control) (mapcar #'car sealed)))
+    (should (= 5 (length (delete-dups (mapcar #'car control)))))
+    (should (equal '(0 1 2 3 4) (mapcar #'cdr sealed)))))
 
 (defun test-niwa-session-seal--rotated-shared (seal)
   "Rotate a segment holding two same-item turns, sealed when SEAL; return its readings."

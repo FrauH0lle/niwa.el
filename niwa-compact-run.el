@@ -42,8 +42,11 @@
                   (beg end cap &optional no-properties))
 (declare-function niwa-compact-evidence-select
                   "niwa-compact-evidence" (target limit aggressive))
-(declare-function niwa-compact-evidence-turn-starts-before
-                  "niwa-compact-evidence" (limit &optional body-start))
+(declare-function niwa-compact-evidence-preserved-tail-turn-count
+                  "niwa-compact-evidence" (tail-start limit aggressive))
+(declare-function niwa-compact-evidence-shift "niwa-compact-evidence" ())
+(declare-function niwa-compact-evidence-text
+                  "niwa-compact-evidence" (begin &optional end))
 (defvar niwa-compact-evidence-tail-tool-output-max)
 (defvar niwa-compact-evidence-tail-turns)
 
@@ -100,6 +103,9 @@
 
 ;; `niwa-transcript'
 (autoload 'niwa-transcript-without-state "niwa-transcript")
+
+;; `niwa-session-seal'
+(autoload 'niwa-session-seal-tool-use-ids "niwa-session-seal")
 
 ;; `niwa-view-stream'
 (declare-function niwa-view-stream-end-progress
@@ -493,12 +499,13 @@ The audit can follow post-edit work, beyond the last covered source."
          ;; A refused submission is canonical, unlike a pending pre-send prompt.
          (unanswered (and (not pending-start)
                           (eq (niwa-compact-run--state-purpose state) 'continuation)
-                          (niwa-compact-evidence-turn-starts-before (point-max) limit)
-                          (buffer-substring limit (point-max))))
+                          (< 0 (niwa-compact-evidence-preserved-tail-turn-count limit (point-max) nil))
+                          (niwa-compact-evidence-text limit)))
          (archived-tool-use-ids
           (delete-dups
            (append
-            (niwa-transcript-audit-facts 'archived)
+            (and niwa-selection-sealed
+                 (niwa-session-seal-tool-use-ids nil (- tail-start (niwa-compact-evidence-shift))))
             (mapcan
              (lambda (range)
                (niwa-compact-evidence-archived-tool-use-ids
@@ -515,7 +522,7 @@ The audit can follow post-edit work, beyond the last covered source."
      (niwa-compact-run--state-pending-selection state) niwa-working-context--pending
      (niwa-compact-run--state-pending-text state)
      (and pending-start
-          (niwa-compact-run--retained-text (buffer-substring pending-start (point-max))))
+          (niwa-compact-run--retained-text (niwa-compact-evidence-text pending-start)))
      (niwa-compact-run--state-policy state)
      (or (plist-get admission :summary-policy)
          (niwa-compact-estimation-workload-policy))
@@ -527,8 +534,11 @@ The audit can follow post-edit work, beyond the last covered source."
      (niwa-compact-run--state-tail-text state)
      (niwa-compact-run--retained-text
       (if aggressive unanswered
-        (concat (niwa-compact-evidence-region-with-tool-output-cap
-                 tail-start limit niwa-compact-evidence-tail-tool-output-max)
+        (concat (let ((text (niwa-compact-evidence-text tail-start limit)))
+                  (with-temp-buffer
+                    (insert text)
+                    (niwa-compact-evidence-region-with-tool-output-cap
+                     (point-min) (point-max) niwa-compact-evidence-tail-tool-output-max)))
                 unanswered))))
     ;; Freeze completed evidence before the attempt replaces the transcript.
     ;; A failed attempt leaves only an unsealed checkpoint for later recovery.

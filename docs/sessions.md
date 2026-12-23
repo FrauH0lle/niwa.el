@@ -729,9 +729,8 @@ seals while its turn runs, because one task can grow far past the threshold: a
 deferred save, due after two idle seconds, seals right after writing. When the
 cut before a prompt would leave the tail over the threshold, the cut moves on to
 the end of a tool batch: the newest one that leaves 128 KiB live, else the newest
-before the last batch. It stays out of a turn that compaction would preserve verbatim
-(see [Tail preservation](compaction.md#tail-preservation)), so compaction keeps the same turns as
-without a seal. A gptel batch with all its results and signed reasoning is one unit;
+before the last batch. Compaction keeps the same turns as without a seal, because it reads
+its [preserved tail](compaction.md#tail-preservation) from the parts too. A gptel batch with all its results and signed reasoning is one unit;
 each Claude tool row is its own. A running execution limits this cut too, and so does the place
 where Claude's row about a context edit will be inserted.
 
@@ -742,7 +741,7 @@ gptel retry do not hold it, since they lie after the last batch. When several ch
 saves come due together, or while another one's save waits, one of them seals and the others wait
 for their next save, so the pauses do not add up. When a turn ends on tool calls and its latest response
 is sealed, its result is read from the parts, back to the turn's own prompt; so is the partial
-response that recovery reports after a crash. In the view, a turn that a cut splits continues
+response that recovery reports after a crash. A turn without a response has none, sealed or not. In the view, a turn that a cut splits continues
 without a second heading; a run of tool calls folds on each side of the cut by itself.
 
 A child's parts belong to the child's conversation epoch:
