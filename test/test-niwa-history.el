@@ -685,6 +685,25 @@
                              (niwa-working-context-note-messages backend note))
                      (niwa-history--parse-buffer-advice #'gptel--parse-buffer backend))))))
 
+(niwa-deftest niwa-history--prepare-text ()
+  (cl-letf (((default-value 'tab-width) 4))
+    (with-temp-buffer
+      (niwa--transcript-org-mode)
+      (setq-local tab-width 8 gptel-mode t gptel-track-media t)
+      (let* (parsed diagnostics
+             (gptel-org-validate-link (lambda (_link) (setq parsed t) nil)))
+        (niwa-test--with-captured-diagnostics diagnostics
+          (let ((prompt (niwa-history--prepare-text "- see [[file:example.txt]]\n"
+                                                    #'gptel--create-prompt-buffer nil nil)))
+            (unwind-protect
+                (with-current-buffer prompt
+                  (should (= 8 tab-width))
+                  (goto-char (point-max))
+                  (gptel--parse-buffer (gptel--make-openai-responses)))
+              (kill-buffer prompt))))
+        (should parsed)
+        (should-not (string-search "Tab width in Org files" diagnostics))))))
+
 (niwa-deftest niwa-history--prepare-buffer-advice
   ()
   ,test

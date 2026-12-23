@@ -526,13 +526,14 @@ Respect BACKEND and MAX-ENTRIES, and never read beyond the selected context."
 
 (defun niwa-history--prepare-text (text original owner bases)
   "Prepare projected TEXT with ORIGINAL for OWNER and BASES in a disposable copy."
-  (let ((session niwa--session) (ignore-elements (bound-and-true-p gptel-org-ignore-elements)))
+  (let ((session niwa--session) (source-tab-width tab-width)
+        (ignore-elements (bound-and-true-p gptel-org-ignore-elements)))
     (gptel--with-buffer-copy-internal
      (current-buffer) nil nil
      (lambda ()
        (unwind-protect
            (progn
-             (setq-local gptel-org-ignore-elements ignore-elements)
+             (setq-local tab-width source-tab-width gptel-org-ignore-elements ignore-elements)
              (niwa-history--insert-projection text session)
              (when (and (derived-mode-p 'org-mode) (gptel-org--get-topic-start))
                (niwa-selection-fail))

@@ -87,6 +87,23 @@
       (should-not (cl-some (lambda (range) (plist-get range :last-user)) ranges)))))
 
 (niwa-deftest niwa-shared-conversation-prefix ()
+  ,test
+  (test)
+  :doc "shared Org history keeps the source tab width when preparing list items"
+  (cl-letf (((default-value 'tab-width) 4))
+    (with-temp-buffer
+      (org-mode)
+      (let ((session (niwa-session--create :name "room")) diagnostics)
+        (setq-local niwa--session session tab-width 8)
+        (niwa-session-set-root-buffer session (current-buffer))
+        (niwa-shared-conversation-test--turn "Question" "- see [[file:example.txt]]" "doc" "q1")
+        (niwa-shared-conversation-test--turn "Follow-up" nil "doc" "q2")
+        (niwa-test--with-captured-diagnostics diagnostics
+          (should (string-search "example.txt" (niwa-shared-conversation-prefix
+                                                session (niwa-shared-conversation-current)))))
+        (should-not (string-search "Tab width in Org files" diagnostics)))))
+
+  :doc "the prefix omits stale state without changing the transcript"
   (with-temp-buffer
     (org-mode)
     (let ((session (niwa-session--create :name "room")))

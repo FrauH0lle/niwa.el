@@ -142,6 +142,7 @@ segments; the question itself follows it.  EVIDENCE projects that history as
 labelled plain text, for engines that read no gptel roles or hidden records."
   (let* ((shared (plist-get current :shared))
          (id (plist-get shared :itemId))
+         (source-tab-width tab-width)
          (history (niwa-shared-conversation-history
                    session id :live-buffer (niwa-session-root-buffer session)
                    :limit niwa-shared-conversation--history-limit
@@ -180,7 +181,7 @@ labelled plain text, for engines that read no gptel roles or hidden records."
        (gptel--with-buffer-copy (current-buffer) nil nil
          (unwind-protect
              (progn
-               (setq-local niwa--session session)
+               (setq-local niwa--session session tab-width source-tab-width)
                (dolist (text selected) (insert (niwa-transcript-without-state text) "\n"))
                (let ((prepared (gptel--create-prompt-buffer (point-max))))
                  (unwind-protect
