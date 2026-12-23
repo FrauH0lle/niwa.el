@@ -3020,7 +3020,9 @@ The `v0.14.0` step seeds `:ancestor-checkout-roots` from the saved
 `:worktree-source-root`, or leaves the list empty if none was recorded.
 It records `:canonical-working-directory` only for a local session whose
 directory lies inside the saved workspace root and whose checkout still
-exists; otherwise the field stays absent.
+exists; otherwise the field stays absent. It drops `:sandbox-mode` and
+`:ptc-checkpoints`, which nothing reads since child-process confinement and
+ToolCall were removed; the backup keeps them.
 
 The step also seals the authoritative head's current root segment when its file
 exceeds `niwa-session-seal-threshold`, with the same cut and verification as a
@@ -3045,11 +3047,19 @@ It resets instruction acknowledgements and preserves native delivery IDs as
 historical only; it creates no dispatch evidence or new grants. Missing or
 ambiguous source proofs stop migration before installation.
 
+A saved selection that no longer matches its transcript selects nothing, as in
+`v0.13.0`: the full history is kept, and the report counts these selections.
+An archive whose bytes no retained generation published as the child's own is
+converted only if the child's task heading stands at its recorded offset.
+
 Each rewritten transcript has one coordinate map. The migration script
 rebuilds gptel bounds, prompt and continuation positions and rewind cutoffs
 from verified anchors. It maps retained task offsets, copied-prefix proofs
 and both current and historical native submitted-input boundaries through
-the same edits. Root inputs name a numbered segment; child inputs name the
+the same edits. A submitted-input boundary left behind by compaction or a
+rewritten row can lie past the end or inside a receipt; it stays past the end
+or moves to the receipt's end, so it protects no less than before. Generations
+that share a sidecar but index different transcripts each get their own. Root inputs name a numbered segment; child inputs name the
 active private transcript, not its archived copies. An unclassified field
 in a coordinate record or an ambiguous mapping stops installation.
 

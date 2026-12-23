@@ -191,18 +191,55 @@ Native auto-compaction can still occur."))
               (should (eq (and expected t) (and (plist-member data :canonical-working-directory) t))))))
       (delete-directory base t))))
 
+(defun niwa-migration-test--refused-or-full (case source destination name head)
+  "Check that migrating SOURCE turns its stale selection into full history.
+Any other CASE is refused, leaving no DESTINATION.  NAME is the root transcript published by HEAD."
+  (if (not (eq case 'stale))
+      (progn (should-error (niwa-migrate-session-copy source destination))
+             (should-not (file-exists-p destination)))
+    (let ((report (cdar (niwa-migrate-sessions source))))
+      (should (equal '(migrated 1) (list (plist-get report :status) (plist-get report :stale-selections))))
+      (with-temp-buffer
+        (niwa-history-search-restore-artifact (niwa-session-publication-read source head) name)
+        (let ((projected (niwa-selection-project (point-min) (point-max))))
+          ;; Only the exchange whose selection still matches stays removed.
+          (should (string-search "result-first" projected))
+          (should-not (string-search "Literal note" projected))
+          (should-not (string-search "result-second" projected)))
+        (should (= 2 (length (niwa-transcript-audit-buffer-spans 'working-context-edit))))))))
+
+(defun niwa-migration-test--separate-positions (source name &rest heads)
+  "Check that HEADS sharing one sidecar in SOURCE index their own NAME."
+  (should (eq 'migrated (plist-get (cdar (niwa-migrate-sessions source)) :status)))
+  (let (positions)
+    (dolist (head heads)
+      (let* ((publication (niwa-session-publication-read source head))
+             (prompt (cadar (plist-get (niwa-migrate-session--read (plist-get publication :sidecar))
+                                       :prompt-index))))
+        (with-temp-buffer
+          (niwa-history-search-restore-artifact publication name)
+          (goto-char (plist-get prompt :pos))
+          (should (looking-at-p "Next prompt"))
+          (should (= (plist-get prompt :transcript-cutoff)
+                     (plist-get (car (niwa-transcript-audit-buffer-spans 'fork-point)) :end))))
+        (push (plist-get prompt :pos) positions)))
+    (should-not (apply #'= positions))
+    (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status)))))
+
 (defun niwa-migration-test--backfill (case)
   "Migrate a publication containing mixed edits for CASE."
-  (let ((native (memq case '(native-root native-child unknown interior))))
+  (let ((native (memq case '(native-root native-child unknown interior beyond))))
     (niwa-migration-test--with-source "v0.13.0"
       (let* ((file (file-name-concat source head))
              (manifest (niwa-migrate-session--read file))
              (meta (car (plist-get manifest :artifacts)))
              (chat (cadr (plist-get manifest :artifacts)))
-             (child (memq case '(child native-child)))
+             (child (memq case '(child native-child archived displaced)))
              (name (if child "agents/a.chat.org" (car chat)))
              (path (file-name-concat source (plist-get (cdr chat) :published)))
-             (sidecar (file-name-concat source (plist-get (cdr meta) :published))))
+             (sidecar (file-name-concat source (plist-get (cdr meta) :published)))
+             (other ".publications/generation-aaaaaaaaaaaaaaaaaaaa/manifest.eld")
+             (shared (file-name-concat (file-name-directory other) "000002.data")))
         (setcar chat name)
         (setf (plist-get old :current-segment) 1)
         (cl-remf old :source-index)
@@ -248,9 +285,11 @@ Native auto-compaction can still occur."))
               (search-forward "Next prompt")
               (let* ((body (niwa-session-artifacts-content-start (current-buffer)))
                      (segment (if child 0 1))
-                     (end (if (eq case 'interior)
-                              (+ 5 (plist-get (car (niwa-transcript-audit-buffer-spans 'working-context)) :start))
-                            (point)))
+                     (end (pcase case
+                            ('interior
+                             (+ 5 (plist-get (car (niwa-transcript-audit-buffer-spans 'working-context)) :start)))
+                            ('beyond (+ (point-max) 7))
+                            (_ (point))))
                      (history (list :engine 'claude-code :state 'uncertain :host "host" :directory "/tmp/" :id "id"
                                     :input-boundary (cons segment (- end body))
                                     :boundaries (list (list :turn 1 :host "host" :directory "/tmp/" :id "id"
@@ -259,8 +298,16 @@ Native auto-compaction can still occur."))
                 (when (eq case 'unknown) (setf (plist-get history :future-offset) 23))
                 (setf (plist-get old :external-conversations)
                       (list (cons (if child "/root/work" "root") history)))))
-            (write-region (point-min) (point-max) path nil 'silent)))
-        (unless child
+            (write-region (point-min) (point-max) path nil 'silent)
+            (when (eq case 'shared)
+              ;; A retained generation can name this sidecar and a transcript
+              ;; from before a row changed.
+              (goto-char (point-min))
+              (search-forward "User question")
+              (insert " at first")
+              (niwa-session-artifacts-stabilize-gptel-bounds)
+              (write-region (point-min) (point-max) (file-name-concat source shared) nil 'silent))))
+        (unless (or child (eq case 'shared))
           (with-temp-buffer
             (insert-file-contents path)
             (let ((body (buffer-substring (niwa-session-artifacts-content-start (current-buffer)) (point-max))))
@@ -275,11 +322,31 @@ Native auto-compaction can still occur."))
             (setf (plist-get (cdr archive) :published)
                   (concat (file-name-directory (plist-get (cdr archive) :published)) "000003.data"))
             (copy-file path (file-name-concat source (plist-get (cdr archive) :published)))
+            (when (memq case '(archived displaced))
+              ;; No retained generation published these bytes as the child's own.
+              (with-temp-buffer
+                (insert-file-contents (file-name-concat source (plist-get (cdr archive) :published)))
+                (goto-char (point-min))
+                (search-forward (if (eq case 'archived) "Next prompt" "* Agent Task"))
+                (replace-match (if (eq case 'archived) "Last prompt" "= Agent Task"))
+                (write-region (point-min) (point-max)
+                              (file-name-concat source (plist-get (cdr archive) :published)) nil 'silent))
+              (setf (plist-get (cdr archive) :sha256)
+                    (niwa-migrate-session--hash (file-name-concat source (plist-get (cdr archive) :published)))))
             (push archive (plist-get manifest :artifacts))))
         (niwa-migrate-session--write file manifest)
-        (if (memq case '(stale unknown interior))
-            (progn (should-error (niwa-migrate-session-copy source destination))
-                   (should-not (file-exists-p destination)))
+        (when (eq case 'shared)
+          (niwa-migrate-session--write
+           (file-name-concat source other)
+           (list :sidecar "session.meta.eld" :artifacts
+                 (list (copy-tree meta)
+                       (list name :published shared :sha256
+                             (niwa-migrate-session--hash (file-name-concat source shared)))))))
+        (pcase case
+          ((or 'stale 'unknown 'displaced)
+           (niwa-migration-test--refused-or-full case source destination name head))
+          ('shared (niwa-migration-test--separate-positions source name head other))
+          (_
           (niwa-migrate-session-copy source destination)
           (let* ((pub (niwa-session-publication-read destination head))
                  (data (niwa-migrate-session--read (plist-get pub :sidecar))))
@@ -319,7 +386,14 @@ Native auto-compaction can still occur."))
                                        (secure-hash 'sha256 (niwa--format-hook-audit-record
                                                              (niwa-working-context-record))))
                                  (plist-get answer :selection)))
-                  (should (equal (cons segment (- (point) origin)) (plist-get history :input-boundary)))
+                  (should (equal (cons segment
+                                       (- (pcase case
+                                            ('interior (plist-get (car (niwa-transcript-audit-buffer-spans
+                                                                        'working-context)) :end))
+                                            ('beyond (+ (point-max) 7))
+                                            (_ (point)))
+                                          origin))
+                                 (plist-get history :input-boundary)))
                   (should (equal (cons segment (- (point) (length "Next prompt") origin)) (plist-get answer :input-boundary)))
                   (when child
                     (setf (niwa-session-external-conversations session) histories)
@@ -382,23 +456,31 @@ Native auto-compaction can still occur."))
                 (goto-char (plist-get (cadar (plist-get data :prompt-index)) :pos))
                 (should (looking-at-p "Next prompt"))
                 (should (= (plist-get (cadar (plist-get data :prompt-index)) :transcript-cutoff)
-                           (plist-get (car (niwa-transcript-audit-buffer-spans 'fork-point)) :end)))))))))))
+                           (plist-get (car (niwa-transcript-audit-buffer-spans 'fork-point)) :end))))))))))))
 
 (niwa-deftest niwa-migrate-session--v0.13.0-backfill (:quiet t)
   ,test
   (test)
-  :doc "convert mixed receipts, preserve audit rows and reject stale input"
-  (dolist (case '(root stale)) (niwa-migration-test--backfill case))
+  :doc "convert mixed receipts and preserve audit rows"
+  (niwa-migration-test--backfill 'root)
+  :doc "use the full history for a selection its transcript no longer matches"
+  (niwa-migration-test--backfill 'stale)
   :doc "project the parent's selected evidence independently from the child's"
   (niwa-migration-test--backfill 'child)
   :doc "rebase root submitted inputs and historical answer boundaries"
   (niwa-migration-test--backfill 'native-root)
   :doc "rebase child submitted inputs once despite archived copies"
   (niwa-migration-test--backfill 'native-child)
+  :doc "convert an archive whose own bytes no generation published as the child's"
+  (niwa-migration-test--backfill 'archived)
+  :doc "refuse such an archive without the child's task heading at its place"
+  (niwa-migration-test--backfill 'displaced)
+  :doc "give generations sharing a sidecar their own transcript positions"
+  (niwa-migration-test--backfill 'shared)
   :doc "reject unknown coordinates before installing a migration"
   (niwa-migration-test--backfill 'unknown)
-  :doc "refuse offsets inside rewritten receipts"
-  (niwa-migration-test--backfill 'interior))
+  :doc "keep protecting submitted input whose old position is inside a receipt or past the end"
+  (dolist (case '(interior beyond)) (niwa-migration-test--backfill case)))
 
 (defun niwa-migration-test--seal-source (&optional row)
   "Return (SESSION-DIRECTORY WORKSPACE . TEMPDIR) of a closed v0.13.0 session.
@@ -699,6 +781,32 @@ Return a plist of what readers of the whole conversation get."
         (if (memq number '(1 2))
             (should (niwa-session-codec-validate-current-sidecar data))
           (should-error (niwa-session-codec-validate-current-sidecar data)))))))
+
+(niwa-deftest niwa-migrate-sessions/retired-fields (:quiet t)
+  ,test
+  (test)
+  :doc "drops retired fields, but refuses a session with an unknown one"
+  (pcase-dolist (`(,fields . ,status)
+                 '(((:sandbox-mode best-effort :ptc-checkpoints ((:id "call" :state running))) . migrated)
+                   ((:sandbox-mode nil :ptc-checkpoints nil) . migrated)
+                   ((:sandbox-mode nil :other-field nil) . failed)))
+    (niwa-migration-test--with-source "v0.13.0"
+      (let* ((file (file-name-concat source head))
+             (manifest (niwa-migrate-session--read file))
+             (meta (car (plist-get manifest :artifacts)))
+             (sidecar (file-name-concat source (plist-get (cdr meta) :published))))
+        (setf (plist-get old :current-segment) 1
+              (plist-get old :prompt-index) nil)
+        (niwa-migrate-session--write sidecar (append old fields))
+        (setf (plist-get (cdr meta) :sha256) (niwa-migrate-session--hash sidecar))
+        (niwa-migrate-session--write file manifest)
+        (let ((result (cdar (niwa-migrate-sessions source)))
+              (data (niwa-migrate-session--read sidecar)))
+          (should (eq status (plist-get result :status)))
+          (if (eq status 'failed)
+              (should (string-search ":other-field" (plist-get result :reason)))
+            (should-not (plist-member data :sandbox-mode))
+            (should-not (plist-member data :ptc-checkpoints))))))))
 
 (niwa-deftest niwa-migrate-sessions/no-receipt (:quiet t)
   (dolist (orphan '(nil t))
