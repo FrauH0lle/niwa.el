@@ -246,14 +246,14 @@ Model-directed context and its meter are the default since 2026-12-23.
   edit through real ACP. Check that the replacement conversation uses only the
   child's selected history, queued mail survives and the parent receives one
   result. Test cancellation and recovery after reopening the session.
-- **Exact continuation replay with images and near the limit.** One recorded
-  GPT-6.3 Astra session (2026-12-23) repeated 70 of 71 requests exactly; the
-  exception was a context edit. Adding only new material to the previous input
-  and output was off by 177 tokens on average and 2,289 at worst. It had no
-  images and reached 159,636 of 252,000 tokens. The [offline calibration](compaction.md#continuation-estimate-calibration)
-  cannot check newer sessions, because only `legacy` records its estimates.
-  Changing the size check before sending needs a recording with images near
-  the limit, made with `niwa-session-debug`.
+- **Base the size check before sending on the last measured request.** On two
+  recorded GPT-6.3 Astra sessions, the previous request's measured input and
+  output plus an estimate of only the new material was much closer than the
+  full estimate, which was up to 18,367 tokens too high and 11,112 too low
+  ([exact replay](compaction.md#exact-replay)). Keep the full estimate for first
+  requests, after context edits and when usage is missing, and leave a margin
+  for the undercount. Estimate Codex images from their dimensions instead of
+  a flat 1,844 tokens. Claude models are not measured yet.
 - **Retire the `legacy` option.** Wait for one to two weeks of real sessions
   (from 2026-12-20) without overflows, forced or native compactions, or models
   losing track after trims, on both engines. On 2026-12-21 gptel requests were

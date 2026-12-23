@@ -517,6 +517,33 @@ paired calls across models had zero cached input; cache hits do not prove
 prefix identity. The logs cannot isolate encrypted reasoning, images,
 prefix edits or late additions, or validate a missing-usage fallback.
 
+#### Exact replay
+
+Two GPT-6.3 Astra sessions recorded with `niwa-session-debug` on 2026-12-23
+contain complete requests and their measured usage. The first is a coding
+session at extra-high effort without images. The second, at low effort, read
+synthetic text and six PNG images up to 250,005 of 252,000 tokens.
+
+**Full** estimates the whole request, as the size check before sending does.
+**Continuation** adds the previous request's measured input and output to an
+estimate of only the new material. It needs an unchanged prefix, which held for
+every follow-up with usage on both sides except one after a context edit.
+Errors are estimate minus measured input, in tokens; negative is an undercount.
+
+| Session | Estimate | Requests | Mean absolute error | Lowest | Highest |
+| --- | --- | --- | --- | --- | --- |
+| Coding | Full | 72 | 6,213 | -11,112 | +18,367 |
+| Coding | Continuation | 70 | 187 | -2,411 | +1,619 |
+| Near limit | Full | 28 | 2,350 | -5,081 | +2,431 |
+| Near limit | Continuation | 26 | 551 | -2,676 | +1,727 |
+
+Near the limit the full estimate was about 5,000 tokens too low, so it would
+not have caught a slight overflow. Continuation missed by at most 427 tokens on
+text; its larger errors there all came from images. Their measured cost
+matched `1.2 * ceil(width/32) * ceil(height/32) + 165` within 4 tokens, from 261
+tokens at 320x240 to 4,665 at 2400x1600, against a flat estimate of 1,844. Larger
+images, other models and Claude are not measured.
+
 ## Request flow
 
 The first automatic gate is installed as a gptel prompt transform. It
