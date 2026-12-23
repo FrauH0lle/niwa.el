@@ -49,6 +49,31 @@
         (setq at next)))
     (nreverse runs)))
 
+(niwa-deftest niwa-session-seal--same-text-p ()
+  ,test
+  (test)
+  :doc "tells apart equal characters in different roles, ignoring display and blank edges"
+  (let ((answer (propertize "One\n\nTwo" 'gptel 'response)))
+    (should (niwa-session-seal--same-text-p nil nil))
+    (should (niwa-session-seal--same-text-p answer (propertize answer 'rear-nonsticky t 'fontified nil)))
+    (should (niwa-session-seal--same-text-p (concat answer (propertize "\n" 'gptel 'niwa-hook-audit))
+                                            (concat answer "\n")))
+    (should-not (niwa-session-seal--same-text-p answer nil))
+    ;; A live update leaves its hidden block in the tool's role; a restore does not.
+    (let* ((block (niwa-tool-render-data-format '(:kind bash) "id"))
+           (row (concat (propertize "ok\n" 'gptel '(tool . "id")) block)))
+      (cl-flet ((with (role) (let ((copy (copy-sequence row)))
+                               (put-text-property 3 (length copy) 'gptel role copy)
+                               copy)))
+        (should (niwa-session-seal--same-text-p (with '(tool . "id")) (with 'niwa-render-data)))
+        (should-not (niwa-session-seal--same-text-p (with 'response) (with 'niwa-render-data)))))
+    (dolist (role '(nil ignore (tool . "id")))
+      (should-not (niwa-session-seal--same-text-p answer (propertize answer 'gptel role)))
+      ;; A gap would split one answer into two messages.
+      (let ((split (copy-sequence answer)))
+        (put-text-property 3 5 'gptel role split)
+        (should-not (niwa-session-seal--same-text-p answer split))))))
+
 (niwa-deftest niwa-session-seal-split ()
   ,test
   (test)
@@ -268,7 +293,8 @@
       (should (string-search "forced mismatch" (car messages)))
       (should-not niwa-selection-sealed)
       (test-niwa-session-seal--turns buf 4 5)
-      (should (niwa-session-artifacts-save session buf t))
+      (niwa-session-artifacts-save session buf t)
+      (should (niwa-session-seal-settled session buf))
       (should niwa-selection-sealed)
       (should-not niwa-session-seal--skipped))))
 
@@ -295,20 +321,21 @@
 (niwa-deftest niwa-session-seal-save ()
   ,test
   (test)
-  :doc "only a settled save seals an oversized tail"
+  :doc "a save alone never seals an oversized tail"
   (test-niwa-session-seal--with-session
     (test-niwa-session-seal--turns buf 4 5)
-    (niwa-session-artifacts-save session buf)
-    (should-not niwa-selection-sealed)
     (niwa-session-artifacts-save session buf t)
+    (should-not niwa-selection-sealed)
+    (niwa-session-seal-settled session buf)
     (should (equal "segment-0001.p0001.sealed.org"
                    (niwa-sealed-part-logical (car (niwa-selection-sealed-parts))))))
-  :doc "a sealing error is recorded without failing the save"
+  :doc "a sealing error is recorded without reaching the turn"
   (test-niwa-session-seal--with-session
     (test-niwa-session-seal--turns buf 4 5)
     (cl-letf (((symbol-function 'niwa-session-seal-prepare) (lambda (&rest _) (error "Seal broke")))
               ((symbol-function 'niwa-diagnostic-message) #'ignore))
-      (should (niwa-session-artifacts-save session buf t)))
+      (niwa-session-artifacts-save session buf t)
+      (should-not (niwa-session-seal-settled session buf)))
     (should-not niwa-selection-sealed)
     (should (equal 1 (car niwa-session-seal--skipped)))
     (should-not (buffer-modified-p))))

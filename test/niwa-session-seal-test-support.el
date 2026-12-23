@@ -119,9 +119,11 @@ CHILD becomes its empty, configured conversation buffer."
 
 (defun test-niwa-session-seal-executions--row (id facts)
   "Return a tool row ID holding render data FACTS."
-  (propertize (concat "#+begin_tool (bash :command \"true\")\n(:name \"bash\" :args (:command \"true\"))\n\nok ü\n"
-                      (niwa-tool-render-data-format facts id) "#+end_tool\n")
-              'gptel (cons 'tool id)))
+  (concat (propertize "#+begin_tool (bash :command \"true\")\n" 'gptel 'ignore)
+          (propertize (concat "(:name \"bash\" :args (:command \"true\"))\n\nok ü\n"
+                              (niwa-tool-render-data-format facts id))
+                      'gptel (cons 'tool id))
+          (propertize "#+end_tool\n" 'gptel 'ignore)))
 
 (defun test-niwa-session-seal-executions--turns (from to)
   "Append settled turns FROM below TO, each with its fork point.

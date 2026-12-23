@@ -31,9 +31,9 @@ stop a save from capturing the entire changed segment.
 ### Seal source without summarizing it
 
 Measure the encoded size of the active transcript, hidden records included,
-not tokens, turn count or rendered length. After a settled save of the root
-conversation or a retained child whose buffer body exceeds
-`niwa-session-seal-threshold` (512 KiB),
+not tokens, turn count or rendered length. Once a successful root turn has been
+saved, synchronously or not, and its request has ended, or a retained child has
+saved, a buffer body over `niwa-session-seal-threshold` (512 KiB) is due:
 seal the prefix before the prompt of the oldest turn compaction would keep
 verbatim (`niwa-compact-evidence-tail-turns`, at least the newest turn). The cut snaps back to
 the start of its dialogue source and never passes a running execution row, nested calls included but not the parent's rows copied into a child, so
@@ -62,7 +62,8 @@ keeps the segment's property drawer and records its own gptel bounds. Index
 the cumulative proof chain and source count, and cumulative facts that
 readers would otherwise scan the sealed text for: the latest working-context
 receipt and projection need, mailbox receipt IDs,
-the latest guidance version per key, the model-visible character count and
+the latest guidance version per key, the reminder records each conversation
+still builds on, the model-visible character count and
 execution record identities. Manifest ranges tile
 the segment: each part and the tail carry their logical `:begin`, and
 publication rejects a head whose ranges leave a gap or overlap. Ordinary

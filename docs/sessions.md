@@ -660,8 +660,8 @@ A segment ends with compaction or `/clear`, never with a seal. Within a segment,
 read-only parts, and the live tail follows the last part. Parts and tail together are the segment's transcript,
 so sealing changes nothing the model sees.
 
-After a settled save whose root buffer body exceeds 512 KiB of encoded text, the
-settled prefix before the turns that compaction keeps verbatim
+When a successful root turn is saved and its request has ended, and the root
+buffer body exceeds 512 KiB of encoded text, the settled prefix before the turns that compaction keeps verbatim
 (`niwa-compact-evidence-tail-turns`, at least the newest) moves into an immutable sealed
 part and its index ([ADR 0119](adr/0119-keep-views-reconstructable-and-rendering-bounded.md#seal-source-without-summarizing-it)).
 The segment keeps its number; the data buffer and every later save hold only
@@ -677,8 +677,10 @@ publication is pending, after a retry or `niwa-session-publication-abandon`,
 a seal whose part is not in the published head returns its prefix, frame,
 prompt index and modified flag. Every root tail save records its `:begin`, so
 a tail that disagrees with the head fails validation instead of publishing. Each index carries cumulative facts so that
-mail deduplication, guidance versions, execution
-completions and the transcript size estimate need no part. The estimate
+mail deduplication, guidance versions, acknowledged current state, execution
+completions and the transcript size estimate need no part. The state is the
+reminder records since each conversation's last native reset or gptel state
+prefix, so a seal neither resends unchanged state nor loses a clear. The estimate
 counts the model-visible body only, so it no longer includes the leading
 property drawer, sealed or not. Prompt-index
 entries before the cut gain `:part`, and their `:pos` and `:transcript-cutoff`

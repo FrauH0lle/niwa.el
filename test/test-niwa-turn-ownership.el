@@ -16,6 +16,10 @@
 (require 'niwa-tools)
 (require 'niwa-agent-exec)
 (require 'niwa-compact)
+(require 'niwa-compact-evidence)
+(require 'niwa-session-seal)
+(require 'niwa-session-publication)
+(require 'niwa-utilities)
 (require 'helpers
          (file-name-concat
           (file-name-directory
@@ -203,6 +207,40 @@
         (when timer (cancel-timer timer))
         (advice-remove 'niwa-session-artifacts-save saved)
         (advice-remove 'niwa-journal-capture-checkpoint checkpoint)))))
+
+(niwa-deftest niwa--turn-seal (:quiet t)
+  ,test
+  (test)
+  :doc "seals an oversized root once per successful turn, after its request, on both save paths"
+  (dolist (async '(t nil))
+    (niwa-turn-ownership-test--with-session
+      (let* ((niwa-session-seal-threshold 10) calls
+             (seal (symbol-function 'niwa-session-seal-turn))
+             (settle (lambda (finish)
+                       (setq calls nil)
+                       (unless niwa--current-request
+                         (setq request (niwa-request-begin session)
+                               fsm (gptel-make-fsm :info (list :buffer buffer :niwa-request-id (niwa-request-id request))))
+                         (setf (niwa-request-fsm request) fsm))
+                       (goto-char (point-max))
+                       (niwa--insert-user-turn "Question")
+                       (insert (propertize "Answer\n" 'gptel 'response))
+                       (funcall finish)
+                       (niwa-test--await 5 "Turn did not settle" (not (niwa-turn-busy-p buffer))))))
+        (cl-letf (((symbol-function 'niwa-session-seal-turn)
+                   (lambda (&rest args)
+                     (push (cons (and niwa--current-request t) (apply seal args)) calls)
+                     (cdar calls)))
+                  ((symbol-function 'niwa-diagnostic-message) #'ignore)
+                  ((symbol-function 'niwa-session-publication-async-eligible-p)
+                   (if async (symbol-function 'niwa-session-publication-async-eligible-p) #'ignore)))
+          (dotimes (_ (1+ niwa-compact-evidence-tail-turns))
+            (funcall settle (lambda () (niwa--complete-turn fsm)))
+            (should (equal '(nil) (mapcar #'car calls))))
+          (should (equal '((nil . "segment-0001.p0001.sealed.org")) calls))
+          (should (= 1 (length (niwa-selection-sealed-parts))))
+          (funcall settle (lambda () (niwa--fail-turn fsm 'error)))
+          (should-not calls))))))
 
 (niwa-deftest niwa--defer-turn-steps-ownership (:quiet t)
   ,test

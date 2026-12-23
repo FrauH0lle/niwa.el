@@ -34,8 +34,6 @@
 (autoload 'niwa-coordination-acknowledged-mail-ids "niwa-coordination")
 
 ;; `niwa-session-seal'
-(autoload 'niwa-session-seal-turn "niwa-session-seal")
-(autoload 'niwa-session-seal--skip "niwa-session-seal")
 (autoload 'niwa-session-seal-restore "niwa-session-seal")
 (autoload 'niwa-session-seal-join-buffer "niwa-session-seal")
 
@@ -2336,29 +2334,19 @@ and returns nil.  A strict synchronous caller must retry after allocation."
         (niwa-session-artifacts-defer-first-save
          session (niwa-session-persistence-authoritative-buffer buffer))
         nil)
-    (prog1
-        (niwa-session-artifacts--call-with-first-allocation
-         session
-         (lambda ()
-           ;; Explicitly synchronous: drain async work before anything is captured.
-           (niwa-session-artifacts--barrier session token)
-           (niwa-session-artifacts-call-with-checkpoint
-            session
-            (lambda ()
-              (niwa-telemetry-measure
-               session 'session-save 0
-               (lambda ()
-                 (niwa-session-artifacts--save session buffer settled force token))
-               :kind 'full :settled (and settled t))))))
-      (when-let* (settled
-                  (root (niwa-session-persistence-authoritative-buffer buffer))
-                  ((eq root (niwa-session-root-buffer session))))
-        (condition-case err
-            (niwa-session-seal-turn session root)
-          ;; A pending publication retries the seal batch itself.
-          (error (unless (niwa-session-pending-publication session)
-                   (with-current-buffer root
-                     (niwa-session-seal--skip session (error-message-string err))))))))))
+    (niwa-session-artifacts--call-with-first-allocation
+     session
+     (lambda ()
+       ;; Explicitly synchronous: drain async work before anything is captured.
+       (niwa-session-artifacts--barrier session token)
+       (niwa-session-artifacts-call-with-checkpoint
+        session
+        (lambda ()
+          (niwa-telemetry-measure
+           session 'session-save 0
+           (lambda ()
+             (niwa-session-artifacts--save session buffer settled force token))
+           :kind 'full :settled (and settled t))))))))
 
 (defun niwa-session-artifacts--save (session buffer settled force &optional token)
   "Save SESSION from BUFFER as `niwa-session-artifacts-save' documents.

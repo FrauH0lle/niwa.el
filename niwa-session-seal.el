@@ -49,6 +49,9 @@
 ;; `niwa-compact-estimation'
 (autoload 'niwa-compact-estimation-model-visible-chars "niwa-compact-estimation")
 
+;; `niwa-context-delivery'
+(autoload 'niwa-context-delivery-retained "niwa-context-delivery")
+
 ;; `niwa-shared-conversation'
 (autoload 'niwa-shared-conversation-ranges "niwa-shared-conversation")
 
@@ -171,15 +174,24 @@ staged copy has none yet."
                                                      (plist-get proof :digest))))))))
 
 (defun niwa-session-seal--same-text-p (expected actual)
-  "Return non-nil if ACTUAL equals EXPECTED with properties, ignoring stickiness.
-Restoring a transcript adds stickiness, which affects insertion, not requests."
-  (cl-flet ((plain (text)
-              (let ((copy (copy-sequence text)))
-                (remove-list-of-text-properties 0 (length copy) '(front-sticky rear-nonsticky) copy)
-                copy)))
-    (or (equal expected actual)
-        (and (stringp expected) (stringp actual)
-             (equal-including-properties (plain expected) (plain actual))))))
+  "Return non-nil if ACTUAL equals EXPECTED, in the same `gptel' role runs.
+A restore need not repeat display properties, nor the role of blank text
+beside a run or of a tool's hidden render data, which no request reads."
+  (cl-flet ((runs (text)
+              (let ((at 0) (size (length text)) (text (copy-sequence text)) runs)
+                (pcase-dolist (`(,begin ,end . ,_) (niwa-tool-render-data-blocks text))
+                  (when (eq 'tool (car-safe (get-text-property begin 'gptel text)))
+                    (put-text-property begin end 'gptel 'niwa-render-data text)))
+                (while (< at size)
+                  (let* ((end (next-single-property-change at 'gptel text size))
+                         (run (string-trim (substring-no-properties text at end))))
+                    (unless (string-empty-p run)
+                      (push (cons (get-text-property at 'gptel text) run) runs))
+                    (setq at end)))
+                runs)))
+    ;; `equal' alone would accept the same characters in another role.
+    (and (equal expected actual)
+         (or (not (stringp expected)) (equal (runs expected) (runs actual))))))
 
 (defun niwa-session-seal--same-sources-p (expected actual)
   "Return non-nil if ACTUAL sources equal EXPECTED, text properties included."
@@ -200,7 +212,7 @@ the sealed text before that logical position."
     (substring text (- (niwa-session-artifacts-content-start (current-buffer)) (point-min)))))
 
 (defconst niwa-session-seal--facts
-  '(receipt project mail guidance executions shared chars task)
+  '(receipt project mail guidance deliveries executions shared chars task)
   "`niwa-sealed-frame' slots each index persists.
 They serve readers of the whole transcript without reading a part.")
 
@@ -241,7 +253,7 @@ An execution nested in such a row or record has an identity of type `nested'.
 Shared-item turn ranges are logical and oldest first."
   (let* ((receipt (niwa-sealed-frame-receipt frame)) (project (niwa-sealed-frame-project frame))
          (logical (let ((base (niwa-selection-base))) (lambda (pos) (+ base (- pos start)))))
-         (rows (make-hash-table :test #'equal)) mail guidance executions)
+         (rows (make-hash-table :test #'equal)) mail guidance deliveries executions)
     (pcase-dolist (`(,_ . ,data) (nreverse (niwa-session-seal--row-facts start end)))
       (puthash (plist-get data :niwa-tool-use-id) data rows))
     (pcase-dolist (`(,kind ,from ,to) (niwa-transcript-segments start end))
@@ -263,7 +275,9 @@ Shared-item turn ranges are logical and oldest first."
           ('reply-guidance
            (push (list 'reply-guidance (plist-get record :connection) (plist-get record :version))
                  guidance))
+          ('native-state-reset (push record deliveries))
           ('injected-reminders
+           (push record deliveries)
            (dolist (item (plist-get record :items))
              (when (stringp (plist-get item :body))
                (push (list 'injected-reminders (plist-get item :type)
@@ -282,6 +296,8 @@ Shared-item turn ranges are logical and oldest first."
           :mail (append mail (niwa-sealed-frame-mail frame))
           :guidance (cl-remove-duplicates (append guidance (niwa-sealed-frame-guidance frame))
                                           :key (lambda (fact) (take 2 fact)) :test #'equal :from-end t)
+          :deliveries (niwa-context-delivery-retained
+                       (append deliveries (niwa-sealed-frame-deliveries frame)))
           :executions (cl-remove-duplicates
                        (append (cl-sort executions #'> :key #'cadr) (niwa-sealed-frame-executions frame))
                        :key #'cddr :test #'equal :from-end t)
@@ -742,6 +758,16 @@ Return the new part's logical name, or nil when nothing was sealed."
                  session buffer (plist-put plan :tick tick)
                  (niwa-session-artifacts--acknowledged-mail session) invocation))))))))))
 
+(defun niwa-session-seal-settled (session buffer &optional invocation)
+  "Seal SESSION's BUFFER for INVOCATION like `niwa-session-seal-turn'.
+A failure is reported as a skipped seal and never reaches the caller."
+  (condition-case err
+      (niwa-session-seal-turn session buffer invocation)
+    ;; A pending publication retries the seal batch itself.
+    (error (unless (niwa-session-pending-publication session)
+             (with-current-buffer buffer
+               (niwa-session-seal--skip session (error-message-string err)))))))
+
 (defun niwa-session-seal-child (invocation)
   "Seal INVOCATION's transcript prefix when its tail is oversized.
 A failure is reported as a skipped seal and never reaches the turn."
@@ -750,12 +776,7 @@ A failure is reported as a skipped seal and never reaches the turn."
               ((buffer-live-p buffer))
               ((niwa-agent-invocation-transcript-relative-path invocation))
               ((niwa-session-codec-portable-authority-p session)))
-    (condition-case err
-        (niwa-session-seal-turn session buffer invocation)
-      ;; A pending publication retries the seal batch itself.
-      (error (unless (niwa-session-pending-publication session)
-               (with-current-buffer buffer
-                 (niwa-session-seal--skip session (error-message-string err))))))))
+    (niwa-session-seal-settled session buffer invocation)))
 
 (defun niwa-session-seal--commit (session buffer plan acknowledged &optional invocation)
   "Publish sealing PLAN for SESSION's BUFFER as one batch with ACKNOWLEDGED mail.

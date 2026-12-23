@@ -808,7 +808,8 @@ oldest first.  The newest index carries the facts that readers of the whole
 transcript need from the parts: RECEIPT is the latest working-context
 record, PROJECT non-nil when a projection need was sealed, MAIL the mailbox
 receipts as (PART . ID) and GUIDANCE the delivered (KIND ID VERSION)
-guidance, both newest first, EXECUTIONS the (PART LOGICAL . STUB) execution records newest
+guidance, both newest first, DELIVERIES the reminder records that current
+conversations still build on, newest first, EXECUTIONS the (PART LOGICAL . STUB) execution records newest
 first, SHARED the logical shared-item turn ranges oldest first, CHARS the
 model-visible characters and TASK a child's sealed task heading as
 \(LOGICAL . PATH).
@@ -816,7 +817,7 @@ Never persisted: VERIFIED caches checked receipt digests, PREFIX the last
 projected sealed prefixes, and TASK-AT is the task heading's position in a
 temporary copy of a part."
   base (count 0) parts
-  receipt project mail guidance executions shared chars task
+  receipt project mail guidance deliveries executions shared chars task
   verified prefix task-at)
 
 (defvar-local niwa-selection-sealed nil

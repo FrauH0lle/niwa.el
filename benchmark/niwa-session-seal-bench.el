@@ -202,7 +202,7 @@ record counts and sizes instead of timings.  Return (CHECKPOINTS . SEALS)."
         ;; The same four sources stay selected however long the history is.
         (test-niwa-seal-request--select
          (delete-dups (list 1 2 (1- (* 2 turn)) (* 2 turn))))
-        ;; The checkpoint, then the seal a settled save runs after it.
+        ;; The checkpoint, then the seal a settled turn runs after it.
         (push (cdr (niwa-session-seal-bench--measure
                     directory counting
                     (lambda ()

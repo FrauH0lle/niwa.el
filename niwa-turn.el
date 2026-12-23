@@ -191,6 +191,7 @@
                   "niwa-session-artifacts" (session &optional buffer))
 (autoload 'niwa-session-publication-async-eligible-p "niwa-session-publication")
 (autoload 'niwa-session-publication-submit "niwa-session-publication")
+(autoload 'niwa-session-seal-settled "niwa-session-seal")
 (declare-function niwa-session-publication-submit
                   "niwa-session-publication"
                   (session prepare acknowledge &optional mail-ids retain-failure select-staged superseded eligible))
@@ -1055,6 +1056,14 @@ The terminal admission hold stays live between publication and this phase."
         (niwa-gptel-retry-record-failure fsm))
       (niwa-request-end))))
 
+(defun niwa--turn-seal (fsm)
+  "Seal the oversized transcript of FSM's saved turn, whose request has ended."
+  (let ((buffer (niwa--turn-buffer fsm)))
+    (when (and buffer (plist-get (niwa-engine-info fsm) :niwa-turn-saved))
+      (with-current-buffer buffer
+        (when (and niwa--session (not niwa--current-request))
+          (niwa-session-seal-settled niwa--session buffer))))))
+
 (defun niwa--turn-request-id (info)
   "Return the request id of the turn whose context is INFO.
 Call in the turn's chat buffer, before the request ends."
@@ -1441,6 +1450,8 @@ inverting them drops the turn's file-history checkpoints."
            (lambda (machine)
              (niwa--run-turn-terminal-hook machine 'Stop 'completed))
            #'niwa--turn-end-request
+           ;; Before anything below may start the next turn.
+           #'niwa--turn-seal
            (lambda (machine)
              (niwa--turn-after-publication
               (lambda (m) (niwa-goal-dispatch-after-turn m t)) machine))

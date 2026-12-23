@@ -212,11 +212,13 @@
          (setf (niwa-session-turn-count session) 7)
          (niwa-session-artifacts-stabilize-gptel-bounds)
          (niwa-session-artifacts-save session buffer t)
+         (niwa-session-seal-settled session buffer)
          (should-not niwa-selection-sealed)
          (should (equal "ex1" (car niwa-session-seal--blocked)))
          (should (niwa-tool-render-data-update buffer "x1" '(:state completed :live-execution-p nil)))
          (setq running nil)
          (niwa-session-artifacts-save session buffer t)
+         (niwa-session-seal-settled session buffer)
          (should niwa-selection-sealed)
          (should-not niwa-session-seal--blocked))))))
 

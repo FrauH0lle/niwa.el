@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'niwa-session-seal)
+(require 'niwa-session-artifacts)
 (require 'niwa-coordination)
 (require 'niwa-tools)
 (require 'niwa-tool-outbox)
@@ -17,6 +18,7 @@
 (require 'niwa-collaboration-agent)
 (require 'niwa-compact-estimation)
 (require 'niwa-claude-code-context)
+(require 'niwa-context-delivery)
 (require 'niwa-workspace-resource)
 (require 'niwa-shared-conversation)
 (require 'niwa-compact-evidence)
@@ -314,14 +316,14 @@
                       (list :type 'guest-prompt :name "Guest"
                             :shared (list :itemId item :questionId question :title item)))))
            (insert (propertize (format "Antwort %d — ä語\n" i) 'gptel 'response)
-                   "#+begin_tool (bash :command \"true\")\n"
+                   (propertize "#+begin_tool (bash :command \"true\")\n" 'gptel 'ignore)
                    (propertize (concat "(:name \"bash\" :args (:command \"true\"))\n\nok"
                                        (niwa-tool-render-data-format
                                         (list :execution-id (format "x%d" i) :state 'completed
                                               :execution-output (format "out %d 語" i))
                                         (format "t%d" i)))
                                'gptel (cons 'tool (format "t%d" i)))
-                   "#+end_tool\n")
+                   (propertize "#+end_tool\n" 'gptel 'ignore))
            (when (= i 2)
              (insert (niwa--format-hook-audit-record
                       '(:type execution-archive :tool-use-id "old"
@@ -441,6 +443,63 @@
           ;; Negative control: the tail alone misses the sealed rows.
           (cl-letf (((symbol-function 'niwa-session-seal-tool-use-ids) #'ignore))
             (should-not (equal control (test-niwa-session-seal-facts--compacted-ids)))))))))
+
+;; Sealing moves text only: both engines go on from what they already sent.
+(niwa-deftest niwa-session-seal-deliveries ()
+  ,test
+  (test)
+  :doc "acknowledged state outlives each seal and a reload of the frame, on both engines"
+  (test-niwa-session-seal-facts--with-stubs
+    (with-temp-buffer
+      (org-mode)
+      (setq-local niwa--session (niwa-session--create))
+      (insert ":PROPERTIES:\n:NIWA_SEGMENT_NUMBER: 1\n:END:\n\n")
+      (let ((niwa-session-seal--cache nil) (backend (gptel--make-openai)) (messages []))
+        (cl-labels
+            ((item (type body) (list :type type :body body))
+             (deliver (record) (insert (niwa--format-hook-audit-record record)))
+             (native (id &rest items) (deliver (list :type 'injected-reminders :native id :items items)))
+             (gptel (prefix &rest items)
+               (let* ((record (append (list :type 'injected-reminders :items items :recipient "/root")
+                                      (and prefix (list :state-prefix prefix))))
+                      (state (niwa-context-delivery-state-messages backend record))
+                      (slot (if prefix 0 (length messages))))
+                 (deliver record)
+                 (setq messages (vconcat (unless prefix messages) state))
+                 (niwa-context-delivery-admit "/root" slot state record)))
+             (state () (list (niwa-context-delivery-native "a") (niwa-context-delivery-native "b")
+                             (niwa-context-delivery--previous nil (list :messages messages) "/root")
+                             (cl-loop for record in (niwa-context-delivery--records)
+                                      when (eq 'native-state-reset (plist-get record :type))
+                                      return (plist-get record :generation)))))
+          (dotimes (i 6)
+            (niwa--insert-user-turn (format "Frage %d — ü" i))
+            (pcase i
+              (0 (native "a" (item 'context-workspace-config "Alt — ü") (item 'context-goal-policy "Ziel"))
+                 (gptel "p0" (item 'context-memory "Ersetzt")))
+              (1 (deliver '(:type native-state-reset :native "a" :generation 3))
+                 (native "a" (item 'context-workspace-config "Neu — 語") (item 'context-meter "Ereignis"))
+                 (gptel "p1" (item 'context-memory "Eins") (item 'context-journal "J")))
+              (2 (native "b" (item 'context-memory "B"))
+                 (gptel nil (item 'context-memory "Zwei — 語"))))
+            (insert (propertize (format "Antwort %d\n" i) 'gptel 'response)))
+          (let ((expected (state)))
+            (should (equal '(((context-workspace-config . "Neu — 語")) ((context-memory . "B")) 3)
+                           (list (nth 0 expected) (nth 1 expected) (nth 3 expected))))
+            (should (equal "Zwei — 語" (alist-get 'context-memory (nth 2 expected))))
+            (dolist (index '(2 4))
+              (test-niwa-session-seal-facts--seal index)
+              (should (equal expected (state))))
+            ;; Only what a conversation still builds on is stored again.
+            (should-not (string-search "Ersetzt" (prin1-to-string (niwa-sealed-frame-deliveries niwa-selection-sealed))))
+            (should-not (string-search "Alt" (prin1-to-string (niwa-sealed-frame-deliveries niwa-selection-sealed))))
+            (let* ((part (car (last (niwa-selection-sealed-parts))))
+                   (index (niwa-session-seal--index-text part niwa-selection-sealed)))
+              (cl-letf (((symbol-function 'niwa-session-artifacts-read-artifact)
+                         (lambda (&rest _) (encode-coding-string index 'utf-8-unix))))
+                (setq-local niwa-selection-sealed (niwa-session-seal-frame niwa--session 1 2)
+                            niwa-context-delivery--cache nil)
+                (should (equal expected (state)))))))))))
 
 (provide 'test-niwa-session-seal-facts)
 ;;; test-niwa-session-seal-facts.el ends here

@@ -64,8 +64,24 @@ Records are newest first.")
     (set-marker (car niwa-context-delivery--cache) nil)
     (setq niwa-context-delivery--cache nil)))
 
+(defun niwa-context-delivery-retained (records)
+  "Return the newest-first RECORDS that a conversation still builds on.
+A native reset or a gptel state prefix ends its conversation's older ones,
+so what remains is state that one context holds."
+  (let (ended)
+    (cl-loop for record in records
+             for reset = (eq 'native-state-reset (plist-get record :type))
+             for conversation = (if-let* ((native (plist-get record :native))) (list native)
+                                  (plist-get record :recipient))
+             when (and conversation (not (member conversation ended))
+                       (or reset (cl-some #'niwa-context-delivery-state-p (plist-get record :items))))
+             collect record
+             when (or reset (plist-get record :state-prefix))
+             do (push conversation ended))))
+
 (defun niwa-context-delivery--records ()
   "Return trusted injections and native state resets, newest first.
+Those of a sealed prefix are the retained ones its frame carries.
 Scan appended history incrementally.  Editing scanned history invalidates
 the cache; cold restore and compaction use only retained records."
   (add-hook 'before-change-functions #'niwa-context-delivery--invalidate nil t)
@@ -79,7 +95,9 @@ the cache; cold restore and compaction use only retained records."
                (marker-position (car niwa-context-delivery--cache))
                (<= (point-min) (car niwa-context-delivery--cache) (point-max)))
     (setq niwa-context-delivery--folds nil
-          niwa-context-delivery--cache (list (copy-marker (point-min)))))
+          niwa-context-delivery--cache
+          (cons (copy-marker (point-min))
+                (and niwa-selection-sealed (niwa-sealed-frame-deliveries niwa-selection-sealed)))))
   (save-excursion
     (goto-char (car niwa-context-delivery--cache))
     (while (search-forward niwa--hook-audit-open nil t)
