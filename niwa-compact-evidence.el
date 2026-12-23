@@ -542,27 +542,32 @@ the sealed prefix."
 (defun niwa-compact-evidence--turns (from limit body)
   "Return (WHOLE . STARTS), the turn starts from FROM to LIMIT, oldest first.
 They may be sealed and may include earlier ones.  WHOLE is where history
-starts: BODY, or nil unless all sealed parts were read.  Parts are read back
-only until a response before FROM settles which prompts start a turn."
+starts: BODY, or nil unless all sealed parts were read.  Parts are read back,
+each once, until a response before FROM settles which prompts start a turn."
   (if (not niwa-selection-sealed)
       (cons body (niwa-compact-evidence-turn-starts-before limit body))
-    (let ((shift (niwa-compact-evidence-shift)) (child niwa--agent-invocation))
-      (cl-loop
-       for (begin . older) on (cons (niwa-selection-base)
-                                    (reverse (mapcar #'niwa-sealed-part-begin (niwa-selection-sealed-parts))))
-       for origin = (+ begin shift)
-       thereis
-       (and (or (not older) (< origin from))
-            (let ((text (niwa-compact-evidence-text origin limit)))
-              (with-temp-buffer
-                (insert text)
-                (let* ((offset (- origin (point-min)))
-                       (whole (cond (older nil) (child (- body offset))
-                                    (t (niwa-compact-evidence-body-start)))))
-                  (when (or whole (assq 'response (niwa-transcript-segments (point-min) (- from offset))))
-                    (mapcar (lambda (at) (and at (+ at offset)))
-                            (cons whole (niwa-compact-evidence-turn-starts-before
-                                         (point-max) (or whole (point-min))))))))))))))
+    (let ((shift (niwa-compact-evidence-shift)) (child niwa--agent-invocation)
+          (source (current-buffer)) (end limit))
+      (with-temp-buffer
+        (cl-loop
+         for (begin . older) on (with-current-buffer source
+                                  (cons (niwa-selection-base)
+                                        (reverse (mapcar #'niwa-sealed-part-begin (niwa-selection-sealed-parts)))))
+         for origin = (+ begin shift)
+         when (< origin end) do
+         (goto-char (point-min))
+         (insert (with-current-buffer source (niwa-compact-evidence-text origin end)))
+         until (or (not older)
+                   (and (< origin (min from end))
+                        (assq 'response (niwa-transcript-segments (point-min) (- (min from end) origin -1)))))
+         do (setq end (min end origin))
+         finally return
+         (let* ((offset (- origin (point-min)))
+                (whole (cond (older nil) (child (- body offset))
+                             (t (niwa-compact-evidence-body-start)))))
+           (mapcar (lambda (at) (and at (+ at offset)))
+                   (cons whole (niwa-compact-evidence-turn-starts-before
+                                (point-max) (or whole (point-min)))))))))))
 
 (defun niwa-compact-evidence-tail-start (limit aggressive &optional body-start)
   "Return tail start before LIMIT, or LIMIT when AGGRESSIVE.

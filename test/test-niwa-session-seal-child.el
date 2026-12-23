@@ -527,7 +527,7 @@ SETUP is called with the child's invocation in its buffer."
          (should (niwa-session-seal-child inv))
          (let ((part (length (niwa-selection-sealed-parts))) (inhibit-read-only t))
            ;; Only parts hold an answer now.
-           (remove-text-properties (point-min) (point-max) '(gptel nil))
+           (put-text-property (point-min) (point-max) 'gptel 'ignore)
            (should (equal '("Antwort 1 — 日本" . 1) (answer)))
            (goto-char (point-max))
            (insert "* Agent Task: seal\nFolgeauftrag — ü\n")
@@ -536,7 +536,7 @@ SETUP is called with the child's invocation in its buffer."
            (test-niwa-session-seal-child--save inv)
            (should (niwa-session-seal-child inv))
            (should (< part (length (niwa-selection-sealed-parts))))
-           (remove-text-properties (point-min) (point-max) '(gptel nil))
+           (put-text-property (point-min) (point-max) 'gptel 'ignore)
            (should (equal '("Antwort 11 — 日本" . 1) (answer)))))))))
 
 (niwa-deftest niwa-agent-conversation--write-idle ()

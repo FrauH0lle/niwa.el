@@ -741,7 +741,7 @@ gptel retry do not hold it, since they lie after the last batch. When several ch
 saves come due together, or while another one's save waits, one of them seals and the others wait
 for their next save, so the pauses do not add up. When a turn ends on tool calls and its latest response
 is sealed, its result is read from the parts, back to the turn's own prompt; so is the partial
-response that recovery reports after a crash. A turn without a response has none, sealed or not. In the view, a turn that a cut splits continues
+response that recovery reports after a crash. A turn without a response has none, sealed or not. An Agent Task heading quoted in mail does not bound it. In the view, a turn that a cut splits continues
 without a second heading; a run of tool calls folds on each side of the cut by itself.
 
 A child's parts belong to the child's conversation epoch:

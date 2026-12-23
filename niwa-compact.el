@@ -63,6 +63,7 @@
 (declare-function niwa-agent-invocation-agent "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-p "niwa-agents" (cl-x))
 (declare-function niwa-agent-invocation-path "niwa-agents" (cl-x) t)
+(declare-function niwa-agent-invocation-transcript-relative-path "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-system-prompt "niwa-agents" (cl-x) t)
 
 ;; `niwa-chat'
@@ -589,8 +590,7 @@ PENDING-START, when non-nil, begins the continuation batch that must survive."
             (not (niwa-agent-invocation-p invocation)))
         (niwa--compact-provider-wait fsm)
       (with-current-buffer agent-buffer
-        (let* ((target (niwa-compact-target-agent-target invocation))
-               (target-policy (niwa-compact-estimation-target-policy info))
+        (let* ((target-policy (niwa-compact-estimation-target-policy info))
                (estimate
                 (niwa-compact-estimation-estimate-data-tokens
                  (plist-get info :data)))
@@ -599,14 +599,15 @@ PENDING-START, when non-nil, begins the continuation batch that must survive."
                      (not (niwa-working-context-enabled-p info))
                      (not niwa--compact-auto-disabled)
                      (not niwa-compact-run-in-flight)))
+               ;; Without a saved transcript there is nothing to compact.
                (admission
-                (and target
-                     auto-ready
+                (and auto-ready
+                     (niwa-agent-invocation-transcript-relative-path invocation)
                      (niwa-compact-estimation-admission
-                      estimate target-policy))))
+                      estimate target-policy)))
+               ;; The target reads sealed parts, so only a compaction asks for it.
+               (target (and admission (niwa-compact-target-agent-target invocation))))
           (cond
-           ((and target (not admission))
-            (niwa--compact-handle-target-wait fsm target nil nil))
            (target
             (condition-case err
                 (niwa--compact-handle-target-wait

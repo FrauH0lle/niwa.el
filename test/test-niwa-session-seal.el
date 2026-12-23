@@ -527,10 +527,10 @@ Return the prompt index of the uncut transcript."
         (should (assoc (niwa-session-artifacts-part-name 1 1) artifacts))
         (should (assoc (niwa-session-artifacts-part-name 1 1 t) artifacts))))))
 
-(defun test-niwa-session-seal--tails (seal)
+(defun test-niwa-session-seal--tails (seal &optional silent)
   "Return where compaction's tail starts for several limits, as (ADDRESS . READS).
 The segment holds ten short turns, the seventh one shared.  SEAL puts all but
-the last into a part of its own each."
+the last into a part of its own each.  SILENT hides the answers in them."
   (test-niwa-session-seal--with-session
     (dotimes (n 4)
       (when (= n 1)
@@ -546,7 +546,13 @@ the last into a part of its own each."
       (test-niwa-session-seal--settle session buf (+ 4 n) (+ 5 n))
       (when seal (should (niwa-session-seal-turn session buf))))
     (when seal (should (= 4 (length (niwa-selection-sealed-parts)))))
-    (cl-letf (((symbol-function 'niwa-compact-estimation-usable-tokens) (lambda () 10000)))
+    (cl-letf* (((symbol-function 'niwa-compact-estimation-usable-tokens) (lambda () 10000))
+               (part-text (symbol-function 'niwa-session-seal-part-text))
+               ((symbol-function 'niwa-session-seal-part-text)
+                (lambda (&rest args)
+                  (let ((text (copy-sequence (apply part-text args))))
+                    (when silent (remove-text-properties 0 (length text) '(gptel nil) text))
+                    text))))
       (cl-loop
        for (turns chars) in '((9 40) (1 300) (9 600) (4 1200) (20 4000))
        collect
@@ -565,7 +571,9 @@ the last into a part of its own each."
          (control (test-niwa-session-seal--tails nil)) (sealed (test-niwa-session-seal--tails t)))
     (should (equal (mapcar #'car control) (mapcar #'car sealed)))
     (should (= 5 (length (delete-dups (mapcar #'car control)))))
-    (should (equal '(0 1 2 3 4) (mapcar #'cdr sealed)))))
+    (should (equal '(0 1 2 3 4) (mapcar #'cdr sealed)))
+    :doc "looking for an earlier answer reads each part once"
+    (should (equal '(0 4 4 4 4) (mapcar #'cdr (test-niwa-session-seal--tails t t))))))
 
 (defun test-niwa-session-seal--rotated-shared (seal)
   "Rotate a segment holding two same-item turns, sealed when SEAL; return its readings."

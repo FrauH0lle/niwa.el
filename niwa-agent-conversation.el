@@ -714,8 +714,8 @@ When SUPPRESS-RERENDER is non-nil, do not schedule a parent view refresh."
 (defun niwa-agent-conversation--last-response ()
   "Return the current buffer's last response, trimmed.
 Return \"\" when a prompt follows it, and nil when there is neither.  A
-turn's prompt is user text with an Agent Task heading, which mail that
-arrives during the turn does not have."
+prompt is user text that starts with an Agent Task heading or holds the
+marked one of the child's own task.  Mail may quote such a heading."
   (save-excursion
     (let ((end (point-max)) answer)
       (while (and (not answer) (< (point-min) end))
@@ -724,7 +724,12 @@ arrives during the turn does not have."
           (cond ((niwa-agent-conversation--response-property-p (get-text-property start 'gptel))
                  (setq answer (string-trim (buffer-substring-no-properties start end))))
                 ((and (not (get-text-property start 'gptel))
-                      (re-search-forward "^\\* Agent Task: " end t))
+                      (re-search-forward "^\\* Agent Task: " end t)
+                      ;; Mail is a segment of its own.
+                      (cl-loop for (_ from to) in (niwa-transcript-segments start end)
+                               thereis (or (text-property-not-all from to 'niwa-agent-task nil)
+                                           (progn (goto-char from)
+                                                  (looking-at-p "[ \t\n]*\\* Agent Task: ")))))
                  (setq answer "")))
           (setq end start)))
       answer)))

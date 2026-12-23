@@ -555,10 +555,16 @@ REQUESTS lists what the model received."
     count))
 
 (niwa-deftest niwa-agent-conversation-save/long-turn (:quiet t)
-  (let ((control (cdr (test-niwa-long-turn--check
+  (let* ((reads 0) (wait (symbol-function 'niwa--compact-handle-agent-wait))
+         (control (cdr (test-niwa-long-turn--check
                        ',engine
                        (lambda ()
-                         (dotimes (n 4) (test-niwa-long-turn--batch n))
+                         (cl-letf (((symbol-function 'niwa--compact-handle-agent-wait)
+                                    (lambda (fsm)
+                                      (let ((before niwa-session-seal-reads))
+                                        (funcall wait fsm)
+                                        (cl-incf reads (- niwa-session-seal-reads before))))))
+                           (dotimes (n 4) (test-niwa-long-turn--batch n)))
                          (dolist (id '("call-x" "call-y"))
                            (test-niwa-long-turn--call (list id "Probe" :name id))
                            (test-niwa-long-turn--ready))
@@ -573,6 +579,8 @@ REQUESTS lists what the model received."
                          (test-niwa-long-turn--batch 4)
                          (test-niwa-long-turn--idle)
                          (test-niwa-long-turn--end "Fertig 2 — 完"))))))
+    ;; Going on without a compaction reads no part.
+    (should (= 0 reads))
     (dotimes (n 5)
       (should (= 1 (test-niwa-long-turn--count (format "Ergebnis %db — 結果\n" n) control 'transcript))))
     ;; A compaction right after the turn sees its latest batch.
@@ -764,19 +772,32 @@ REQUESTS lists what the model received."
                       (test-niwa-long-turn--say "Zwischenstand — 間")
                       (test-niwa-long-turn--message "Hinweis — ü")
                       (test-niwa-long-turn--finish))
+                     ('quote
+                      (test-niwa-long-turn--message "Schau hier:\n* Agent Task: Beispiel\nText — ü")
+                      (test-niwa-long-turn--tool "t3")
+                      (test-niwa-long-turn--note
+                       'answer (niwa-agent-conversation-final-response (test-niwa-long-turn--invocation)))
+                      (test-niwa-long-turn--idle)
+                      (test-niwa-long-turn--snapshot)
+                      (test-niwa-long-turn--reopen)
+                      (test-niwa-long-turn--message "Weiter — ü"))
                      ('compaction (test-niwa-long-turn--compact 3 "Zwischenstand — 要約"))
                      ('crash
                       (test-niwa-long-turn--snapshot)
                       (test-niwa-long-turn--reopen)
                       (test-niwa-long-turn--message "Weiter — ü")))
                    ;; The crash itself reported a RESULT.
-                   (test-niwa-long-turn--end (and (eq ',then 'crash) "Fertig — 完"))
+                   (test-niwa-long-turn--end (and (memq ',then '(crash quote)) "Fertig — 完"))
                    ;; A summary alone leaves no history to compact.
                    (when (eq ',then 'compaction)
                      (test-niwa-long-turn--message "Weiter — ü")
                      (test-niwa-long-turn--end "Fertig — 完"))))))))
     ;; The answer belongs to its own prompt, and a crash reports it.
-    (when-let* ((result (cdr (or (assq 'recovered-1 control) (assq 'result-1 control))))
+    (when (eq ',then 'quote)
+      (should (string-search "* Agent Task: Beispiel" (alist-get 'transcript control)))
+      (should (string-search "Schritt 0 — ä語" (alist-get 'answer-1 control))))
+    (when-let* ((result (cdr (or (assq 'recovered-1 control) (assq 'recovered-2 control)
+                                 (assq 'result-1 control))))
                 ((not (eq ',then 'compaction))))
       (should (eq (null (string-search "Schritt 0 — ä語" result)) ,(eq then 'mail)))))
   (engine then)
@@ -785,10 +806,12 @@ REQUESTS lists what the model received."
   gptel mail
   gptel compaction
   gptel crash
+  gptel quote
   claude nil
   claude mail
   claude compaction
-  claude crash)
+  claude crash
+  claude quote)
 
 ;; The provider refuses the turn's context.  Mail must not send it again.
 (niwa-deftest niwa-agent-conversation-save/long-turn-overflow (:quiet t)

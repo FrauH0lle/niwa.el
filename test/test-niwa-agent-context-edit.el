@@ -479,7 +479,8 @@
         (cl-letf (((symbol-function 'niwa-compact-target-agent-target) (lambda (_) '(:body-start 1)))
                   ((symbol-function 'niwa-compact-estimation-admission) (lambda (&rest _) 'summarize))
                   ((symbol-function 'niwa--compact-handle-target-wait)
-                   (lambda (_fsm _target admission _start) (setq decision (or admission 'send)))))
+                   (lambda (_fsm _target admission _start) (setq decision admission)))
+                  ((symbol-function 'niwa--compact-provider-wait) (lambda (_fsm) (setq decision 'send))))
           (niwa--compact-handle-agent-wait fsm))
         (should (eq decision (if (eq case 'eligible) 'send 'summarize)))))))
 

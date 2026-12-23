@@ -284,7 +284,15 @@
 			 (should (equal "Final response"
 					(niwa-agent-conversation-final-response
 					 invocation))))
-		     (kill-buffer buffer))))
+		     (kill-buffer buffer)))
+  :doc "stops at the child's own marked task, also right after inherited user text"
+  (with-temp-buffer
+    (let ((invocation (niwa-agent-invocation--create :buffer (current-buffer) :path "/root/a")))
+      (insert (propertize "Inherited answer\n" 'gptel 'response) "Inherited prompt\n"
+              (niwa-agent-conversation-task-anchor invocation) "Aufgabe\n")
+      (remove-text-properties (point-min) (point-max) '(gptel nil))
+      (put-text-property (point-min) (+ (point-min) 17) 'gptel 'response)
+      (should-not (niwa-agent-conversation-final-response invocation)))))
 
 (niwa-deftest niwa-agent-conversation-history-markdown ()
   ,test
