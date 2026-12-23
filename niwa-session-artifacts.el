@@ -559,13 +559,19 @@ Return a safe read-only inspection buffer or signal a
          (logical (niwa-session-artifacts--select-cold-segment segments))
          buffer)
     (condition-case err
-        (let* ((bytes
-                (niwa-session-artifacts--verified-bytes publication logical))
-               (text (decode-coding-string bytes 'utf-8-unix)))
-          ;; The decoder turns every malformed sequence into a raw byte or an
-          ;; out-of-range character, so one scan rejects them all.
-          (when (string-match-p "[^\0-\U0010FFFF]" text)
-            (error "Transcript segment is not valid UTF-8: %s" logical))
+        (let* ((segment (niwa-session-artifacts-segment-number logical))
+               (parts (cl-loop for (name . _) in (plist-get publication :artifacts)
+                               for part = (niwa-session-artifacts-part-number name)
+                               when (eql (car part) segment) collect (cons (cdr part) name)))
+               ;; Keep each drawer as evidence, without restoring gptel state.
+               (text (mapconcat
+                      (lambda (name)
+                        (let* ((bytes (niwa-session-artifacts--verified-bytes publication name))
+                               (decoded (decode-coding-string bytes 'utf-8-unix)))
+                          (when (string-match-p "[^\0-\U0010FFFF]" decoded)
+                            (error "Transcript segment is not valid UTF-8: %s" name))
+                          decoded))
+                      (append (mapcar #'cdr (sort parts :key #'car)) (list logical)))))
           (setq buffer
                 (generate-new-buffer
                  (format "*niwa inspection %s %s*"

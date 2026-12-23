@@ -647,6 +647,26 @@ ENTRIES is an alist of logical names and their content strings."
         (when (buffer-live-p buffer)
           (kill-buffer buffer)))
       (delete-directory directory t)))
+  :doc "shows every verified part in numeric order before the bare tail"
+  (let* ((directory (make-temp-file "niwa-cold-sealed-" t))
+         (publication (test-niwa-session-artifacts--publication
+                       directory '(("segment-0001.p0002.sealed.org" . "second\n")
+                                   ("segment-0001.chat.org" . "tail\n")
+                                   ("segment-0001.p0001.sealed.org" . "first\n"))))
+         buffer)
+    (unwind-protect
+        (progn
+          (setq buffer (niwa-session-artifacts-inspect-cold-session directory publication))
+          (with-current-buffer buffer
+            (should (equal "first\nsecond\ntail\n" (buffer-string)))
+            (should buffer-read-only)
+            (should-not (bound-and-true-p gptel-mode)))
+          (write-region "corrupt" nil (plist-get (cdar (plist-get publication :artifacts)) :published)
+                        nil 'silent)
+          (should-error (niwa-session-artifacts-inspect-cold-session directory publication)
+                        :type 'user-error))
+      (when (buffer-live-p buffer) (kill-buffer buffer))
+      (delete-directory directory t)))
   :doc "uses published bytes only and rejects a failed portable hash"
   (let* ((directory (make-temp-file "niwa-cold-portable-" t))
          (published (file-name-concat directory "published"))

@@ -440,6 +440,18 @@ Return the prompt index of the uncut transcript."
 
 (require 'niwa-session-control-transfer)
 
+(niwa-deftest niwa-session-seal-part-text ()
+  ,test
+  (test)
+  :doc "an oversized part is readable without being retained"
+  (test-niwa-session-seal--with-session
+    (should (niwa-session-seal-turn session buf))
+    (let ((niwa-session-seal--cache nil)
+          (niwa-session-seal--cache-bytes 1))
+      (should (string-search "Frage 0" (niwa-session-seal-part-text
+                                        session (car (niwa-selection-sealed-parts)))))
+      (should (zerop (niwa-session-seal-cache-bytes))))))
+
 (niwa-deftest niwa-session-seal-follow ()
   ,test
   (test)

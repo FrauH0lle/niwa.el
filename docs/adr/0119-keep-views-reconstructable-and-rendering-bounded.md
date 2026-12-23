@@ -97,8 +97,9 @@ and the tail, and the turns it keeps verbatim are still in the tail. Reopening r
 parts are decoded on demand into a byte-bounded cache. A steady-state send
 or scroll within the tail reads no part.
 
-Rewind and Redo into a sealed part turn that part and later ones back into
-the tail; Fork and Save As copy the parts they keep unchanged. Parts are
+Rewind into a sealed part turns that part and later ones back into the tail.
+Redo republishes the earlier head with its parts unchanged.
+Fork and Save As copy the parts they keep unchanged. Parts are
 retained and collected with the head that references them.
 
 A child seals into its conversation epoch, the identity child addresses

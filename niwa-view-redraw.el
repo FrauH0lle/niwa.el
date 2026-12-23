@@ -154,11 +154,6 @@
   "Return the shift of page UNIT's positions into the displayed order."
   (niwa-view-render-source-shift (plist-get (or (plist-get unit :owner) unit) :data)))
 
-(defun niwa-view-render-address-position (address)
-  "Return the reader position of logical page ADDRESS in this view.
-A sealed address precedes the live buffer: a page target, not a position."
-  (+ (niwa-view-render-origin (niwa-view-segments-display-buffer)) (plist-get address :begin)))
-
 (defun niwa-view-render--page-end (start end)
   "Return a line boundary at most one page after START, capped at END.
 A single giant line breaks at a character boundary."

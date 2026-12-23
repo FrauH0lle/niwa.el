@@ -1351,12 +1351,12 @@ a payload."
         (when (and (plist-member (cdr entry) :range)
                    (not (niwa-session-artifacts-valid-range-p (car entry) (cdr entry) nil epochs)))
           (error "Invalid transcript range: %s" (car entry)))))
-    (unless (niwa-session-publication--tiled-p artifacts)
+    (unless (niwa-session-publication--tiled-p artifacts seen)
       (error "Invalid sealed transcript parts: %s" path))
     manifest))
 
-(defun niwa-session-publication--tiled-p (artifacts)
-  "Return non-nil when ARTIFACTS' sealed parts tile each transcript.
+(defun niwa-session-publication--tiled-p (artifacts names)
+  "Check that ARTIFACTS tile each transcript using their NAMES table.
 A transcript is a root segment or a child epoch.  Parts number from one
 without gaps, start at zero, each has an index, and the transcript's tail,
 or a child epoch's archive once compacted, begins where its last part ends."
@@ -1367,7 +1367,7 @@ or a child epoch's archive once compacted, begins where its last part ends."
         (if-let* ((part (niwa-session-artifacts-part-number name)))
             (progn
               (unless (and (plist-get (cdr entry) :range)
-                           (assoc (niwa-session-artifacts-part-name (car part) (cdr part) t) artifacts))
+                           (gethash (niwa-session-artifacts-part-name (car part) (cdr part) t) names))
                 (setq ok nil))
               (puthash part (plist-get (cdr entry) :range) ranges)
               (cl-incf (gethash (car part) counts 0)))
@@ -1379,7 +1379,7 @@ or a child epoch's archive once compacted, begins where its last part ends."
         (when-let* (((string-suffix-p ".index.eld" name))
                     (sealed (concat (string-remove-suffix ".index.eld" name) ".sealed.org"))
                     ((niwa-session-artifacts-part-number sealed))
-                    ((not (assoc sealed artifacts))))
+                    ((not (gethash sealed names))))
           (setq ok nil))))
     (maphash
      (lambda (segment count)

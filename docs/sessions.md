@@ -3334,8 +3334,9 @@ Persisted presets and `GPTEL_BOUNDS` are not restored.
 
 For project and file-workspace sessions, inspection enumerates only the
 canonical segment entries in the already validated immutable publication
-manifest and verifies the recorded SHA-256
-before display. Mutable fixed portable caches are never fallback evidence. A
+manifest. It shows each sealed part in order before the tail, including their
+property drawers, and verifies each recorded SHA-256 before display.
+Mutable fixed portable caches are never fallback evidence. A
 single authoritative segment opens directly; several prompt in chronological
 order with the newest as default; zero authoritative segments fail closed.
 A directory whose discovery itself fails -- contradictory control artifacts

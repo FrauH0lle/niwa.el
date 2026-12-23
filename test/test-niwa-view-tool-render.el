@@ -167,8 +167,8 @@
         (niwa-view-render-sweep-bodies)
         (should (= 2 (plist-get (niwa-view-render-body-size) :count)))
         (niwa-view-render-toggle-child-call)
-        (should-not (niwa-view-render-body-text '(1 1 ("b"))))
-        (should (niwa-view-render-body-text '(1 1 ("a")))))))
+        (should-not (niwa-view-render--body '(1 1 ("b"))))
+        (should (niwa-view-render--body '(1 1 ("a")))))))
   :doc "traversal indexes each cut once and materializes only requested chunks"
   (with-temp-buffer
     (let ((body (make-string (* 16 128) ?x))
@@ -178,20 +178,21 @@
         (dotimes (index 16)
           (let* ((address (list 1 index nil))
                  (niwa-view-render--page-readers (list address))
-                 (page (niwa-view-render-body-page body '(1 . 8))))
+                 (page (niwa-view-render-body-page body '(1 . 8)))
+                 (start (text-property-any 0 (length page) 'niwa-view-body-page index page)))
             (should (< (length page) 320))
-            (should (text-property-any 0 (length page) 'niwa-view-body-page index page))))
+            (should start)
+            (should (= (* index 128) (get-text-property start 'niwa-view-response-base page)))
+            (should (= (+ start 128) (next-single-property-change
+                                      start 'niwa-view-body-page page (length page))))))
         (should (= 16 cuts))
-        (should (eq body (niwa-view-render-body-text '(1 1 nil))))
-        (should (equal '(128 . 256) (niwa-view-render-body-bounds '(1 1 nil))))
-        (dolist (pair '((0 . 0) (127 . 0) (128 . 1) (2048 . 15)))
-          (should (= (cdr pair) (niwa-view-render-body-chunk '(1 0 nil) (car pair)))))
+        (should (eq body (plist-get (niwa-view-render--body '(1 1 nil)) :text)))
         (should (equal '(:count 1 :bytes 2048 :chunks 16) (niwa-view-render-body-size)))
         (niwa-view-render-body-page (make-string 256 ?y) '(1 . 8))
         (should (= 18 cuts))
-        (should-not (niwa-view-render-body-bounds '(1 2 nil)))
+        (should (= 2 (plist-get (niwa-view-render-body-size) :chunks)))
         (niwa-view-render-sweep-bodies)
-        (should-not (niwa-view-render-body-text '(1 0 nil))))))
+        (should-not (niwa-view-render--body '(1 0 nil))))))
   :doc "a code button in an expanded tool copies its full fenced block"
   (niwa-view-test--with-buffers
     (with-current-buffer view-buf
@@ -219,10 +220,10 @@
     (with-current-buffer view-buf
       (niwa-view-render-body-page (make-string 256 ?x) '(1 . 8))
       (let ((niwa-view-render-page-bytes 256))
-        (should-not (niwa-view-render-body-text '(1 0 nil))))
+        (should-not (niwa-view-render--body '(1 0 nil))))
       (niwa-view-render-body-page (make-string 256 ?x) '(1 . 8))
       (with-current-buffer data-buf (insert "changed"))
-      (should-not (niwa-view-render-body-text '(1 0 nil)))))
+      (should-not (niwa-view-render--body '(1 0 nil)))))
   :doc "forward search from the second read cannot wrap into the first child"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
@@ -259,12 +260,12 @@
       (niwa-view--full-rerender)
       (goto-char (text-property-any (point-min) (point-max) 'niwa-view-type 'tool-summary))
       (niwa-view-toggle-section)
-      (let ((original (niwa-view-render-body-text '(1 0 nil))))
+      (let ((original (niwa-view-render--body '(1 0 nil))))
         (should original)
         (dotimes (index 8)
           (let ((niwa-view-render-page-target (list 1 index nil)))
             (niwa-view--full-rerender)
-            (should (eq original (niwa-view-render-body-text niwa-view-render-page-target)))
+            (should (eq original (niwa-view-render--body niwa-view-render-page-target)))
             (should (text-property-any (point-min) (point-max) 'niwa-view-body-page index)))))))
   :doc "isearch matches across a multiline cut without re-preparing a read per gap"
   (niwa-view-test--with-buffers

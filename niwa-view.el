@@ -1273,9 +1273,10 @@ A sealed segment's lead is read once per first part."
     (let* ((session (and (buffer-live-p data-buffer)
                          (buffer-local-value 'niwa--session data-buffer)))
            (segment (and session (niwa-session-current-segment session)))
-           (sealed (and session (when-let* ((part (car (niwa-selection-sealed-parts data-buffer))))
-                                  (niwa-sealed-part-sha256 part))))
-           (lead (and session (not sealed) (niwa-view--segment-lead data-buffer)))
+           (predecessor-p (and (integerp segment) (> segment 1)))
+           (part (and predecessor-p (car (niwa-selection-sealed-parts data-buffer))))
+           (sealed (and part (niwa-sealed-part-sha256 part)))
+           (lead (and predecessor-p (not sealed) (niwa-view--segment-lead data-buffer)))
            (cached niwa-view--continuation-prompt-cache))
       (unless (and (eq session (nth 0 cached))
                    (eql segment (nth 1 cached))
@@ -1288,7 +1289,7 @@ A sealed segment's lead is read once per first part."
                (summary-p (car current))
                (tail-count (cdr current))
                (prompt
-               (when (and summary-p (integerp segment) (> segment 1))
+               (when summary-p
                  ;; Copied tail prompts are indexed in earlier segments.  The
                  ;; summary precedes them, so its governing prompt is the
                  ;; indexed entry immediately before that copied suffix.

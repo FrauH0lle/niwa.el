@@ -1032,27 +1032,6 @@ An indivisible activity group or a pinned selection can exceed it.")
           (remhash key niwa-view-render--bodies)
           nil)))))
 
-(defun niwa-view-render-body-text (address)
-  "Return the shared, read-only body string for ADDRESS, or nil."
-  (plist-get (niwa-view-render--body address) :text))
-
-(defun niwa-view-render-body-bounds (address)
-  "Return zero-based half-open character bounds of ADDRESS or nil."
-  (when-let* ((cuts (plist-get (niwa-view-render--body address) :cuts))
-              (chunk (cadr address))
-              ((<= 0 chunk (- (length cuts) 2))))
-    (cons (aref cuts chunk) (aref cuts (1+ chunk)))))
-
-(defun niwa-view-render-body-chunk (address offset)
-  "Find the chunk at character OFFSET in ADDRESS's body, including EOF."
-  (when-let* ((cuts (plist-get (niwa-view-render--body address) :cuts))
-              ((<= 0 offset (aref cuts (1- (length cuts))))))
-    (let ((lo 0) (hi (1- (length cuts))))
-      (while (> (- hi lo) 1)
-        (let ((mid (/ (+ lo hi) 2)))
-          (if (<= (aref cuts mid) offset) (setq lo mid) (setq hi mid))))
-      lo)))
-
 (defun niwa-view-render-body-evict (&optional source-start child)
   "Drop CHILD of SOURCE-START, the entire source, or all resident bodies."
   (when niwa-view-render--bodies

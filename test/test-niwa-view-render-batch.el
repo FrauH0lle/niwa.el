@@ -12,6 +12,7 @@
           "helpers"))
 (require 'niwa-prompt-index)
 (require 'niwa-view)
+(require 'niwa-session-artifacts)
 (require 'niwa-session-catalog)
 (require 'niwa-session-seal)
 (require 'niwa-session-test-support
@@ -2349,7 +2350,15 @@ projection."
       :doc "after sealing, the tail renders without reading a part"
       (setq reads niwa-session-seal-reads)
       (goto-char (point-max))
-      (niwa-view--full-rerender)
+      (setq niwa-view--continuation-prompt-cache nil)
+      (let ((read-artifact (symbol-function 'niwa-session-artifacts-read-artifact))
+            (part-reads 0))
+        (cl-letf (((symbol-function 'niwa-session-artifacts-read-artifact)
+                   (lambda (owner name &rest args)
+                     (when (niwa-session-artifacts-part-number name) (cl-incf part-reads))
+                     (apply read-artifact owner name args))))
+          (niwa-view--full-rerender))
+        (should (zerop part-reads)))
       (should (= reads niwa-session-seal-reads))
       (should (string-search "Frage 08" (buffer-string)))
       (should-not (string-search "Frage 06" (buffer-string)))
@@ -2377,7 +2386,8 @@ projection."
       (should-not niwa-view-render--parts)
       (should-not (string-search "Frage 00" (buffer-string)))
       :doc "a page address captured before sealing shows the same text"
-      (niwa-view-render-ensure-source (niwa-view-render-address-position address))
+      (niwa-view-render-ensure-source
+       (+ (niwa-view-render-origin data-buf) (plist-get address :begin)))
       (should (string-search "Frage 01 ü日本" (buffer-string)))
       :doc "scrolling and re-rendering a changed tail read no part"
       (goto-char (point-max))
