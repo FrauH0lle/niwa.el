@@ -755,9 +755,12 @@ selection, inherited history and Claude history checks read the task anchor
 from that part; the sidecar's `:task-offset` stays empty while the heading
 is sealed. Each child tail save records its `:begin`. Compacting a sealed
 child archives its tail as `agents/STEM.compact-NNNN.chat.org` after that
-epoch's parts. The same batch republishes the live transcript uncut as the
+epoch's parts. The same batch publishes the compacted transcript as the
 start of the next epoch, which begins unsealed; the old parts stay with their
-epoch. Reopening a child, its history projection, archived-epoch reads, the
+epoch. While that batch is pending the child keeps the compacted transcript;
+abandoning it restores the sealed tail before any later turns. Published
+archives alone number the epochs: a file left by an abandoned batch is renamed
+to `*.unpublished-*` and its number reused. Reopening a child, its history projection, archived-epoch reads, the
 agent view, Fork and Rewind read parts with the tail. Rewind keeps a
 surviving child's archives, parts and indexes, and drops those of a pruned
 child. That includes an unsealed child's archives: they hold its earlier

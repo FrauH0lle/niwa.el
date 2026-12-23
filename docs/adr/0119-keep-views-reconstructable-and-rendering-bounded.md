@@ -108,9 +108,10 @@ already use: parts `agents/STEM.eEEEEpKKKK.sealed.org` with their indexes,
 counted from the epoch's start. The cut never passes the child's task
 heading or the summary after it, so the first part holds the task anchor and
 the frame records its logical offset for readers that start at the task.
-Compaction archives the tail after the epoch's parts and republishes the
-live transcript uncut as the next epoch in one batch, so the head never
-holds a tail without its parts; the next epoch starts unsealed. The browser
+Compaction archives the tail after the epoch's parts and publishes the
+compacted transcript as the next epoch in one batch, so the head never holds
+a tail without its parts or an edit whose sealed proof is gone; the next epoch
+starts unsealed. The browser
 projects each sealed part once per room and does not page history. Full archive
 disk usage and session-wide registry and manifest metadata still grow. This is
 not a constant bound on total session size.

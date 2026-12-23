@@ -2921,18 +2921,11 @@ a private copy, so a failed preparation leaves SESSION unchanged."
                      (id (plist-get source :fork-point-id)))
 		;; A sealed completion stays in its part.
 		(when (and id (not (plist-get source :part)))
-                  (let ((span (cl-find id fork-points
-                                       :key (lambda (record)
-                                              (plist-get record :fork-point-id))
-                                       :test #'equal)))
-                    (unless span
-                      (error "Completed turn is missing from finalized segment"))
-                    (when (eq source continuation)
-                      (plist-put continuation :start
-				 (niwa-session-artifacts--continuation-start
-                                  (current-buffer)))
-                      (plist-put continuation :transcript-cutoff
-				 (plist-get span :transcript-cutoff))))))))
+                  (unless (cl-find id fork-points
+                                   :key (lambda (record)
+                                          (plist-get record :fork-point-id))
+                                   :test #'equal)
+                    (error "Completed turn is missing from finalized segment"))))))
           (setf (niwa-session-current-segment candidate) segment
 		(niwa-session-prompt-index candidate) index)
           ;; TEXT is the calling transcript's, so its sealed parts stay indexed.

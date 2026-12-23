@@ -130,7 +130,7 @@
 (defun test-niwa-session-seal--view (record)
   "Return the projection under RECORD and the current buffer's logical sources."
   (list (niwa-session-seal--projection record)
-        (mapcar #'niwa-session-seal--proof
+        (mapcar #'niwa-selection-proof
                 (niwa-selection-sources (niwa-selection-resolve (point-min) (point-max) nil nil t)))))
 
 (defun test-niwa-session-seal--same-view (expected actual)
@@ -784,6 +784,46 @@ session and its root buffer, with no decoded parts, as after a reopen."
             (with-current-buffer buffer
               (should (= parts (length (niwa-selection-sealed-parts)))))
             (test-niwa-session-seal--state session buffer)))))))
+  :doc "Rewind brings a turn continued into the unsealed part back into the tail"
+  (test-niwa-session-seal--with-session
+    (cl-flet ((save () (niwa-session-artifacts-stabilize-gptel-bounds)
+                (let ((niwa-session-seal-threshold most-positive-fixnum))
+                  (niwa-session-artifacts-save session buf t))))
+      (delete-region (niwa-session-artifacts-content-start buf) (point-max))
+      (test-niwa-session-seal--forked-turns buf 0 1)
+      (insert "Frage 1 ü\n" (propertize "Teil 1 — 日本\n" 'gptel 'response))
+      (setf (niwa-session-turn-count session) 2)
+      (niwa-session-artifacts-save session buf)
+      (should (niwa-session-artifacts-rotate-segment session buf "Summary."))
+      (goto-char (point-max))
+      (insert (propertize "Fortsetzung — 日本\n" 'gptel 'response)
+              (niwa--format-hook-audit-record
+               (list :type 'fork-point :fork-point-id "fork-1" :segment 2 :cum-turn 2)))
+      (save)
+      (test-niwa-session-seal--forked-turns buf 2 8)
+      (setf (niwa-session-turn-count session) 8)
+      (save)
+      (cl-flet ((continued ()
+                  (plist-get (cl-find 2 (cdr (assoc 1 (niwa-session-prompt-index session)))
+                                      :key (lambda (prompt) (plist-get prompt :cum-turn)))
+                             :continuation))
+                (evidence ()
+                  (plist-get (niwa-journal-evidence-turns
+                              session (cl-remove 2 (niwa-journal-capture--turns session)
+                                                 :key (lambda (turn) (plist-get turn :number)) :test-not #'eql))
+                             :text)))
+        (let ((uncut (evidence)))
+          (should (string-search "Fortsetzung" uncut))
+          (should (niwa-session-seal-turn session buf))
+          (should (plist-get (continued) :part))
+          (test-niwa-session-seal--rewind session buf "fork-3" nil)
+          (should-not niwa-selection-sealed)
+          (should-not (plist-get (continued) :part))
+          (should (equal uncut (evidence)))
+          (should (= (plist-get (continued) :start) (niwa-session-artifacts--continuation-start buf)))
+          (should (cl-find (plist-get (continued) :transcript-cutoff)
+                           (niwa-session-artifacts-fork-point-spans buf)
+                           :key (lambda (point) (plist-get point :transcript-cutoff))))))))
   :doc "Redo restores the sealed head the Rewind replaced"
   (test-niwa-session-seal--operate
    '(4 7)
@@ -835,6 +875,28 @@ session and its root buffer, with no decoded parts, as after a reopen."
               (cl-loop for part across (and record (niwa-selection-sources resolved))
                        collect (list (plist-get part :role) (plist-get part :text)))
               (test-niwa-seal-request--wire))))))
+
+;; `niwa-selection'
+(niwa-deftest niwa-selection-project/sealed-lookup (:quiet t)
+  ,test
+  (test)
+  :doc "looks the sealed sources up once, however many the receipt retains"
+  (test-niwa-session-seal--with-session
+    (test-niwa-session-seal--turns buf 4 12)
+    (test-niwa-seal-request--select (number-sequence 1 16))
+    (test-niwa-session-seal--turns buf 12 16)
+    (let ((niwa-session-seal-threshold most-positive-fixnum))
+      (niwa-session-artifacts-save session buf t))
+    (let ((uncut (niwa-selection-project (niwa-session-artifacts-content-start buf) (point-max))))
+      (should (niwa-session-seal-turn session buf))
+      (should (>= (niwa-sealed-frame-count niwa-selection-sealed) 16))
+      (let ((resolved (niwa-working-context-resolve)) (digest (symbol-function 'niwa-selection-digest)) (calls 0))
+        (cl-letf (((symbol-function 'niwa-selection-digest)
+                   (lambda (&rest args) (cl-incf calls) (apply digest args))))
+          (should (equal (substring-no-properties uncut)
+                         (substring-no-properties
+                          (niwa-selection-project (niwa-session-artifacts-content-start buf) (point-max) resolved)))))
+        (should (= calls 1))))))
 
 (niwa-deftest niwa-session-seal-receipt ()
   ,test

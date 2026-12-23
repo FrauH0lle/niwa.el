@@ -422,7 +422,7 @@
 (niwa-deftest niwa-compact-target--agent-archive-path ()
   ,test
   (test)
-  :doc "selects the first unused numbered sibling archive"
+  :doc "selects the first number that no published or staged archive holds"
   (let* ((tempdir (make-temp-file "niwa-compact-archive-test-" t))
          (canonical (expand-file-name "agent.chat.org" tempdir))
          (first (expand-file-name "agent.compact-0001.chat.org" tempdir))
@@ -435,42 +435,27 @@
           (should (equal first
                          (niwa-compact-target--agent-archive-path
                           session canonical)))
+          ;; A file that no publication holds is not an epoch.
           (write-region "archive" nil first nil 'silent)
-          (should
-           (equal (expand-file-name "agent.compact-0002.chat.org" tempdir)
-                  (niwa-compact-target--agent-archive-path
-                   session canonical)))
-          (let ((save-path (niwa-session-save-path session)))
-            (cl-letf (((symbol-function 'file-remote-p)
-                       (lambda (path &rest _)
-                         (and (equal path save-path) "/mock:")))
-                      ((symbol-function
+          (should (equal first
+                         (niwa-compact-target--agent-archive-path
+                          session canonical)))
+          (let (seen-logicals)
+            (cl-letf (((symbol-function
                         'niwa-session-artifacts-artifact-present-p)
-                       (lambda (&rest _) nil)))
+                       (lambda (_seen-session logical)
+                         (push logical seen-logicals)
+                         (equal logical
+                                "agent.compact-0001.chat.org"))))
               (should
-               (equal first
+               (equal (expand-file-name
+                       "agent.compact-0002.chat.org" tempdir)
                       (niwa-compact-target--agent-archive-path
-                       session canonical))))
-            (delete-file first)
-            (let (seen-logicals)
-              (cl-letf (((symbol-function 'file-remote-p)
-                         (lambda (path &rest _)
-                           (and (equal path save-path) "/mock:")))
-                        ((symbol-function
-                          'niwa-session-artifacts-artifact-present-p)
-                         (lambda (_seen-session logical)
-                           (push logical seen-logicals)
-                           (equal logical
-                                  "agent.compact-0001.chat.org"))))
-                (should
-                 (equal (expand-file-name
-                         "agent.compact-0002.chat.org" tempdir)
-                        (niwa-compact-target--agent-archive-path
-                         session canonical)))
-                (should
-                 (equal '("agent.compact-0001.chat.org"
-                          "agent.compact-0002.chat.org")
-                        (nreverse seen-logicals)))))))
+                       session canonical)))
+              (should
+               (equal '("agent.compact-0001.chat.org"
+                        "agent.compact-0002.chat.org")
+                      (nreverse seen-logicals))))))
       (delete-directory tempdir t))))
 
 (niwa-deftest niwa-compact-target--agent-apply (:quiet t)

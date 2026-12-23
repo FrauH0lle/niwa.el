@@ -105,7 +105,7 @@ CHILD becomes its empty, configured conversation buffer."
               'utf-8))
          (kill-buffer prompt))
        (prin1-to-string (niwa-claude-code-history-content niwa--session inv (point-max)))
-       (mapcar (lambda (source) (niwa-session-seal--proof source)) (plist-get resolved :sources))
+       (mapcar (lambda (source) (niwa-selection-proof source)) (plist-get resolved :sources))
        (plist-get resolved :covered)))))
 
 ;; shortcut: compares what an index persists, not caches; extend if a cache must survive restore.

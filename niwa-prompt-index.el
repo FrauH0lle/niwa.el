@@ -582,6 +582,14 @@ compaction copied forward."
           (plist-get (niwa-session-artifacts-segment-summary-bounds) :end)
           (point-min)))))
 
+(defun niwa-session-artifacts--continuation (buffer segment fork-point)
+  "Return the index entry of a turn continued into BUFFER's SEGMENT.
+FORK-POINT completed it."
+  (list :segment segment
+        :start (niwa-session-artifacts--continuation-start buffer)
+        :fork-point-id (plist-get fork-point :fork-point-id)
+        :transcript-cutoff (plist-get fork-point :transcript-cutoff)))
+
 (defun niwa-session-artifacts--record-continuation
     (session buffer fork-points)
   "Record the continued turn's fork point from FORK-POINTS in SESSION's index.
@@ -598,12 +606,7 @@ auto-compaction is still indexed.  Other consumers keep the entry unchanged."
                                   (eql (plist-get candidate :segment) segment)))
                            fork-points)))
     (plist-put prompt :continuation
-               (list :segment segment
-                     :start (niwa-session-artifacts--continuation-start
-                             buffer)
-                     :fork-point-id (plist-get fork-point :fork-point-id)
-                     :transcript-cutoff
-                     (plist-get fork-point :transcript-cutoff)))))
+               (niwa-session-artifacts--continuation buffer segment fork-point))))
 
 (defun niwa-prompt-index-reserve (prompt request)
   "Bind a new PROMPT to its admitted root REQUEST, if present."
@@ -668,7 +671,8 @@ keep their pre-recorded entries.  Idempotent -- safe to call on every
 save.
 
 Entries marked `:part' live in a sealed part and are kept as they are;
-BUFFER's prompts are numbered after them.
+BUFFER's prompts are numbered after them.  An earlier turn that continued
+into this segment gets its positions in BUFFER unless a part holds them.
 
 Each prompt plist gets a `:cum-turn' field equal to the prompt's
 sequence number across the entire session.  Prompts copied forward as
@@ -747,6 +751,17 @@ that prompt's model turn."
         (setcdr cell (append sealed with-cum))
       (setf (niwa-session-prompt-index session)
             (cons (cons current-seg with-cum) index)))
+    (pcase-dolist (`(,segment . ,prompts) index)
+      (when (< segment current-seg)
+        (dolist (prompt prompts)
+          (when-let* ((continuation (plist-get prompt :continuation))
+                      ((eql (plist-get continuation :segment) current-seg))
+                      ((not (member (plist-get continuation :part) parts)))
+                      (fork-point (cl-find (plist-get continuation :fork-point-id) fork-points
+                                           :key (lambda (point) (plist-get point :fork-point-id))
+                                           :test #'equal)))
+            (plist-put prompt :continuation
+                       (niwa-session-artifacts--continuation buffer current-seg fork-point))))))
     (unless (or sealed with-cum)
       (niwa-session-artifacts--record-continuation
        session buffer fork-points))))

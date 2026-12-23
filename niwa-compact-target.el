@@ -485,10 +485,10 @@ later assignment may be in any part or the tail."
             task)))
 
 (defun niwa-compact-target--agent-archive-path (session canonical-path)
-  "Return SESSION's next unused archive for CANONICAL-PATH."
+  "Return SESSION's next unused archive for CANONICAL-PATH.
+Only published or staged archives count: they number the child's epochs."
   (let* ((save-path
           (file-name-as-directory (niwa-session-save-path session)))
-         (remote-p (file-remote-p save-path))
          (stem (if (string-suffix-p ".chat.org" canonical-path)
                    (string-remove-suffix ".chat.org" canonical-path)
                  canonical-path)))
@@ -499,10 +499,7 @@ later assignment may be in any part or the tail."
                   (substring path (length save-path)))
              unless logical
              do (error "Archive path escaped session: %s" path)
-             unless (if remote-p
-                        (niwa-session-artifacts-artifact-present-p
-                         session logical)
-                      (file-exists-p path))
+             unless (niwa-session-artifacts-artifact-present-p session logical)
              return path)))
 
 
@@ -540,50 +537,66 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
           (niwa-compact-target--execution-row-archive-text target)))
     (unless (niwa-agent-conversation-save invocation)
       (error "Could not persist agent transcript before compaction"))
-    (if niwa-selection-sealed
-        (niwa-session-seal-archive-child session invocation archive-path)
-      (niwa-session-artifacts-publish-text
-       session archive-path
-       (buffer-substring-no-properties (point-min) (point-max))
-       'utf-8-unix))
-    (let ((inhibit-read-only t))
-      (erase-buffer)
-      (insert anchor)
-      (unless (bolp) (insert "\n"))
-      (insert (niwa-session-artifacts-summary-block summary))
-      ;; Do not entrust the current assignment to a lossy model summary.
-      ;; Keep its original transcript form so the next compaction can find it
-      ;; again, including after save/resume.  Tail/pending copies already do so.
-      (when (and assignment
-                 (not (equal assignment
-                             (with-temp-buffer
-                               (insert (or tail-text "") (or pending-text ""))
-                               (niwa-compact-target--latest-assignment
-                                invocation (point-min))))))
-        (insert assignment)
-        (unless (bolp) (insert "\n")))
-      (let ((tail-start (point)))
-        (when tail-text (insert tail-text))
-        (when execution-archive-text (insert execution-archive-text))
-        (when pending-text (insert pending-text))
-        ;; Erasure collapses this marker to point-min.  ACP's tail is output
-        ;; streamed during compaction; gptel's may include previous answers.
-        (when-let* ((start (plist-get (niwa-agent-invocation-runtime-context invocation)
-                                      :niwa-agent-prompt-start))
-                    ((eq (current-buffer) (marker-buffer start))))
-          (set-marker start (if (plist-member target :native-history-record)
-                                tail-start (point-max)))))
-      (set-buffer-modified-p t))
-    ;; Native children reuse their canonical transcript.  Persist its rebased
-    ;; submitted-input boundary together with the rewritten summary and tail.
-    (when-let* ((record (plist-get target :native-history-record)))
-      (plist-put record :input-boundary
-                 (cons 0 (- (point-max)
-                            (niwa-session-artifacts-content-start (current-buffer))))))
-    ;; Save failure leaves the rewritten child buffer in place.  Retry the
-    ;; save, not the rewrite, even if an after-save hook signals.
-    (when-let* ((after-rewrite (plist-get target :after-rewrite)))
-      (funcall after-rewrite))
+    ;; An abandoned publication can leave this file.  Keep it, reuse its number.
+    (when (file-exists-p archive-path)
+      (rename-file archive-path (make-temp-name (concat archive-path ".unpublished-"))))
+    (let* ((record (plist-get target :native-history-record))
+           (boundary (plist-get record :input-boundary))
+           (start (plist-get (niwa-agent-invocation-runtime-context invocation)
+                             :niwa-agent-prompt-start))
+           (start (and start (eq (current-buffer) (marker-buffer start)) start))
+           (position (and start (marker-position start)))
+           (rewrite
+            (lambda ()
+              (let ((inhibit-read-only t))
+                (erase-buffer)
+                (insert anchor)
+                (unless (bolp) (insert "\n"))
+                (insert (niwa-session-artifacts-summary-block summary))
+                ;; Do not entrust the current assignment to a lossy model summary.
+                ;; Keep its original transcript form so the next compaction can find it
+                ;; again, including after save/resume.  Tail/pending copies already do so.
+                (when (and assignment
+                           (not (equal assignment
+                                       (with-temp-buffer
+                                         (insert (or tail-text "") (or pending-text ""))
+                                         (niwa-compact-target--latest-assignment
+                                          invocation (point-min))))))
+                  (insert assignment)
+                  (unless (bolp) (insert "\n")))
+                (let ((tail-start (point)))
+                  (when tail-text (insert tail-text))
+                  (when execution-archive-text (insert execution-archive-text))
+                  (when pending-text (insert pending-text))
+                  ;; Erasure collapses this marker to point-min.  ACP's tail is output
+                  ;; streamed during compaction; gptel's may include previous answers.
+                  (when start
+                    (set-marker start (if (plist-member target :native-history-record)
+                                          tail-start (point-max)))))
+                (set-buffer-modified-p t))
+              ;; Native children reuse their canonical transcript.  Persist its rebased
+              ;; submitted-input boundary together with the rewritten summary and tail.
+              (when record
+                (plist-put record :input-boundary
+                           (cons 0 (- (point-max)
+                                      (niwa-session-artifacts-content-start (current-buffer))))))))
+           (settle
+            (lambda (retained)
+              (unless retained
+                (when start (set-marker start position))
+                (when record (plist-put record :input-boundary boundary)))
+              (when-let* ((after-rewrite (plist-get target :after-rewrite)))
+                (funcall after-rewrite retained)))))
+      (if niwa-selection-sealed
+          (niwa-session-seal-archive-child session invocation archive-path rewrite settle)
+        (niwa-session-artifacts-publish-text
+         session archive-path
+         (buffer-substring-no-properties (point-min) (point-max))
+         'utf-8-unix)
+        (funcall rewrite)
+        ;; Save failure leaves the rewritten child buffer in place.  Retry the
+        ;; save, not the rewrite, even if an after-save hook signals.
+        (funcall settle t)))
     (unless (niwa-agent-conversation-save invocation)
       (error "Could not persist compacted agent transcript"))
     ;; A native transcript cut does not invalidate SDK restoration receipts.

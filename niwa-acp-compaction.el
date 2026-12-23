@@ -67,26 +67,28 @@ These identify repeated lifecycle events, not summaries reissued under new IDs."
                 (current-buffer)
                 (delete-dups
                  (append (niwa-transcript-audit-facts 'archived t)
-                         (niwa-compact-evidence-archived-tool-use-ids (point-min) start))))))
+                         (niwa-compact-evidence-archived-tool-use-ids (point-min) start)))))
+         (bounds (mapcar (lambda (marker) (cons marker (marker-position marker)))
+                         (delq nil (list start (plist-get info :position)
+                                         (plist-get info :tracking-marker)))))
+         (after-rewrite
+          (lambda (retained)
+            (if (not retained)
+                ;; Erasure also collapsed the post-response bounds.
+                (pcase-dolist (`(,marker . ,position) bounds)
+                  (set-marker marker position))
+              (niwa-acp-compaction--applied owner state key)))))
     (setq summary
           (concat (format "%s's retained compaction summary follows. It may refer to context delivered through hooks.\n\n"
                           (if-let* ((backend (plist-get info :backend)))
                               (gptel-backend-name backend) "External agent"))
                   summary))
     (if root-p
-        (let ((bounds (mapcar (lambda (marker) (cons marker (marker-position marker)))
-                              (delq nil (list start (plist-get info :position)
-                                              (plist-get info :tracking-marker))))))
+        (progn
           (unless (niwa-session-artifacts-rotate-segment
                    session (current-buffer) summary :tail-text tail
                    :archive-text (niwa-execution-transcript-archive-text plan)
-                   :after-rewrite
-                   (lambda (retained)
-                     (if (not retained)
-                         ;; Erasure also collapsed the post-response bounds.
-                         (pcase-dolist (`(,marker . ,position) bounds)
-                           (set-marker marker position))
-                       (niwa-acp-compaction--applied owner state key))))
+                   :after-rewrite after-rewrite)
             (error "Native compaction did not publish a successor segment"))
           (niwa-execution-transcript-commit-archive (current-buffer) plan)
           ;; As after local compaction: the summary replaced file contents.
@@ -99,8 +101,7 @@ These identify repeated lifecycle events, not summaries reissued under new IDs."
         (setq target (plist-put target :execution-archive-plan plan))
         (setq target (plist-put target :native-history-record
                                 (plist-get info :niwa-claude-history)))
-        (setq target (plist-put target :after-rewrite
-                                (lambda () (niwa-acp-compaction--applied owner state key))))
+        (setq target (plist-put target :after-rewrite after-rewrite))
         (niwa-compact-target-call target :apply summary tail nil nil t 0)
         (niwa-compact-target-call target :complete t)))))
 

@@ -402,13 +402,6 @@ sealed prefix changed."
               (cons (cons key (cons texts rest)) (take 1 (niwa-sealed-frame-prefix frame))))
         (cons texts rest)))))
 
-(defun niwa-selection-source (resolved id)
-  "Return (TEXT . RECORD) of dialogue source ID in RESOLVED."
-  (let ((sealed (niwa-selection--sealed-count)))
-    (if (<= id sealed) (gethash id (car (niwa-selection--sealed-prefix resolved)))
-      (let ((part (aref (plist-get resolved :sources) (- id sealed 1))))
-        (cons (plist-get part :text) (plist-get part :record))))))
-
 (defun niwa-selection-sources (resolved)
   "Return every dialogue source of RESOLVED, reading each sealed part once.
 Sealed parts always contribute their sources; the tail contributes
@@ -504,12 +497,14 @@ boundaries stay where `niwa-selection-project-regions' puts them."
       (niwa--transcript-org-mode)
       (funcall function (mapcar (lambda (text) (cons (point) (progn (insert text) (point)))) texts)))))
 
+(defun niwa-selection-proof (source)
+  "Return the stored proof of dialogue SOURCE."
+  (cl-loop for key in '(:id :role :begin :end :digest) append (list key (plist-get source key))))
+
 (defun niwa-selection-edit (resolved items limit)
   "Install ITEMS through LIMIT on ephemeral RESOLVED, returning it."
   (let* ((parts (plist-get resolved :sources))
-         (proofs (cl-loop for part across parts collect
-                          (cl-loop for key in '(:id :role :begin :end :digest)
-                                   append (list key (plist-get part key)))))
+         (proofs (mapcar #'niwa-selection-proof parts))
          (mark (plist-get resolved :sealed))
          (record (append
                   (list :type 'working-context)
@@ -546,8 +541,15 @@ prefix joins the projection when BEGIN precedes the buffer's body."
          (start (max (or (plist-get resolved :begin) begin) (niwa-session-artifacts-content-start (current-buffer))))
          ;; The sealed prefix sits at the body start: a region ending there holds it.
          (sealed (and niwa-selection-sealed (<= begin start end)))
-         (cursor begin) parts)
-    (cl-labels ((emit (text meta)
+         (count (niwa-selection--sealed-count))
+         (cursor begin) parts prefix)
+    ;; Each lookup of the sealed prefix digests the whole receipt, so do one.
+    (cl-labels ((prefix () (or prefix (setq prefix (niwa-selection--sealed-prefix resolved))))
+                (source (id)
+                  (if (<= id count) (gethash id (car (prefix)))
+                    (let ((part (aref (plist-get resolved :sources) (- id count 1))))
+                      (cons (plist-get part :text) (plist-get part :record)))))
+                (emit (text meta)
                   (if (and dispatch (memq (plist-get meta :type) '(transformed-dispatch summary)))
                       (progn (funcall dispatch meta (apply #'concat (nreverse parts))) (setq parts nil))
                     (push text parts))))
@@ -556,7 +558,7 @@ prefix joins the projection when BEGIN precedes the buffer's body."
         (push (buffer-substring begin start) parts)
         (dolist (item (plist-get record :selection))
           (if (integerp item)
-              (let ((source (niwa-selection-source resolved item)))
+              (let ((source (source item)))
                 (emit (car source) (cdr source)))
             (push (niwa-selection-note (cadr item)) parts)))
         (setq cursor covered))
@@ -564,7 +566,7 @@ prefix joins the projection when BEGIN precedes the buffer's body."
         (when (= cursor begin)
           (push (buffer-substring begin start) parts)
           (setq cursor start))
-        (pcase-dolist (`(,text . ,meta) (cdr (niwa-selection--sealed-prefix resolved)))
+        (pcase-dolist (`(,text . ,meta) (cdr (prefix)))
           (emit text meta)))
       (pcase-dolist (`(,text . ,meta) (niwa-selection--change-items cursor end))
         (emit text meta)))

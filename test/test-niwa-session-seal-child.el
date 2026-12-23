@@ -774,21 +774,25 @@ SETUP is called with the child's invocation in its buffer."
                    (kill-buffer read))))
            (test-niwa-session-persistence--release-and-kill forked copy)))))))
 
-(defun test-niwa-session-seal-child--pending (session inv)
-  "Seal INV with SESSION's publication left pending; return the uncut buffer text."
-  (let* ((uncut (buffer-string))
-         (publications (file-name-concat (niwa-session-save-path session) ".publications"))
+(defun test-niwa-session-seal-child--unpublished (session function)
+  "Call FUNCTION while SESSION cannot publish, which leaves its batch pending."
+  (let* ((publications (file-name-concat (niwa-session-save-path session) ".publications"))
          (directories (cons publications (cl-remove-if-not
                                           #'file-directory-p
                                           (directory-files-recursively publications ".*" t)))))
     (unwind-protect
         (progn
           (mapc (lambda (path) (set-file-modes path #o500)) directories)
-          (niwa-test--with-captured-diagnostics nil
-            (should-not (niwa-session-seal-child inv))))
+          (niwa-test--with-captured-diagnostics nil (funcall function)))
       (mapc (lambda (path) (set-file-modes path #o700)) directories))
+    (should (niwa-session-pending-publication session))))
+
+(defun test-niwa-session-seal-child--pending (session inv)
+  "Seal INV with SESSION's publication left pending; return the uncut buffer text."
+  (let ((uncut (buffer-string)))
+    (test-niwa-session-seal-child--unpublished
+     session (lambda () (should-not (niwa-session-seal-child inv))))
     (should-not niwa-session-seal--skipped)
-    (should (niwa-session-pending-publication session))
     (should niwa-selection-sealed)
     uncut))
 
@@ -846,6 +850,87 @@ SETUP is called with the child's invocation in its buffer."
          (should (assoc (test-niwa-session-seal-child--name inv 1 1)
                         (test-niwa-session-seal-child--artifacts session)))
          (should-not (string-search "Inherited prompt" (test-niwa-session-seal-child--published session inv))))))))
+
+(defun test-niwa-session-seal-child--compact (inv)
+  "Compact INV's transcript, keeping no turn."
+  (niwa-compact-target-call (niwa-compact-target-agent-target inv)
+                            :apply "Zusammenfassung — ü" nil nil nil))
+
+(defun test-niwa-session-seal-child--compact-pending (session inv)
+  "Compact INV, leaving only the batch that archives its tail pending in SESSION."
+  (let ((publish (symbol-function 'niwa-session-publication-publish)))
+    (cl-letf (((symbol-function 'niwa-session-publication-publish)
+               (lambda (session artifacts &rest args)
+                 (if (cl-some (lambda (artifact) (string-search ".compact-" (plist-get artifact :path)))
+                              artifacts)
+                     (test-niwa-session-seal-child--unpublished
+                      session (lambda () (apply publish session artifacts args)))
+                   (apply publish session artifacts args)))))
+      (should-error (test-niwa-session-seal-child--compact inv)
+                    :type 'niwa-session-publication-pending))
+    (should (niwa-session-pending-publication session))))
+
+(niwa-deftest niwa-session-seal-child-compaction-recovery (:quiet t)
+  ,test
+  (test)
+  :doc "an edited child replays from the head that a retried compaction publishes"
+  (test-niwa-session-seal-child--with-agent
+   (lambda (session _parent child inv)
+     (test-niwa-session-seal-child--register session inv)
+     (with-current-buffer child
+       (should (niwa-session-seal-child inv))
+       (test-niwa-session-seal-child--select '(1 "Notiz — ü語"))
+       (test-niwa-session-seal-child--turns child 4 6)
+       (test-niwa-session-seal-child--save inv)
+       (test-niwa-session-seal-child--compact-pending session inv)
+       (niwa-test--with-captured-diagnostics nil
+         (should (niwa-session-publication-retry session)))
+       (should-not niwa-selection-sealed)
+       (should (string-search "Zusammenfassung" (test-niwa-session-seal-child--published session inv)))
+       (should-not (string-search "Antwort 5" (test-niwa-session-seal-child--published session inv)))
+       (should (string-search "Zusammenfassung" (format "%S" (take 2 (test-niwa-session-seal-child--request inv)))))
+       (test-niwa-session-seal-child--turns child 6 7)
+       (test-niwa-session-seal-child--save inv)
+       (should (string-search "Antwort 6" (test-niwa-session-seal-child--published session inv))))))
+  :doc "abandoning a pending compaction restores the sealed tail and keeps later turns"
+  (test-niwa-session-seal-child--with-agent
+   (lambda (session _parent child inv)
+     (test-niwa-session-seal-child--register session inv)
+     (with-current-buffer child
+       (should (niwa-session-seal-child inv))
+       (let ((frame niwa-selection-sealed) (tail (buffer-string)))
+         (test-niwa-session-seal-child--compact-pending session inv)
+         (test-niwa-session-seal-child--turns child 4 5)
+         (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+           (niwa-test--with-captured-diagnostics nil
+             (should (niwa-session-publication-abandon session))))
+         (should (eq frame niwa-selection-sealed))
+         (should (niwa-session-seal--same-text-p tail (substring (buffer-string) 0 (length tail))))
+         (should (string-prefix-p "Frage 4" (substring (buffer-string) (length tail))))
+         (test-niwa-session-seal-child--save inv)
+         (should (string-search "Antwort 4" (test-niwa-session-seal-child--published session inv)))
+         (should (test-niwa-session-seal-child--request inv))
+         (test-niwa-session-seal-child--compact inv)
+         (should-not niwa-selection-sealed)))))
+  :doc "an unpublished archive file neither advances the epoch nor gets lost"
+  (test-niwa-session-seal-child--with-agent
+   (lambda (session _parent child inv)
+     (with-current-buffer child
+       (should (niwa-session-seal-child inv))
+       (let ((archive (expand-file-name
+                       (concat (string-remove-suffix ".chat.org" (test-niwa-session-seal-child--path inv))
+                               ".compact-0001.chat.org")
+                       (niwa-session-save-path session))))
+         (write-region "Verwaist — ü" nil archive nil 'silent)
+         (should (equal archive (test-niwa-session-seal-child--compact inv)))
+         (should (cl-some (lambda (file)
+                            (with-temp-buffer (insert-file-contents file)
+                                              (equal "Verwaist — ü" (buffer-string))))
+                          (directory-files (file-name-directory archive) t "\\.compact-0001")))
+         (test-niwa-session-seal-child--turns child 20 24)
+         (test-niwa-session-seal-child--save inv)
+         (should (equal (niwa-session-seal-child inv)
+                        (test-niwa-session-seal-child--name inv 2 1))))))))
 
 ;; `niwa-view'
 (require 'niwa-view)
