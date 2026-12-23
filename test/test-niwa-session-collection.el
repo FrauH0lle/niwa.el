@@ -528,17 +528,23 @@
         (should (= 4 before))
         (niwa-session-collection-schedule session)
         (let ((job (gethash session niwa-session-collection--jobs)))
-          (while (gethash session niwa-session-collection--jobs)
-            ;; Publish between steps in every phase, deletion included.
-            (when (zerop (% steps 3))
-              (when (plist-get (plist-get job :plan) :operations)
-                (cl-incf deletion-publications))
-              (insert (format "Published during collection %d\n" (cl-incf publications)))
-              (niwa-session-artifacts-save session buffer))
-            (unless (plist-get job :pending)
-              (niwa-session-collection--step session job))
-            (accept-process-output nil 0.01)
-            (should (< (cl-incf steps) 600))))
+          (while (eq job (gethash session niwa-session-collection--jobs))
+            (if (plist-get job :pending)
+                (accept-process-output nil 0.01)
+              ;; Publish between steps in every phase, deletion included.
+              ;; Counting polls instead would publish faster than a slow
+              ;; program reads the manifests each publication adds.
+              (when (or (zerop (% steps 3))
+                        ;; Program timing must not decide whether a
+                        ;; publication meets planned deletions.
+                        (and (zerop deletion-publications)
+                             (plist-get (plist-get job :plan) :operations)))
+                (when (plist-get (plist-get job :plan) :operations)
+                  (cl-incf deletion-publications))
+                (insert (format "Published during collection %d\n" (cl-incf publications)))
+                (niwa-session-artifacts-save session buffer))
+              (niwa-session-collection--step session job)
+              (should (< (cl-incf steps) 200)))))
         (should (> deletion-publications 0))
         (should (< (length (niwa-session-publication--generation-names directory))
                    (+ before publications))))
