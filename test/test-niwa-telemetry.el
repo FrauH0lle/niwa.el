@@ -1807,6 +1807,7 @@
          (session (test-niwa-telemetry--session root))
          (log-buffer (get-buffer-create gptel--log-buffer-name))
          (view-buffer (get-buffer-create niwa-view-render-debug-buffer-name))
+         (raw (unibyte-string #xff #x80))
          (gptel-log-level 'info)
          (niwa-view-render-debug nil)
          (niwa-telemetry--profiler-session nil)
@@ -1872,10 +1873,13 @@
                "  \"gptel\": \"response body\",\n"
                "  \"timestamp\": \"test\"\n"
                "}\n"
-               "header = \"Authorization: response-auth-preserved\""))
+               "header = \"Authorization: response-auth-preserved\"\n" raw))
             (with-current-buffer view-buffer
-              (insert "captured view trace"))
-            (niwa-session-debug)
+              (insert "captured view trace \u03bb" raw))
+            (let ((noninteractive nil) (coding-system-for-write nil))
+              (cl-letf (((symbol-function 'select-safe-coding-system-interactively)
+                         (lambda (&rest _) (ert-fail "Unexpected encoding prompt"))))
+                (niwa-session-debug)))
             (should stopped)
             (should (eq 'info gptel-log-level))
             (should-not niwa-view-render-debug)
@@ -1893,8 +1897,10 @@
               (should (= #o600 (logand #o777 (file-modes gptel-file))))
               (should (= #o600 (logand #o777 (file-modes view-file))))
               (with-temp-buffer
-                (insert-file-contents gptel-file)
+                (set-buffer-multibyte nil)
+                (insert-file-contents-literally gptel-file)
                 (let ((contents (buffer-string)))
+                  (should (string-suffix-p raw contents))
                   (dolist (secret
                            '("auth-secret" "account-secret" "session-secret"
                              "config-auth-secret" "config-account-secret"
@@ -1927,8 +1933,10 @@
                            "header = \"Authorization: response-auth-preserved\""
                            contents))))
               (with-temp-buffer
-                (insert-file-contents view-file)
-                (should (equal "captured view trace" (buffer-string)))))
+                (set-buffer-multibyte nil)
+                (insert-file-contents-literally view-file)
+                (should (equal (concat (encode-coding-string "captured view trace \u03bb" 'utf-8-unix) raw)
+                               (buffer-string)))))
             (setq stopped nil)
             (niwa-session-debug)
             (kill-buffer
