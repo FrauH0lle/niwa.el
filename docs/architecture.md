@@ -983,7 +983,10 @@ The workspace cleanup opportunity, throttled to once an hour, also collects
 generated clipboard/guest PNGs and review packages older than seven days, up to
 100 deletions per run. Completed root turns offer it, and on local Linux
 workspaces the idle maintenance timer offers it while a root session is open,
-so it runs hourly while Emacs is idle. A complete
+so it runs hourly while Emacs is idle. Further batches of a forced journal
+cleanup do not repeat it. On local Linux workspaces the search runs in the
+background, and files changed since it began are searched again before a
+deletion. A complete
 target-side ripgrep search of `.niwa/` retains files mentioned in saved
 conversations, historical publication snapshots, input history, memory, journal,
 and other retained state. The artifact and diagnostics directories themselves

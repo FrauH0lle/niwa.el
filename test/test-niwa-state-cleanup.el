@@ -203,5 +203,60 @@
           (should-not (file-exists-p path)))
       (delete-directory root t))))
 
+;; `accept-process-output' delivers the sentinel, which finishes at once when
+;; the transport is idle.
+(defun test-niwa-state-cleanup--finish (process)
+  "Wait for background search PROCESS and its deletions."
+  (should (processp process))
+  (let ((buffer (process-buffer process)) (deadline (+ (float-time) 15)))
+    (while (and (buffer-live-p buffer) (< (float-time) deadline))
+      (accept-process-output nil .01))
+    (should-not (buffer-live-p buffer))))
+
+(niwa-deftest niwa-state-cleanup-start (:quiet t)
+  (let* ((root (make-temp-file "niwa-state-cleanup-" t))
+         (workspace (niwa-workspace--create :root root))
+         (data (file-name-concat root ".niwa"))
+         (directory (file-name-concat data "state/review-packages"))
+         (paths (mapcar (lambda (name) (file-name-concat directory name))
+                        '("review-orphan.md" "review-kept.md" "review-late.md"))))
+    (unwind-protect
+        (progn
+          (should-not (niwa-state-cleanup-start workspace))
+          (make-directory directory t)
+          (dolist (path paths)
+            (write-region "payload" nil path nil 'silent)
+            (set-file-times path (seconds-to-time (- (float-time) (* 8 86400)))))
+          (write-region "review-kept.md" nil (file-name-concat data "saved") nil 'silent)
+          ;; A failed search keeps everything.
+          (cl-letf (((symbol-function 'niwa-state-cleanup--search-command)
+                     (lambda (_) (list "sh" "-c" "exit 2"))))
+            (test-niwa-state-cleanup--finish (niwa-state-cleanup-start workspace)))
+          (should (cl-every #'file-exists-p paths))
+          ;; The search misses a reference that is saved while it runs.
+          (let ((found (symbol-function 'niwa-state-cleanup--found)) written)
+            (cl-letf (((symbol-function 'niwa-state-cleanup--found)
+                       (lambda (status output)
+                         (unless written
+                           (setq written t)
+                           (should-not (string-search "review-late.md" output))
+                           (write-region "review-late.md" nil (file-name-concat data "late") nil 'silent))
+                         (funcall found status output))))
+              (test-niwa-state-cleanup--finish (niwa-state-cleanup-start workspace))))
+          (should (equal '(nil t t) (mapcar #'file-exists-p paths)))
+          ;; Without a late reference, a changed file does not keep it.
+          (write-region "nothing" nil (file-name-concat data "late") nil 'silent)
+          (test-niwa-state-cleanup--finish (niwa-state-cleanup-start workspace))
+          (should (equal '(nil t nil) (mapcar #'file-exists-p paths))))
+      (delete-directory root t))))
+
+(niwa-deftest niwa-state-cleanup-due-p ()
+  (let ((workspace (niwa-workspace--create :root "/tmp/niwa-due"))
+        (niwa-state-cleanup--admitted (make-hash-table :test #'equal)))
+    (should (niwa-state-cleanup-due-p workspace))
+    (should-not (niwa-state-cleanup-due-p workspace))
+    (puthash "/tmp/niwa-due" (- (float-time) 3601) niwa-state-cleanup--admitted)
+    (should (niwa-state-cleanup-due-p workspace))))
+
 (provide 'test-niwa-state-cleanup)
 ;;; test-niwa-state-cleanup.el ends here

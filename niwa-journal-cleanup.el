@@ -34,7 +34,11 @@
 
 ;; `niwa-state-cleanup'
 (declare-function niwa-state-cleanup "niwa-state-cleanup" (workspace))
+(declare-function niwa-state-cleanup-due-p "niwa-state-cleanup" (workspace))
+(declare-function niwa-state-cleanup-start "niwa-state-cleanup" (workspace))
 (autoload 'niwa-state-cleanup "niwa-state-cleanup")
+(autoload 'niwa-state-cleanup-due-p "niwa-state-cleanup")
+(autoload 'niwa-state-cleanup-start "niwa-state-cleanup")
 
 ;; `niwa-utilities'
 (autoload 'niwa-diagnostic-message "niwa-utilities")
@@ -341,7 +345,8 @@ error in the editor, ends with nil."
              (or force (null (niwa-workspace-journal-cleanup-at workspace))
                  (>= (- (float-time) (niwa-workspace-journal-cleanup-at workspace)) 3600)))
     (setf (niwa-workspace-journal-cleanup-at workspace) (float-time))
-    (unless niwa-journal-cleanup--journal-only (niwa-state-cleanup workspace))
+    (when (and (not niwa-journal-cleanup--journal-only) (niwa-state-cleanup-due-p workspace))
+      (niwa-state-cleanup workspace))
     (iter-yield nil)
     (condition-case err
         (let* ((root (niwa-journal-store-directory (niwa-workspace-root workspace)))
@@ -528,7 +533,8 @@ coalesce; a forced request received during cleanup runs after that batch."
                                                     (niwa-workspace-journal-cleanup-at workspace)
                                                     (< (- (float-time) (niwa-workspace-journal-cleanup-at workspace)) 3600))
                                                (finish)
-                                             (niwa-state-cleanup workspace)
+                                             (when (niwa-state-cleanup-due-p workspace)
+                                               (niwa-state-cleanup-start workspace))
                                              (setq worker
                                                    (niwa-journal-worker-start
                                                     workspace 'cleanup
