@@ -180,6 +180,15 @@ def select_files(patterns):
     return sorted(files)
 
 
+def shard_files(files, shard):
+    """Return the files of SHARD, a (NUMBER, COUNT) pair counted from one.
+
+    Dealing the sorted files round-robin spreads neighbours, which tend to
+    share expensive fixtures, and needs no timing history on a CI runner."""
+    number, count = shard
+    return files[number - 1::count]
+
+
 def read_replay(path):
     """Read a saved worker assignment, retaining file and case order exactly."""
     request = json.loads(path.read_text())
@@ -214,6 +223,15 @@ def main():
                         help='fast tier: test files for changes since the merge base with '
                              'REV (default NIWA_AFFECTED_BASE, then worktree pin or master), including '
                              'uncommitted and untracked files')
+
+    def shard_type(text):
+        match = re.fullmatch(r'([1-9][0-9]*)/([1-9][0-9]*)', text)
+        if not match or int(match[1]) > int(match[2]):
+            raise argparse.ArgumentTypeError(f'SHARD must be K/N with 1 <= K <= N: {text!r}')
+        return int(match[1]), int(match[2])
+
+    parser.add_argument('--shard', type=shard_type, metavar='K/N',
+                        help='run only the Kth of N disjoint parts of the selected files')
     lane = parser.add_mutually_exclusive_group()
     lane.add_argument('--fresh-files', action='store_true',
                       help='run each selected file in its own fresh Emacs')
@@ -242,6 +260,8 @@ def main():
         parser.error('--replay uses its saved file roster; do not pass files')
     if args.affected is not None and (args.files or args.replay):
         parser.error('--affected selects its own files; do not pass files or --replay')
+    if args.shard and args.replay:
+        parser.error('--replay uses its saved file roster; do not pass --shard')
     try:
         replay = read_replay(args.replay) if args.replay else None
         if args.affected is not None:
@@ -266,6 +286,10 @@ def main():
             files = replay['files'] if replay else select_files(args.files)
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
+    if args.shard:
+        files = shard_files(files, args.shard)
+        if not files:
+            parser.error('--shard selects no files; use fewer shards')
     complete = set(files) == set(select_files([]))
     # Provisioned acceptance cases share target roots; keep their run serial.
     if any(value and key.startswith(('NIWA_TEST_SSH_', 'NIWA_TEST_PODMAN_',

@@ -12,7 +12,7 @@ The GitHub workflow checks also require Bash and `jq`.
 The thumbnail tests use ImageMagick 7 (`magick`) and, for tests that
 construct Emacs image descriptors, an Emacs build with PNG support. CI
 installs ImageMagick in both ERT lanes and requires PNG support in the
-fresh-file lane. The partitioned lane compiles the package with no-X Emacs.
+fresh-file lane. The `check` job compiles the package with no-X Emacs.
 
 Eask dependency installs can get stale.
 Run `npx @emacs-eask/cli upgrade PACKAGE` to update. For example:
@@ -156,7 +156,8 @@ Choose the check by what happens next, not by how large the change looks.
 | While iterating on a change | `python3 test/run_tests.py FILES` | the named files |
 | Every commit (hook) | `eask run script check -- --no-tests` | none: standards and compilation |
 | Once before merging a branch into `master` | `eask run script check -- --affected` | the affected tier for the whole branch |
-| Every push and pull request (CI) | `eask run script check` and `eask run script test -- --fresh-files`, as parallel jobs | full suite and fresh-file lane |
+| Every push and pull request (CI) | `eask run script check -- --no-tests` and `eask run script test -- --fresh-files`, the latter split over five jobs | full suite, one Emacs per file |
+| Every night on `master` (CI) | `eask run script test`, split over five jobs | full suite, partitioned |
 | After only rewording a checked commit's message | `python3 scripts/check-standards.py` | none: standards and commit messages |
 
 - Do not run the full suite or fresh-file lane locally as a routine step, even
@@ -452,8 +453,18 @@ than one worker fall from 2,151 to 14.
 `--fresh-files` instead starts a separate Emacs for every selected file, with
 `--jobs` limiting concurrent files. It discovers and runs each file's cases in
 that same process; unrelated files cannot supply missing imports or initialize
-fixtures for it. CI enforces this as a separate parallel matrix job, alongside
-the ordinary strict compilation/partitioned-suite job.
+fixtures for it. CI runs this lane on every push. The partitioned lane, where
+one case can break a later one in the same Emacs, runs nightly on `master` and
+in the affected tier before each merge. Start it on demand with
+`gh workflow run test.yml -f partitioned=true`.
+
+`--shard K/N` runs only the Kth of N disjoint parts of the selected files. CI
+splits either lane over five runners this way; strict compilation, packaging and
+the Python checks run once, in the `check` job. The required checks
+`test (partitioned, ...)` and `test (fresh-files, ...)` keep their names for
+branch protection, but both report the same thing: the `check` job and every
+shard of the lane that ran passed. A shard loads only its own files, so it
+cannot notice a deftest name that two shards share.
 
 All ERT processes disable package archives in the Eask startup hook, after
 installed dependencies are activated and before Eask initializes package

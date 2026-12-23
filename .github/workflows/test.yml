@@ -3,22 +3,34 @@ name: CI
 on:
   push:
   pull_request:
+  # The nightly run uses the partitioned lane instead of the fresh-file lane.
+  schedule:
+  - cron: '17 2 * * *'
   workflow_dispatch:
+    inputs:
+      partitioned:
+        description: Run the nightly partitioned lane instead of the fresh-file lane
+        type: boolean
+        default: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A push must not cancel the nightly lane, nor the reverse.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.partitioned) && 'partitioned' || 'fresh-files' }}
   cancel-in-progress: true
 
 jobs:
-  test:
+  test-shard:
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.experimental }}
-    # Hosted tests have taken 38 minutes; leave room for setup and packaging.
-    timeout-minutes: 60
+    # Each lane needs about 50 runner-minutes of tests, split over its shards.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        test-lane: [partitioned, fresh-files]
+        test-lane:
+        - ${{ (github.event_name == 'schedule' || inputs.partitioned) && 'partitioned' || 'fresh-files' }}
+        # Keep the N in both `--shard K/N' arguments below equal to this count.
+        shard: [1, 2, 3, 4, 5]
         # niwa is Linux-only: portable session storage needs procfs, GNU
         # stat, and bash, and refuses every other host outright. A macOS or
         # Windows job measures nothing the product claims to support.
@@ -26,7 +38,13 @@ jobs:
         emacs-version:
           - &emacs-version '31.1'
         experimental: [false]
-        # include:
+        include:
+        # Compilation, packaging and the Python checks; no ERT cases.
+        - test-lane: check
+          shard: 1
+          os: ubuntu-latest
+          emacs-version: *emacs-version
+          experimental: false
         # - os: ubuntu-latest
         #   emacs-version: snapshot
         #   experimental: true
@@ -113,6 +131,7 @@ jobs:
           "(kill-emacs (if (treesit-language-available-p 'bash) 0 1))"
 
     - name: Check test infrastructure
+      if: matrix.test-lane == 'check'
       run: |
         python3 test/test_run_tests.py
         python3 test/test_dependabot_auto_merge.py
@@ -122,36 +141,58 @@ jobs:
         python3 -m unittest test/test_skill_packaging.py
 
     - name: Check execution spool worker
+      if: matrix.test-lane == 'check'
       run: python3 -m unittest test/test_execution_spool.py
 
     - name: Check forge connectors
+      if: matrix.test-lane == 'check'
       run: |
         python3 -B -m unittest discover -s connectors/github/tests
         python3 -B -m unittest discover -s connectors/gitlab/tests
 
-    - name: Check compilation and tests
+    - name: Check compilation
+      if: matrix.test-lane == 'check'
+      run: eask run script check -- --no-tests
+
+    - name: Check tests
       if: matrix.test-lane == 'partitioned'
-      run: eask run script check
+      run: eask run script test -- --shard ${{ matrix.shard }}/5
 
     - name: Check fresh-file test isolation
       if: matrix.test-lane == 'fresh-files'
-      run: eask run script test -- --fresh-files
+      run: eask run script test -- --fresh-files --shard ${{ matrix.shard }}/5
 
     - name: Upload test reports
-      if: always()
+      if: always() && matrix.test-lane != 'check'
       uses: actions/upload-artifact@v7
       with:
-        name: ert-reports-${{ matrix.os }}-${{ matrix.emacs-version }}-${{ matrix.test-lane }}
+        name: ert-reports-${{ matrix.os }}-${{ matrix.emacs-version }}-${{ matrix.test-lane }}-${{ matrix.shard }}
         path: .scratch/test-suite-performance/
         include-hidden-files: true
 
     - name: Build package
-      if: matrix.test-lane == 'partitioned'
+      if: matrix.test-lane == 'check'
       run: eask package
 
     - name: Install package
-      if: matrix.test-lane == 'partitioned'
+      if: matrix.test-lane == 'check'
       run: eask install
+
+  # Branch protection requires these two check names, whichever lane ran.  A
+  # skipped or cancelled shard must fail them, so they always run and accept
+  # only success of the check job and every shard.
+  test:
+    name: test (${{ matrix.test-lane }}, ubuntu-latest, 31.1, false)
+    needs: test-shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        test-lane: [partitioned, fresh-files]
+    steps:
+    - name: Require every test shard
+      run: test "${{ needs.test-shard.result }}" = success
 
   remote-transport:
     runs-on: ubuntu-latest

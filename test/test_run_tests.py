@@ -247,6 +247,22 @@ else:
             with self.subTest(pattern=pattern), self.assertRaises(ValueError):
                 run_tests.select_files([pattern])
 
+    def test_shards_cover_every_file_exactly_once(self):
+        files = [f'test/test-{index:02}.el' for index in range(11)]
+        parts = [run_tests.shard_files(files, (number, 4)) for number in range(1, 5)]
+        self.assertEqual(files, sorted(sum(parts, [])))
+        self.assertLessEqual(max(map(len, parts)) - min(map(len, parts)), 1)
+
+    def test_shard_rejects_invalid_parts_and_replay(self):
+        for arguments in (['--shard', '0/2'], ['--shard', '3/2'], ['--shard', '2'],
+                          ['--shard', '1/2', '--replay', 'missing.json'],
+                          ['--shard', '2/2', 'test/test-niwa.el']):
+            with self.subTest(arguments=arguments):
+                result = subprocess.run([sys.executable, run_tests.__file__, *arguments],
+                                        capture_output=True, text=True)
+                self.assertEqual(2, result.returncode)
+                self.assertIn('shard', result.stderr.lower())
+
     def test_replay_keeps_order_and_validates_saved_roster(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'partition.json'
