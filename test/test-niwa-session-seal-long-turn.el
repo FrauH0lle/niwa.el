@@ -516,6 +516,8 @@ REQUESTS lists what the model received."
   "Assert that SCENARIO on ENGINE reads alike uncut and with sealing saves."
   (cl-flet ((readings (seal)
               (let ((niwa-session-seal-threshold (if seal 10 most-positive-fixnum))
+                    ;; Scenarios fit this to their child's window.
+                    (niwa-compact-evidence-tail-budget niwa-compact-evidence-tail-budget)
                     (niwa-journal-enabled nil) (niwa-gptel-stream-bridge-insert-batch-delay 0) (niwa-session-seal--cache nil) (ids 0))
                 (cl-letf* (((default-value 'niwa-compaction) t)
                            ((symbol-function 'niwa-meter-pricing-prepare) #'ignore)
