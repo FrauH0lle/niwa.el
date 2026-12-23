@@ -142,7 +142,21 @@
            (path (file-name-concat (niwa-journal-store-state-directory (niwa-journal-store-directory root))
                                    "passes" id "accepted.eld")))
       (write-region " " nil path t 'silent)
-      (should-error (capture)))))
+      (should-error (capture))))
+  :doc "a published pass without any local state is skipped, but a damaged one still signals"
+  (progn
+    (note "old.md" 0)
+    (let* ((accepted (accept (capture)))
+           (id (plist-get (plist-get accepted :prepared) :id))
+           (entries (list (list :kind 'consolidation :pass-id id)))
+           (pass (file-name-concat (niwa-journal-store-state-directory (niwa-journal-store-directory root))
+                                   "passes" id)))
+      (should (= 1 (length (niwa-memory-notes-passes workspace entries))))
+      (delete-file (file-name-concat pass "prepared.eld"))
+      (should-error (niwa-memory-notes-passes workspace entries))
+      (delete-directory pass t)
+      (should-not (niwa-memory-notes-passes workspace entries))
+      (should (equal '("old.md") (files (capture)))))))
 
 (niwa-deftest niwa-memory-notes-in-use
     (:vars* ((root (file-name-as-directory (file-truename (make-temp-file "niwa-in-use-" t))))

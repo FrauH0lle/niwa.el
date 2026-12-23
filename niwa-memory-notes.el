@@ -470,24 +470,25 @@ after all I/O.  Nil grants no write authority."
 (defun niwa-memory-notes-passes (workspace entries)
   "Return accepted, unretired consolidation bundles in WORKSPACE.
 ENTRIES is one public journal observation.  Accepted private bundles that
-have not been published are included.  Unreadable accepted state signals."
+have not been published are included.  Unreadable accepted state signals.
+Skip a published pass without a private directory: a journal can reach a
+checkout that never held its machine-local state, which leaves nothing to
+decide or apply."
   (let* ((root (niwa-workspace-root workspace))
-         (ids (delete-dups
-               (append
-                (mapcar (lambda (entry) (plist-get entry :pass-id))
-                        (seq-filter (lambda (entry) (eq (plist-get entry :kind) 'consolidation)) entries))
-                (mapcar (lambda (directory) (file-name-nondirectory (directory-file-name directory)))
-                        (seq-filter
-                         (lambda (directory)
-                           (niwa-session-control-fs-path-exists-p (file-name-concat directory "accepted.eld")))
-                         (niwa-session-control-fs-list-directory
-                          (file-name-concat (niwa-journal-store-state-directory (niwa-journal-store-directory root))
-                                            "passes")
-                          niwa-journal-store-id-regexp))))))
+         (directories
+          (niwa-session-control-fs-list-directory
+           (file-name-concat (niwa-journal-store-state-directory (niwa-journal-store-directory root))
+                             "passes")
+           niwa-journal-store-id-regexp))
+         (published (mapcar (lambda (entry) (plist-get entry :pass-id))
+                            (seq-filter (lambda (entry) (eq (plist-get entry :kind) 'consolidation)) entries)))
          bundles)
-    (dolist (id ids (nreverse bundles))
-      (unless (niwa-journal-cleanup-pass-retired-p root id)
-        (when-let* ((accepted (niwa-memory-store-accepted workspace id)))
+    (dolist (directory directories (nreverse bundles))
+      (let ((id (file-name-nondirectory (directory-file-name directory))))
+        (when-let* (((or (member id published)
+                         (niwa-session-control-fs-path-exists-p (file-name-concat directory "accepted.eld"))))
+                    ((not (niwa-journal-cleanup-pass-retired-p root id)))
+                    (accepted (niwa-memory-store-accepted workspace id)))
           (push accepted bundles))))))
 
 (defun niwa-memory-notes--history (workspace entries &optional paths)
