@@ -760,7 +760,7 @@ start of the next epoch, which begins unsealed; the old parts stay with their
 epoch. While that batch is pending the child keeps the compacted transcript;
 abandoning it restores the sealed tail before any later turns. Published
 archives alone number the epochs, and the archive takes the live epoch's number;
-a file left there by an abandoned batch is replaced by the published one. Reopening a child, its history projection, archived-epoch reads, the
+a file left there by an abandoned batch is overwritten. Reopening a child, its history projection, archived-epoch reads, the
 agent view, Fork and Rewind read parts with the tail. Rewind keeps a
 surviving child's archives, parts and indexes, and drops those of a pruned
 child. That includes an unsealed child's archives: they hold its earlier
