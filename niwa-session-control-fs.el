@@ -963,6 +963,7 @@ See `niwa-session-control-fs--insert-program-request'."
 (defconst niwa-session-control-fs--pipe-bootstrap
   (concat "IFS= read -r -d '' script || exit 70; "
           "IFS= read -r -d '' size && [[ $size =~ ^[0-9]+$ ]] || exit 71; "
+          "[[ -d $TMPDIR && -w $TMPDIR ]] || unset TMPDIR; "
           "request=$(mktemp) || exit 71; "
           "exec 8<\"$request\" 9>\"$request\" || exit 71; "
           "rm -f -- \"$request\" || exit 71; "
@@ -978,6 +979,9 @@ the request that follows remains unread for the script.  Stderr is discarded
 as on the request-file carrier -- the script ships its diagnostics in its own
 record -- and because the wait never drains a separate stderr pipe, which a
 chatty target could otherwise fill until it blocks.
+
+TRAMP exports locally changed variables to a direct-async process, so a
+`TMPDIR' that names no writable directory on the target is dropped.
 
 Stage the request in an unlinked file before taking locks or running any
 operation.  The marker after the counted bytes distinguishes a complete

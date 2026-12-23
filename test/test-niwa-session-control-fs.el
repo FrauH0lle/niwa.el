@@ -2149,6 +2149,23 @@ streams over stdin."
             (should (equal binary (buffer-string)))))
       (delete-directory root t)))
 
+  :doc "a TMPDIR that only exists on the client does not break the pipe"
+  ;; A direct TRAMP process exports locally changed variables to the target.
+  (let* ((root (make-temp-file "niwa-control-pipe-tmpdir-" t))
+         (path (file-name-concat root "record"))
+         (content (make-string 32768 ?x))
+         (niwa-session-control-fs--stage-local nil)
+         (process-environment
+          (cons (concat "TMPDIR=" (file-name-concat root "absent"))
+                process-environment)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa-session-control-fs--pipe-capable-p)
+                   (lambda (_) t)))
+          (niwa-session-control-fs-run-program
+           (list (list :op 'write :path path :content content)))
+          (should (equal content (niwa-session-control-fs-read-file path))))
+      (delete-directory root t)))
+
   :doc "a pipe cut during the second write cannot commit the first"
   (let* ((root (make-temp-file "niwa-control-cut-pipe-" t))
          (first (file-name-concat root "first"))
