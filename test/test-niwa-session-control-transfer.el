@@ -58,6 +58,7 @@
     (unwind-protect
         (progn
           (with-current-buffer buffer
+            (setq-local niwa-selection-sealed (niwa-sealed-frame-create :base 42))
             (put-text-property 4 7 'niwa-test-property t)
             (goto-char 6)
             (narrow-to-region 2 9)
@@ -83,6 +84,7 @@
              (niwa-session-control-transfer--install-staged-segment
               buffer staging))
             (with-current-buffer buffer
+              (should (= 42 (niwa-sealed-frame-base niwa-selection-sealed)))
               (should (equal file-name buffer-file-name))
               (should (equal file-truename buffer-file-truename))
               (should (equal directory default-directory))
@@ -457,6 +459,7 @@
                 default-directory root
                 niwa--workspace workspace)
           (setq-local niwa--session session)
+          (setq-local niwa-selection-sealed (niwa-sealed-frame-create :base 42))
           (insert "old transcript")
           (set-buffer-modified-p nil)
           (set-visited-file-modtime)
@@ -550,6 +553,7 @@
             (should-error (niwa-claude-code-history-assert-current
                            (cdar native-history))
                           :type 'user-error)
+            (should-not niwa-selection-sealed)
             (should (= 9 (niwa-session-turn-count session)))
             (should (= 2 (niwa-session-current-segment session)))
             (should (equal "new transcript" (buffer-string)))

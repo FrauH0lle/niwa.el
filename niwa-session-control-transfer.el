@@ -219,6 +219,7 @@
                   "niwa-structs" (cl-x) t)
 (defvar niwa--current-request)
 (defvar niwa--session)
+(defvar niwa-selection-sealed)
 (defvar niwa-session--read-only-mode)
 
 ;; `niwa-transcript-restore'
@@ -596,6 +597,7 @@ owner's side repoints the visited file here too."
     (buffer staging-buffer)
   "Install STAGING-BUFFER into BUFFER, restoring BUFFER if a hook fails."
   (let ((original (generate-new-buffer " *niwa-transfer-original*"))
+        (frame (buffer-local-value 'niwa-selection-sealed buffer))
         (file-name (buffer-local-value 'buffer-file-name buffer))
         (file-truename (buffer-local-value 'buffer-file-truename buffer))
         (directory (buffer-local-value 'default-directory buffer))
@@ -619,6 +621,8 @@ owner's side repoints the visited file here too."
                 (save-restriction
                   (widen)
                   (let ((inhibit-read-only t))
+                    (setq-local niwa-selection-sealed
+                                (buffer-local-value 'niwa-selection-sealed staging-buffer))
                     (setq buffer-file-name
                           (buffer-local-value
                            'buffer-file-name staging-buffer)
@@ -639,6 +643,7 @@ owner's side repoints the visited file here too."
                  (widen)
                  (let ((inhibit-modification-hooks t)
                        (inhibit-read-only t))
+                   (setq-local niwa-selection-sealed frame)
                    (setq buffer-file-name file-name
                          buffer-file-truename file-truename
                          default-directory directory

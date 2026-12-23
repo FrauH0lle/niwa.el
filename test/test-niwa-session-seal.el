@@ -438,6 +438,25 @@ Return the prompt index of the uncut transcript."
       (should (= 4 (length (niwa-selection-sealed-parts))))
       (should (equal '(1 1 1 1) reads)))))
 
+(require 'niwa-session-control-transfer)
+
+(niwa-deftest niwa-session-seal-follow ()
+  ,test
+  (test)
+  :doc "following a sealed publication installs the frame with the new tail"
+  (test-niwa-session-seal--with-session
+    (let ((reader (copy-niwa-session session))
+          (uncut (niwa-session-seal--projection nil)))
+      (should (niwa-session-seal-turn session buf))
+      (let ((base (niwa-selection-base)))
+        (with-temp-buffer
+          (niwa--transcript-org-mode)
+          (setq-local niwa--session reader buffer-read-only t)
+          (should (niwa-session-control-transfer--follow-published reader (current-buffer) t))
+          (should (= base (niwa-selection-base)))
+          (should (string-search "Frage 0" (niwa-session-seal--projection nil)))
+          (should (equal uncut (niwa-session-seal--projection nil))))))))
+
 (niwa-deftest niwa-session-seal-reopen ()
   ,test
   (test)
