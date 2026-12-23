@@ -157,7 +157,7 @@ profile file larger and cost a little more per sample."
     :buffers :cache-identity :cache-write-tokens :cached-tokens :call-id :call-source :calls :candidate-count :capture-id
     :captured-goal-id
     :chosen-active-context-tokens :chosen-source :chunk-bytes
-    :command-class :command-hash :command-name :context :context-chars :cpu-ms
+    :command-class :command-hash :command-name :consecutive :context :context-chars :cpu-ms
     :context-deduplicated :continuation :conversation-scope :covered-count
     :cumulative-usage :cumulative-usage-tokens :delay-ms :dequeue-goal-id
     :deleted-directory-count :deleted-file-count

@@ -329,6 +329,15 @@
     (niwa-session-seal-settled session buf)
     (should (equal "segment-0001.p0001.sealed.org"
                    (niwa-sealed-part-logical (car (niwa-selection-sealed-parts))))))
+  :doc "a chat too short to seal is reported only when that repeats"
+  (test-niwa-session-seal--with-session
+    (let (messages)
+      (cl-letf (((symbol-function 'niwa-diagnostic-message)
+                 (lambda (_scope format &rest args) (push (apply #'format format args) messages))))
+        (niwa-session-seal--skip session niwa-session-seal--no-turn)
+        (should-not messages)
+        (dotimes (_ 2) (niwa-session-seal--skip session niwa-session-seal--no-turn))
+        (should (= 1 (length messages))))))
   :doc "a sealing error is recorded without reaching the turn"
   (test-niwa-session-seal--with-session
     (test-niwa-session-seal--turns buf 4 5)

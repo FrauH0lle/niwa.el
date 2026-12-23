@@ -690,7 +690,7 @@ from their parts on demand; see [ADR 0119](adr/0119-keep-views-reconstructable-a
 demand into a cache bounded at 8 MiB of decoded text. A seal that would change the
 tail's sources or model projection is skipped and recorded as
 `transcript-seal-skipped` telemetry; a new reason appears once in the
-diagnostics, and the next save that may seal tries again.
+diagnostics (a chat too short to seal only when that repeats), and the next save that may seal tries again.
 After a seal the view redraws once and keeps every window on the same text;
 a cold reopen renders the sealed segment exactly like the uncut transcript.
 Readers of an archived root segment, such as shared-item history, delivered-question checks and

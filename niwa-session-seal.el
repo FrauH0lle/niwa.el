@@ -460,6 +460,9 @@ proportion to the tail it leaves.")
 (defconst niwa-session-seal--live-bytes (* 128 1024)
   "Encoded bytes that a cut inside a child's turn leaves live, if it can.")
 
+(defconst niwa-session-seal--no-turn "no settled turn precedes the preserved tail"
+  "Skip reason while a chat is too short to hold anything but its tail.")
+
 (defvar-local niwa-session-seal--skipped nil
   "Consecutive skipped seals as (COUNT . REASONS-ALREADY-REPORTED).")
 
@@ -483,11 +486,13 @@ compacted transcript and :settle a function to call with nil after restoring.")
 (defun niwa-session-seal--skip (session reason)
   "Record that SESSION's current buffer kept its prefix for REASON; return nil.
 Every skip reaches telemetry with its run length, and each new reason is
-reported once, so a seal that never succeeds cannot stay silent."
+reported once, so a seal that never succeeds cannot stay silent.  A short
+chat with large turns is normal, so that reason waits for a second skip."
   (let ((count (1+ (or (car niwa-session-seal--skipped) 0)))
         (reported (cdr niwa-session-seal--skipped)))
     (niwa-telemetry-record session 'transcript-seal-skipped :reason reason :consecutive count)
-    (unless (member reason reported)
+    (unless (or (member reason reported)
+                (and (= count 1) (equal reason niwa-session-seal--no-turn)))
       (push reason reported)
       (niwa-diagnostic-message (niwa-diagnostic-scope session)
                                "Transcript stays unsealed (%d attempts): %s" count reason))
@@ -700,7 +705,7 @@ Prompts up to AFTER, a child's inherited copy, task and summary, are sealed."
       (setq niwa-session-seal--blocked
             (and limit (not cut) (cons (cdr limit) (copy-marker (car limit)))))
       (cond (cut) (limit niwa-session-seal--running)
-            (t "no settled turn precedes the preserved tail")))))
+            (t niwa-session-seal--no-turn)))))
 
 (defun niwa-session-seal--held-p (invocation)
   "Return non-nil while INVOCATION's running turn needs its transcript uncut.
