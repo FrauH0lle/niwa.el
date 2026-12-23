@@ -313,7 +313,8 @@ reads and writes, not output or usage totalled across retries.
 
 An edit that does not apply shows `✂ context edit not applied: <reason>`.
 A summary, failed request or unsent replacement gets no success row. On
-Claude the selection itself survives a failed replacement: a successful
+Claude the row appears with the replacement's first usage sample, before its
+reply, and stays if that reply later fails. The selection itself survives a failed replacement: a successful
 Retry of that replacement still shows the row, a later fresh conversation
 seeded from the selection does not. The row is a hidden `working-context-edit`
 audit record: it survives save and reload and is never sent to a provider.

@@ -191,7 +191,14 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
                                     (sdkAfterBatches . ,(samples "later" 400))
                                     (toolBatches . ,(vector (vector (niwa-claude-code-rollover-test--effect
                                                                      "call-new" "after")))))))
-      (send (niwa-claude-code-rollover-test--image root))
+      (let ((complete (symbol-function 'niwa-claude-code--complete-prompt)) shown)
+        (cl-letf (((symbol-function 'niwa-claude-code--complete-prompt)
+                   (lambda (&rest args)
+                     (push (length (niwa-transcript-audit-buffer-spans 'working-context-edit)) shown)
+                     (apply complete args))))
+          (send (niwa-claude-code-rollover-test--image root)))
+        ;; The row does not wait for the replacement to finish.
+        (should (equal '(1 0) shown)))
       (let ((row (plist-get (car (niwa-transcript-audit-buffer-spans 'working-context-edit)) :record)))
         (should (> (plist-get row :before-tokens) 10060))
         (should (= (plist-get row :actual-input) 90))

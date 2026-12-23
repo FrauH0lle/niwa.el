@@ -747,6 +747,14 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
     (when-let* ((audit (plist-get info :niwa-replacement-audit))
                 ((niwa-claude-code-context--input-received-p (plist-get audit :content) message)))
       (plist-put audit :acknowledged t))
+    ;; The replacement's first sample proves that Claude is answering it, and
+    ;; arrives before any reply text.  Do not wait for the end of a long turn.
+    (when-let* ((audit (plist-get info :niwa-replacement-audit))
+                ((plist-get audit :acknowledged))
+                ((not (plist-get (plist-get audit :edit) :shown)))
+                (input (niwa-claude-code-usage-input (niwa-engine-info owner) t)))
+      (plist-put (plist-get audit :row) :actual-input input)
+      (niwa-claude-code-history-show-replacement owner))
     ;; Restoration first: a continuation sends it first and may patch its state.
     (dolist (key '(:niwa-claude-restoration-pending :niwa-claude-context-pending))
       (let* ((pending (plist-get (niwa-engine-info owner) key))
