@@ -147,6 +147,7 @@
 
 ;; `niwa-view-sealed-pages'
 (autoload 'niwa-view-render-source-offset "niwa-view-sealed-pages")
+(autoload 'niwa-view-render-source-transcript "niwa-view-sealed-pages")
 
 ;; `niwa-view-segments'
 (declare-function niwa-view-segments-display-buffer
@@ -1730,7 +1731,8 @@ YIELDED-ID limits older-segment inspection to yielded executions."
            (niwa-execution-transcript-pending-render-data
             data-buf tool-use-id))
       (when (and yielded-id (buffer-live-p niwa--data-buffer)
-                 (not (eq niwa--data-buffer data-buf)))
+                 ;; A sealed part's completion is in its own segment.
+                 (not (eq niwa--data-buffer (niwa-view-render-source-transcript data-buf))))
         (when-let* ((session (buffer-local-value
                               'niwa--session niwa--data-buffer)))
           (niwa-session-artifacts-find-in-transcript

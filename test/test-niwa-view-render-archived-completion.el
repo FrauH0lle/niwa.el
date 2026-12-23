@@ -11,8 +11,10 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+(require 'niwa-session-artifacts)
 (require 'niwa-view)
 (require 'niwa-view-render)
+(require 'niwa-view-sealed-pages)
 (require 'niwa-tools)
 
 (niwa-deftest niwa-view-render/archived-completion-late-bound
@@ -104,6 +106,29 @@
   'clear
   :doc "A tool-row writer retires the batch before publishing fresh output."
   'refresh)
+
+;; A sealed part's rows read like the live tail's: a completion can only follow
+;; them in the same segment, so drawing them never reads an older one.
+(niwa-deftest niwa-view--execution-terminal-render-data/sealed-part ()
+  (niwa-view-test--with-buffers
+    (let ((part (generate-new-buffer " *sealed-part-test*"))
+          (archive (generate-new-buffer " *archived-segment-test*"))
+          searched)
+      (unwind-protect
+          (cl-letf (((symbol-function 'niwa-session-artifacts-find-in-transcript)
+                     (lambda (&rest _) (setq searched t) nil)))
+            (with-current-buffer data-buf
+              (setq-local niwa--session (niwa-session--create :name "Sealed" :current-segment 2)))
+            (with-current-buffer part
+              (setq-local niwa-view-render--sealed-tail (if ,archived archive data-buf)))
+            (with-current-buffer view-buf
+              (should-not (niwa-view--execution-terminal-render-data part "sealed" "sealed-exec")))
+            (should (eq ,archived searched)))
+        (kill-buffer part)
+        (kill-buffer archive))))
+  (archived)
+  nil
+  t)
 
 (provide 'test-niwa-view-render-archived-completion)
 ;;; test-niwa-view-render-archived-completion.el ends here
