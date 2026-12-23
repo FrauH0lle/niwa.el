@@ -13,6 +13,7 @@
           "helpers"))
 (require 'niwa-agent-control)
 (require 'niwa-agents)
+(require 'niwa-collaboration)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-persistence)
 (require 'niwa-structs)
