@@ -775,6 +775,9 @@ REQUESTS lists what the model received."
                      ('quote
                       (test-niwa-long-turn--message "Schau hier:\n* Agent Task: Beispiel\nText — ü")
                       (test-niwa-long-turn--tool "t3")
+                      ;; Claude goes on before Emacs has read its receipt for the mail.
+                      (test-niwa-long-turn--await "The mail did not arrive"
+                        (test-niwa-long-turn--tail-shows-p "Schau hier:"))
                       (test-niwa-long-turn--note
                        'answer (niwa-agent-conversation-final-response (test-niwa-long-turn--invocation)))
                       (test-niwa-long-turn--idle)
