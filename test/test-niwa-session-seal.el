@@ -557,6 +557,7 @@ Return the prompt index of the uncut transcript."
 
 ;; `niwa-journal-capture'
 (require 'niwa-journal-capture)
+(require 'niwa-prompt-index)
 (require 'niwa-journal-evidence)
 (require 'niwa-shared-conversation)
 (require 'niwa-collaboration-discussions)
@@ -821,6 +822,12 @@ session and its root buffer, with no decoded parts, as after a reopen."
           (should-not (plist-get (continued) :part))
           (should (equal uncut (evidence)))
           (should (= (plist-get (continued) :start) (niwa-session-artifacts--continuation-start buf)))
+          ;; A later save does not look for an unmoved continuation again.
+          (let ((before (copy-tree (continued))))
+            (cl-letf (((symbol-function 'niwa-session-artifacts--continuation-start)
+                       (lambda (&rest _) (error "Searched for the continuation again"))))
+              (niwa-session-artifacts-update-prompt-index session buf))
+            (should (equal before (continued))))
           (should (cl-find (plist-get (continued) :transcript-cutoff)
                            (niwa-session-artifacts-fork-point-spans buf)
                            :key (lambda (point) (plist-get point :transcript-cutoff))))))))

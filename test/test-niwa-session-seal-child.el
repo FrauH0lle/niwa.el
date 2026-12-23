@@ -851,13 +851,13 @@ SETUP is called with the child's invocation in its buffer."
                         (test-niwa-session-seal-child--artifacts session)))
          (should-not (string-search "Inherited prompt" (test-niwa-session-seal-child--published session inv))))))))
 
-(defun test-niwa-session-seal-child--compact (inv)
-  "Compact INV's transcript, keeping no turn."
-  (niwa-compact-target-call (niwa-compact-target-agent-target inv)
+(defun test-niwa-session-seal-child--compact (inv &optional plan)
+  "Compact INV's transcript, keeping no turn and archiving PLAN's executions."
+  (niwa-compact-target-call (plist-put (niwa-compact-target-agent-target inv) :execution-archive-plan plan)
                             :apply "Zusammenfassung — ü" nil nil nil))
 
-(defun test-niwa-session-seal-child--compact-pending (session inv)
-  "Compact INV, leaving only the batch that archives its tail pending in SESSION."
+(defun test-niwa-session-seal-child--compact-pending (session inv &optional plan)
+  "Compact INV with PLAN, leaving only the batch that archives its tail pending in SESSION."
   (let ((publish (symbol-function 'niwa-session-publication-publish)))
     (cl-letf (((symbol-function 'niwa-session-publication-publish)
                (lambda (session artifacts &rest args)
@@ -866,7 +866,7 @@ SETUP is called with the child's invocation in its buffer."
                      (test-niwa-session-seal-child--unpublished
                       session (lambda () (apply publish session artifacts args)))
                    (apply publish session artifacts args)))))
-      (should-error (test-niwa-session-seal-child--compact inv)
+      (should-error (test-niwa-session-seal-child--compact inv plan)
                     :type 'niwa-session-publication-pending))
     (should (niwa-session-pending-publication session))))
 
@@ -912,21 +912,44 @@ SETUP is called with the child's invocation in its buffer."
          (should (test-niwa-session-seal-child--request inv))
          (test-niwa-session-seal-child--compact inv)
          (should-not niwa-selection-sealed)))))
-  :doc "an unpublished archive file neither advances the epoch nor gets lost"
+  :doc "a compacted execution is routed to its archive once the batch lands, at once or on retry"
+  (dolist (outcome '(immediate retry abandon))
+    (test-niwa-session-seal-child--with-agent
+     (lambda (session _parent child inv)
+       (test-niwa-session-seal-child--register session inv)
+       (with-current-buffer child
+         (should (niwa-session-seal-child inv))
+         (let ((plan '(:live (("c1" :execution-id "e1" :state running)))))
+           (if (eq outcome 'immediate) (test-niwa-session-seal-child--compact inv plan)
+             (test-niwa-session-seal-child--compact-pending session inv plan)
+             (should-not (niwa-execution-transcript--archived-row-p child "c1"))
+             (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+               (niwa-test--with-captured-diagnostics nil
+                 (should (if (eq outcome 'retry) (niwa-session-publication-retry session)
+                           (niwa-session-publication-abandon session))))))
+           (should (eq (not (eq outcome 'abandon))
+                       (and (niwa-execution-transcript--archived-row-p child "c1") t))))))))
+  :doc "an unpublished archive file keeps its bytes until a published batch replaces it"
   (test-niwa-session-seal-child--with-agent
    (lambda (session _parent child inv)
+     (test-niwa-session-seal-child--register session inv)
      (with-current-buffer child
        (should (niwa-session-seal-child inv))
        (let ((archive (expand-file-name
                        (concat (string-remove-suffix ".chat.org" (test-niwa-session-seal-child--path inv))
                                ".compact-0001.chat.org")
                        (niwa-session-save-path session))))
-         (write-region "Verwaist — ü" nil archive nil 'silent)
-         (should (equal archive (test-niwa-session-seal-child--compact inv)))
-         (should (cl-some (lambda (file)
-                            (with-temp-buffer (insert-file-contents file)
-                                              (equal "Verwaist — ü" (buffer-string))))
-                          (directory-files (file-name-directory archive) t "\\.compact-0001")))
+         (cl-flet ((files () (directory-files (file-name-directory archive) nil "\\.compact-0001"))
+                   (text () (with-temp-buffer (insert-file-contents archive) (buffer-string))))
+           (write-region "Verwaist — ü" nil archive nil 'silent)
+           ;; Nothing outside the fenced batch may touch it.
+           (cl-letf (((symbol-function 'niwa-session-seal-archive-child)
+                      (lambda (&rest _) (error "Lease taken over"))))
+             (should-error (test-niwa-session-seal-child--compact inv)))
+           (should (equal "Verwaist — ü" (text)))
+           (should (equal archive (test-niwa-session-seal-child--compact inv)))
+           (should (equal (list (file-name-nondirectory archive)) (files)))
+           (should (string-search "Antwort 3" (text))))
          (test-niwa-session-seal-child--turns child 20 24)
          (test-niwa-session-seal-child--save inv)
          (should (equal (niwa-session-seal-child inv)

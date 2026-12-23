@@ -422,40 +422,23 @@
 (niwa-deftest niwa-compact-target--agent-archive-path ()
   ,test
   (test)
-  :doc "selects the first number that no published or staged archive holds"
-  (let* ((tempdir (make-temp-file "niwa-compact-archive-test-" t))
-         (canonical (expand-file-name "agent.chat.org" tempdir))
-         (first (expand-file-name "agent.compact-0001.chat.org" tempdir))
-         (session
-          (niwa-session--create
-           :name "main" :save-path (file-name-as-directory tempdir))))
+  :doc "numbers the archive by the child's current epoch, past holes and unpublished files"
+  (let* ((tempdir (file-name-as-directory (make-temp-file "niwa-compact-archive-test-" t)))
+         (canonical (file-name-concat tempdir "agents/agent.chat.org")))
     (unwind-protect
         (progn
-          (write-region "canonical" nil canonical nil 'silent)
-          (should (equal first
-                         (niwa-compact-target--agent-archive-path
-                          session canonical)))
-          ;; A file that no publication holds is not an epoch.
-          (write-region "archive" nil first nil 'silent)
-          (should (equal first
-                         (niwa-compact-target--agent-archive-path
-                          session canonical)))
-          (let (seen-logicals)
-            (cl-letf (((symbol-function
-                        'niwa-session-artifacts-artifact-present-p)
-                       (lambda (_seen-session logical)
-                         (push logical seen-logicals)
-                         (equal logical
-                                "agent.compact-0001.chat.org"))))
-              (should
-               (equal (expand-file-name
-                       "agent.compact-0002.chat.org" tempdir)
-                      (niwa-compact-target--agent-archive-path
-                       session canonical)))
-              (should
-               (equal '("agent.compact-0001.chat.org"
-                        "agent.compact-0002.chat.org")
-                      (nreverse seen-logicals))))))
+          (make-directory (file-name-directory canonical))
+          (write-region "archive" nil (file-name-concat tempdir "agents/agent.compact-0001.chat.org") nil 'silent)
+          (pcase-dolist (`(,published . ,expected)
+                         '((nil . "0001")
+                           (("agents/agent.compact-0001.chat.org") . "0002")
+                           (("agents/agent.compact-0002.chat.org") . "0003")))
+            (should (equal (format "%sagents/agent.compact-%s.chat.org" tempdir expected)
+                           (niwa-compact-target--agent-archive-path
+                            (niwa-session--create
+                             :name "main" :save-path tempdir
+                             :publication (list :artifacts (mapcar #'list published)))
+                            canonical)))))
       (delete-directory tempdir t))))
 
 (niwa-deftest niwa-compact-target--agent-apply (:quiet t)

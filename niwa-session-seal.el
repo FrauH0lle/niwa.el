@@ -894,8 +894,9 @@ a child's task heading offset."
 REWRITE replaces the current buffer with the compacted transcript.  One
 SESSION batch moves the tail to ARCHIVE after its parts and publishes the
 rewritten transcript as the next epoch, so every head can be replayed.
-Call SETTLE with t once the rewritten buffer is committed or pending, or with
-nil after restoring the tail, also when a pending batch is abandoned later."
+Call SETTLE with t once the rewritten buffer is committed or pending, then
+with `archived' once the batch is published, now or on a later retry.  Call
+it with nil after restoring the tail, also when a pending batch is abandoned."
   (let* ((frame niwa-selection-sealed) (old (buffer-string)) (modified (buffer-modified-p))
          (buffer (current-buffer)) (end (make-marker)) checkpoint committed)
     (niwa-session-durability-with-transaction
@@ -925,6 +926,7 @@ nil after restoring the tail, also when a pending batch is abandoned later."
                   t)
                  (setq committed t)
                  (funcall settle t)
+                 (funcall settle 'archived)
                  (niwa-agent-conversation--finish-save (plist-get frozen :frozen-tick))))
            ((error quit)
             (let ((inhibit-quit t))
@@ -957,10 +959,11 @@ the child gets its sealed tail back, before any text appended since."
                   (record (buffer-local-value 'niwa-session-seal--pending buffer)))
         (with-current-buffer buffer
           (setq niwa-session-seal--pending nil)
-          (unless (equal (plist-get record :sha256)
-                         (plist-get (cdr (assoc (plist-get record :part)
-                                                (plist-get (niwa-session-publication session) :artifacts)))
-                                    :sha256))
+          (if (equal (plist-get record :sha256)
+                     (plist-get (cdr (assoc (plist-get record :part)
+                                            (plist-get (niwa-session-publication session) :artifacts)))
+                                :sha256))
+              (when-let* ((settle (plist-get record :settle))) (funcall settle 'archived))
             (let* ((end (plist-get record :end))
                    (rebase (and (not end) (fboundp 'niwa-view-render-sealing) (niwa-view-render-sealing buffer))))
               (save-restriction

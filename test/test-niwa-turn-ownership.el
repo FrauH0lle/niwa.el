@@ -240,7 +240,40 @@
           (should (equal '((nil . "segment-0001.p0001.sealed.org")) calls))
           (should (= 1 (length (niwa-selection-sealed-parts))))
           (funcall settle (lambda () (niwa--fail-turn fsm 'error)))
-          (should-not calls))))))
+          (should-not calls)))))
+  :doc "a transcript changed since the turn's save waits for the next settled turn"
+  (niwa-turn-ownership-test--with-session
+    (let* ((niwa-session-seal-threshold 10) (end (symbol-function 'niwa--turn-end-request)) late
+           (settle (lambda ()
+                     (unless niwa--current-request
+                       (setq request (niwa-request-begin session)
+                             fsm (gptel-make-fsm :info (list :buffer buffer :niwa-request-id (niwa-request-id request))))
+                       (setf (niwa-request-fsm request) fsm))
+                     (goto-char (point-max))
+                     (niwa--insert-user-turn "Question")
+                     (insert (propertize "Answer\n" 'gptel 'response))
+                     (niwa--complete-turn fsm)
+                     (niwa-test--await 5 "Turn did not settle" (not (niwa-turn-busy-p buffer))))))
+      (cl-letf (((symbol-function 'niwa-diagnostic-message) #'ignore)
+                ((symbol-function 'niwa--turn-end-request)
+                 (lambda (fsm)
+                   (funcall end fsm)
+                   (when late
+                     (save-excursion
+                       (goto-char (point-min))
+                       (search-forward "Answer")
+                       (insert-and-inherit " grown by a late row"))))))
+        (dotimes (_ niwa-compact-evidence-tail-turns) (funcall settle))
+        (setq late t)
+        (funcall settle)
+        (should-not niwa-selection-sealed)
+        (should-not (niwa-session-pending-publication session))
+        (setq late nil)
+        (funcall settle)
+        (should (= 1 (length (niwa-selection-sealed-parts))))
+        (let ((ids (mapcar (lambda (prompt) (plist-get prompt :exchange-id))
+                           (cdr (assoc 1 (niwa-session-prompt-index session))))))
+          (should (= (length ids) (length (delete-dups (copy-sequence ids))))))))))
 
 (niwa-deftest niwa--defer-turn-steps-ownership (:quiet t)
   ,test

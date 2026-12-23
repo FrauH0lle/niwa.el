@@ -118,6 +118,8 @@
 (autoload 'niwa-selection-find-in-parts "niwa-selection")
 (autoload 'niwa-selection-in-task-part "niwa-selection")
 (autoload 'niwa-selection-skip "niwa-selection")
+(autoload 'niwa-selection-epochs "niwa-selection-address")
+(autoload 'niwa-selection--artifact-names "niwa-selection-address")
 (defvar niwa-selection-sealed)
 
 ;; `niwa-session-artifacts'
@@ -485,23 +487,11 @@ later assignment may be in any part or the tail."
             task)))
 
 (defun niwa-compact-target--agent-archive-path (session canonical-path)
-  "Return SESSION's next unused archive for CANONICAL-PATH.
-Only published or staged archives count: they number the child's epochs."
-  (let* ((save-path
-          (file-name-as-directory (niwa-session-save-path session)))
-         (stem (if (string-suffix-p ".chat.org" canonical-path)
-                   (string-remove-suffix ".chat.org" canonical-path)
-                 canonical-path)))
-    (cl-loop for number from 1
-             for path = (format "%s.compact-%04d.chat.org" stem number)
-             for logical =
-             (and (string-prefix-p save-path path)
-                  (substring path (length save-path)))
-             unless logical
-             do (error "Archive path escaped session: %s" path)
-             unless (niwa-session-artifacts-artifact-present-p session logical)
-             return path)))
-
+  "Return the archive of SESSION's child at CANONICAL-PATH for its live epoch.
+Only published or staged artifacts count."
+  (let ((logical (file-relative-name canonical-path (niwa-session-save-path session))))
+    (format "%s.compact-%04d.chat.org" (string-remove-suffix ".chat.org" canonical-path)
+            (gethash logical (niwa-selection-epochs (niwa-selection--artifact-names session)) 1))))
 
 (defun niwa-compact-target--commit-execution-row-archive (target)
   "Commit TARGET's prepared execution-row archive after compaction."
@@ -537,9 +527,6 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
           (niwa-compact-target--execution-row-archive-text target)))
     (unless (niwa-agent-conversation-save invocation)
       (error "Could not persist agent transcript before compaction"))
-    ;; An abandoned publication can leave this file.  Keep it, reuse its number.
-    (when (file-exists-p archive-path)
-      (rename-file archive-path (make-temp-name (concat archive-path ".unpublished-"))))
     (let* ((record (plist-get target :native-history-record))
            (boundary (plist-get record :input-boundary))
            (start (plist-get (niwa-agent-invocation-runtime-context invocation)
@@ -581,12 +568,14 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
                            (cons 0 (- (point-max)
                                       (niwa-session-artifacts-content-start (current-buffer))))))))
            (settle
-            (lambda (retained)
-              (unless retained
+            (lambda (state)
+              (unless state
                 (when start (set-marker start position))
                 (when record (plist-put record :input-boundary boundary)))
-              (when-let* ((after-rewrite (plist-get target :after-rewrite)))
-                (funcall after-rewrite retained)))))
+              (if (eq state 'archived)
+                  (niwa-compact-target--commit-execution-row-archive target)
+                (when-let* ((after-rewrite (plist-get target :after-rewrite)))
+                  (funcall after-rewrite state))))))
       (if niwa-selection-sealed
           (niwa-session-seal-archive-child session invocation archive-path rewrite settle)
         (niwa-session-artifacts-publish-text
@@ -596,7 +585,8 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
         (funcall rewrite)
         ;; Save failure leaves the rewritten child buffer in place.  Retry the
         ;; save, not the rewrite, even if an after-save hook signals.
-        (funcall settle t)))
+        (funcall settle t)
+        (funcall settle 'archived)))
     (unless (niwa-agent-conversation-save invocation)
       (error "Could not persist compacted agent transcript"))
     ;; A native transcript cut does not invalidate SDK restoration receipts.
@@ -605,7 +595,6 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
             (cl-loop for entry in (niwa-session-workspace-instruction-hashes session)
                      if (equal (plist-get target :origin) (caar entry))
                      collect (list (car entry)) else collect entry)))
-    (niwa-compact-target--commit-execution-row-archive target)
     archive-path))
 
 (defun niwa-compact-target--main-apply

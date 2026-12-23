@@ -1057,11 +1057,13 @@ The terminal admission hold stays live between publication and this phase."
       (niwa-request-end))))
 
 (defun niwa--turn-seal (fsm)
-  "Seal the oversized transcript of FSM's saved turn, whose request has ended."
+  "Seal the oversized transcript of FSM's saved turn, whose request has ended.
+The prompt index holds the saved positions, so a transcript changed since
+then waits for the next settled turn."
   (let ((buffer (niwa--turn-buffer fsm)))
     (when (and buffer (plist-get (niwa-engine-info fsm) :niwa-turn-saved))
       (with-current-buffer buffer
-        (when (and niwa--session (not niwa--current-request))
+        (when (and niwa--session (not niwa--current-request) (not (buffer-modified-p)))
           (niwa-session-seal-settled niwa--session buffer))))))
 
 (defun niwa--turn-request-id (info)

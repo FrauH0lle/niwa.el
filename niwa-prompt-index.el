@@ -759,7 +759,11 @@ that prompt's model turn."
                       ((not (member (plist-get continuation :part) parts)))
                       (fork-point (cl-find (plist-get continuation :fork-point-id) fork-points
                                            :key (lambda (point) (plist-get point :fork-point-id))
-                                           :test #'equal)))
+                                           :test #'equal))
+                      ;; Finding the start scans every prompt: only when unsealed or moved.
+                      ((or (plist-get continuation :part)
+                           (not (eql (plist-get continuation :transcript-cutoff)
+                                     (plist-get fork-point :transcript-cutoff))))))
             (plist-put prompt :continuation
                        (niwa-session-artifacts--continuation buffer current-seg fork-point))))))
     (unless (or sealed with-cum)
