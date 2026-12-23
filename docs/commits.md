@@ -62,7 +62,7 @@ understandable without requiring the reader to reconstruct the conversation.
 ## Checking a draft
 
 Check a drafted message before `git commit`, so a format error does not cost a
-rerun of the pre-commit tier:
+rerun of the pre-commit hook:
 
 ```bash
 python3 scripts/check-standards.py --commit-message MSG

@@ -149,31 +149,26 @@ git -C .scratch/upstream/gptel pull --ff-only
 
 ### Checks before committing
 
-Choose the check by what happens next, not by how large the change looks. The
-fast tier decides on its own when a change needs the full suite.
+Choose the check by what happens next, not by how large the change looks.
 
 | When | Command | Tests run |
 |---|---|---|
-| Before every commit | `eask run script check -- --affected` | the affected tier |
-| Before the next commit on a checked stack | `NIWA_AFFECTED_BASE=HEAD eask run script check -- --affected` | pending changes only, plus smoke tests or the automatic full fallback |
-| Before merging a branch into `master` | `eask run script check`, then `eask run script test -- --fresh-files` | full suite, then every file in a fresh Emacs |
-| Every push and pull request (CI) | both of the merge-time commands, as parallel jobs | full suite and fresh-file lane |
 | While iterating on a change | `python3 test/run_tests.py FILES` | the named files |
+| Every commit (hook) | `eask run script check -- --no-tests` | none: standards and compilation |
+| Once before merging a branch into `master` | `eask run script check -- --affected` | the affected tier for the whole branch |
+| Every push and pull request (CI) | `eask run script check` and `eask run script test -- --fresh-files`, as parallel jobs | full suite and fresh-file lane |
 | After only rewording a checked commit's message | `python3 scripts/check-standards.py` | none: standards and commit messages |
 
-- Do not run the full suite before an ordinary commit, even for a large or
-  cross-cutting change: `--affected` selects the full suite itself when the
-  change touches shared test support, a broadly required library or code it
+- Do not run the full suite or fresh-file lane locally as a routine step, even
+  for a cross-cutting change. `--affected` selects the full suite itself when
+  the change touches shared test support, a broadly required library or code it
   cannot map (see [the affected tier](#affected-tier)).
-- On a stack, use `HEAD` only when earlier commits already passed their checks.
-  Set `NIWA_AFFECTED_BASE=HEAD` on `git commit` too for the installed hook.
-  To include the tip commit as well as pending edits, use `--affected HEAD^`.
-  Both revisions are ancestors, so their merge base with `HEAD` is the revision
-  itself. Neither shortcut changes the full and fresh-file merge checks.
-- A commit made directly on `master` is checked by the fast tier locally and by
-  CI after the push; the merge-time commands apply when a branch is merged.
-- A failure in either tier blocks the commit or merge. Do not switch tiers to
-  avoid a failure.
+- After changing an already checked branch, check only what is new: use
+  `--affected REV` with the last checked commit.
+- Before a commit made directly on `master`, run the affected tier too.
+- A failure blocks the commit or merge. Do not switch tiers to avoid it.
+- CI sees only what is pushed, so push `master` regularly. The affected tier
+  can miss an indirect breakage; fix a failing `master` before merging more.
 
 After installing the Eask development dependencies, run the fail-fast check
 (`--affected`, `--jobs` and the `NIWA_AFFECTED_BASE` environment variable
@@ -183,13 +178,13 @@ pass through to the test runner):
 npx @emacs-eask/cli run script check
 # With Eask on PATH:
 eask run script check
-# The pre-commit tier:
+# The merge check:
 eask run script check -- --affected
 # Override the default affected base for this run:
 NIWA_AFFECTED_BASE=BASE eask run script check -- --affected
 # Limit test concurrency on smaller machines:
 npx @emacs-eask/cli run script check -- --jobs 4
-# Or once for every run, including the pre-commit hook:
+# Or once for every run:
 export NIWA_TEST_JOBS=4
 ```
 
@@ -222,8 +217,7 @@ shared `core.worktree` or `core.bare=true` setting to the primary checkout's
 `config.worktree`, as required by Git. To undo the hook, use
 `git config --worktree --unset core.hooksPath` (or restore your previous value).
 The hook requires Python 3, Emacs, installed Eask development dependencies and
-either `eask` on `PATH` or Node/npx, and runs `check -- --affected` (worker
-count from `NIWA_TEST_JOBS`). It checks the
+either `eask` on `PATH` or Node/npx, and runs `check -- --no-tests`. It checks the
 working tree, not a temporary copy of the index: when partially staging files,
 ensure the staged change passes independently too. CI runs the check even when
 the hook is not installed or is bypassed; required branch checks are a separate
@@ -232,7 +226,7 @@ GitHub repository setting.
 The same hooks path enables `.githooks/commit-msg`, which rejects a message that
 breaks [commits.md](commits.md) before the commit exists
 (`scripts/check-standards.py --commit-message FILE`). Merge commits are exempt.
-The hook runs only after the pre-commit tier passes; check a draft with the same
+The hook runs only after the pre-commit hook passes; check a draft with the same
 command first ([Checking a draft](commits.md#checking-a-draft)).
 
 #### Installed browser acceptance
@@ -413,7 +407,7 @@ python3 test/run_tests.py --replay .scratch/test-suite-performance/RUN/0-partiti
 # Deal cases to workers in a random, seeded order (files before the option)
 python3 test/run_tests.py 'test/test-niwa-view*.el' --shuffle
 python3 test/run_tests.py test/test-niwa-view.el --shuffle 2 --jobs 2
-# The pre-commit tier: files affected by changes since the merge base with master
+# The merge check: files affected by changes since the merge base with master
 python3 test/run_tests.py --affected
 ```
 
@@ -528,7 +522,7 @@ own `require` and `provide` forms; there is no hand-maintained mapping.
 An explicit `REV` wins; otherwise the runner uses `NIWA_AFFECTED_BASE`
 when nonempty, then the worktree's `niwa.affectedBase` pin, then `master`.
 The variable also passes through
-`eask run script check -- --affected` and the pre-commit hook. It does not enable
+`eask run script check -- --affected`. It does not enable
 affected mode on its own, and does not replace the standards check's independent
 `CHECK_BASE` setting. For example:
 

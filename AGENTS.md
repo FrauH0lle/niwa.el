@@ -55,8 +55,8 @@ Use the relevant sections of the [development guide](docs/development.md):
 - Writing tests: [testing conventions](docs/development.md#testing-conventions).
   Running checks: [testing](docs/development.md#testing), [byte compilation](docs/development.md#byte-compilation)
   or the relevant acceptance check. The [checks table](docs/development.md#checks-before-committing)
-  requires the affected tier before every commit and full then fresh-file
-  before merging a branch.
+  requires the affected tier once before merging a branch. The commit hook
+  runs no tests; CI runs the full suite and fresh-file lane after a push.
 - Setup, packaging and deployment: consult their instructions when working on them.
 
 For interactive commands, see [README.md](README.md#usage).

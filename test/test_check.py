@@ -89,6 +89,22 @@ class CheckTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 23 if fail_at else 0)
                 self.assertEqual(log.read_text().splitlines(), expected)
 
+    def test_no_tests_compiles_and_removes_bytecode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for name, content in (('eask', 'echo "$*" >> "$COMMAND_LOG"\n'),
+                                  ('python3', 'echo standards >> "$COMMAND_LOG"\n')):
+                executable = directory / name
+                executable.write_text('#!/bin/sh\n' + content)
+                executable.chmod(0o755)
+            log = directory / 'commands'
+            subprocess.run(
+                ['sh', str(ROOT / 'scripts/check.sh'), '--no-tests'], check=True,
+                env={**os.environ, 'PATH': f'{directory}:{os.environ["PATH"]}',
+                     'COMMAND_LOG': str(log)})
+            self.assertEqual(log.read_text().splitlines(),
+                             ['standards', 'clean elc', 'compile --strict', 'clean elc'])
+
     def test_compile_success_lines_are_dropped_but_diagnostics_kept(self):
         for status in (0, 23):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
@@ -117,8 +133,8 @@ class CheckTests(unittest.TestCase):
 
     def test_hook_dispatch_and_exit_status(self):
         for command, arguments in (
-            ('npx', '@emacs-eask/cli run script check -- --affected'),
-            ('eask', 'run script check -- --affected'),
+            ('npx', '@emacs-eask/cli run script check -- --no-tests'),
+            ('eask', 'run script check -- --no-tests'),
         ):
             with self.subTest(command=command), tempfile.TemporaryDirectory() as tmp:
                 directory = Path(tmp)

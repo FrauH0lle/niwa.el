@@ -203,7 +203,7 @@ fi
             env={**self.environment, "COMMAND_LOG": str(log)}, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(log.read_text().strip(),
-                         "run script check -- --affected")
+                         "run script check -- --no-tests")
 
     def test_unsafe_shared_configuration_is_not_migrated(self):
         for key, value in (("core.worktree", str(self.root)), ("core.bare", "true")):

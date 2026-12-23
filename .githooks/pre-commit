@@ -8,9 +8,9 @@ git_variables=$(git rev-parse --local-env-vars)
 for variable in $git_variables; do
     unset "$variable"
 done
-# The pre-commit tier; the full suite runs before merge and in CI.
-# Eask on PATH works offline; NIWA_TEST_JOBS limits the test workers.
+# Standards and compilation only; affected tests run once before merging.
+# Eask on PATH works offline.
 if command -v eask >/dev/null 2>&1; then
-    exec eask run script check -- --affected
+    exec eask run script check -- --no-tests
 fi
-exec npx @emacs-eask/cli run script check -- --affected
+exec npx @emacs-eask/cli run script check -- --no-tests
