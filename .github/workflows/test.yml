@@ -69,7 +69,7 @@ jobs:
       timeout-minutes: 6
       run: |
         sudo apt-get update -o Acquire::Retries=3
-        sudo apt-get -y install ripgrep locales imagemagick
+        sudo apt-get -y install ripgrep locales imagemagick poppler-utils
 
     - name: Provision German UTF-8 locale for control filesystem tests
       run: |
