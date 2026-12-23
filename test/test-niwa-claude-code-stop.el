@@ -97,7 +97,7 @@ Each step is a notification or a function of the stop decision returning one."
 
   :doc "the native default and every other owner of the boundary never stop"
   (dolist (blocker '(edit-absent end-turn cancelled isolated input-pending
-                          context-pending restoration-pending compacting steering declined))
+                          context-pending restoration-pending compacting declined))
     (niwa-engine-test--with-session
       (niwa-claude-code-stop-test--stage request)
       (pcase blocker
@@ -119,11 +119,7 @@ Each step is a notification or a function of the stop decision returning one."
                            (plist-put (niwa-engine-info request) :niwa-acp-compactions
                                       (list (cons "c1" (list :terminal nil))))))
         ('declined (setf (niwa-engine-info request)
-                         (plist-put (niwa-engine-info request) :niwa-native-restart-declined t)))
-        ('steering (niwa-session-enqueue-pending-input
-                    session 'steering
-                    (list :input "STEER" :model-input "STEER" :transcript-payload "STEER"
-                          :request-id (niwa-request-id request)))))
+                         (plist-put (niwa-engine-info request) :niwa-native-restart-declined t))))
       (ert-info ((format "blocker=%S" blocker))
         (let ((decision (cl-letf (((symbol-function 'niwa-claude-code-context-prepare) #'ignore))
                           (niwa-claude-code--control request niwa-claude-code-stop-test--batch))))
@@ -134,6 +130,10 @@ Each step is a notification or a function of the stop decision returning one."
   (niwa-engine-test--with-session
     (niwa-claude-code-stop-test--stage request)
     (niwa-reminders-queue-turn-event buffer 'goal-budget "BUDGET-EVENT-5521")
+    (niwa-session-enqueue-pending-input
+     session 'steering
+     (list :input "STEER" :model-input "STEER" :transcript-payload "STEER"
+           :request-id (niwa-request-id request)))
     (let ((prepared 0) decision)
       (cl-letf (((symbol-function 'niwa-claude-code-context-prepare)
                  (lambda (&rest _) (cl-incf prepared) nil)))
@@ -143,7 +143,8 @@ Each step is a notification or a function of the stop decision returning one."
       (should-not (plist-get (niwa-engine-info request) :niwa-claude-context-pending))
       (should (eq 'requested (plist-get (plist-get (niwa-engine-info request) :niwa-native-stop)
                                         :stage)))
-      ;; The event is still staged for the fresh prompt.
+      ;; The message and the event still wait for the fresh prompt.
+      (should (= 1 (length (niwa-session-pending-steering session))))
       (should (string-search "BUDGET-EVENT-5521"
                              (format "%S" (plist-get (niwa-reminders--stage-turn-events buffer)
                                                      :entries)))))))

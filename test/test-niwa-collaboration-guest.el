@@ -1090,11 +1090,11 @@
     (should (niwa-collaboration-invitation-revoke invitation))
     (should-not (niwa-claude-code-context-next-prompt request))
     (should-not (niwa-session-pending-steering session)))
-  :doc "revoked steering releases a staged native context edit at the boundary"
+  :doc "waiting guest steering never holds back a staged native context edit"
   (when native
     (require 'niwa-claude-code)
     (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :niwa-native-edit t))
-    (should-not (niwa-claude-code--native-restart-eligible-p request))
+    (should (niwa-claude-code--native-restart-eligible-p request))
     (should (niwa-collaboration-invitation-revoke invitation))
     (should (niwa-claude-code--native-restart-eligible-p request)))
   :doc "Resume explains an interrupted guest input held after its grant was revoked"

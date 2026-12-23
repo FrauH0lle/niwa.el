@@ -996,6 +996,21 @@ EVENT names the hook, PostToolBatch by default."
     (should-not (niwa-session-pending-steering session))
     (should (= 1 (how-many "LATE-STEER-2290" (point-min) (point-max)))))
 
+  :doc "Retry input gains steering once Claude received it, never before"
+  (niwa-engine-test--with-session
+    (setf (niwa-engine-info request)
+          (list :buffer buffer :position (point-max-marker)
+                :niwa-retry-input [((type . "text") (text . "QUESTION"))]))
+    (niwa-claude-code-context-system request "sys")
+    (niwa-claude-code-context-test--steer session request "RETRY-STEER-5104")
+    (let ((content (niwa-claude-code-context-next-prompt request))
+          (texts (lambda () (mapcar (lambda (part) (alist-get 'text part))
+                                    (plist-get (niwa-engine-info request) :niwa-retry-input)))))
+      (should (equal '("QUESTION") (funcall texts)))
+      (dotimes (_ 2)
+        (niwa-claude-code-context-observe request (niwa-claude-code-context-test--user-receipt content)))
+      (should (equal '("QUESTION" "RETRY-STEER-5104") (funcall texts)))))
+
   :doc "arrivals during expansion wait for a later snapshot and an explicit stop discards unsent content"
   (dolist (stop '(nil t))
     (niwa-engine-test--with-session

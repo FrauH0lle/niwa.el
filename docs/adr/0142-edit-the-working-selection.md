@@ -230,7 +230,7 @@ catalog window less the compaction reserve, never the adapter's capacity. A fres
 
 | Boundary | Decision |
 | --- | --- |
-| Completed tool batch | Request a stop only for an eligible staged edit. Outstanding context, steering or compaction takes priority. |
+| Completed tool batch | Request a stop only for an eligible staged edit. Outstanding context or compaction takes priority. Queued steering does not: the first prompt of the new conversation delivers it. |
 | Matching successful hook receipt → SDK `hook_stopped` → ACP `end_turn` | Revalidate ownership and source, then publish the selection and native detachment together. An ordinary reply can also end with `end_turn`; it must never replay the question. |
 | Stop not confirmed | Do not adopt, detach or launch a replacement. If the SDK reports `hook_stopped` after our stop request, `end_turn` is not an answer: report an incomplete turn (one errored RESULT for a child). Otherwise preserve the ordinary outcome. The next root prompt can carry a missed-edit notice. |
 | Detachment published, replacement not yet sent | The saved selection supports recovery. Publish the new ID before dispatch. Neither a deferred save nor a queued batch authorizes a prompt. |

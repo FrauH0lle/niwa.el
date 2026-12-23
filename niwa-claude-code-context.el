@@ -803,6 +803,19 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
                                  (niwa-context-delivery-effective
                                   state (plist-get (niwa-engine-info owner) :niwa-claude-observations)))))
               (niwa-attachment-delivered owner (plist-get pending :attachments) (plist-get pending :content))
+              ;; Retry replays the turn's input from before this delivery, so
+              ;; received steering must join it or the user's words are lost.
+              (when-let* ((text (plist-get pending :steering-text))
+                          (input (plist-get (niwa-engine-info owner) :niwa-retry-input))
+                          (added (cons `((type . "text") (text . ,text))
+                                       (copy-tree (plist-get pending :images) t))))
+                (let ((info (niwa-engine-info owner)))
+                  (setq info (plist-put info :niwa-retry-input (vconcat input added)))
+                  (when-let* ((seed (plist-get info :niwa-retry-seed)))
+                    (setq info (plist-put info :niwa-retry-seed
+                                          (plist-put (copy-sequence seed) :blocks
+                                                     (vconcat (plist-get seed :blocks) added)))))
+                  (setf (niwa-engine-info owner) info)))
               (dolist (commit (append (plist-get pending (if stale :event-commits :delivery-commits))
                                       (plist-get pending :commits)))
                 (funcall commit))

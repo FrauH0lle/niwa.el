@@ -407,6 +407,35 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
     (should (= 1 (niwa-claude-code-rollover-test--images trace "replacement")))
     (should-not (string-search "@file:" (car (niwa-claude-code-rollover-test--prompts trace "replacement")))))
 
+  :doc "steering queued at the edit's boundary rides the replacement, and its Retry"
+  (niwa-claude-code-rollover-test--with
+      (list (cons "original" niwa-claude-code-rollover-test--stopping)
+            '("replacement" (promptResponse . ((stopReason . "max_tokens")))) '("retried"))
+    (let ((stop (symbol-function 'niwa-claude-code--native-restart-stop)))
+      (cl-letf (((symbol-function 'niwa-claude-code--native-restart-stop)
+                 (lambda (owner)
+                   (when (plist-get (niwa-engine-info owner) :niwa-native-edit)
+                     (niwa-session-enqueue-pending-input
+                      session 'steering
+                      (list :input "STEER-AT-EDIT" :model-input "STEER-AT-EDIT" :transcript-payload "STEER-AT-EDIT"
+                            :request-id (niwa-request-id owner))))
+                   (funcall stop owner))))
+        (send "QUESTION START")))
+    (should-not (niwa-session-pending-steering session))
+    (let ((prompts (niwa-claude-code-rollover-test--prompts trace "replacement")))
+      (should (= 1 (length prompts)))
+      (should (= 1 (niwa-claude-code-rollover-test--count "STEER-AT-EDIT" (car prompts))))
+      (should (string-search "MODEL-NOTE kept" (car prompts)))
+      (should-not (string-search "SENTINEL-DROPPED" (car prompts)))
+      (should-not (string-search "edit did not apply" (car prompts))))
+    (should-not (seq-some (lambda (prompt) (string-search "STEER-AT-EDIT" prompt))
+                          (niwa-claude-code-rollover-test--prompts trace "original")))
+    (should (= 1 (how-many "STEER-AT-EDIT" (point-min) (point-max))))
+    (niwa-gptel-retry-failed-turn buffer (niwa-gptel-retry-available-p buffer))
+    (niwa-test--await 15 "Retry did not settle" (not (niwa-turn-busy-p buffer)))
+    (should (= 1 (niwa-claude-code-rollover-test--count
+                  "STEER-AT-EDIT" (car (niwa-claude-code-rollover-test--prompts trace "retried"))))))
+
   :doc "the first acknowledgement on Retry records the transformed input"
   (niwa-claude-code-rollover-test--with
       '(("original" (promptAcknowledgement . :false) (promptResponse . ((stopReason . "max_tokens"))))

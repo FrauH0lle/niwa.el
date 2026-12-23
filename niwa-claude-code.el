@@ -61,8 +61,6 @@
 (autoload 'niwa-claude-code-context-observe "niwa-claude-code-context")
 (autoload 'niwa-claude-code-context-prepare "niwa-claude-code-context")
 (autoload 'niwa-claude-code-context-restore "niwa-claude-code-context")
-(declare-function niwa-claude-code-context--steering-entries "niwa-claude-code-context" (owner))
-(autoload 'niwa-claude-code-context--steering-entries "niwa-claude-code-context")
 (declare-function niwa-claude-code-usage-meter-compacted "niwa-claude-code-usage" (owner))
 
 ;; `niwa-goal'
@@ -455,7 +453,8 @@ Labelling changes nothing about the stop."
   "Return non-nil when REQUEST may stop at this tool boundary for a restart.
 Only an admitted conversation with a staged native edit qualifies, and only
 when nothing else owns the boundary: no stop, cancellation, compaction,
-undelivered context, steering or an earlier restart attempt."
+undelivered context or an earlier restart attempt.  Queued steering does not
+hold it back: the fresh conversation's first prompt delivers it."
   (let ((info (niwa-engine-info request)))
     (and (plist-get info :niwa-native-edit)
          (not (plist-get info :niwa-native-isolated))
@@ -472,8 +471,7 @@ undelivered context, steering or an earlier restart attempt."
                        '(:niwa-claude-input-pending :niwa-claude-context-pending
                          :niwa-claude-restoration-pending)))
          (not (cl-some (lambda (state) (not (plist-get (cdr state) :terminal)))
-                       (plist-get info :niwa-acp-compactions)))
-         (not (niwa-claude-code-context--steering-entries request)))))
+                       (plist-get info :niwa-acp-compactions))))))
 
 (defun niwa-claude-code--native-restart-stop (request)
   "Return a PostToolBatch stop decision for REQUEST's native restart, or nil.
