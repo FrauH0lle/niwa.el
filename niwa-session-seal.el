@@ -28,6 +28,12 @@
 
 ;; `niwa-compact-evidence'
 (autoload 'niwa-compact-evidence-agent-summary-bounds "niwa-compact-evidence")
+(autoload 'niwa-compact-evidence-agent-task-heading "niwa-compact-evidence")
+(autoload 'niwa-compact-evidence-tail-chars "niwa-compact-evidence")
+(autoload 'niwa-compact-evidence-tail-start "niwa-compact-evidence")
+
+;; `niwa-compact-target'
+(autoload 'niwa-compact-target--task-fields "niwa-compact-target")
 
 ;; `niwa-engine'
 (autoload 'niwa-engine-info "niwa-engine")
@@ -44,7 +50,8 @@
 (declare-function niwa-agent-invocation-transcript-relative-path "niwa-agents" (cl-x) t)
 
 ;; `niwa-agent-conversation'
-(autoload 'niwa-agent-conversation-keep-response "niwa-agent-conversation")
+(autoload 'niwa-agent-conversation-prompt-address "niwa-agent-conversation")
+(autoload 'niwa-agent-conversation-restore-prompt "niwa-agent-conversation")
 
 ;; `niwa-agent-control'
 (declare-function niwa-agent-record-conversation-buffer "niwa-agent-control" (cl-x) t)
@@ -631,12 +638,32 @@ An agent's start row need not stay: its current status is saved separately."
 (defconst niwa-session-seal--running "a running execution precedes every settled prompt"
   "Reason for a seal without a cut before a running execution.")
 
-(defun niwa-session-seal--batch-cut (start limits)
+(defun niwa-session-seal--kept-start (limit task)
+  "Return where the turns start that a compaction up to LIMIT would preserve.
+TASK is non-nil while the current child's task heading is live.  Return
+LIMIT when none of them fits compaction's budget."
+  (let ((body (if task
+                  (or (plist-get (niwa-compact-target--task-fields
+                                  niwa--agent-invocation (niwa-compact-evidence-agent-task-heading))
+                                 :body)
+                      task)
+                (point-min))))
+    ;; The first turn counts as one only together with a later turn.
+    (if (and task (<= (- limit body) (niwa-compact-evidence-tail-chars))) body
+      (niwa-compact-evidence-tail-start limit nil body))))
+
+(defun niwa-session-seal--batch-cut (start limits &optional task)
   "Return the newest end of a tool batch after START that may begin the tail.
 Leave `niwa-session-seal--live-bytes' live, or else at least the last
-batch, and never pass one of LIMITS.  Return nil without such an end."
+batch, and never pass one of LIMITS or enter a turn that compaction
+preserves.  TASK is non-nil while the task heading is live.  Return nil
+without such an end."
   (let* ((room (- (position-bytes (point-max)) niwa-session-seal--live-bytes))
-         (ends (cl-loop for ((_ _ finish) next) on (niwa-selection-groups start (point-max))
+         (groups (niwa-selection-groups start (point-max)))
+         (limits (if (cdr groups)
+                     (cons (niwa-session-seal--kept-start (+ start (cadar (last groups))) task) limits)
+                   limits))
+         (ends (cl-loop for ((_ _ finish) next) on groups
                         while (and next (cl-every (lambda (limit) (<= (+ start finish) limit)) limits))
                         collect (+ start finish))))
     (or (cl-find-if (lambda (end) (<= (position-bytes end) room)) ends :from-end t)
@@ -645,7 +672,8 @@ batch, and never pass one of LIMITS.  Return nil without such an end."
 (defun niwa-session-seal--cut (buffer &optional after)
   "Return the position in BUFFER that may begin its tail, or a reason.
 The tail keeps the turns compaction preserves verbatim, at least one.  When
-that leaves a child over the threshold, the cut moves on to a batch end.
+that leaves a child over the threshold, the cut moves on to a batch end
+inside a turn too large to be preserved.
 Prompts up to AFTER, a child's inherited copy, task and summary, are sealed."
   (with-current-buffer buffer
     (let* ((start (niwa-session-artifacts-content-start buffer))
@@ -674,7 +702,8 @@ Prompts up to AFTER, a child's inherited copy, task and summary, are sealed."
                           (delq nil (list (car limit)
                                           ;; Claude's row for an edit goes there later.
                                           (and edit (not (plist-get edit :shown))
-                                               (plist-get edit :marker))))))
+                                               (plist-get edit :marker))))
+                          after))
                     cut)))
       (setq niwa-session-seal--blocked
             (and limit (not cut) (cons (cdr limit) (copy-marker (car limit)))))
@@ -688,8 +717,8 @@ Its running tools and a staged edit go on from the text they started with."
        (not (niwa-agent-invocation-runtime-settled-p invocation))
        (if-let* ((fsm (niwa-agent-invocation-runtime-fsm invocation)))
            (not (memq (gptel-fsm-state fsm) '(WAIT TYPE MRETRY)))
-         (let ((info (niwa-engine-info invocation)))
-           (or (plist-get info :niwa-acp-working) (plist-get info :niwa-native-edit))))))
+         (let* ((info (niwa-engine-info invocation)) (busy (plist-get info :niwa-acp-busy-p)))
+           (or (and busy (funcall busy)) (plist-get info :niwa-native-edit))))))
 
 (defun niwa-session-seal-turn (session buffer &optional invocation)
   "Seal SESSION's BUFFER prefix after a save of an oversized tail.
@@ -776,7 +805,7 @@ batch retries the exact state in memory; any other failure restores it."
                    buffer))
            ;; The view's rows in the prefix lose their source with it.
            (rebase (and (fboundp 'niwa-view-render-sealing) (niwa-view-render-sealing buffer)))
-           checkpoint applied committed index)
+           checkpoint applied committed index prompt)
       (condition-case err
           (progn
             (niwa-session-artifacts-refresh-visited-file-modtime-or-error)
@@ -784,7 +813,9 @@ batch retries the exact state in memory; any other failure restores it."
                          ;; Staging an edit changes no text.
                          (not (niwa-session-seal--held-p invocation)))
               (error "Transcript changed while sealing; retry"))
-            (if invocation (niwa-agent-conversation-keep-response invocation)
+            (if invocation
+                (setf (niwa-sealed-frame-prompt (plist-get plan :frame))
+                      (setq prompt (niwa-agent-conversation-prompt-address invocation)))
               (setq checkpoint (niwa-session-checkpoint-capture session "/root" nil acknowledged)))
             (let ((inhibit-read-only t) (buffer-undo-list t))
               (setq applied t)
@@ -827,7 +858,6 @@ batch retries the exact state in memory; any other failure restores it."
             (setq niwa-session-seal--skipped nil niwa-session-seal--refused nil)
             (niwa-telemetry-record session 'transcript-sealed :part (niwa-sealed-part-logical entry)
                                    :bytes (string-bytes (plist-get plan :part)))
-            (niwa-session-forget-read-ranges session)
             (when (and (not invocation) (fboundp 'niwa-collaboration-notify-history-changed))
               (niwa-collaboration-notify-history-changed buffer))
             (when rebase (funcall rebase))
@@ -840,18 +870,18 @@ batch retries the exact state in memory; any other failure restores it."
              ;; `niwa-session-seal-reconcile' keeps it if the batch lands.
              (setq niwa-session-seal--pending
                    (list :part (niwa-sealed-part-logical entry) :sha256 (niwa-sealed-part-sha256 entry)
-                         :text old :frame frame :index index :modified modified)))
+                         :text old :frame frame :index index :modified modified :prompt prompt)))
             (t
-             (when applied (niwa-session-seal--unseal old frame modified))
+             (when applied (niwa-session-seal--unseal old frame modified prompt))
              (when index (setf (niwa-session-prompt-index session) index))
              (niwa-session-publication-discard-rolled-back session))))
          (when rebase (funcall rebase (not applied)))
          (signal (car err) (cdr err)))))))
 
-(defun niwa-session-seal--unseal (old frame modified)
+(defun niwa-session-seal--unseal (old frame modified prompt)
   "Put sealed prefix OLD back before the current buffer's tail body.
 Reinstall the sealed FRAME and the MODIFIED flag from before the seal, and
-a child's task heading offset."
+a child's task heading offset and logical PROMPT position."
   (let ((inhibit-read-only t) (buffer-undo-list t))
     (delete-region (point-min) (niwa-session-artifacts-content-start (current-buffer)))
     (goto-char (point-min))
@@ -859,6 +889,7 @@ a child's task heading offset."
   (setq-local niwa-selection-sealed frame)
   (set-buffer-modified-p modified)
   (when-let* ((invocation (bound-and-true-p niwa--agent-invocation)))
+    (niwa-agent-conversation-restore-prompt invocation prompt)
     (niwa-session-persistence-update-transcript-entry
      (niwa-agent-invocation-parent-session invocation) (niwa-agent-invocation-agent-id invocation)
      (list :task-offset (niwa-agent-conversation-task-offset invocation)))))
@@ -872,6 +903,7 @@ transcript before publication, so a pending batch matches it; any other
 failure restores the tail.  Compaction then rewrites the buffer."
   (let* ((frame niwa-selection-sealed) (old (buffer-string)) (modified (buffer-modified-p))
          (uncut (niwa-session-seal-transcript-text session (current-buffer)))
+         (prompt (niwa-agent-conversation-prompt-address invocation))
          (buffer (current-buffer)) applied checkpoint)
     (niwa-session-durability-with-transaction
       (niwa-session-artifacts-assert-mutation-authority session buffer)
@@ -889,6 +921,7 @@ failure restores the tail.  Compaction then rewrites the buffer."
                    (put-text-property heading (1+ heading) 'niwa-agent-task (cdr task))))
                (unless (eq buffer-undo-list t) (setq buffer-undo-list nil))
                (kill-local-variable 'niwa-selection-sealed)
+               (niwa-agent-conversation-restore-prompt invocation prompt)
                (niwa-session-persistence-update-transcript-entry
                 session (niwa-agent-invocation-agent-id invocation)
                 (list :task-offset (niwa-agent-conversation-task-offset invocation)))
@@ -917,6 +950,7 @@ failure restores the tail.  Compaction then rewrites the buffer."
                     (erase-buffer)
                     (insert old))
                   (setq-local niwa-selection-sealed frame)
+                  (niwa-agent-conversation-restore-prompt invocation prompt)
                   (set-buffer-modified-p modified)
                   (niwa-session-persistence-update-transcript-entry
                    session (niwa-agent-invocation-agent-id invocation) (list :task-offset nil)))
@@ -945,7 +979,8 @@ root its prompt index."
                 (widen)
                 ;; Turns settled while pending stay in the tail and keep it modified.
                 (niwa-session-seal--unseal (plist-get record :text) (plist-get record :frame)
-                                           (or (plist-get record :modified) (buffer-modified-p)))
+                                           (or (plist-get record :modified) (buffer-modified-p))
+                                           (plist-get record :prompt))
                 (unless (bound-and-true-p niwa--agent-invocation)
                   (setf (niwa-session-prompt-index session) (plist-get record :index))
                   (niwa-session-artifacts-update-prompt-index session buffer)))

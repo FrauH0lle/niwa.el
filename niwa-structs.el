@@ -813,11 +813,12 @@ first, SHARED the logical shared-item turn ranges oldest first, CHARS the
 model-visible characters and TASK a child's sealed task heading as
 \(LOGICAL . PATH).
 Never persisted: VERIFIED caches checked receipt digests, PREFIX the last
-projected sealed prefixes, and TASK-AT is the task heading's position in a
-temporary copy of a part."
+projected sealed prefixes, PROMPT is the logical position of the prompt that
+a child's turn began with before its last cut, and TASK-AT is the task
+heading's position in a temporary copy of a part."
   base (count 0) parts
   receipt project mail guidance executions shared chars task
-  verified prefix task-at)
+  verified prefix prompt task-at)
 
 (defvar-local niwa-selection-sealed nil
   "This transcript's `niwa-sealed-frame', or nil while it is wholly in the buffer.")

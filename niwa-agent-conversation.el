@@ -706,6 +706,47 @@ When SUPPRESS-RERENDER is non-nil, do not schedule a parent view refresh."
             (setq tail (cdr tail))))
         found)))
 
+(defun niwa-agent-conversation-size (buffer)
+  "Return the length of BUFFER's transcript body, with any sealed parts."
+  (with-current-buffer buffer
+    (+ (niwa-selection-base) (- (point-max) (niwa-session-artifacts-content-start buffer)))))
+
+(defun niwa-agent-conversation--prompt-marker (invocation)
+  "Return the marker of INVOCATION's current prompt in the current buffer, or nil."
+  (when-let* ((marker (plist-get (niwa-agent-invocation-runtime-context invocation)
+                                 :niwa-agent-prompt-start))
+              ((eq (current-buffer) (marker-buffer marker))))
+    marker))
+
+(defun niwa-agent-conversation-prompt-address (invocation)
+  "Return the logical position of INVOCATION's current prompt, or 0.
+A cut after the prompt leaves its marker at the start of the tail."
+  (let ((marker (niwa-agent-conversation--prompt-marker invocation))
+        (start (niwa-session-artifacts-content-start (current-buffer))))
+    (cond ((not marker) 0)
+          ((< start marker) (+ (niwa-selection-base) (- marker start)))
+          (niwa-selection-sealed (or (niwa-sealed-frame-prompt niwa-selection-sealed)
+                                     (niwa-selection-base)))
+          (t 0))))
+
+(defun niwa-agent-conversation-restore-prompt (invocation address)
+  "Point INVOCATION's prompt marker, if any, at logical ADDRESS again."
+  (when-let* ((marker (niwa-agent-conversation--prompt-marker invocation)))
+    (set-marker marker (+ (niwa-session-artifacts-content-start (current-buffer))
+                          (max 0 (- address (niwa-selection-base)))))))
+
+(defun niwa-agent-conversation--last-response (address)
+  "Return the current buffer's last response after logical ADDRESS, or nil."
+  (let ((position (+ (niwa-session-artifacts-content-start (current-buffer))
+                     (max 0 (- address (niwa-selection-base)))))
+        start end)
+    (while (< position (point-max))
+      (let ((next (next-single-property-change position 'gptel nil (point-max))))
+        (when (niwa-agent-conversation--response-property-p (get-text-property position 'gptel))
+          (setq start position end next))
+        (setq position next)))
+    (and start (string-trim (buffer-substring-no-properties start end)))))
+
 (defun niwa-agent-conversation-final-response (invocation)
   "Return INVOCATION's final assistant response since its current prompt.
 A turn can end on tool calls after a seal took its last response."
@@ -713,32 +754,15 @@ A turn can end on tool calls after a seal took its last response."
               (buffer (niwa-agent-invocation-buffer invocation))
               ((buffer-live-p buffer)))
     (with-current-buffer buffer
-      (let* ((prompt (plist-get (niwa-agent-invocation-runtime-context invocation)
-                                :niwa-agent-prompt-start))
-             ;; An empty continuation must not return a previous answer.
-             (position (if (and prompt (eq buffer (marker-buffer prompt)))
-                           (max (point-min) (marker-position prompt))
-                         (point-min)))
-             start end)
-        (while (< position (point-max))
-          (let* ((property (get-text-property position 'gptel))
-                 (next (or (next-single-property-change
-                            position 'gptel nil (point-max))
-                           (point-max))))
-            (when (niwa-agent-conversation--response-property-p property)
-              (setq start position end next))
-            (setq position next)))
-        (if (and start end)
-            (let ((text
-                   (string-trim
-                    (buffer-substring-no-properties start end))))
-              (unless (string-empty-p text) text))
-          (niwa-agent-invocation-runtime-sealed-response invocation))))))
-
-(defun niwa-agent-conversation-keep-response (invocation)
-  "Keep INVOCATION's latest response of this turn, as a seal may remove it."
-  (setf (niwa-agent-invocation-runtime-sealed-response invocation)
-        (niwa-agent-conversation-final-response invocation)))
+      ;; An empty continuation must not return a previous answer.
+      (let* ((address (niwa-agent-conversation-prompt-address invocation))
+             (text (or (niwa-agent-conversation--last-response address)
+                       (and (< address (niwa-selection-base))
+                            (niwa-selection-find-in-parts
+                             (lambda (part)
+                               (and (< address (niwa-sealed-part-end part))
+                                    (niwa-agent-conversation--last-response address))))))))
+        (unless (string-empty-p (or text "")) text)))))
 
 (defun niwa-agent-conversation-project-history (buffer &optional session)
   "Return concise redacted Markdown projected from live BUFFER.
@@ -1059,19 +1083,27 @@ ownership, handed to gated writers."
                            (niwa-agent-invocation-agent-id invocation) err)
 		  nil))))))))))
 
-(defvar niwa-agent-conversation--sealed-at 0
-  "Time of the last seal by a deferred save, of any child.")
+(defvar niwa-agent-conversation--idle-run nil
+  "The deferred saves running now, as (SEALED . INVOCATIONS), or nil.
+SEALED is non-nil once one of them seals.  A save leaves the run through a
+timer, which Emacs runs after all saves that were due already.")
 
 (defun niwa-agent-conversation--write-idle (invocation)
   "Write INVOCATION's conversation while idle, and seal an oversized one.
-Several children's saves can come due together.  Only one of them seals, so
-their pauses do not add up; the others' next saves do."
+Several children's saves can come due together, or while another one waits.
+Only one of them seals, so their pauses do not add up; the others' next
+saves do."
   (setf (niwa-agent-invocation-transcript-save-timer invocation) nil)
-  (when (and (niwa-agent-conversation--write invocation)
-             (> (- (float-time) niwa-agent-conversation--sealed-at)
-                niwa-agent-conversation-save-debounce)
-             (niwa-session-seal-child invocation))
-    (setq niwa-agent-conversation--sealed-at (float-time))))
+  (let ((run (or niwa-agent-conversation--idle-run
+                 (setq niwa-agent-conversation--idle-run (list nil)))))
+    (push invocation (cdr run))
+    (unwind-protect
+        (when (and (niwa-agent-conversation--write invocation) (not (car run)))
+          (setcar run t)
+          (setcar run (niwa-session-seal-child invocation)))
+      (run-at-time 0 nil (lambda ()
+                           (pop (cdr run))
+                           (unless (cdr run) (setq niwa-agent-conversation--idle-run nil)))))))
 
 (defun niwa-agent-conversation-save (invocation &optional deferred token)
   "Save INVOCATION's retained conversation.

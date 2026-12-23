@@ -45,11 +45,13 @@ from the session's saved agent entry, not from the row.
 A child also seals inside its running turn, from the deferred save two idle
 seconds after its last change. If the prompt cut leaves the tail over the
 threshold, the cut moves on to the newest closed tool batch that leaves 128 KiB
-live, or else to the one before the last batch. The verification against the
+live, or else to the one before the last batch. It never enters a turn that
+compaction would preserve verbatim, so with a large context window a turn is cut
+only once it exceeds that budget. The verification against the
 uncut text is the same. While a tool runs or a context edit is staged the
 seal is held, and a change between preparation and commit aborts it, so a
-collision costs a skipped seal and never a refused edit. At most one child
-seals per idle period.
+collision costs a skipped seal and never a refused edit. Of the children whose
+saves come due together, or while another's save waits, one seals.
 
 A seal does not start a successor segment. The segment keeps its number, so
 root addresses (conversation, segment, character range) and the native
@@ -809,6 +811,15 @@ Claude's Retry rely on that. Holds for an adopted edit, a
 compaction in progress, gptel's Retry and Claude's relaunch were tried and
 dropped: with a seal in each of those windows the requests, transcript and
 view matched the uncut run.
+
+The parent's RESULT did not at first. The turn's latest answer was kept beside the
+transcript when a seal took it, and that copy outlived a failed sample that gptel's Retry
+removed and the prompt it belonged to, and was lost in a crash. The answer is
+now read from the parts, back to the turn's own prompt. Compaction also has to see
+where the uncut history would end: when only parts hold an answer, all
+sealed text is history to summarize. Finished tool results after that answer are
+then summarized instead of carried along verbatim, which an uncut transcript
+would do however large they are.
 
 ### December 2026: stop after the reader pages
 

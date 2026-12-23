@@ -571,8 +571,6 @@ and render-data markers are runtime-only caches for cheap live updates."
   ;; A string holds the interim answer of a parked provider turn.  A
   ;; plist belongs to settlement and cannot start another provider request.
   runtime-pending-response
-  ;; This turn's latest response, once a seal took it from the live transcript.
-  (runtime-sealed-response nil :type (or null string))
   ;; A mutable invocation cannot itself key the transport's `equal' table.
   (runtime-continuation-key (make-symbol "agent-continue") :read-only t)
   runtime-budget-timer

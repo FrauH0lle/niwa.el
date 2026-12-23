@@ -529,6 +529,18 @@
       (delete-process process)
       (kill-buffer buffer))))
 
+(ert-deftest niwa-gptel-retry-dispatch/from-deleted-directory ()
+  "A request starts although the current buffer's directory is gone."
+  (let ((stale (generate-new-buffer " *retry-stale*")))
+    (unwind-protect
+        (niwa-retry-test--with-http (list niwa-retry-test--success)
+          (with-current-buffer stale
+            (setq default-directory (file-name-as-directory (make-temp-name "/nonexistent-")))
+            (gptel--fsm-transition fsm))
+          (niwa-retry-test--drain-native)
+          (should (= 1 (length requests))))
+      (kill-buffer stale))))
+
 (ert-deftest niwa-gptel-retry--rollback/exhaustion-removes-final-partial ()
   (let* ((split (string-match "event: response.failed" niwa-retry-test--failure))
          (chunks (list (substring niwa-retry-test--failure 0 split)

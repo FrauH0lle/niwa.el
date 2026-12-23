@@ -45,6 +45,7 @@
 (autoload 'niwa-agent-conversation-final-response
   "niwa-agent-conversation")
 (autoload 'niwa-agent-conversation-save "niwa-agent-conversation")
+(autoload 'niwa-agent-conversation-size "niwa-agent-conversation")
 
 ;; `niwa-agent-directory'
 (declare-function niwa-agent-directory-resolve
@@ -415,7 +416,7 @@ Return the normalized payload stored in the record."
                     ((equal (plist-get (ensure-list payload) :type) "context_length_exceeded"))
                     (buffer (niwa-agent-record-conversation-buffer record))
                     ((buffer-live-p buffer)))
-          (cons (buffer-size buffer) (niwa-agent-control--usable-tokens record))))
+          (cons (niwa-agent-conversation-size buffer) (niwa-agent-control--usable-tokens record))))
   (let ((payload (if (stringp payload) payload (format "%S" payload))))
     (unless (memq outcome '(completed errored interrupted))
       (error "Invalid agent result outcome: %s" outcome))
@@ -439,7 +440,7 @@ That holds until its transcript shrinks or its model allows more."
   (pcase-let ((`(,size . ,usable) (niwa-agent-record-overflow record))
               (buffer (niwa-agent-record-conversation-buffer record)))
     (and size (buffer-live-p buffer)
-         (>= (buffer-size buffer) size)
+         (>= (niwa-agent-conversation-size buffer) size)
          (<= (niwa-agent-control--usable-tokens record) usable))))
 
 (defun niwa-agent-control-commit-session (session &optional token)

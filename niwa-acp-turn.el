@@ -255,6 +255,8 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                     (list :position (copy-marker (point-max))
                           :include-reasoning t
                           :callback #'gptel-curl--stream-insert-response
+                          ;; niwa runs a tool or hook for this turn.
+                          :niwa-acp-busy-p (lambda () (> holds 0))
                           :tools providers)))
       (when root-p (niwa-goal-capture-request request)))
     (cl-labels
@@ -270,20 +272,16 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                  (plist-get (niwa-engine-info request) :niwa-cancelled))))
          (can-prompt ()
            (and (not finished) (owned) (not (cancelled))))
-         (note-holds (change)
-           (setf (niwa-engine-info request)
-                 (plist-put (niwa-engine-info request) :niwa-acp-working
-                            (> (cl-incf holds change) 0))))
          (hold (complete)
            ;; A tool or hook in niwa, with its permission prompt, is no stall;
            ;; it may have side effects, so the prompt is no longer replayable.
            (let ((open t))
-             (note-holds 1)
+             (cl-incf holds)
              (when connection (niwa-acp-note-local-work connection t))
              (cl-labels ((release ()
                            (when open
                              (setq open nil)
-                             (note-holds -1)
+                             (cl-decf holds)
                              (when connection (niwa-acp-note-local-work connection)))))
                (cons (lambda (&rest args) (release) (apply complete args))
                      #'release))))
@@ -461,7 +459,8 @@ for it; duplicate or late continuations cannot start a cancelled turn."
            (unless (plist-get (niwa-engine-info request) :niwa-native-isolated)
              (setq configuration (plist-put configuration :compaction t)))
            (setq configuration
-                 (plist-put (plist-put configuration :busy-p (lambda () (> holds 0)))
+                 (plist-put (plist-put configuration :busy-p
+                                       (plist-get (niwa-engine-info request) :niwa-acp-busy-p))
                             :stall-observer #'show-stall))
            (setq configuration
                  (plist-put configuration :send-observer

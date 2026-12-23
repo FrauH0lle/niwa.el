@@ -4,7 +4,8 @@
 
 ;; One retained child's turn is driven twice step by step, uncut and with every
 ;; save allowed to seal, and every reader must answer alike: the requests
-;; the model received, the transcript, the room, a cold reopen, a compaction.
+;; the model received, the parent's RESULT, the transcript, the room, a cold
+;; reopen, a compaction.
 ;;
 ;; The test speaks for the model.  gptel receives it over local HTTP, and
 ;; Claude Code over the real ACP and MCP transports, so a scenario runs
@@ -57,6 +58,8 @@
   (retry nil :documentation "Function that starts gptel's next due attempt, or returns nil.")
   (interleave nil :documentation "Function to call once, right before a seal commits.")
   (views nil :documentation "Readings taken during the run, newest first.")
+  (notes nil :documentation "RESULTs and other answers of the run, newest first.")
+  (ordinary nil :documentation "Non-nil to end with a compaction that keeps recent turns.")
   (eager nil :documentation "Non-nil to try a seal at every wait, not only in idle saves.")
   (parts nil :documentation "Sealed parts after each idle save, newest first."))
 
@@ -169,18 +172,31 @@
           (delq call (test-niwa-long-turn-held test-niwa-long-turn--run)))
     (funcall (cdr call) (list :result (format "Ergebnis %s — 結果" name)))))
 
-(defun test-niwa-long-turn--settled ()
-  "Wait until the child's turn ended."
-  (test-niwa-long-turn--await "The child did not settle"
-    (not (niwa-agent-control--active-p (test-niwa-long-turn-record test-niwa-long-turn--run)))))
+(defun test-niwa-long-turn--note (reader value)
+  "Keep VALUE as an answer of READER."
+  (let ((run test-niwa-long-turn--run))
+    (push (cons (intern (format "%s-%d" reader (1+ (length (test-niwa-long-turn-notes run)))))
+                (format "%S" value))
+          (test-niwa-long-turn-notes run))))
 
-(defun test-niwa-long-turn--end (text)
-  "Answer TEXT and end the turn."
-  (test-niwa-long-turn--say text)
+(defun test-niwa-long-turn--settled ()
+  "Wait until the child's turn ended, and note its RESULT."
+  (let ((record (test-niwa-long-turn-record test-niwa-long-turn--run)))
+    (test-niwa-long-turn--await "The child did not settle"
+      (not (niwa-agent-control--active-p record)))
+    (test-niwa-long-turn--note 'result (niwa-agent-record-settled-result record))))
+
+(defun test-niwa-long-turn--end (&optional text)
+  "Answer TEXT, if any, and end the turn."
+  (test-niwa-long-turn--finish text)
+  (test-niwa-long-turn--settled))
+
+(defun test-niwa-long-turn--finish (&optional text)
+  "Answer TEXT, if any, and end the model's part of the turn."
+  (when text (test-niwa-long-turn--say text))
   (if (test-niwa-long-turn--gptel-p)
       (test-niwa-long-turn--finish-sample "completed" :status "completed")
-    (test-niwa-long-turn--step :end t))
-  (test-niwa-long-turn--settled))
+    (test-niwa-long-turn--step :end t)))
 
 (defun test-niwa-long-turn--idle (&optional interleave)
   "Run the child's debounced save, or a plain one when none is pending.
@@ -190,8 +206,8 @@ makes one, else after it."
          (inv (test-niwa-long-turn--invocation))
          (timer (niwa-agent-invocation-transcript-save-timer inv)))
     (setf (test-niwa-long-turn-interleave run) interleave)
-    ;; The next idle period may seal again.
-    (setq niwa-agent-conversation--sealed-at 0)
+    ;; The next idle run may seal again.
+    (setq niwa-agent-conversation--idle-run nil)
     (if (not timer) (should (niwa-agent-conversation-save inv))
       (cancel-timer timer)
       (apply (timer--function timer) (timer--args timer)))
@@ -265,6 +281,7 @@ REQUESTS lists what the model received."
             (cl-loop for request in requests for i from 1
                      collect (cons (intern (format "request-%d" i)) request))
             (reverse (test-niwa-long-turn-views run))
+            (reverse (test-niwa-long-turn-notes run))
             (list (cons 'transcript (niwa-session-seal-transcript-text session child))
                   (cons 'room (room child))
                   (cons 'reopened (unwind-protect
@@ -272,13 +289,12 @@ REQUESTS lists what the model received."
                                         (setq default-directory (buffer-local-value 'default-directory child))
                                         (concat (niwa-session-seal-transcript-text session cold) (room cold)))
                                     (kill-buffer cold))))
-            (cl-loop for reading in (test-niwa-seal-matrix--observe inv t)
-                     ;; Claude's own request is its prompt, above.  A sealed
-                     ;; start of a turn is evidence, not verbatim tail.
-                     unless (or (eq (car reading) 'evidence)
-                                (and (memq (car reading) '(request repeated-request))
-                                     (not (test-niwa-long-turn--gptel-p))))
-                     collect reading)))
+            (test-niwa-seal-matrix--observe
+             inv (not (test-niwa-long-turn-ordinary run))
+             (append (and (test-niwa-long-turn-ordinary run) '(evidence))
+                     ;; Claude's own request is its prompt, above.
+                     (and (test-niwa-long-turn--gptel-p) '(request repeated-request))
+                     '(seed whole-evidence previous-summary successor)))))
          ;; Hidden records are base64, and may hold ids and paths too.
          collect (cons reader (test-niwa-long-turn--scrub
                                (replace-regexp-in-string
@@ -382,6 +398,7 @@ REQUESTS lists what the model received."
             (test-niwa-long-turn-root run) root
             (test-niwa-long-turn-session run) (setq session (buffer-local-value 'niwa--session root))
             (test-niwa-long-turn-record run) (cdr (assoc "/root/lang" (niwa-session-agent-registry session))))
+      (test-niwa-long-turn--note 'recovered (niwa-agent-record-settled-result (test-niwa-long-turn-record run)))
       (niwa-agent-persistence-ensure-conversation session (test-niwa-long-turn-record run) root))))
 
 (defun test-niwa-long-turn--release (buffer)
@@ -489,6 +506,8 @@ REQUESTS lists what the model received."
   "Assert that SCENARIO on ENGINE reads alike uncut and with sealing saves."
   (cl-flet ((readings (seal)
               (let ((niwa-session-seal-threshold (if seal 10 most-positive-fixnum))
+                    ;; A later turn is cut only once a compaction would not keep it.
+                    (niwa-compact-evidence-tail-budget 0.0)
                     (niwa-journal-enabled nil) (niwa-gptel-stream-bridge-insert-batch-delay 0) (niwa-session-seal--cache nil) (ids 0))
                 (cl-letf* (((default-value 'niwa-compaction) t)
                            ((symbol-function 'niwa-meter-pricing-prepare) #'ignore)
@@ -504,7 +523,9 @@ REQUESTS lists what the model received."
     (let* ((control (cdr (readings nil))) (sealed (readings t))
            (differences (test-niwa-seal-matrix--differences control (cdr sealed))))
       (pcase-dolist (`(,reader . ,text) control)
-        (ert-info ((format "uncut %s" reader)) (should-not (string-search "ERROR " text))))
+        ;; Refusing to compact is an answer.
+        (ert-info ((format "uncut %s" reader))
+          (should-not (string-search "ERROR " (string-remove-prefix "ERROR (user-error " text)))))
       ;; Longer readings would hide an extra request.
       (should (equal (mapcar #'car control) (mapcar #'car (cdr sealed))))
       (ert-info ((pp-to-string differences) :prefix "Sealed differs: ") (should-not differences))
@@ -679,6 +700,108 @@ REQUESTS lists what the model received."
   nil
   t)
 
+;; A turn ends without prose of its own after a seal took its last answer.
+(niwa-deftest niwa-agent-conversation-save/long-turn-answer (:quiet t)
+  (let ((control
+         (cdr (test-niwa-long-turn--check
+               ',engine
+               (lambda ()
+                 (cl-flet ((tools (n)
+                             (test-niwa-long-turn--call (list (format "call-t%d" n) "Probe" :name (format "t%d" n)))
+                             (test-niwa-long-turn--ready))
+                           (seal ()
+                             (test-niwa-long-turn--idle)
+                             (when (test-niwa-long-turn-seal test-niwa-long-turn--run)
+                               (should-not (test-niwa-long-turn--tail-shows-p "Schritt 0")))))
+                   (test-niwa-long-turn--batch 0)
+                   (tools 1)
+                   (tools 2)
+                   (unless (eq ',then 'retry) (seal))
+                   (pcase ',then
+                     ('retry
+                      (test-niwa-long-turn--say "Verloren — 失")
+                      (test-niwa-long-turn--finish-sample
+                       "failed" :status "failed" :error '(:code "server_error" :message "Überlast"))
+                      (test-niwa-long-turn--await "The failure was not handled" (test-niwa-long-turn--retry-due-p))
+                      ;; The failed sample is still live.
+                      (seal)
+                      (funcall (test-niwa-long-turn-retry test-niwa-long-turn--run))
+                      (test-niwa-long-turn--ready))
+                     ('mail
+                      (test-niwa-long-turn--say "Zwischenstand — 間")
+                      (test-niwa-long-turn--message "Hinweis — ü")
+                      (test-niwa-long-turn--finish))
+                     ('compaction (test-niwa-long-turn--compact 3 "Zwischenstand — 要約"))
+                     ('crash
+                      (test-niwa-long-turn--snapshot)
+                      (test-niwa-long-turn--reopen)
+                      (test-niwa-long-turn--message "Weiter — ü")))
+                   ;; The crash itself reported a RESULT.
+                   (test-niwa-long-turn--end (and (eq ',then 'crash) "Fertig — 完"))
+                   ;; A summary alone leaves no history to compact.
+                   (when (eq ',then 'compaction)
+                     (test-niwa-long-turn--message "Weiter — ü")
+                     (test-niwa-long-turn--end "Fertig — 完"))))))))
+    ;; The answer belongs to its own prompt, and a crash reports it.
+    (when-let* ((result (cdr (or (assq 'recovered-1 control) (assq 'result-1 control))))
+                ((not (eq ',then 'compaction))))
+      (should (eq (null (string-search "Schritt 0 — ä語" result)) ,(eq then 'mail)))))
+  (engine then)
+  gptel nil
+  gptel retry
+  gptel mail
+  gptel compaction
+  gptel crash
+  claude nil
+  claude mail
+  claude compaction
+  claude crash)
+
+;; The provider refuses the turn's context.  Mail must not send it again.
+(niwa-deftest niwa-agent-conversation-save/long-turn-overflow (:quiet t)
+  (let ((control
+         (cdr (test-niwa-long-turn--check
+               'gptel
+               (lambda ()
+                 (test-niwa-long-turn--batch 0)
+                 (test-niwa-long-turn--batch 1)
+                 (cl-letf (((symbol-function 'niwa--compact-overflow-retry) #'ignore))
+                   (test-niwa-long-turn--finish-sample
+                    "failed" :status "failed"
+                    :error '(:type "context_length_exceeded" :message "Zu lang"))
+                   (test-niwa-long-turn--settled))
+                 (test-niwa-long-turn--idle)
+                 (test-niwa-long-turn--note
+                  'startable (niwa-agent-control--startable-p
+                              (test-niwa-long-turn-session test-niwa-long-turn--run)
+                              (test-niwa-long-turn-record test-niwa-long-turn--run))))))))
+    (should (equal "nil" (alist-get 'startable-2 control)))))
+
+;; A compaction after turns of BATCHES each keeps the recent ones it has room for.
+(niwa-deftest niwa-agent-conversation-save/long-turn-recent (:quiet t)
+  (let* ((batches ',batches)
+         (run (car (test-niwa-long-turn--check
+                    ',engine
+                    (lambda ()
+                      (setf (test-niwa-long-turn-ordinary test-niwa-long-turn--run) t)
+                      (with-current-buffer (test-niwa-long-turn--child)
+                        (setq niwa-compact-evidence-tail-budget
+                              (/ (if (test-niwa-long-turn--gptel-p) 6500 1500) 4.0 (niwa-compact-estimation-usable-tokens))))
+                      (cl-loop with n = -1 for (count . more) on batches do
+                               (dotimes (_ count)
+                                 (test-niwa-long-turn--batch (cl-incf n))
+                                 (test-niwa-long-turn--idle))
+                               (test-niwa-long-turn--end (format "Fertig %d — 完" n))
+                               (when more (test-niwa-long-turn--message (format "Auftrag %d — ü" n)))))))))
+    ;; Only a turn too large to be kept is cut.
+    (should (eq (and (memq 6 batches) t) (< 0 (car (test-niwa-long-turn-parts run))))))
+  (engine batches)
+  gptel (2 1)
+  gptel (6 2)
+  gptel (1 6 2)
+  gptel (6 1 1)
+  claude (1 6 2))
+
 ;; The turn is interrupted while text streams or while a tool runs.
 (niwa-deftest niwa-agent-conversation-save/long-turn-cancel (:quiet t)
   (test-niwa-long-turn--check
@@ -686,6 +809,9 @@ REQUESTS lists what the model received."
    (lambda ()
      (test-niwa-long-turn--batch 0)
      (test-niwa-long-turn--batch 1)
+     (test-niwa-long-turn--idle)
+     (when (test-niwa-long-turn-seal test-niwa-long-turn--run)
+       (should (< 0 (car (test-niwa-long-turn-parts test-niwa-long-turn--run)))))
      (if ,tool (progn (test-niwa-long-turn--call (list "call-h" "Probe" :name "bricht ab" :hold t))
                       (test-niwa-long-turn--held "bricht ab"))
        (test-niwa-long-turn--say "Halber Satz — 半"))

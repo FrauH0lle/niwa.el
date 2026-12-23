@@ -113,9 +113,10 @@ in one integer order; live positions stay unchanged."
 An assistant turn starting there is the rest of one that a seal cut."
   (with-current-buffer buffer
     (and (> (niwa-selection-base) 0)
-         (string-blank-p
-          (buffer-substring-no-properties
-           (min position (niwa-session-artifacts-content-start buffer)) position)))))
+         (save-excursion
+           (goto-char (niwa-session-artifacts-content-start buffer))
+           (skip-chars-forward " \t\n\r")
+           (<= position (point))))))
 
 (defun niwa-view-render-source-offset (source)
   "Return the shift of rendered SOURCE coordinates into the displayed order."

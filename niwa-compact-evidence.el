@@ -39,6 +39,7 @@
   "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-strip-summary-handoff-prefix
   "niwa-session-artifacts")
+(autoload 'niwa-compact-target--task-fields "niwa-compact-target")
 
 (defcustom niwa-compact-evidence-tail-turns 2
   "Target number of recent complete turns to preserve verbatim."
@@ -348,7 +349,8 @@ is historical evidence, not an activation or assertion of current applicability.
   "Find the compaction boundary in the current buffer.
 Return the later of the last response end and completed fork-point end,
 or nil when neither exists.  Tool/error history through a completed
-fork point belongs to the predecessor, not to the pending request."
+fork point belongs to the predecessor, not to the pending request.
+When only sealed parts hold one, the sealed prefix is the predecessor."
   (let (boundary)
     (dolist (seg (niwa-transcript-segments (point-min) (point-max)))
       (when (eq (car seg) 'response)
@@ -356,7 +358,8 @@ fork point belongs to the predecessor, not to the pending request."
     (dolist (span (niwa-transcript-audit-buffer-spans
                   'fork-point (point-min) (point-max)))
       (setq boundary (max (or boundary (point-min)) (plist-get span :end))))
-    boundary))
+    (or boundary
+        (and niwa-selection-sealed (niwa-session-artifacts-content-start (current-buffer))))))
 
 (defun niwa-compact-evidence-turn-starts-before (limit &optional body-start)
   "Return complete turn start positions before LIMIT, oldest first.
@@ -509,6 +512,23 @@ the sealed prefix."
         (setq result (nconc result pieces))))
     result))
 
+(defun niwa-compact-evidence-tail-chars ()
+  "Return how many characters the turns that compaction preserves may hold."
+  (* 4 (round (* niwa-compact-evidence-tail-budget (niwa-compact-estimation-usable-tokens)))))
+
+(defun niwa-compact-evidence--sealed-turn-p ()
+  "Return non-nil when a complete turn start is sealed.
+A child's first turn has none, as its task is no prompt of the history."
+  (let ((invocation niwa--agent-invocation))
+    (or (not invocation)
+        (niwa-selection-find-in-parts
+         (lambda (_part)
+           (let ((task (niwa-sealed-frame-task-at niwa-selection-sealed)))
+             (niwa-compact-evidence-turn-starts-before
+              (point-max)
+              (or (and task (plist-get (niwa-compact-target--task-fields invocation task) :body))
+                  (point-min)))))))))
+
 (defun niwa-compact-evidence-tail-start (limit aggressive &optional body-start)
   "Return tail start before LIMIT, or LIMIT when AGGRESSIVE.
 The tail starts after the response preceding the preserved recent turns.
@@ -523,9 +543,7 @@ BODY-START defaults to the main-session body start."
            (starts (niwa-compact-evidence-turn-starts-before limit body-start))
            (count (length starts))
            (max-turns (max 0 niwa-compact-evidence-tail-turns))
-           (budget-chars
-            (* 4 (round (* niwa-compact-evidence-tail-budget
-                           (niwa-compact-estimation-usable-tokens)))))
+           (budget-chars (niwa-compact-evidence-tail-chars))
            (turns (min max-turns count))
            start)
       (cl-labels
@@ -534,10 +552,13 @@ BODY-START defaults to the main-session body start."
                  limit
                (max body-start
                     (cond ((> count n) (nth (- count n) starts))
+                          ((not niwa-selection-sealed) body-start)
                           ;; Sealed turns precede the first live one, so the
                           ;; tail starts at its prompt, not at its separator.
-                          (niwa-selection-sealed (car starts))
-                          (t body-start))))))
+                          ((niwa-compact-evidence--sealed-turn-p) (car starts))
+                          ;; This many turns include a child's first, which
+                          ;; is cut only when it exceeds the budget.
+                          (t limit))))))
         (setq start (start-for turns))
         ;; ponytail: whole-turn granularity, so a lone oversized turn loses
         ;; its tail entirely; cut at a segment boundary inside the turn if

@@ -199,22 +199,24 @@ AGGRESSIVE keeps no tail."
                             :callback (lambda (err) (setq outcome (list err))))
     (should (equal '(nil) outcome))))
 
-(defun test-niwa-seal-matrix--observe (inv &optional aggressive)
+(defun test-niwa-seal-matrix--observe (inv &optional aggressive readers)
   "Return what readers of the current root or INV answer, compacting it last.
-AGGRESSIVE lets that compaction keep no tail.
+AGGRESSIVE lets that compaction keep no tail.  READERS names the readers to
+ask, or all of them when nil.
 Each starts without decoded parts, as after a reopen.  One that signals
 answers with its error, so the others still compare."
   (cl-labels ((target () (if inv (niwa-compact-target-agent-target inv) (niwa-compact-target-main-target)))
               (evidence (target aggressive)
                 (plist-get (niwa-compact-evidence-select target (point-max) aggressive) :content))
               (answer (reader function)
-                (test-niwa-session-seal--forget)
-                (cons reader (condition-case err (funcall function)
-                               (error (format "ERROR %S" err)))))
+                (when (or (null readers) (memq reader readers))
+                  (test-niwa-session-seal--forget)
+                  (list (cons reader (condition-case err (funcall function)
+                                       (error (format "ERROR %S" err)))))))
               (request () (decode-coding-string (if inv (car (test-niwa-session-seal-child--request inv))
                                                   (test-niwa-seal-request--wire))
                                                 'utf-8)))
-    (list
+    (append
      (answer 'request #'request)
      ;; Reading must not change what the next request sends.
      (answer 'repeated-request #'request)

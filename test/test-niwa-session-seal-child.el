@@ -26,8 +26,10 @@
 (require 'niwa-collaboration-projection)
 (require 'niwa-compact-target)
 (require 'niwa-execution)
+(require 'niwa-file-state)
 (require 'niwa-session-fork)
 (require 'niwa-session-artifacts)
+(require 'niwa-session-publication)
 (require 'niwa-session-rewind)
 (require 'niwa-session-save-as)
 
@@ -511,21 +513,75 @@ SETUP is called with the child's invocation in its buffer."
          (should-not niwa-selection-sealed)
          (should (equal offset (plist-get (funcall entry) :task-offset))))))))
 
+(niwa-deftest niwa-agent-conversation-final-response/sealed (:quiet t)
+  ,test
+  (test)
+  :doc "the answer stays bounded by its prompt after a seal, a failed seal and a compaction's archive"
+  (test-niwa-session-seal-child--with-agent
+   (lambda (session _parent child inv)
+     (with-current-buffer child
+       (let* ((at (save-excursion (goto-char (point-min)) (search-forward "Frage 1 ü") (line-beginning-position)))
+              (address (- at (niwa-session-artifacts-content-start child)))
+              (marker (copy-marker at)))
+         (setf (niwa-agent-invocation-runtime-context inv) (list :niwa-agent-prompt-start marker))
+         (cl-letf (((symbol-function 'niwa-session-publication-publish) (lambda (&rest _) (error "No space"))))
+           (should-not (niwa-session-seal-child inv)))
+         (should (= at marker))
+         (should (niwa-session-seal-child inv))
+         (should (< marker at))
+         (let ((inhibit-read-only t))
+           (remove-text-properties (point-min) (point-max) '(gptel nil)))
+         ;; Only parts hold an answer now.
+         (should (equal "Antwort 1 — 日本" (niwa-agent-conversation-final-response inv)))
+         (setf (niwa-sealed-frame-prompt niwa-selection-sealed) (niwa-selection-base))
+         (should-not (niwa-agent-conversation-final-response inv))
+         (setf (niwa-sealed-frame-prompt niwa-selection-sealed) address)
+         (niwa-session-seal-archive-child
+          session inv (niwa-compact-target--agent-archive-path session buffer-file-name))
+         (should (string-prefix-p "Frage 1 ü" (buffer-substring marker (point-max)))))))))
+
 (niwa-deftest niwa-agent-conversation--write-idle ()
   ,test
   (test)
-  :doc "of several children's saves due together only one seals"
-  (let* ((niwa-agent-conversation--sealed-at 0) sealed
-         (first (niwa-agent-invocation--create)) (second (niwa-agent-invocation--create)))
-    (cl-letf (((symbol-function 'niwa-agent-conversation--write) #'always)
-              ((symbol-function 'niwa-session-seal-child) (lambda (inv) (push inv sealed))))
-      (niwa-agent-conversation--write-idle first)
-      (niwa-agent-conversation--write-idle second)
-      (should (equal sealed (list first)))
-      ;; The next idle run is another child's turn.
-      (setq niwa-agent-conversation--sealed-at (- (float-time) niwa-agent-conversation-save-debounce 1))
-      (niwa-agent-conversation--write-idle second)
-      (should (equal sealed (list second first))))))
+  :doc "of several children's saves due together only one seals, however long they take"
+  (let ((niwa-agent-conversation-save-debounce 0) (first (niwa-agent-invocation--create))
+        (second (niwa-agent-invocation--create)) (third (niwa-agent-invocation--create)) sealed slow refused)
+    (cl-letf (((symbol-function 'niwa-agent-conversation--write)
+               (lambda (_) (when (eq slow 'write) (accept-process-output nil 0.01)) t))
+              ((symbol-function 'niwa-session-seal-child)
+               (lambda (inv)
+                 (when (eq slow 'seal) (accept-process-output nil 0.01))
+                 (unless (eq inv refused) (push inv sealed)))))
+      (cl-flet ((run ()
+                  (setq sealed nil)
+                  (dolist (inv (list first second third))
+                    (run-at-time 0 nil #'niwa-agent-conversation--write-idle inv))
+                  (with-timeout (5 (ert-fail "The saves did not run"))
+                    (while (or (not sealed) niwa-agent-conversation--idle-run)
+                      (accept-process-output nil 0.01)))
+                  (nreverse sealed)))
+        (should (equal (list first) (run)))
+        (setq slow 'seal)
+        (should (equal (list first) (run)))
+        ;; The first save waits while the others' run.
+        (setq slow 'write)
+        (should (= 1 (length (run))))
+        ;; A child without a cut leaves the run to the next one.
+        (setq slow nil refused first)
+        (should (equal (list second) (run)))))))
+
+(niwa-deftest niwa-session-seal-child-reads (:quiet t)
+  ,test
+  (test)
+  :doc "a seal keeps what the root has read"
+  (test-niwa-session-seal-child--with-agent
+   (lambda (session parent child inv)
+     (let ((file (file-name-concat (niwa-workspace-root (niwa-session-workspace session)) "read.txt")))
+       (with-temp-file file (insert "Zeile — ü\n"))
+       (with-current-buffer parent (niwa-session-record-file-access session file 'read 1 nil))
+       (should (niwa-session-read-is-duplicate-p session file 1 nil))
+       (with-current-buffer child (should (niwa-session-seal-child inv)))
+       (should (niwa-session-read-is-duplicate-p session file 1 nil))))))
 
 (niwa-deftest niwa-session-seal-child-prune ()
   ,test

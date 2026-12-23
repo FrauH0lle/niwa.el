@@ -7,6 +7,7 @@
 ;;; Code:
 
 (require 'niwa-selection)
+(require 'niwa-compact-evidence)
 (require 'niwa-session-seal)
 (require 'niwa-chat)
 (require 'niwa-models)
@@ -186,7 +187,9 @@
   (with-temp-buffer
     (insert (make-string 40 ?x))
     (cl-letf (((symbol-function 'niwa-selection-groups)
-               (lambda (&rest _) '((a 0 10) (b 10 20) (c 20 30)))))
+               (lambda (&rest _) '((a 0 10) (b 10 20) (c 20 30))))
+              ((symbol-function 'niwa-compact-evidence-tail-start)
+               (lambda (limit &rest _) (should (= limit 21)) limit)))
       (pcase-dolist (`(,live ,limits ,cut)
                      '((12 nil 21) (25 nil 11) (100 nil 21) (12 (15) 11) (12 (11) 11) (12 (5) nil)))
         (let ((niwa-session-seal--live-bytes live))

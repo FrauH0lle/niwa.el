@@ -770,11 +770,6 @@ Always restore unread events and close only connections created by BODY."
         (dolist (process connections)
           (when (process-live-p process) (delete-process process)))
         (delete-directory root t)
-        ;; A later test's callback can start a process from a leftover buffer.
-        (dolist (buffer (buffer-list))
-          (with-current-buffer buffer
-            (when (string-prefix-p root (or default-directory ""))
-              (setq default-directory (file-name-as-directory niwa-test--worker-home)))))
         (let ((temporary-file-directory niwa-test--shared-temporary-directory))
           (niwa-test--assert-no-temporary-root-state))
         (when (or events connections violations)
