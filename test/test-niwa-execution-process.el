@@ -881,6 +881,51 @@
         (when (and pid (process-attributes pid))
           (ignore-errors (signal-process pid 'KILL)))
         (niwa-execution-process-release child)
+        (delete-directory root t))))
+
+  :doc "a stopped script never starts its next command"
+  ;; Killing a command before the shell that waits for it lets the shell
+  ;; continue until its own signal arrives.  Widen that gap.
+  (dolist (script '("echo $$ > pid; timeout 60 sleep 600; echo late > late"
+                    "setsid sh -c 'echo $$ > pid; sleep 600; echo late > late'; true"))
+    (let* ((root (make-temp-file "niwa-process-stop-order-" t))
+           (spool (file-name-concat root "output"))
+           (pid-file (file-name-concat root "pid"))
+           (send (symbol-function 'signal-process))
+           result pid
+           (child
+            (niwa-execution-process-create
+             :workdir root :spool-path spool
+             :terminal-function (lambda (_child value) (setq result value)))))
+      (unwind-protect
+          (progn
+            (write-region "" nil spool nil 'silent)
+            (niwa-execution-process-start
+             child :name "niwa-test-process-stop-order"
+             :command (list "sh" "-c" script) :coding 'utf-8-unix)
+            (test-niwa-execution-process--wait
+             (lambda ()
+               (and (file-exists-p pid-file)
+                    (setq pid (string-to-number
+                               (with-temp-buffer
+                                 (insert-file-contents pid-file)
+                                 (buffer-string))))
+                    (> pid 0)
+                    (cl-some (lambda (other)
+                               (eql pid (alist-get 'ppid (process-attributes other))))
+                             (list-system-processes)))))
+            (cl-letf (((symbol-function 'signal-process)
+                       (lambda (process signal &rest args)
+                         (prog1 (apply send process signal args)
+                           (unless (eql signal 0)
+                             (call-process "sleep" nil nil nil "0.1"))))))
+              (should (niwa-execution-process-stop child 'stopped))
+              (test-niwa-execution-process--wait (lambda () result)))
+            (should (eq 'stopped (plist-get result :termination)))
+            (should-not (file-exists-p (file-name-concat root "late"))))
+        (when (and pid (> pid 0) (process-attributes pid))
+          (ignore-errors (funcall send pid 'KILL)))
+        (niwa-execution-process-release child)
         (delete-directory root t)))))
 
 (niwa-deftest niwa-execution-process--process-table

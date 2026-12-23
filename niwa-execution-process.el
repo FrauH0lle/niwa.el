@@ -402,7 +402,8 @@ between calls; the start tick in /proc does not."
 A descendant such as GNU `timeout' moves itself into a new process group, so
 signalling the group alone never reaches it.  Entries are (PID . START);
 START pins identity so a recycled PID is never signalled.  Earlier entries
-stay roots because a stopped shell's escaped children are reparented away."
+stay roots because a stopped shell's escaped children are reparented away.
+Parents precede their descendants."
   (pcase-let* ((default-directory "/")
                (group-id (niwa-execution-process--child-group-id child))
                (own-group (alist-get 'pgrp (process-attributes (emacs-pid))))
@@ -410,6 +411,7 @@ stay roots because a stopped shell's escaped children are reparented away."
                 (niwa-execution-process--process-table))
                (seen (make-hash-table :test #'eql))
                (pending nil)
+               (roots nil)
                (escaped nil))
     (maphash (lambda (pid attrs)
                (when (eql (alist-get 'pgrp attrs) group-id)
@@ -420,7 +422,9 @@ stay roots because a stopped shell's escaped children are reparented away."
                   ((equal (cdr entry)
                           (niwa-execution-process--start-identity
                            (car entry) attrs))))
-        (push (car entry) pending)))
+        (push (car entry) roots)))
+    ;; Reach an earlier entry through its parent where one is still alive.
+    (setq pending (append pending (nreverse roots)))
     (while pending
       (let* ((pid (pop pending))
              (attrs (gethash pid attributes)))
@@ -433,7 +437,7 @@ stay roots because a stopped shell's escaped children are reparented away."
                              pid attrs))
                   escaped))
           (setq pending (append (gethash pid children) pending)))))
-    (setf (niwa-execution-process--child-escaped child) escaped)))
+    (setf (niwa-execution-process--child-escaped child) (nreverse escaped))))
 
 (defun niwa-execution-process--signal (child signal)
   "Send SIGNAL to CHILD's process group when available."
@@ -470,10 +474,12 @@ stay roots because a stopped shell's escaped children are reparented away."
                 (_ -1))
             ;; Walk before signalling: a stopped shell's escaped children
             ;; are reparented and no longer reachable from its group.
-            (progn
-              (dolist (entry (niwa-execution-process--refresh-escaped child))
-                (ignore-errors (signal-process (car entry) signal)))
-              (signal-process (- group-id) signal))))
+            ;; Signal parents first: a shell that outlives the command it
+            ;; waits for starts the next one.
+            (let ((escaped (niwa-execution-process--refresh-escaped child)))
+              (prog1 (signal-process (- group-id) signal)
+                (dolist (entry escaped)
+                  (ignore-errors (signal-process (car entry) signal)))))))
          (remote (error "Remote process-group identity is unavailable"))
          ((process-live-p process) (signal-process process signal)))
       (error
