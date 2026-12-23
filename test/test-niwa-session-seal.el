@@ -11,6 +11,7 @@
 (require 'niwa-compact-evidence)
 (require 'niwa-session-seal)
 (require 'niwa-chat)
+(require 'niwa-journal-capture)
 (require 'niwa-models)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-publication)
@@ -273,6 +274,33 @@
           (niwa-session-seal-restore session)
           (should (equal (test-niwa-session-seal--persisted niwa-selection-sealed)
                          (test-niwa-session-seal--persisted frame))))))))
+
+(niwa-deftest niwa-session-seal-journal (:quiet t)
+  ,test
+  (test)
+  :doc "the journal captures and seals turns that moved into a sealed part"
+  (test-niwa-session-seal--with-session
+    (niwa-session-set-root-buffer session buf)
+    ;; Only a turn's own save records the fork point that identifies it.
+    (cl-loop for turn from 5 to 8 do
+             (setf (niwa-session-turn-count session) turn)
+             (test-niwa-session-seal--settle session buf (1- turn) turn))
+    (should (niwa-session-seal-turn session buf))
+    (let* ((niwa-journal-enabled t)
+           (workspace (niwa-session-workspace session))
+           (capture (niwa-journal-capture-checkpoint session buf))
+           (id (plist-get capture :id)))
+      (should (member "segment-0001.p0001.sealed.org"
+                      (mapcar (lambda (source) (plist-get source :logical))
+                              (plist-get capture :sources))))
+      (should (niwa-journal-capture-marked-p workspace id "ready"))
+      (should (equal (list id) (mapcar (lambda (ready) (plist-get ready :id))
+                                       (niwa-journal-capture-list workspace))))
+      (let ((evidence (niwa-journal-capture-evidence workspace capture)))
+        (should (string-search "Antwort 4" evidence))
+        (should (string-search "Antwort 7" evidence)))
+      (niwa-journal-capture-seal session buf 'session-end)
+      (should (niwa-journal-capture-trigger workspace capture)))))
 
 (niwa-deftest niwa-session-seal-skip ()
   ,test

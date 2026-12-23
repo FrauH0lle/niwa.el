@@ -186,7 +186,7 @@ the caller's own program, used instead of a fresh read."
                         (and (proper-list-p source) (= 4 (length source))
                              (plist-member source :logical) (plist-member source :sha256)
                              (stringp (plist-get source :logical))
-                             (string-match-p "\\`segment-[0-9]\\{4,\\}\\.chat\\.org\\'"
+                             (string-match-p "\\`segment-[0-9]\\{4,\\}\\.\\(?:chat\\|p[0-9]\\{4,\\}\\.sealed\\)\\.org\\'"
                                              (plist-get source :logical))
                              (niwa-journal-store-id-p (plist-get source :sha256))))
                       sources)
