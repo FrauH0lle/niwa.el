@@ -2060,7 +2060,7 @@ this collapses both shapes to the delivered text."
                   :info (list :buffer (current-buffer) :model gptel-model
                               :tokens (list :input in :cached cached :output out))))))
       (put gptel-model :context-window 200)
-      (should (eq (default-value 'niwa-compaction) 'legacy))
+      (should (eq (eval (car (get 'niwa-compaction 'standard-value)) t) t))
       (should-not (niwa-reminders--context-meter-line))
       (setq niwa-compaction t)
       (should-not (niwa-reminders--should-fire-p r 0 nil)) ; negative control

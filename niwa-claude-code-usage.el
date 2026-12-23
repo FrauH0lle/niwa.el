@@ -21,6 +21,7 @@
 (declare-function niwa-agent-invocation-frozen-configuration "niwa-agents" (cl-x) t)
 
 ;; `niwa-working-context'
+(autoload 'niwa--warn-once "niwa-utilities")
 (autoload 'niwa-working-context-buffer-p "niwa-working-context")
 
 (defvar-local niwa-claude-code-usage--samples nil
@@ -146,7 +147,7 @@ The file seeds this Emacs once.  Failed writes never roll back a validation."
           (condition-case nil (niwa--write-private-data-file file latest) (file-error nil))))
       (or (cdr latest)
           (when-let* ((size (niwa-claude-code--context-window model)))
-            (- (* size 1000) 33000))))))
+            (- (round (* size 1000)) 33000))))))
 
 (defun niwa-claude-code-usage--selected-model (owner &optional query-model)
   "Resolve QUERY-MODEL or OWNER's acknowledged or requested model."
@@ -166,6 +167,14 @@ SESSION and MODEL identify the native sample eligible for a policy read."
   (niwa-claude-code-usage--with-meter owner
     (when new
       (cl-incf (plist-get meter :turn))
+      (when (niwa-working-context-buffer-p (current-buffer))
+        (let ((unread (1+ (or (plist-get meter :unread) 0))))
+          (setf (plist-get meter :unread) unread)
+          ;; The first sample of a query is never read and one read can time out.
+          (when (= unread 5)
+            (niwa--warn-once
+             'global 'claude-compact-policy
+             "Claude no longer reports its compaction limit, so the context meter shows an estimate.  A Claude Code or adapter update probably changed the interface used by scripts/niwa-claude-policy.mjs"))))
       (setf (plist-get meter :last-id) (cons session sample)
             (plist-get meter :model) nil
             (plist-get meter :selected) (niwa-claude-code-usage--selected-model owner (plist-get meter :query-model))
@@ -206,7 +215,8 @@ Return non-nil to request sampling on the new or resumed query."
         (when-let* ((model (alist-get 'currentValue (niwa-claude-code--option config "model")))
                     ((stringp model)) ((not (string-blank-p model))))
           (setf (plist-get meter :query-model) model))
-      (setf (plist-get meter :query-model) nil))
+      (setf (plist-get meter :query-model) nil
+            (plist-get meter :unread) 0))
     (setf (plist-get meter :policy-key) nil
           (plist-get meter :capacity) nil)
     (niwa-working-context-buffer-p (current-buffer))))
@@ -307,6 +317,9 @@ Cache creation contributes to normalized input; cached reads stay separate."
            ("config_option_update" (niwa-claude-code-usage-meter-launch owner update)))))
       ("_niwa/compactPolicy"
        (niwa-claude-code-usage--with-meter owner
+         (when (or (not (eq t (alist-get 'enabled params)))
+                   (niwa-claude-code-usage--threshold params))
+           (setf (plist-get meter :unread) 0))
          (when-let* ((model (plist-get meter :model))
                      ((equal model (alist-get 'model params)))
                      ((equal (plist-get meter :policy-key)

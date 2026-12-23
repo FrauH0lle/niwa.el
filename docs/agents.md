@@ -140,7 +140,7 @@ initial task. Archived raw segments are never reconstructed. The initial task
 is appended after this immutable snapshot; parent turns added later are not
 synchronized into the child.
 
-An eligible retained agent can [edit its working context](reminders.md#working-context-opt-in)
+An eligible retained agent can [edit its working context](reminders.md#working-context)
 including its initial task and its private copy of inherited dialogue. Removing
 a task from the selection does not change the agent's assignment or its
 host-owned task marker. On gptel, replay omits

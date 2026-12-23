@@ -16,8 +16,8 @@
 ;; `niwa-auth'
 (autoload 'niwa-auth--http "niwa-auth")
 
-(defcustom niwa-context-meter-pricing-max-age-days 7
-  "Age in days after which opening a metered chat refreshes API rates."
+(defcustom niwa-context-meter-pricing-max-age-days 1
+  "Age in days after which opening a metered chat refreshes the model catalog."
   :type 'natnum
   :group 'niwa)
 
@@ -86,6 +86,10 @@ per million tokens.  Unlisted routes remain unpriced.")
                                (key (cons provider id)))
                      (if (eq cost 'incomplete)
                          (push key incomplete-keys)
+                       (when-let* ((limit (gethash "limit" model)) ((hash-table-p limit))
+                                   (window (gethash "context" limit))
+                                   ((natnump window)) ((> window 0)))
+                         (setq cost (append cost (list :window window))))
                        (puthash key cost table))))
                  models)))
     ;; Cached prices must not count toward fresh provider coverage.
@@ -98,10 +102,8 @@ per million tokens.  Unlisted routes remain unpriced.")
             (puthash key old table))))
       table)))
 
-;;;###autoload
-(defun niwa-context-meter-refresh-pricing ()
-  "Refresh the context meter's API rates asynchronously from models.dev."
-  (interactive)
+(defun niwa-meter-pricing--refresh ()
+  "Refresh model rates and windows asynchronously from models.dev."
   (unless niwa-meter-pricing--refreshing
     (let ((file (niwa-meter-pricing--file))
           (default-directory user-emacs-directory))
@@ -116,21 +118,31 @@ per million tokens.  Unlisted routes remain unpriced.")
                     (file-error nil)))
              (setq niwa-meter-pricing--table table)
            (niwa--warn-once 'global 'meter-pricing
-                            "Cannot refresh API rates; retry with M-x niwa-context-meter-refresh-pricing")))
+                            "Cannot refresh API rates; opening another chat retries")))
        nil (lambda () (niwa-meter-pricing--parse file))))))
 
+(defun niwa-meter-pricing--load ()
+  "Return the model table, reading a complete cache file of any age once."
+  (or niwa-meter-pricing--table
+      (let ((table (niwa--read-data-file (niwa-meter-pricing--file))))
+        (when (niwa-meter-pricing--complete-p table)
+          (setq niwa-meter-pricing--table table)))))
+
 (defun niwa-meter-pricing-prepare (&optional cache-only)
-  "Load fresh rates or start a background refresh unless CACHE-ONLY."
+  "Load cached rates and refresh old ones in the background unless CACHE-ONLY.
+Old rates stay in use until the refresh succeeds."
   (unless (or niwa-context-meter-pricing niwa-meter-pricing--refreshing)
-    (let* ((file (niwa-meter-pricing--file))
-           (attrs (file-attributes file))
-           (table (and attrs
+    (let ((attrs (file-attributes (niwa-meter-pricing--file))))
+      (unless (or (and (niwa-meter-pricing--load) attrs
                        (< (- (float-time) (float-time (file-attribute-modification-time attrs)))
-                          (* 86400 niwa-context-meter-pricing-max-age-days))
-                       (niwa--read-data-file file))))
-      (if (niwa-meter-pricing--complete-p table)
-          (setq niwa-meter-pricing--table table)
-        (unless cache-only (niwa-context-meter-refresh-pricing))))))
+                          (* 86400 niwa-context-meter-pricing-max-age-days)))
+                  cache-only)
+        (niwa-meter-pricing--refresh)))))
+
+(defun niwa-meter-pricing-window (id)
+  "Return the catalog context window in tokens of Anthropic model ID, or nil."
+  (when-let* ((table (niwa-meter-pricing--load)))
+    (plist-get (gethash (cons "anthropic" id) table) :window)))
 
 (defun niwa-meter-pricing-rates (backend model)
   "Return pinned or cached token rates for BACKEND and MODEL, or nil."

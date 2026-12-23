@@ -22,7 +22,8 @@
       \"bad\":{\"cost\":{\"input\":-1,\"output\":7}},
       \"unsupported\":{\"cost\":{\"input\":1,\"output\":2,\"tiers\":[{},{}]}}}},
     \"anthropic\":{\"models\":{\"claude-sonnet-4-6\":{\"cost\":{
-      \"input\":3,\"cache_write\":3.75,\"cache_read\":0.3,\"output\":15}}}},
+      \"input\":3,\"cache_write\":3.75,\"cache_read\":0.3,\"output\":15},
+      \"limit\":{\"context\":1000000}}}},
     \"other\":{\"models\":{\"gpt-5.4\":{\"cost\":{\"input\":0,\"output\":0}}}}}")
 
 (defun niwa-meter-pricing-test--parse (parser &optional catalog)
@@ -56,10 +57,13 @@
           (setq niwa-meter-pricing--table nil)
           (niwa-meter-pricing-prepare t)
           (should (= 1 calls))
-          (should (equal '(:input 3 :output 15 :cache_read 0.3 :cache_write 3.75)
+          (should (equal '(:input 3 :output 15 :cache_read 0.3 :cache_write 3.75 :window 1000000)
                          (niwa-meter-pricing-rates 'claude-code "claude-sonnet-4-6")))
+          (setq niwa-meter-pricing--table nil)
+          (should (= 1000000 (niwa-meter-pricing-window "claude-sonnet-4-6")))
+          (should-not (niwa-meter-pricing-window "claude-unlisted"))
           (cl-flet ((refresh (json)
-                       (niwa-context-meter-refresh-pricing)
+                       (niwa-meter-pricing--refresh)
                        (funcall callback (niwa-meter-pricing-test--parse parser json) 200)))
             ,test))
       (delete-directory niwa-user-dir t)))
@@ -109,9 +113,8 @@
     (set-file-times file (time-subtract nil (days-to-time 3)))
     (setq niwa-meter-pricing--table nil)
     (niwa-meter-pricing-prepare)
-    (should-not (niwa-meter-pricing-rates 'claude-code "claude-sonnet-4-6"))
     (funcall callback (niwa-meter-pricing-test--parse parser catalog) 200)
-    (should (equal '(:input 3 :output 15 :cache_read 0.3 :cache_write 3.75)
+    (should (equal '(:input 3 :output 15 :cache_read 0.3 :cache_write 3.75 :window 1000000)
                    (niwa-meter-pricing-rates 'claude-code "claude-sonnet-4-6")))
     (should-not (niwa-meter-pricing-rates (gptel--make-openai-oauth) 'gpt-5.4)))
 
@@ -127,14 +130,18 @@
     (setq niwa-meter-pricing--table nil)
     (niwa-meter-pricing-prepare)
     (should (= 2 calls))
-    (should-not niwa-meter-pricing--table))
+    ;; Old rates stay in use while the refresh runs, or if it fails.
+    (should (niwa-meter-pricing-rates 'claude-code "claude-sonnet-4-6")))
 
   :doc "chat setup refreshes an incomplete cache without replacing active rates"
   (let ((old niwa-meter-pricing--table) (partial (niwa--read-data-file file)))
     (remhash '("openai" . "gpt-5.4") partial)
     (niwa--write-private-data-file file partial)
+    (setq niwa-meter-pricing--table nil)
     (niwa-meter-pricing-prepare)
     (should (= 2 calls))
+    (should-not niwa-meter-pricing--table)
+    (funcall callback old 200)
     (should (eq old niwa-meter-pricing--table)))
 
   :doc "a 200 response needs usable models from both providers before replacing rates"
@@ -151,12 +158,12 @@
             (should (eq old niwa-meter-pricing--table))
             (should (equal saved (with-temp-buffer (insert-file-contents file) (buffer-string)))))))))
 
-  :doc "manual refresh failures warn once and leave the last good file untouched"
+  :doc "refresh failures warn once and leave the last good file untouched"
   (let ((old (niwa--read-data-file file)) warnings)
     (cl-letf (((symbol-function 'display-warning) (lambda (_category text &rest _) (push text warnings))))
       (niwa-test--with-captured-messages nil
         (dolist (code '(503 200))
-          (call-interactively #'niwa-context-meter-refresh-pricing)
+          (niwa-meter-pricing--refresh)
           (funcall callback nil code))))
     (should (= 3 calls))
     (should (= 1 (length warnings)))

@@ -347,7 +347,8 @@ BODY sees ROOM, SESSION, BUFFER and SENT, the frames sent to peers."
     (require 'niwa-claude-code-backend)
     (setq-local niwa-user-dir root niwa-claude-code-usage--meter
                 '(:turn 3 :delivered 3 :model "claude-sonnet-4-6" :context 30 :current ("r" :usd 0.5)))
-    (cl-letf (((symbol-function 'niwa-engine-external-p) (lambda (_) t)))
+    (cl-letf (((symbol-function 'niwa-engine-external-p) (lambda (_) t))
+              (niwa-meter-pricing--table (niwa-test-model-windows)))
       (niwa-collaboration-recovery-usage room 1)
       (should (= 167000 (plist-get (cdar sent) :window)))
       (should (= 0.5 (plist-get (cdar sent) :usd)))

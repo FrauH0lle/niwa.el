@@ -511,7 +511,9 @@
                     (goto-char (point-min))
                     (search-forward "result call_a")
                     (put-text-property (match-beginning 0) (match-end 0) 'gptel 'ignore)
-                    (should-not (equal expected (niwa-history-test--parse backend)))
+                    ;; Editable context first restores roles from the source.
+                    (let ((niwa-compaction 'legacy))
+                      (should-not (equal expected (niwa-history-test--parse backend))))
                     (erase-buffer)
                     (insert before))
                   (gptel--save-state)

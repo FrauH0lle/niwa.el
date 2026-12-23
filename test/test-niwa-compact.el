@@ -88,7 +88,7 @@
       (should (string-empty-p (string-trim (buffer-string)))))))
 
 
-(niwa-deftest niwa--compact-should-compact-p ()
+(niwa-deftest niwa--compact-should-compact-p (:vars* ((niwa-compaction 'legacy)))
   ,test
   (test)
   :doc "persists both budgets and fallback provenance even below the trigger"
@@ -359,7 +359,7 @@
             (should-not forwarded)))
       (kill-buffer buffer))))
 
-(niwa-deftest niwa--compact-transform-auto ()
+(niwa-deftest niwa--compact-transform-auto (:vars* ((niwa-compaction 'legacy)))
   ,test
   (test)
   :doc "successful auto-compaction preserves later prompt-buffer transforms"
@@ -676,7 +676,7 @@
       (when (buffer-live-p chat-buf)
         (kill-buffer chat-buf)))))
 
-(niwa-deftest niwa--compact-main-wait-decision ()
+(niwa-deftest niwa--compact-main-wait-decision (:vars* ((niwa-compaction 'legacy)))
   ,test
   (test)
   :doc "evaluates continuation admission with the realized request policy"
@@ -759,7 +759,7 @@
       (niwa--compact-target-provider-wait '(:invocation agent) fsm))
     (should (equal '(provider) (nreverse events)))))
 
-(niwa-deftest niwa--compact-handle-wait ()
+(niwa-deftest niwa--compact-handle-wait (:vars* ((niwa-compaction 'legacy)))
   ,test
   (test)
   :doc "does not run continuation gate on initial INIT to WAIT"

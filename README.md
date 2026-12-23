@@ -982,19 +982,19 @@ still works when automatic compaction is off. Reopening a session restores the
 configured default. Claude Code shows **compact provider** and refuses
 `/compact`. Continue chatting; Claude compacts its own history automatically.
 
-For experimental [model-directed context](docs/reminders.md#working-context-opt-in),
-set `(setq niwa-compaction t)` before opening a chat. Claude Code can continue
+By default the model manages its own [working context](docs/reminders.md#working-context).
+Claude Code can continue
 an edit in a [fresh native conversation](docs/compaction.md#working-selection-on-claude-code)
 without disabling native compaction. On gptel, **compact manual** means
 `/compact` remains available but automatic summaries are off. Neither gptel
 mode sends an estimated over-budget chat request. If manual compaction also
-exceeds its budget, use a larger context window. Set `(setq niwa-compaction 'legacy)`
-to restore the default on reopening.
+exceeds its budget, use a larger context window. For automatic summaries, set
+`(setq niwa-compaction 'legacy)` before opening a chat.
 
-With this opt-in [context meter](docs/reminders.md#context-meter-opt-in),
+For the [context meter](docs/reminders.md#context-meter),
 Niwa fetches public rates from models.dev in the background. The dollar
-field estimates API-equivalent cost, not subscription spend. Use
-`M-x niwa-context-meter-refresh-pricing` to refresh the weekly cache early.
+field estimates API-equivalent cost, not subscription spend. The cached rates
+refresh daily.
 
 To carry out an accepted plan yourself, cycle **Execution** (`e`) in its approval
 card to **Buddy — Implement myself with notes**, then accept. The assistant reads

@@ -1269,7 +1269,7 @@
                            (with-current-buffer view-buf
                              (niwa-view-composer-draft-text))))))))))
 
-(niwa-deftest niwa-view-toggle-auto-compaction ()
+(niwa-deftest niwa-view-toggle-auto-compaction (:vars* ((niwa-compaction 'legacy)))
   ,test
   (test)
   :doc "rendered toggle changes admission without touching the draft or another window"
@@ -1397,11 +1397,10 @@
               (should (string-match-p
                        (regexp-quote "idle · model none · 0 tools")
                        line))
-              (if (= width 43)
-                  (should-not (string-search "S" line))
-                (should (string-match-p "\\`S+…" line))
-                (should (text-property-any
-                         0 (length line) 'niwa-view-cockpit-area 'top line)))
+              (should (eq (> width 60) (and (string-search "compact manual" line) t)))
+              (should (string-match-p "\\`S+…" line))
+              (should (text-property-any
+                       0 (length line) 'niwa-view-cockpit-area 'top line))
               (should-not (string-search "Short prompt" line))
               (should (string-search "Short prompt"
                                      (niwa-view--sticky-prompt-line))))))

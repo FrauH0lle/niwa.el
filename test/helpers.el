@@ -42,6 +42,18 @@
 (setq niwa-memory-pass--inhibit-scheduling t)
 ;; Tests must never take real system sleep locks; cases that exercise the
 ;; inhibitor bind a stand-in command.
+;; A refresh that never ends keeps metered test chats off the network.
+(defvar niwa-meter-pricing--refreshing)
+(setq niwa-meter-pricing--refreshing t)
+(defvar niwa-meter-pricing--table)
+
+(defun niwa-test-model-windows ()
+  "Return a model catalog holding only context windows."
+  (let ((table (make-hash-table :test #'equal)))
+    (pcase-dolist (`(,id . ,window) '(("claude-sonnet-4-6" . 200000) ("claude-sonnet-5" . 1000000)))
+      (puthash (cons "anthropic" id) (list :window window) table))
+    table))
+
 (defvar niwa-sleep-inhibit)
 (setq niwa-sleep-inhibit nil)
 

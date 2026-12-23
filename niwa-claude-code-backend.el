@@ -10,6 +10,7 @@
 (require 'niwa-engine)
 (require 'niwa-models)
 
+(autoload 'niwa-meter-pricing-window "niwa-meter-pricing")
 (autoload 'niwa-claude-code-request-text "niwa-claude-code")
 (autoload 'niwa-claude-code-request-workload "niwa-claude-code")
 (autoload 'niwa-claude-code-unavailable-reason "niwa-claude-code")
@@ -33,20 +34,6 @@ See https://code.claude.com/docs/en/model-config.")
 Nil disables advance warnings, not expired-login diagnostics."
   :type '(choice (const :tag "No advance warning" nil) number)
   :group 'niwa)
-
-(defconst niwa-claude-code--context-windows
-  '(("claude-sonnet-5-5" . 1000) ("claude-sonnet-5" . 1000)
-    ("claude-opus-5-5" . 1000) ("claude-opus-5" . 1000)
-    ("claude-opus-4-8" . 1000) ("claude-opus-4-7" . 1000)
-    ("claude-fable-5-1" . 1000) ("claude-fable-5" . 1000)
-    ("claude-haiku-5-5" . 1000)
-    ("claude-sonnet-4-6" . 200) ("claude-sonnet-4-5" . 200)
-    ("claude-opus-4-6" . 200) ("claude-opus-4-5" . 200)
-    ("claude-haiku-4-5-20251001" . 200))
-  "Documented native model windows in thousands of tokens, without [1m].
-See https://code.claude.com/docs/en/model-config#extended-context and
-https://platform.claude.com/docs/en/about-claude/models/overview.
-Unknown custom IDs deliberately retain the generic model fallback.")
 
 (defcustom niwa-claude-code-adapter-executable nil
   "ACP adapter executable, or nil for the managed installation and PATH."
@@ -117,6 +104,7 @@ Keep this location stable to resume the installed CLI's retained histories."
 
 (defun niwa-claude-code--context-window (name)
   "Return NAME's native context budget in thousands of tokens, or nil.
+Full model IDs use the cached models.dev catalog, so new models need no edit.
 Honor explicit extended-context opt-out and alias environment overrides."
   (let* ((override (niwa-claude-code--model-override name))
          (resolved (or override name))
@@ -124,7 +112,8 @@ Honor explicit extended-context opt-out and alias environment overrides."
           (cond
            ((string-suffix-p "[1m]" resolved) 1000)
            ((and (not override) (assoc name niwa-claude-code--aliases)) 1000)
-           (t (cdr (assoc resolved niwa-claude-code--context-windows))))))
+           (t (when-let* ((tokens (niwa-meter-pricing-window resolved)))
+                (/ tokens 1000.0))))))
     (if (and window (equal (getenv "CLAUDE_CODE_DISABLE_1M_CONTEXT") "1"))
         (min window 200)
       window)))

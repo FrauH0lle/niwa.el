@@ -177,7 +177,7 @@ content remains inspectable but never returns on the wire.
 
 ## Current decision
 
-`niwa-compaction` selects `legacy` (default) or `t` before opening a root
+`niwa-compaction` selects `t` (default) or `legacy` before opening a root
 session. The experiment couples the editor and meter. On gptel it disables
 threshold summaries, rather than asking users to coordinate three independent
 flags. Otherwise automatic rotation could retire the very evidence the model
@@ -221,7 +221,7 @@ history, citations and edit-size labels remain available. See the
 
 Niwa cannot splice Claude's native history. Instead, a successful edit in
 root or retained-agent live Eval can continue the same Niwa turn in a **new** conversation.
-Native automatic compaction stays enabled. The [meter](../reminders.md#context-meter-opt-in)
+Native automatic compaction stays enabled. The [meter](../reminders.md#context-meter)
 uses top-level SDK input counters, not the adapter's `used` (which includes
 output). Model capacity can exceed the automatic compaction threshold.
 Keep the latest [resolved threshold](../compaction.md#working-selection-on-claude-code)
@@ -293,7 +293,7 @@ Org copies through the last dispatch, even before a completed batch. The
 stored conversation remains the source for display, recovery and replay. There is no second editable history file. Segments with
 isolated shared-item turns and externally managed history are excluded.
 
-An [eligible agent](../reminders.md#working-context-opt-in) edits its own
+An [eligible agent](../reminders.md#working-context) edits its own
 copy of inherited dialogue as well as its task and subsequent exchanges.
 Its invocation and request must match. The selection and meter belong to that agent, not the parent.
 

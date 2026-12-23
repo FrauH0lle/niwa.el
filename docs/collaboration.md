@@ -250,7 +250,7 @@ than through the command allowlist:
   owner receives the meter; account-wide quotas also require host authority.
   Both engines record root usage even without model-directed compaction.
   Missing readings stay unavailable. Unless rates are pinned, opening Usage with
-  missing or expired rates starts a background [price refresh](reminders.md#context-meter-opt-in)
+  missing or expired rates starts a background [price refresh](reminders.md#context-meter)
   from models.dev. It sends no prompt or usage data. A call without a price
   leaves the conversation total unknown; new conversations can use the refreshed
   rates. Opening Usage does not start a turn or expose account identifiers.

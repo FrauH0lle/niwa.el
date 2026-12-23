@@ -82,19 +82,19 @@
 (autoload 'niwa-tool-for-gptel "niwa-tool-registry")
 (autoload 'niwa-tool-get "niwa-tool-registry")
 
-(defcustom niwa-compaction 'legacy
+(defcustom niwa-compaction t
   "Context strategy for root sessions and eligible retained agents.
 A retained agent keeps the value from its launch.
-Set to t before opening a session to enable the experimental context meter
-and working selection with live Eval.  The meter fetches public API
-rates from models.dev in the background.  Claude Code can continue an edit
-in a fresh native conversation and keeps native automatic compaction.
+The default t enables the context meter and working selection with live
+Eval.  The meter fetches public API rates and context windows from
+models.dev in the background.  Claude Code can continue an edit in a fresh
+native conversation and keeps native automatic compaction.
 On gptel, this replaces automatic summaries with the live Eval editor;
 `legacy' uses ordinary history and `niwa-compact-auto'.  Manual compaction
 and request size checks apply to both gptel strategies.  Agents without
 live Eval or a supported gptel payload keep automatic summaries."
-  :type '(choice (const :tag "Automatic summaries" legacy)
-                 (const :tag "Model-directed (experimental)" t))
+  :type '(choice (const :tag "Model-directed" t)
+                 (const :tag "Automatic summaries" legacy))
   :group 'niwa)
 
 (defvar niwa-working-context--eval nil

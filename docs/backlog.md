@@ -258,113 +258,30 @@ including other skills, before removing it.
   `artifact-doc`, `artifact-diagramming` and `artifact-explainer`.
 - `analyze-log`: rarely used nowadays.
 
-### Model-directed context pruning
+### Model-directed context
 
-**Benchmark the full package first.** Compare current root gptel sessions
-(automatic compaction, meter off) with the same setup plus all three:
-
-- Let the model repeatedly remove, condense or reorganize any completed work
-  in its active context, or leave it untouched. No preselected result or note size.
-- Give brief instructions explaining what changes on the next request, how
-  to recover originals and how to read the meter. Don't prescribe when to edit,
-  what to keep or how to solve the task.
-- Enable the [context meter](#context-meter) from session start. Verify the
-  model receives the instructions and accurate feedback across edits before
-  running the comparison.
-
-Match model, effort, tasks, ordinary tools, permissions and emergency fallback.
-Start with the [live Eval prototype](reminders.md#working-context-opt-in),
-not a new resource or a required group-ID language. Test recovery of just
-the missing lines from the originals without quoting bulky results.
-Preserve full history, paired calls and results,
-and trusted instructions separately from model notes ([ADR 0142](adr/0142-edit-the-working-selection.md)).
-Claude Code owns its native history. Compare Freehand and Pi's compaction
-policies before changing defaults, especially for `gpt-6.3-astra`.
+Model-directed context and its meter are the default since 2026-12-23.
 
 - **Last-request cache hit rate in the meter.** The cumulative `cached` share
   hides a recent cache invalidation, which is what matters when deciding
-  whether another edit pays off. Evaluate adding the previous request's hit
-  rate after the 2026-12-19 sweep; leave the line unchanged until then.
-Repeat the six gptel multi-release build tasks through ordinary Claude Code
-subscription ACP, pairing the native policy with optional fresh-session
-continuation from selected Org evidence. Keep the native window and allow
-extra turns. Verify delivery, terminal acknowledgement and no repeated effects.
-Measure whether edits avoid native compaction; report fallback and mixed
-runs separately without treating compaction itself as failure.
-
-**Live Claude Code child acceptance.** Exercise a retained agent's context
-edit through real ACP. Check that the replacement conversation uses only the
-child's selected history, queued mail survives and the parent receives one
-result. Test cancellation and recovery after reopening the session.
-
-Check that the next continuation, later sends and emergency summaries use
-the same active view. A repeated `read` must not refer the model to contents
-it can no longer see. Control for the protected batch boundary: the ordinary
-fallback can have less compactable history in a tool-only turn.
-
-Use externally verified, multi-stage tasks long enough for repeated edits and
-actual baseline compactions, plus short controls where abstaining is a choice.
-Include noisy builds, cropped and stale screenshots and delayed recall. Allow
-both selective reading before delivery (Freehand Fig. 7b) and editing after a
-subtask (Fig. 6b). Keep bounded previews and access to full output. Measure
-task success, total cost, elapsed time, first delivery, peak context, summary
-cost, cache loss, edits, non-use and re-reads. Only then isolate components or
-test a cue tied to the compaction gate rather than the advertised window.
-
-Vary how many calls follow a large result and how much of the prefix is
-already cached. Repeat each pair in both orders. Find when editing pays for
-itself by pricing cache hits, misses, output and any extra lookups separately.
-Compare actual summaries per completed task, not just threshold crossings.
-
-**Exact continuation replay remains open.** The [paired calibration](compaction.md#continuation-estimate-calibration)
-found more Codex undercounts with both alternatives. Existing logs lack
-complete request pairs with measured usage. On suitable approved recordings,
-verify prefix and output replay before adding only new material to previous
-input and output. Check encrypted reasoning, images, changed prefixes,
-missing usage and worst near-window deficits before changing admission.
-Hold the estimator fixed when comparing editing policies.
-
-### Context meter
-
-The [opt-in meter](reminders.md#context-meter-opt-in) ships on both engines.
-Verify live
-readings across edits, recovery and compaction. On gptel, check the one-request
-lag and reconcile cached input and cumulative cost with offline scoring.
-
-On Claude Code, verify that root and child readings show the matching SDK
-automatic compaction threshold, not model capacity. Check that stale or
-unavailable policy leaves the denominator unknown, including after a model
-change or restart. Check when native ACP costs arrive and reset. Measure task
-completion, premature stops, compactions and cost on long jobs.
-
-### Resource inventory and naming
-
-Keep conditional discovery using existing grants and the common reference
-for the [shipped families](address-to-resource.md#supported-families). The
-offline comparison found no missing family. Drafts, previews, plugin and
-hook state, assembled context, memory review, diagnostics and selections
-would need new access decisions, not just names. Revisit only for a concrete
-task. In the matched discovery trials below, compare unnecessary model calls
-and missed resources against a common catalog with identical access checks.
-
-### Discover skills and tools through resources
-
-On live gptel and Claude Code sessions with Standard and Minimal, test
-unaided discovery through `skill://` and `tools://` on tasks that name no
-skills or tools. Compare old and clarified catalog labels. Include `implement`
-as a user-only skill and verify that models can list but not invoke it.
-Score discovery, reading and actual use separately. Verify real fork dispatch
-and continued use of guidance after compaction. Track specialist discovery,
-recovery, task success, cost, latency and interruptions.
-
-### Context default
-
-Decide from real sessions, not benchmarks (2026-12-20). Over one to two
-weeks with the context editor and meter on, watch for overflows, forced or
-native compactions, and models losing track after trims, on both engines.
-If none show up, make model-directed context the default and retire Niwa's
-automatic summaries together. Preserve manual recovery and use one policy
-across model tiers.
+  whether another edit pays off. Evaluate adding the previous request's hit rate.
+- **Live Claude Code child acceptance.** Exercise a retained agent's context
+  edit through real ACP. Check that the replacement conversation uses only the
+  child's selected history, queued mail survives and the parent receives one
+  result. Test cancellation and recovery after reopening the session.
+- **Exact continuation replay.** The [paired calibration](compaction.md#continuation-estimate-calibration)
+  found more Codex undercounts with both alternatives. Existing logs lack
+  complete request pairs with measured usage. On suitable approved recordings,
+  verify prefix and output replay before adding only new material to previous
+  input and output. Check encrypted reasoning, images, changed prefixes,
+  missing usage and worst near-window deficits before changing admission.
+- **Retire the `legacy` option.** Wait for one to two weeks of real sessions
+  (from 2026-12-20) without overflows, forced or native compactions, or models
+  losing track after trims, on both engines. On 2026-12-21 gptel requests were
+  refused for size at least 11 times, and once more on 2026-12-23
+  (`/root/raw-bytes-fix`); first find out why agents were still summarized
+  often. Removing the option must keep the emergency summary, `/compact` and
+  automatic summaries for agents that cannot edit their context.
 
 ## Hook extensions
 

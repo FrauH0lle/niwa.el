@@ -1,5 +1,5 @@
 // Node --import keeps the adapter's own entry point, managed policy and shutdown.
-// Only v1 in this exact package awaits raw SDK forwarding on the query consumer.
+// Accept every adapter version: Niwa warns when a changed adapter stops reporting.
 import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -54,8 +54,7 @@ async function sample(agent, { sessionId, message }, send) {
 async function install() {
   const entry = pathToFileURL(realpathSync(process.argv[1]));
   const pkg = JSON.parse(readFileSync(new URL('../package.json', entry), 'utf8'));
-  if (pkg.name !== '@agentclientprotocol/claude-agent-acp' || pkg.version !== '0.118.1' ||
-      !entry.pathname.endsWith('/dist/index.js')) return;
+  if (pkg.name !== '@agentclientprotocol/claude-agent-acp' || !entry.pathname.endsWith('/dist/index.js')) return;
 
   const { ClaudeAcpAgent } = await import(new URL('./v1/acp-agent.js', entry));
   const proto = ClaudeAcpAgent?.prototype;

@@ -32,7 +32,7 @@ its history. Retained agents defer it until their own task boundary, engine,
 Plan restrictions and tool roster are known at launch. Eligible agents freeze
 it alongside the role, including the native continuation rules on Claude Code.
 Default agents and skill forks inherit instructions, not the delegator's
-[editor eligibility](../reminders.md#working-context-opt-in).
+[editor eligibility](../reminders.md#working-context).
 
 The `standard` profile uses seven interactive Markdown components: role,
 objective, task policy, tone, progress, completion and references. A tone

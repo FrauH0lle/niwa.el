@@ -5,6 +5,7 @@
 
 ;;; Code:
 
+(require 'niwa-meter-pricing)
 (require 'niwa-claude-code)
 (require 'niwa-acp)
 (require 'niwa-agents)
@@ -129,12 +130,13 @@
                         (niwa-claude-code--model name)))))))
 
 (niwa-deftest niwa-claude-code--context-window ()
-  (let ((process-environment (copy-sequence process-environment)))
+  (let ((process-environment (copy-sequence process-environment))
+        (niwa-meter-pricing--table (make-hash-table :test #'equal)))
     (setenv "CLAUDE_CODE_DISABLE_1M_CONTEXT" nil)
-    (dolist (name '("claude-sonnet-5-5" "claude-opus-5-5"
-                    "claude-fable-5-1" "claude-haiku-5-5"))
-      (should (= 1000000 (niwa-model-context-window
-                         (niwa-claude-code--model name)))))
+    (puthash '("anthropic" . "claude-sonnet-5-5") '(:window 1000000) niwa-meter-pricing--table)
+    (puthash '("anthropic" . "claude-sonnet-4-5") '(:window 200000) niwa-meter-pricing--table)
+    (should (= 1000000 (niwa-model-context-window (niwa-claude-code--model "claude-sonnet-5-5"))))
+    (should-not (niwa-model-context-window (niwa-claude-code--model "claude-unlisted")))
     (dolist (alias '("sonnet" "opus" "fable" "haiku"))
       (let ((variable (format "ANTHROPIC_DEFAULT_%s_MODEL" (upcase alias))))
         (setenv variable "claude-sonnet-4-5")
@@ -275,8 +277,9 @@
         (setq niwa-claude-code-adapter-executable adapter)
         (dolist (mode '(legacy isolated root child unsupported))
           (with-temp-file (file-name-concat package "package.json")
-            (insert (json-serialize `((type . "module") (name . "@agentclientprotocol/claude-agent-acp")
-                                      (version . ,(if (eq mode 'unsupported) "0.119.0" "0.118.1"))))))
+            (insert (json-serialize `((type . "module") (name . ,(if (eq mode 'unsupported) "changed-adapter"
+                                                 "@agentclientprotocol/claude-agent-acp"))
+                                      (version . "99.0.0")))))
           (with-temp-buffer
             (setq-local niwa-user-dir (file-name-concat directory (symbol-name mode))
                         niwa-compaction (if (eq mode 'legacy) 'legacy t)

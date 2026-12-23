@@ -8,7 +8,7 @@ Delivered reminders remain at their original conversation boundary until
 compaction retires that history. Eligibility is sparse and state-driven;
 staging without delivery creates no history. Trusted injection records retain
 complete bodies and reconstruct separate user messages after the current prompt
-or complete tool results. The opt-in [context meter](../reminders.md#context-meter-opt-in)
+or complete tool results. The [context meter](../reminders.md#context-meter)
 is a separate final message to match Freehand's provider roles in the benchmark.
 Only its numeric status-line format can become a Responses developer message;
 the entry type alone cannot promote arbitrary text. Injection and replay use

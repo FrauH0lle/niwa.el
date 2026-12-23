@@ -1418,7 +1418,8 @@ MODE is the buffer's `niwa-compaction'."
        (when body
          (niwa-claude-code-context-observe
           request (niwa-claude-code-context-test--hook-receipt body))))
-     (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal)))
+     (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal))
+           (niwa-meter-pricing--table (niwa-test-model-windows)))
        ,@body)))
 
 (niwa-deftest niwa-claude-code-context-meter (:quiet t)

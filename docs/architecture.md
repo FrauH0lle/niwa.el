@@ -670,14 +670,14 @@ The built-in selection is deliberate:
 
 | Consumer | Role/tone/context |
 | --- | --- |
-| Standard | Interactive role, objective, task policy, tone, progress, completion, references, context management (opt-in), workspace config, memory index, environment, skills, Goal, long-running work |
-| Minimal | Autonomous role, interactive task policy, context management (opt-in), workspace config, memory index, environment, Goal, long-running work |
+| Standard | Interactive role, objective, task policy, tone, progress, completion, references, context management, workspace config, memory index, environment, skills, Goal, long-running work |
+| Minimal | Autonomous role, interactive task policy, context management, workspace config, memory index, environment, Goal, long-running work |
 | Worker | Worker role, task policy, report tone, memory use/save policy, tool orchestration, resources, workspace config, memory index, environment, skill policy, tools, skills, long-running work |
 | Explorer | Explorer role, task policy, report tone, tool orchestration, resources, workspace config, environment, skill policy, tools, skills |
 | Verifier | Verifier role, task policy, report tone, tool orchestration, resources, workspace config, environment, tools, long-running work |
 | Reviewer | Reviewer role, task policy, tool orchestration, resources, workspace config, environment, tools, long-running work |
 | Default agent | Inherited delegator instructions and context: a named delegator's selection, or the root's without Goal and journal |
-| All retained agents (including skill forks) | Context management (opt-in), selected for the child rather than inherited |
+| All retained agents (including skill forks) | Context management, selected for the child rather than inherited |
 | Context summary | Fixed continuation/handoff summary contract only |
 | Buddy / Buddy guide | Respective role, memory use policy, workspace config, memory data, environment |
 

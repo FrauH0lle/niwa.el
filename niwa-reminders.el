@@ -1484,7 +1484,7 @@ twice.  Each constructor is pure and zero-argument, and the constructed
 reminder names its own type, so the guard needs no second list."
   (let ((existing (mapcar #'niwa-reminder-type
                           (niwa-session-reminders session)))
-        ;; Opt-in: a disabled meter installs nothing.
+        ;; Automatic summaries need no meter.
         (makes (and (eq niwa-compaction t)
                     (list #'niwa-reminders-make-context-meter))))
     (dolist (make (append makes (list #'niwa-reminders-make-pending-events

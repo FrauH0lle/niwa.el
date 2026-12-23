@@ -110,6 +110,9 @@ The caller has already validated the selected model against SESSION."
               (unless (and (stringp name) (not (string-empty-p name)))
                 (error "Claude returned an invalid model catalog"))
               (let ((entry (niwa-claude-code--model name (append catalog existing))))
+                ;; The catalog can arrive after this model was first named.
+                (unless (get entry :context-window)
+                  (put entry :context-window (niwa-claude-code--context-window name)))
                 (put entry :description (or (alist-get 'description row) (alist-get 'name row)))
                 (unless (memq entry catalog) (setq catalog (append catalog (list entry)))))))
           rows)
@@ -878,7 +881,7 @@ asynchronously by each launch."
 (defconst niwa-claude-code--policy-script
   (file-name-concat (niwa-library-source-directory (or load-file-name buffer-file-name))
                     "scripts" "niwa-claude-policy.mjs")
-  "Node preload for the opt-in Claude meter.")
+  "Node preload for the Claude meter.")
 
 (defun niwa-claude-code-launch (system mcp model effort &optional session-id hook-command)
   "Prepare an authenticated Claude ACP launch for SYSTEM and MCP servers.

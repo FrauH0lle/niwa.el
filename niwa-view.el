@@ -1646,7 +1646,9 @@ when one of them changes."
                                    '(foreign expired lost contested))
                              (propertize (format "lease %s" lease-state)
                                          'face 'warning))
-                        (when compaction
+                        ;; Labels without an action yield to the controls.
+                        (when (and compaction
+                                   (or (memq compaction '(on off)) (>= width 60)))
                           (cond
                            ((eq compaction 'provider)
                               (propertize "compact provider" 'face 'niwa-view-dim

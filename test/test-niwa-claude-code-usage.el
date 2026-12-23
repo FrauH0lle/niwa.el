@@ -475,7 +475,9 @@
                     (niwa-claude-code-usage--window "sonnet")))
                 (window (&optional owner)
                   (plist-get (cdr (niwa-claude-code-usage-meter-reading (or owner request))) :window)))
-      (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal)))
+      (let ((niwa-claude-code-usage--windows (make-hash-table :test #'equal))
+            (niwa-meter-pricing--table (niwa-test-model-windows))
+            (niwa--warn-once-table (make-hash-table :test #'equal)))
         (sample "one" "sonnet")
         ,test)))
   (test)
@@ -498,6 +500,20 @@
     (setq niwa-claude-code-usage--meter nil)
     (sample "cold" "sonnet")
     (should (= 367000 (window))))
+
+  :doc "only a query whose samples stay unread warns that the limit is unavailable"
+  (let (warnings)
+    (cl-letf (((symbol-function 'display-warning) (lambda (_category text &rest _) (push text warnings))))
+      (niwa-test--with-captured-messages nil
+        (dotimes (i 3) (sample (format "a%d" i) "sonnet"))
+        (policy "native" "a2" "sonnet")
+        (dotimes (i 4) (sample (format "b%d" i) "sonnet"))
+        (niwa-claude-code-usage-meter-launch request)
+        (dotimes (i 4) (sample (format "c%d" i) "sonnet"))
+        (should-not warnings)
+        (dotimes (i 3) (sample (format "d%d" i) "sonnet"))
+        (should (= 1 (length warnings)))
+        (should (string-search "compaction limit" (car warnings))))))
 
   :doc "SDK policy for a selected [1m] model never overwrites the ordinary window"
   (progn

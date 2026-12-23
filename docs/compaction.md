@@ -60,7 +60,7 @@ workloads have no transcript segments and do not advertise this capability.
 ### Working selection on Claude Code
 
 With `niwa-compaction` set to `t`, an eligible root or retained agent can use
-[live Eval](reminders.md#working-context-opt-in) to select conversation
+[live Eval](reminders.md#working-context) to select conversation
 parts and add notes. After a confirmed stop at a tool boundary, Niwa
 continues that request in a fresh Claude conversation in the same chat.
 Niwa quotes the selected conversation and adds subsequent work, without
@@ -88,7 +88,9 @@ is separate and does not start a turn.
 For eligible root and child meters, Niwa preloads `scripts/niwa-claude-policy.mjs`
 with Node before the adapter's own entry point. The adapter has no policy
 feed, so the preload depends on the internal v1 forwarding path of
-`@agentclientprotocol/claude-agent-acp` 0.118.1. On the first top-level
+`@agentclientprotocol/claude-agent-acp`. It accepts every adapter version:
+pinning one silently disabled the reading after each update. Instead the
+[meter](reminders.md#context-meter) warns when a query stays unread. On the first top-level
 assistant frame per message ID in a query it forwards the frame and reads
 `getContextUsage({detail: 'summary'})` on that query, except for the query's
 first message ID. That read can precede the query's first inference and
@@ -105,7 +107,7 @@ The threshold plus the buffer must equal the raw token limit. Buffers share
 the latest validated threshold per SDK model and selector in this Emacs.
 Each validation atomically replaces one cold-start file under
 `niwa-user-dir/meter-windows/`. A failed write, timeout or invalid sample
-leaves the live [meter window](reminders.md#context-meter-opt-in) intact.
+leaves the live [meter window](reminders.md#context-meter) intact.
 Duplicate frames can refine counts but cannot rearm a retired policy read.
 
 ## Compaction flow
@@ -139,7 +141,7 @@ automatic gates:
 - the pre-send prompt transform for ordinary user requests.
 - the continuation WAIT gate before tool-result follow-up requests.
 
-With `niwa-compaction` set to `legacy` (the default), click **compact on/off**
+With `niwa-compaction` set to `legacy`, click **compact on/off**
 in the chat's top status strip to toggle these
 automatic gates for the open session. This overrides `niwa-compact-auto`
 locally, not its global default or another chat's setting. Closing and reopening
@@ -150,15 +152,15 @@ works when automatic compaction is off. Claude Code instead shows the
 non-interactive **compact provider** label and refuses `/compact`. Continue
 the conversation; Claude compacts its own history automatically.
 
-Set `niwa-compaction` to `t` before opening a root gptel chat for
-[model-directed context](reminders.md#working-context-opt-in). Both automatic
+The default `niwa-compaction` of `t` gives root gptel chats
+[model-directed context](reminders.md#working-context). Both automatic
 gates are then off. **compact manual** is not a toggle. `/compact` still works,
 including when the preset or mode does not offer the live Eval editor.
 Switching back to `legacy` restores the automatic gates. It does not undo
 a summary or discard an accepted working selection.
 
 Retained gptel agents bypass their continuation summary gate only for
-requests [eligible for the editor](reminders.md#working-context-opt-in).
+requests [eligible for the editor](reminders.md#working-context).
 Other gptel agents keep their usual automatic policy, even when the root
 uses model-directed context. Eligible Claude children can [edit their own
 selection](#working-selection-on-claude-code) without changing the history
@@ -981,7 +983,7 @@ model-facing workload shares it:
 
 Compaction-specific settings follow their owners:
 
-- working context: `niwa-compaction` (default `legacy`)
+- working context: `niwa-compaction` (default `t`)
 - facade: `niwa-compact-auto` (default `t`)
 - estimation: `niwa-compact-estimation-token-threshold` (default `0.80`)
 - estimation: `niwa-compact-estimation-image-token-estimate` (default `1844`)

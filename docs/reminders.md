@@ -49,7 +49,7 @@ flowchart TD
 
 Staged reminders travel as typed entries `(:type SYM :body STRING)`;
 wrapping into `<system-reminder>` blocks happens once at injection, except
-for the standalone [context meter](#context-meter-opt-in).
+for the standalone [context meter](#context-meter).
 At WAIT, one-shot events and ordinary changes follow the actual user message or
 complete tool results. On a rebuild, current state instead precedes dialogue;
 the durable record always stays at the delivery boundary. Neither placement
@@ -246,10 +246,10 @@ Ordinary read/grep calls and open editor buffers do not trigger navigation
 workflow advice; a registered tool alone does not establish that its backend
 works for a particular file.
 
-### Working context (opt-in)
+### Working context
 
-Set `niwa-compaction` to `t` before opening an experimental root
-session (default `legacy`). When available, live `eval` can use
+Model-directed context is the default (`niwa-compaction` is `t`). Set the
+option to `legacy` for automatic summaries instead. When available, live `eval` can use
 `(niwa-context-buffer)` to edit a temporary Org copy of the conversation
 through the last dispatch, even on the first tool call. It includes the current
 question, reasoning available to Niwa, complete tool batches and deliveries
@@ -323,11 +323,11 @@ refusing, because the model cannot edit a request that has not been sent.
 A switch to a model with a smaller window instead lets the current model
 [trim first](compaction.md#user-model) when its context does not fit.
 
-### Context meter (opt-in)
+### Context meter
 
-Set `niwa-compaction` to `t` before opening a chat to send meter reminders to
+With the default `niwa-compaction` of `t`, chats send meter reminders to
 models. The browser's read-only [Usage view](collaboration.md) also works
-without reminders. Other chats load fresh cached rates without fetching them
+without reminders. Other chats load cached rates without fetching them
 until an owner opens Usage.
 Each engine shows its own compaction boundary. On gptel the denominator
 is the usable input limit that Niwa's request size check enforces
@@ -368,8 +368,10 @@ for the exact SDK model and `[1m]` selector across samples, queries and sessions
 Another Emacs learns a changed limit from its own next validated reading or
 from the saved file on its next cold start, not from live file updates.
 A switch uses Claude's acknowledged model, resolving pinned aliases before lookup.
-Until the first such reading, use the model catalog minus the 33,000-token reserve, or
-`/ unknown` for an unlisted model.
+Until the first such reading, use the model's window from the cached models.dev
+catalog minus the 33,000-token reserve, or `/ unknown` for an unlisted model.
+This stopgap can exceed Claude's real limit. If five samples of one query pass
+without a policy read, Niwa warns once that the limit is only an estimate.
 Native compaction or a fresh conversation also retires the input reading
 until another sample, without resetting totals.
 Missing input counters suppress the reading; incomplete totals and unavailable
@@ -387,16 +389,16 @@ applies when Claude's final prompt totals differ from the priced samples.
 
 Opening a metered chat loads `meter-pricing.eld` under `niwa-user-dir`.
 If missing or older than `niwa-context-meter-pricing-max-age-days` (default
-7), Niwa fetches the public [models.dev catalog](https://models.dev/api.json)
-asynchronously and saves only model IDs and token prices. No prompt or usage
-data goes to models.dev. Requests never wait for prices. A failed refresh,
+1), Niwa fetches the public [models.dev catalog](https://models.dev/api.json)
+asynchronously and saves only model IDs, token prices and context windows. No prompt or usage
+data goes to models.dev. Requests never wait for prices. Old rates stay in use until a refresh succeeds. A failed refresh,
 including a catalog without usable rates for both providers, warns once and
 keeps the previous file and rates. If both providers supply usable prices
 but a listed model lacks an input or output rate, Niwa keeps that model's
 entire previous price, including cache rates and context tiers. Models removed
 from the catalog or using unsupported tiers become unpriced. Without a usable
-cache, missing prices remain unknown. To refresh manually, run
-`M-x niwa-context-meter-refresh-pricing`.
+cache, missing prices remain unknown. There is no manual
+refresh: opening another chat retries.
 
 For benchmarks, a nonempty buffer-local `niwa-context-meter-pricing` replaces
 automatic pricing. Supply `(BACKEND MODEL COST)` rows for the exact gptel

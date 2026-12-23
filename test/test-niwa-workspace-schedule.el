@@ -879,7 +879,8 @@ sessions, as an Emacs restart would."
                              (niwa-workspace-schedule-runs workspace id))))
       (should (equal '(failure failure) notices)))))
 
-(niwa-deftest niwa-workspace-schedule-runs-pre-admission-failure (:quiet t)
+(niwa-deftest niwa-workspace-schedule-runs-pre-admission-failure
+    (:quiet t :vars* ((niwa-compaction 'legacy)))
   ,test
   (test)
   :doc "a deferred compaction failure before WAIT fails only its own launched run"
@@ -920,7 +921,8 @@ sessions, as an Emacs restart would."
                              (list (plist-get run :outcome)
                                    niwa-workspace-schedule--run-active notices))))))))))
 
-(niwa-deftest niwa-workspace-schedule-runs-pre-admission-abort (:quiet t)
+(niwa-deftest niwa-workspace-schedule-runs-pre-admission-abort
+    (:quiet t :vars* ((niwa-compaction 'legacy)))
   ,test
   (test)
   :doc "aborting a scheduled turn while its compaction summary is in flight skips without a failure"

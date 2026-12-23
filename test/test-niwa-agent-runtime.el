@@ -1084,7 +1084,7 @@ freezing and buffer configuration are the real ones."
    :system-prompt "Named role."))
 
 (niwa-deftest niwa-agent-runtime-dispatch/specialist-catalog
-  (:quiet t)
+  (:quiet t :vars* ((niwa-compaction 'legacy)))
   ,test
   (test)
   :doc "a default agent finds and can call every delegator specialist"
