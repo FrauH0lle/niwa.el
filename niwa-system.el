@@ -811,13 +811,9 @@ possibly empty, selects those names instead; presets set it with
                           ((eq (bound-and-true-p niwa-compaction) t))
                           (buffer (niwa-system-context-refresh-buffer context))
                           ((buffer-live-p buffer))
-                          (engine (with-current-buffer buffer
-                                    (niwa-working-context-engine gptel-backend gptel-tools))))
-                (concat (niwa-system-render-prompt-file "prompts/system/context-management.md")
-                        (niwa-system-render-prompt-file
-                         (if (eq engine 'claude-code)
-                             "prompts/system/context-claude-code.md"
-                           "prompts/system/context-meter.md"))))))
+                          ((with-current-buffer buffer
+                             (niwa-working-context-engine gptel-backend gptel-tools))))
+                (niwa-system-render-prompt-file "prompts/system/context-management.md"))))
 
 (defun niwa-system-agent-prompt (base)
   "Finish BASE in the initialized child transcript, never in its delegator."

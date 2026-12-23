@@ -262,9 +262,10 @@ mode and segments with isolated shared-item turns do not get it.
 Following [Freehand's prompt](https://github.com/microsoft/FreeHand/blob/f0e2395f46d07c3b55b51c285fd200db9df9979c/src/freehand/prompt.md),
 eligible roots and retained agents get the `context-management` component
 once in their system prompt, not as a recurring editor reminder. It explains
-how to manage the conversation with live Eval and how the harness reports
-usage. Claude Code gets the fresh-conversation caveat instead of the gptel
-request limit warning.
+how to edit the conversation with live Eval, that the model must keep it
+below its limit, and how the harness reports usage. All engines share one
+text. It leaves out the automatic fallbacks, so that models do not wait for
+them.
 
 At launch a retained agent needs its own persisted task boundary, live Eval
 in its effective roster and an editable transcript. Niwa checks the child,
@@ -317,9 +318,8 @@ Retry of that replacement still shows the row, a later fresh conversation
 seeded from the selection does not. The row is a hidden `working-context-edit`
 audit record: it survives save and reload and is never sent to a provider.
 
-The gptel prompt says a request over the limit gets one automatic summary as
-a last resort. The [dispatcher](compaction.md#user-model) runs it once before
-refusing, because the model cannot edit a request that has not been sent.
+On gptel a request over the limit gets one automatic summary as a last resort.
+The [dispatcher](compaction.md#user-model) runs it once before refusing, because the model cannot edit a request that has not been sent.
 A switch to a model with a smaller window instead lets the current model
 [trim first](compaction.md#user-model) when its context does not fit.
 

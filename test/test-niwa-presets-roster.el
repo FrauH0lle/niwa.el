@@ -916,10 +916,8 @@ hooks:
           (if (memq case '(worker inherited))
               (let ((pos (should (string-search editor input))))
                 (should (< pos task))
-                (if (eq engine 'gptel)
-                    (should (string-search "A request over the limit gets one automatic summary as a last resort and stops before sending if it still does not fit."
-                                           (substring input 0 task)))
-                  (should-not (string-search "automatic summaries" input)))
+                (should (string-search "you must keep it below its limit" (substring input 0 task)))
+                (should-not (string-search "automatic summary" input))
                 (should-not (string-search editor input (1+ pos))))
             (should-not (string-search editor input))))))))
 

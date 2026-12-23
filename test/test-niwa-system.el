@@ -180,11 +180,10 @@
           (let ((prompt (niwa-system-build-prompt profile :retained t
                                                   :refresh-buffer (current-buffer))))
             (if (eq case 'supported)
-                (progn
-                  (should (string-search "current question" prompt))
-                  (should (string-search "(niwa-context-buffer)" prompt)))
-              (should-not (string-search "(niwa-context-buffer)" prompt))
-              (should-not (string-search "current question" prompt)))))))))
+                (dolist (text '("(niwa-context-buffer)" "you must keep it below its limit"
+                                "After each turn the harness appends one line"))
+                  (should (string-search text prompt)))
+              (should-not (string-search "(niwa-context-buffer)" prompt)))))))))
 
 (niwa-deftest niwa-system-build-prompt/verdict-scope ()
   ,test

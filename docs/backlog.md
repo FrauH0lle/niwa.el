@@ -258,10 +258,20 @@ including other skills, before removing it.
   `artifact-doc`, `artifact-diagramming` and `artifact-explainer`.
 - `analyze-log`: rarely used nowadays.
 
+### Agent roles
+
+Agent roles will probably be removed. First list what depends on them, such as
+tool restrictions, `/review` and the verifier's verdict.
+
 ### Model-directed context
 
 Model-directed context and its meter are the default since 2026-12-23.
 
+- **Reminder to edit at about 80% of the limit.** The prompt requires staying
+  below the limit, but nothing prompts the model when it gets close. On 2026-12-23 a Claude session
+  passed its 367,000-token limit without an edit and was compacted; its meter
+  showed the limit as unknown and its prompt only offered editing. Add a
+  one-time reminder if this still happens with the limit shown and the new wording.
 - **Last-request cache hit rate in the meter.** The cumulative `cached` share
   hides a recent cache invalidation, which is what matters when deciding
   whether another edit pays off. Evaluate adding the previous request's hit rate.
