@@ -433,7 +433,7 @@ target filesystem, bash and Eval use their production paths in BUFFER."
                       (should
                        (string-prefix-p
                         (concat "Error: Batch eval is unavailable for remote sessions; "
-                                "use Live Eval or bash on the execution target")
+                                "use live eval or bash on the execution target")
                         result))
                     (should (string-search "child-marker" result))
                     (should-not (string-search "root-marker" result)))))
