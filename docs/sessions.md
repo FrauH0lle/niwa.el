@@ -3051,7 +3051,8 @@ ambiguous source proofs stop migration before installation.
 A saved selection that no longer matches its transcript selects nothing, as in
 `v0.13.0`: the full history is kept, and the report counts these selections.
 An archive whose bytes no retained generation published as the child's own is
-converted only if the child's task heading stands at its recorded offset.
+converted from the child's task heading at its recorded offset, or from its only
+task heading. With neither, one that holds an edit or current state stops migration.
 
 Each rewritten transcript has one coordinate map. The migration script
 rebuilds gptel bounds, prompt and continuation positions and rewind cutoffs

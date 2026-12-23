@@ -487,6 +487,75 @@ Any other CASE is refused, leaving no DESTINATION.  NAME is the root transcript 
                 (should (= (plist-get (cadar (plist-get data :prompt-index)) :transcript-cutoff)
                            (plist-get (car (niwa-transcript-audit-buffer-spans 'fork-point)) :end))))))))))))
 
+(defun niwa-migration-test--convert (child task insert)
+  "Convert the transcript written by INSERT for CHILD's TASK.
+Return (LAYOUT TEXT PROJECTED DELIVERED)."
+  (let ((path (make-temp-file "niwa-convert-")))
+    (unwind-protect
+        (progn
+          (with-temp-buffer
+            (niwa--transcript-org-mode)
+            (funcall insert)
+            (niwa-session-artifacts-stabilize-gptel-bounds)
+            (write-region (point-min) (point-max) path nil 'silent))
+          (let ((layout (niwa-migrate-session--convert-transcript path child task nil)))
+            (with-temp-buffer
+              (niwa-history-search--restore (niwa-session-artifacts-read-file-raw path))
+              (list layout (buffer-string)
+                    (niwa-selection-project (point-min) (point-max))
+                    (cl-loop for record in (niwa-transcript-audit-records (buffer-string) 'injected-reminders)
+                             append (plist-get record :items))))))
+      (delete-file path))))
+
+(niwa-deftest niwa-migrate-session--convert-transcript (:quiet t)
+  ,test
+  (test)
+  :doc "a native selection survives an edited gptel batch, whose tools v0.13.0 never counted as native"
+  (pcase-let ((`(,layout ,text ,projected . ,_)
+               (niwa-migration-test--convert
+                nil nil
+                (lambda ()
+                  (let ((open (niwa--format-hook-audit-record '(:type provider-tool-batch-start :id "first"))))
+                    (insert "Question\n" open
+                            (propertize "#+begin_tool bash\n(:name \"bash\" :args nil)\n\nresult-first\n#+end_tool\n"
+                                        'gptel '(tool . "first"))
+                            (niwa--format-hook-audit-record
+                             (list :type 'provider-tool-batch :id "first" :opening-length (length open)
+                                   :source-length 60 :source-hash "changed" :messages [(:role "assistant")]))))
+                  (niwa-migration-test--old-edit 'native-selection "second" '(nil))))))
+    (should (= 0 (plist-get layout :stale)))
+    (should (string-search "result-second" text))
+    (should (string-search "result-first" projected))
+    (should-not (string-search "result-second" projected)))
+  :doc "a child's valid selection does not hide its stale inherited one"
+  (pcase-let* ((prefix nil)
+               (insert (lambda ()
+                         (insert "Question\n")
+                         (niwa-migration-test--old-edit 'working-context "first" '(("Literal note")) t)
+                         (setq prefix (point))
+                         (insert "* Agent Task: work\n:PROPERTIES:\n:NIWA_AGENT_PATH: /root/work\n:END:\n")
+                         (niwa-migration-test--old-edit 'native-selection "second" '(nil))))
+               (offset (with-temp-buffer (niwa--transcript-org-mode) (funcall insert) (1- prefix)))
+               (`(,layout . ,_) (niwa-migration-test--convert t (list offset "/root/work") insert)))
+    (should (= 1 (plist-get layout :stale))))
+  :doc "an unproven archive converts from the agent's only task heading, or not at all"
+  (dolist (case '(sole quoted missing))
+    (let* ((heading "* Agent Task: work\n:PROPERTIES:\n:NIWA_AGENT_PATH: /root/work\n:END:\n")
+           (convert (lambda ()
+                      (niwa-migration-test--convert
+                       t '(0 "/root/work" t)
+                       (lambda ()
+                         (insert "Question\n"
+                                 (niwa--format-hook-audit-record
+                                  '(:type injected-reminders :native "old" :state-prefix t :items
+                                    ((:type context-workspace-config :body "Obsolete state")
+                                     (:type hook-context :body "One event")))))
+                         (unless (eq case 'missing) (insert heading))
+                         (when (eq case 'quoted) (insert heading))
+                         (insert "Work\n"))))))
+      (if (not (eq case 'sole)) (should-error (funcall convert))
+        (should (equal '((:type hook-context :body "One event")) (nth 3 (funcall convert))))))))
+
 (niwa-deftest niwa-migrate-session--v0.13.0-backfill (:quiet t)
   ,test
   (test)

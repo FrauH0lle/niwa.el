@@ -895,14 +895,25 @@ no exact inherited prefix, so cannot prove a whole exchange."
                 (plist-put prompt :exchange-id id)))))))))
 
 (defvar niwa-migrate-session--stale-selections 0
-  "Number of old selections the last converted receipt had to ignore.")
+  "Number of old selections ignored by the last receipts converted so far.
+A child's inherited copy and its own receipts each count.")
 
 (defun niwa-migrate-session--sources (previous from end task)
   "Return PREVIOUS sources through FROM extended to END, for a child's TASK.
-FROM is the start or a converted receipt, which no source spans."
-  (let ((count (length previous)))
+FROM is the start or a converted receipt, which no source spans.
+Mark tools between a gptel batch's records as `:enclosed': v0.13.0 never
+counted them as native, even after an edit made the batch unreplayable."
+  (let* ((count (length previous)) (origin (niwa-session-artifacts-content-start (current-buffer)))
+         (openings (mapcar (lambda (span) (cons (plist-get (plist-get span :record) :id) (plist-get span :start)))
+                           (niwa-transcript-audit-buffer-spans 'provider-tool-batch-start from end)))
+         (batches (cl-loop for span in (niwa-transcript-audit-buffer-spans 'provider-tool-batch from end)
+                           for open = (cdr (assoc (plist-get (plist-get span :record) :id) openings))
+                           when open collect (cons open (plist-get span :start)))))
     (vconcat previous
-             (mapcar (lambda (source) (plist-put source :id (+ count (plist-get source :id))))
+             (mapcar (lambda (source)
+                       (when (cl-some (lambda (batch) (< (car batch) (+ origin (plist-get source :begin)) (cdr batch))) batches)
+                         (plist-put source :enclosed t))
+                       (plist-put source :id (+ count (plist-get source :id))))
                      (niwa-selection--sources (niwa-selection-groups from end) from end (or task (point-min)))))))
 
 (defun niwa-migrate-session--selection (begin end records sources)
@@ -921,7 +932,8 @@ kind of exchange then stays in full."
       (let* ((native (eq (plist-get record :type) 'native-selection))
              (keys (plist-get record :keys)) (old (plist-get record :slots))
              (batches (vconcat (cl-loop for part in owned
-                                       when (eq native (not (plist-get (plist-get part :record) :messages)))
+                                       when (if (plist-get (plist-get part :record) :messages) (not native)
+                                              (and native (not (plist-get part :enclosed))))
                                        collect part)))
              seen)
         (unless (and (plist-member record :keys) (plist-member record :slots)
@@ -946,7 +958,8 @@ kind of exchange then stays in full."
 (defun niwa-migrate-session--receipts (begin limit base)
   "Convert trusted records from BEGIN to LIMIT relative to original BASE.
 Return ordered (FROM TO DELTA) edits in original body coordinates."
-  (let (records edits sources (from (point-min)) (shift 0))
+  (let ((stale niwa-migrate-session--stale-selections) records edits sources (from (point-min)) (shift 0))
+    (setq niwa-migrate-session--stale-selections 0)
     (dolist (span (niwa-transcript-audit-buffer-spans nil begin limit #'niwa-selection-fail))
       (let* ((record (plist-get span :record)) (kind (plist-get record :type))
              (at (plist-get span :start)) (end (plist-get span :end))
@@ -972,6 +985,7 @@ Return ordered (FROM TO DELTA) edits in original body coordinates."
             (insert (substring block 1 -1))
             (push (list (- at base) (- end base) delta) edits)
             (cl-incf shift delta)))))
+    (cl-incf niwa-migrate-session--stale-selections stale)
     (nreverse edits)))
 
 (defun niwa-migrate-session--offset (offset edits &optional stale)
@@ -1022,18 +1036,25 @@ Return the replacement map for the old prefix, before converting owned edits."
   (let ((text (buffer-substring-no-properties (niwa-session-artifacts-content-start (current-buffer)) end)))
     (format "%d %s" (length text) (secure-hash 'sha256 text))))
 
-(defun niwa-migrate-session--task-heading-p (position agent)
-  "Return non-nil if AGENT's own task heading starts at POSITION."
-  (and position agent (<= (point-min) position (point-max))
-       (save-excursion
-         (goto-char position)
-         (looking-at-p (format "^\\* Agent Task: .*\n:PROPERTIES:\n:NIWA_AGENT_PATH: %s\n:END:$"
-                               (regexp-quote agent))))))
+(defun niwa-migrate-session--task-heading (position agent search)
+  "Return POSITION if AGENT's own task heading starts there.
+With SEARCH, return the position of AGENT's only task heading otherwise."
+  (when agent
+    (let ((heading (format "^\\* Agent Task: .*\n:PROPERTIES:\n:NIWA_AGENT_PATH: %s\n:END:$" (regexp-quote agent))))
+      (save-excursion
+        (cond ((and position (<= (point-min) position (point-max))
+                    (progn (goto-char position) (looking-at-p heading)))
+               position)
+              (search
+               (goto-char (point-min))
+               (when (re-search-forward heading nil t)
+                 (let ((found (match-beginning 0)))
+                   (and (not (re-search-forward heading nil t)) found)))))))))
 
 (defun niwa-migrate-session--convert-transcript (path child task proof)
   "Convert PATH's old receipts for CHILD's TASK, preserving copy PROOF.
 TASK is (OFFSET AGENT), with a third non-nil element if no publication proves
-OFFSET for these bytes; it then needs AGENT's task heading there.
+OFFSET for these bytes; it then needs AGENT's task heading there, or only one.
 Return the new extent, anchors and digest for all manifests sharing PATH."
   (with-temp-buffer
     (let* ((bytes (niwa-session-artifacts-read-file-raw path))
@@ -1042,19 +1063,24 @@ Return the new extent, anchors and digest for all manifests sharing PATH."
       (niwa-history-search--restore bytes)
       (let* ((origin (niwa-session-artifacts-content-start (current-buffer)))
              (agent (cadr task))
-             (heading (niwa-migrate-session--task-heading-p
-                       (and (car task) (+ origin (car task))) agent))
-             (offset (and (or heading (not (caddr task))) (car task)))
-             (task (and heading (+ origin offset)))
+             (unproven (caddr task))
+             (offset (car task))
+             (task (niwa-migrate-session--task-heading (and offset (+ origin offset)) agent unproven))
+             (offset (if task (- task origin) (and (not unproven) offset)))
              (fork (and proof (- (niwa-history-search--prefix-end proof) origin)))
              (inherited (and (niwa-transcript-leading-property "NIWA_INHERITED")
                              (- (niwa-history-search-inherited-end) origin)))
              (niwa-migrate-session--stale-selections 0)
              changes applied)
-        (when (and child (or (niwa-transcript-audit-buffer-spans 'native-selection)
-                             (niwa-transcript-audit-buffer-spans 'working-context)))
-          (unless task
-            (error "Cannot prove working context task boundary: %s" path)))
+        (when (and child (not task)
+                   (or (niwa-transcript-audit-buffer-spans 'native-selection)
+                       (niwa-transcript-audit-buffer-spans 'working-context)
+                       (and unproven agent
+                            (cl-some (lambda (span)
+                                       (cl-some #'niwa-context-delivery-state-p
+                                                (plist-get (plist-get span :record) :items)))
+                                     (niwa-transcript-audit-buffer-spans 'injected-reminders)))))
+          (error "Cannot prove working context task boundary: %s" path))
         (let* ((prefix (and task (niwa-migrate-session--inherit origin task inherited)))
                (begin (if task (+ origin (niwa-migrate-session--offset offset prefix)) (point-min)))
                (base (if task (- begin offset) origin)))
