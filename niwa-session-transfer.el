@@ -265,7 +265,7 @@ See `niwa-session-transfer--current-request' for why only an exact
 
 (defun niwa-session-transfer--current-request
     (directory lease session-id &optional now listing)
-  "Read DIRECTORY's newest live request for SESSION-ID, or nil.
+  "Read DIRECTORY's newest live request for SESSION-ID under LEASE, or nil.
 
 LISTING, when non-nil, is the result of
 `niwa-session-transfer--requests-operation' run by the caller's own
