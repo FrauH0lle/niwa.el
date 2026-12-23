@@ -907,6 +907,9 @@ deferred work, so that case deletes immediately rather than leak."
                #'niwa-execution-process--force-kill child)))
        ((and (processp process)
              (memq (process-status process) '(exit signal)))
+        ;; A fast command can exit before Emacs reads its identity line.
+        (when (and remote (not (niwa-execution-process--child-group-id child)))
+          (while (niwa-transport-accept-process-output process 0.01 nil 1)))
         ;; The sentinel may already have queued ordinary exit settlement.
         (if (and remote (not (niwa-execution-process--child-group-id child)))
             (niwa-execution-process--mark-unknown

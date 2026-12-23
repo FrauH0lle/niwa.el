@@ -775,6 +775,32 @@
               (should (equal signals (list (cons (- (plist-get result :group-id)) 'TERM)))))
           (niwa-execution-process-release child)))))
 
+  :doc "A remote stop reads the identity a finished command left unread"
+  (niwa-test--with-local-shell-tramp '("stop")
+    (let* (results
+           (child (niwa-execution-process-create
+                   :workdir (concat "/niwamock:stop:" default-directory)
+                   :terminal-function (lambda (_child value) (push value results)))))
+      (unwind-protect
+          (progn
+            (should (niwa-execution-process-start
+                     child :name "niwa-unread" :command '("true") :coding 'utf-8-unix))
+            (let ((process (niwa-execution-process--child-process child))
+                  (tries 50))
+              ;; Block without reading, so that only the exit is noticed.
+              (while (and (process-live-p process) (<= 0 (cl-decf tries)))
+                (let ((default-directory temporary-file-directory))
+                  (call-process "sleep" nil nil nil "0.1")))
+              (should-not (process-live-p process)))
+            (should-not (niwa-execution-process--child-group-id child))
+            (should (niwa-execution-process-stop child 'aborted))
+            (niwa-test--await 5 "Finished command did not settle" results)
+            (should (= 1 (length results)))
+            (should (plist-get (car results) :group-id))
+            (should-not (plist-get (car results) :error))
+            (should (eq 'aborted (plist-get (car results) :termination))))
+        (niwa-execution-process-release child))))
+
   :doc "A remote stop without a valid marker stays unknown even if the sentinel wins"
   (niwa-test--with-local-shell-tramp '("stop")
     (dolist (launcher '(":" "printf '%s123:bad\\n' \"$0\""))
