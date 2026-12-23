@@ -1,0 +1,2426 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="User and architecture manual for niwa, for humans and agents.">
+      
+      
+      
+        <link rel="canonical" href="https://frauh0lle.github.io/niwa.el/adr/0104-keep-resource-addresses-closed-and-capability-neutral/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Keep resource addresses closed and capability-neutral - niwa docs</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#keep-resource-addresses-closed-and-capability-neutral" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="niwa docs" class="md-header__button md-logo" aria-label="niwa docs" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            niwa docs
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Keep resource addresses closed and capability-neutral
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/FrauH0lle/niwa.el" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="niwa docs" class="md-nav__button md-logo" aria-label="niwa docs" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    niwa docs
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/FrauH0lle/niwa.el" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using niwa
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using niwa
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conversation and workspace view
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../collaboration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser collaboration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../shared-editing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shared whiteboards and documents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plan-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plans
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../goals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Goals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents and tasks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mentions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mentions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills and plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../buddy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Buddy notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sessions and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_11" id="__nav_2_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and journal
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Memory and journal
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../memory-curated/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Curated memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../memory-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review contract and cockpit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../memory-recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decisions, application and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../memory-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shared working-note lifecycle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../memory-journal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Journal capture and retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../permissions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool execution and access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+          
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    System architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../module-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Module map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../address-to-resource/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resource addressing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compaction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Context compaction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reminders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Context delivery and reminders
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../hooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lifecycle hooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tool reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tools/files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Files and search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tools/applypatch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    apply-patch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tools/execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tools/resources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resource addresses
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tools/eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Eval specialists
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../telemetry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Telemetry and diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Commit conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/domain/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Domain documentation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/issue-tracker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local issues
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/triage-labels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Triage labels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backlog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backlog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#current-decision" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Current decision
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rationale-and-alternatives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rationale and alternatives
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#consequences" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Consequences
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-history" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decision history
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/FrauH0lle/niwa.el/edit/master/docs/adr/0104-keep-resource-addresses-closed-and-capability-neutral.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="keep-resource-addresses-closed-and-capability-neutral">Keep resource addresses closed and capability-neutral<a class="headerlink" href="#keep-resource-addresses-closed-and-capability-neutral" title="Permanent link">&para;</a></h1>
+<p>Status: accepted</p>
+<h2 id="current-decision">Current decision<a class="headerlink" href="#current-decision" title="Permanent link">&para;</a></h2>
+<p>Niwa exposes one closed resolver for <code>skill://</code>,
+<code>memory://</code>, <code>mcp://</code>, <code>artifact://</code>,
+<code>info://</code>, <code>tools://</code>, <code>workspace://</code>, <code>sessions://</code> and <code>niwa://</code>. An address
+serializes a canonical locator; it grants no authority. Preparation validates
+an opaque attempt and logical authority facts before permission. Authorized
+execution consumes that attempt without reparsing or exposing private backing
+paths. <code>read</code>, <code>glob</code>, <code>grep</code> and <code>apply-patch</code> retain operation-specific
+capabilities. The <a href="../../address-to-resource/">resource manual</a> owns address
+syntax, supported operations, selectors, completion and failure behavior.</p>
+<p>Emacs Find File and transcript clicks use the same read resolver. A filename
+handler preserves <code>://</code> and completes addresses during the Find File prompt,
+not as a general filesystem mapping. This lets Emacs visit real files without
+giving save or delete commands a path to virtual or managed storage.</p>
+<p>The <a href="../../address-to-resource/#prompt-availability">Resources reminder</a> names
+schemes, not records. Filter only on existing context and capability facts.
+Do not enumerate catalogs, duplicate access rules or require a discovery read.</p>
+<p>Freshness and persistence remain resource-specific. Session-owned working files
+and workspace-owned <code>workspace://work/</code> files have distinct addresses and
+lifetimes. Shared files survive cleanup of an individual session; separate
+workspace roots remain isolated. Explicit memory-root descendants are writable
+through the native patch transaction, while <code>memory://journal/</code> exposes only
+validated, temporary, read-only evidence. Saved conversation search uses
+<code>workspace://history/</code>. <code>sessions://SID/history/</code> lists conversations and searches
+the root across continuations. <code>read</code> and <code>grep</code> on <code>root[/PATH]</code> share one
+filtered projection. The owning session can inspect unsaved text; other
+sessions can only retrieve authorized committed root evidence. A roster entry
+or copied transcript does not grant the source's private delegation mail or
+tool evidence. Save As can retain an earlier fork point, so only a verified
+copy boundary bound to the new session identifies its own private rows.
+Apply that audience before clipping an exchange or artifact range, not by
+redacting matching prose. Curated memory and journal retention are independent.</p>
+<p>Artifact inspection follows the registered origin, not a local namesake.
+Only the local store offers <code>versions/</code> and <code>discussions/</code>. Whiteboard and
+document <code>history</code> is also available over an artifact link. Search results
+name the caller's alias without changing authored text or treating an origin's
+actor label as a local session reference. A board's <code>view.png</code> and library
+previews are read-only renderings, not authored files. <code>library/</code> is scoped
+to the board so <code>library</code> remains a valid artifact ID. Catalog <code>grep</code> searches
+HTML metadata and expanded structured overviews; authored HTML search requires
+an explicit <code>files</code> address.</p>
+<p><code>sessions://SID/history/turns/ID</code> selects the committed root exchange by its
+<a href="../0073-identify-fork-points-stably/">session-scoped identity</a>. Search and fork
+metadata use that destination only for verified ranges. Standalone messages
+and live-only hits still cite the root. Project permitted output links from
+owned call metadata before stripping it, never by interpreting transcript prose.</p>
+<p><code>sessions://SID/attachments/ID</code> is private to the submitting root. Use an
+opaque ID and the verified exchange, not a display name, message ordinal
+or project path. A path can change after admission and an identical image
+can already exist in another message. Check the actual dispatch and verify
+the retained bytes again before recovery. This preserves existing cleanup
+without archiving ordinary file mentions or creating a second media store.</p>
+<p><code>workspace://notes/</code> projects the session workspace's marked code through <code>read</code>,
+<code>glob</code> and <code>grep</code>. UUID addresses retain identity while discovery and each document
+show the display number used by <code>@note:N</code>. The family is read-only, includes
+retained closed notes, and exposes no conversation history. Code is current
+source content subject to ordinary <code>read</code> authority, not an unchecked copy of the
+stored anchor. Unopened sources use operation-owned buffers, shared per file
+within the operation, without visiting source or initializing conversations.
+Discovery advertises capability without loading note contents or observing the
+store. Note actions, not <code>apply-patch</code>, own mutation.</p>
+<p>Workspace connection and Inbox resources share the stored lookup audience.
+Search rechecks the caller and visible projection before delayed delivery.
+Capabilities describe the connector, not the caller's authority. Only an
+explicit <code>read</code> of a connector-declared view requests fresh content. A fetch
+flag alone does not define a view. Niwa rechecks visibility and view
+applicability before delivery.
+Routing and reply decisions remain separate explicit operations. <code>inbox</code>
+owns thread actions; <code>delegate</code> owns assignments and reports. They share the
+exact <code>workspace://inbox/CONNECTION/threads/ID</code> link with <code>outbox</code> pull
+requests. Event-backed replies and threadless Router starts use <code>connection</code>
+and <code>event_ref</code> instead. Connector
+manifests may narrow local actions and inputs, never widen caller authority.
+<code>outbox</code> stages operations named and described by the connector, one per
+supported effect. <code>workspace://outbox/</code> only shows
+permitted records. Reading an uncertain outcome never retries delivery.</p>
+<p>MCP discovery uses local hub metadata at two levels: configured servers,
+then one connected server's advertised resources. <code>glob</code> matches names and
+<code>grep</code> searches those catalog rows. Only an exact <code>read</code> or an <code>@mcp</code> attachment
+requests a body, on the selected server's current connection.</p>
+<p>Standalone and sticky Plan permit <code>apply-patch</code> only when every source and
+destination is a non-bare session-owned working file or draft plan. This permits durable plans and private notes while preserving
+the tree-wide workspace mutation boundary. Shared and memory writes cannot
+borrow that exception. Note conversations use this same session Plan boundary.</p>
+<p>Skill locators use exact full source digests, not origin or name aliases.
+<code>niwa://</code> is always advertised for <code>read</code> discovery.
+<code>niwa://docs/</code> exposes installed Markdown through <code>read</code>, <code>glob</code> and <code>grep</code> without
+a session. <code>glob</code> and <code>grep</code> intersect the caller's file selection with installed
+Markdown on the client, even for remote workspaces. This family exposes neither
+source code nor a mutation interface. Its owner directory is resolved from an
+existing source sibling of the loaded bytecode, or from the library itself when
+no source sibling is available. Resource descendants retain their containment
+checks; package-manager symlinks identify the owner, not exceptions for content.</p>
+<p><code>workspace://requests/</code> filters by requester or recipient root, not roster
+visibility. Listing, exact inspection and search share this audience. The
+<a href="../0140-report-delegate-work-as-structured-state/">report contract</a> owns
+delivery and retention; a link does not grant access or acknowledge mail.</p>
+<p><code>niwa://models/</code> lists configured backends and their registered models.
+The catalog reports declared capabilities, scoped observations and caller
+restrictions, never a provider probe or launch decision.</p>
+<p><code>niwa://presets/</code> projects registered configuration without applying it:
+even a temporary application can run user code. New chat defaults belong
+with presets; action-specific choices belong with callable contracts so a
+registration cannot stand in for caller authority or a destination menu.</p>
+<p><code>niwa://quotas/</code> is a separate, caller-restricted catalog. Only <code>read</code> of the
+collection or an exact backend starts fresh provider requests. A directory
+listing of <code>niwa://</code>, completion and link rendering use no provider transport.</p>
+<p>Search exclusions follow the logical resource family even after descendant
+dispatch resolves a backing directory. Session output discovery omits
+unpublished execution spools. Installed documents remain Markdown-only.
+Retained tool output belongs under <code>sessions://SID/executions/output/</code>;
+workspace roster visibility grants no access to another session's evidence.
+Retired execution output may be gzip-backed behind the same logical <code>.log</code>
+address. Authorized resource execution borrows an asynchronous, disposable
+view from the spool-storage module. Discovery and search expose logical names
+and never private temporary paths. This changes storage representation, not
+resource permission or portable-publication authority. Published/staged remote
+execution bytes outrank conflicting fixed raw/gzip evidence, and failed hash
+verification cannot fall back to it. Compressed locally retained execution
+evidence absent from the captured publication remains consumable after TRAMP
+takeover; ordinary portable artifacts gain no fixed-cache fallback.
+Bare <code>skill://</code> supports <code>read</code>, name <code>glob</code> and catalog <code>grep</code>. Only a selected
+package exposes files.
+Model-facing prepared skills disclose each contribution's exact source
+address without changing raw preparation, hook inputs, or collapsed render
+bodies. Source disclosure identifies content for inspection; it grants no
+authority to read or invoke the skill.</p>
+<p>Active retained-agent reads return a successful, explicit NOT READY status,
+separate from settled payloads. Valid pagination and JSON fragments cannot hide
+the status or expose a previous turn's result; text-only option validation still
+applies. Missing agents and inconsistent idle records remain errors. Nonempty
+text reads past EOF remain errors with observed line bounds and a concrete
+last-page retry in the visible address domain. Ordinary files count those bounds
+during the failed traversal, without a second scan; virtual text counts only on
+the error path. Neither recovery silently clamps offsets or changes settlement,
+publication, containment, permission, or mailbox semantics.</p>
+<p><code>read</code> character pages make long lines reachable without increasing output caps.
+Every truncated line supplies an exact continuation using its visible address,
+line number and decoded-character offset. <code>grep</code> keeps bounded previews and leads
+to <code>read</code> for the tail. Physical and virtual text share the formatter; private
+backing paths are neither necessary nor exposed for recovery.</p>
+<h2 id="rationale-and-alternatives">Rationale and alternatives<a class="headerlink" href="#rationale-and-alternatives" title="Permanent link">&para;</a></h2>
+<p>A closed dispatch keeps the trust boundary auditable and avoids a tool per
+resource kind. A copied address cannot silently acquire permission or change
+execution target. A public scheme registry, URL/path fallbacks and address-driven
+grants would weaken that boundary. Generic caching would obscure the different
+freshness and authority requirements, so disposable caches remain with the
+owning resource.</p>
+<p>Journal searches use validated document snapshots rather than raw traversal,
+which could expose private or malformed records. Authorized operations validate
+current storage; the journal map and completion may use a disposable,
+ten-second workspace observation. That observation cannot authorize access or
+decide retention.</p>
+<p>Saved-history discovery, pinned reads, projection and search preparation yield
+cooperatively after authorization. The native execution lifecycle owns the
+search helper. Selected paths avoid whole-workspace discovery, and a bounded
+projection cache reuses CPU work only after fresh authority and byte validation.
+It creates no second durable transcript store.</p>
+<p>Unused discovery roots return successful empty results without materialization.
+Missing explicit descendants and unavailable owners remain errors. Diagnostics
+retain the authored address and safe causes while distinguishing invalid syntax,
+unsupported operations, missing selections, unavailable owners and unavailable
+content. Shared and memory patch operations expose prepared paths only to
+filesystem permission policy and reject root rebinding.</p>
+<h2 id="consequences">Consequences<a class="headerlink" href="#consequences" title="Permanent link">&para;</a></h2>
+<p>The model uses familiar file tools across resources but must still respect each
+operation's supported families and each resource's scope. The resolver absorbs
+backing-path mechanics; callers retain permission, review and cancellation
+boundaries. Empty discovery does not create storage, and an address is never a
+substitute for checking a settled operation's result.</p>
+<h2 id="decision-history">Decision history<a class="headerlink" href="#decision-history" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Retire duplicate inspection routes (2026-12-16).</strong> A handoff needs links
+  to the same evidence, not a second set of listing calls. Session and
+  workspace resources replace the inspection tools, including both agent
+  rosters, the listing action of <code>Schedule</code> and status and thread discovery
+  in <code>Delegate</code>. Thread actions moved to <code>Inbox</code>; <code>Outbox</code> replaces
+  <code>StageReply</code> and <code>StagePullRequest</code> so new connectors can declare their
+  operations without new tools. Discovery never performs those actions.</li>
+</ul>
+<p>Removing tool names alone stranded restricted callers. Standalone migration
+  translates structured grants, not historical prose. A role that could only
+  list its own live executions with <code>ListExecutions</code> can read that status at
+  <code>sessions://current/executions/</code>, not files, output or controls. Task, Goal,
+  Inbox and account quota access likewise require independent checks. The
+  decision rests on offline functional checks, not a matched live comparison.</p>
+<ul>
+<li>
+<p><strong>Review (2026-12-16).</strong> Limiting returned candidates still scanned saved
+  sessions and loaded coordination data on keystrokes. Use bounded live
+  candidates and previously observed route IDs tied to local store revisions.
+  Catalog search previously followed HTML files links across origins without
+  a file selection. Keep that search explicit. A library called <code>sheet.png</code>
+  collided with the combined preview; its listing keeps a trailing slash.
+  Scalar Outbox limits fixed operation names in Niwa. Named input contracts
+  now map to the two verified effects; stored sends can still recheck by effect.</p>
+</li>
+<li>
+<p><strong>Scheme discovery.</strong> Asking completion for all metadata listed agents and
+  artifacts just to build a prompt. Instead use common roots (A) except where
+  a matching session, workspace or loaded MCP interface gives a cheap signal
+  (C). A configured-server check would query the hub; a loaded but empty hub
+  can therefore still give an empty catalog.</p>
+</li>
+</ul>
+<p>Offline replay used the Implement Resources text from gptel and mock ACP,
+  each without hub support and with one configured server. For A we added
+  the MCP line back when absent; C used the delivered hints. Each script followed
+  advertised routes for docs, private work, retained output, a responsible
+  session's stored receipt and the server catalog when advertised. Neither
+  missed a reachable target. A made two unavailable catalog reads across four
+  cases; C made none. Both rejected guessed peer files, hidden receipts and
+  patching a visible receipt. Lean and Bash kept their existing routes via
+  Read and live Eval respectively. This tests reachability, not model choices:
+  the full Read contract still names MCP independently of the reminder.</p>
+<p>Emacs 31.1 on Linux x86-64, source loaded, instrumented wall time. Each
+  volume used that many saved one-segment conversations and receipts in one
+  thread. TRAMP ran a local shell against the same stores, not a network.
+  Times in milliseconds are medians of three warm renders or single tool
+  samples. Grep splits at the start of the second snapshot.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th style="text-align: right;">Local 1</th>
+<th style="text-align: right;">Local 100</th>
+<th style="text-align: right;">TRAMP 1</th>
+<th style="text-align: right;">TRAMP 100</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Resources only</td>
+<td style="text-align: right;">0.071</td>
+<td style="text-align: right;">0.069</td>
+<td style="text-align: right;">0.397</td>
+<td style="text-align: right;">0.383</td>
+</tr>
+<tr>
+<td>Main prompt</td>
+<td style="text-align: right;">54.1</td>
+<td style="text-align: right;">53.4</td>
+<td style="text-align: right;">273.7</td>
+<td style="text-align: right;">252.3</td>
+</tr>
+<tr>
+<td>Saved history listing, first line</td>
+<td style="text-align: right;">156.0</td>
+<td style="text-align: right;">943.1</td>
+<td style="text-align: right;">270.1</td>
+<td style="text-align: right;">4319.3</td>
+</tr>
+<tr>
+<td>One transcript, lines 1–3</td>
+<td style="text-align: right;">97.8</td>
+<td style="text-align: right;">97.7</td>
+<td style="text-align: right;">349.6</td>
+<td style="text-align: right;">301.3</td>
+</tr>
+<tr>
+<td>Same transcript, lines 10–12</td>
+<td style="text-align: right;">96.6</td>
+<td style="text-align: right;">98.1</td>
+<td style="text-align: right;">291.5</td>
+<td style="text-align: right;">375.4</td>
+</tr>
+<tr>
+<td>Event listing, first line</td>
+<td style="text-align: right;">24.7</td>
+<td style="text-align: right;">16.0</td>
+<td style="text-align: right;">71.7</td>
+<td style="text-align: right;">74.8</td>
+</tr>
+<tr>
+<td>Event listing Grep, initial</td>
+<td style="text-align: right;">45.3</td>
+<td style="text-align: right;">39.9</td>
+<td style="text-align: right;">92.0</td>
+<td style="text-align: right;">99.4</td>
+</tr>
+<tr>
+<td>Event listing Grep, delivery recheck</td>
+<td style="text-align: right;">20.8</td>
+<td style="text-align: right;">21.0</td>
+<td style="text-align: right;">73.0</td>
+<td style="text-align: right;">79.1</td>
+</tr>
+</tbody>
+</table>
+<p>Resources made no observed store, agent, artifact or TRAMP calls. The old
+  roster listed both agents and artifacts once per sample. Main still read
+  coordination five times per render (78 TRAMP command waits), without archive
+  or Inbox reads. Neither prompt triggered connector or quota fetches.</p>
+<p>The first scaling limit was listing: one archive batch became four and
+  TRAMP waits rose from 55 to 755. Both exact pages observed the archive
+  twice and projected one segment before pagination (55 waits each). Event
+  listing and <strong>each</strong> Grep phase reread the Inbox once and projected every
+  receipt (25 waits, no connection lookup). Grep on the connection catalog
+  also read settings and looked up one connection per phase (36 waits).
+  Exact event Grep checked one connector view per phase (25 waits).</p>
+<ul>
+<li>
+<p><strong>Saved workspace search.</strong> <code>history://saved</code> exposed storage segments,
+  which could repeat inherited text or name different evidence after rewind.
+  Search now links directly to the owning session or verified exchange, without
+  a workspace alias. Project for the actual caller; only non-owner text can
+  enter the shared cache. The old index and results were generated on demand,
+  not persisted link fields. Leave transcript prose intact. A recorded range
+  still requires the original owner, published artifact and digest.</p>
+</li>
+<li>
+<p><strong>Exchange destinations.</strong> A transcript line alone can move across compaction
+  or rewind. A display ordinal was reused by a different answer in the rewind
+  fixture. Search now resolves the original prompt through its completion by
+  ID; edits to live evidence cannot make a saved citation claim the new text.</p>
+</li>
+<li>
+<p><strong>Workspace deliverables (2026-12-16).</strong> <code>shared://</code> distinguished collaborative
+  content but not all authored files. Once output moved to session addresses,
+  <code>artifact://</code> could identify deliverables regardless of sharing. Old prose
+  remains inert; standalone migration must refuse an actionable alias-only
+  card rather than guessing its origin. The former library listing offered
+  a <code>REF</code> placeholder. Generated links now encode the exact library and item
+  separately so a preview opens through the attachment that listed it.</p>
+</li>
+<li>
+<p><strong>Session conversation links.</strong> <code>history://root</code> was relative to the
+  reader and omitted pre-compaction decisions. Returned links now identify
+  the owner, and root retrieval joins archives without treating similar text
+  as proof of a copied prefix. A saved citation may cover several turns or
+  none: only its recorded evidence proof, never the joined view, identifies it.</p>
+</li>
+<li>
+<p>Working addresses formerly used <code>work://</code> for both session and workspace
+  files. Separate collections now identify the owner before access; this
+  changes links, not storage or permissions.</p>
+</li>
+<li>
+<p><strong>Session output replaces <code>artifact://</code> (2026-12-16).</strong> A session's log
+  and a workspace deliverable can have identical names but opposite results.
+  Move output producers and verified references to session addresses. Bind
+  trusted execution facts offline; never reinterpret an old address at runtime
+  or rewrite authored text.</p>
+</li>
+<li>
+<p><strong>Exact skill links replace origin aliases.</strong> Two addresses per source
+  duplicated discovery rows and a readable alias could retarget after refresh.
+  The former Read-only root now supports metadata search so finding guidance
+  by purpose does not require opening every package.</p>
+</li>
+</ul>
+<p>All revisions below refine ADR 0104's closed resolver decision.</p>
+<ul>
+<li>
+<p><strong>Progress (2026-12-16).</strong> <code>TaskList</code> and <code>GetGoal</code> alone cannot distinguish
+  a peer's state from the caller's in a handoff. Bind task and Goal links to
+  the owning session, not a local task number or a focused window. Preserve
+  the caller's inspection permissions independently of roster visibility and
+  withhold pending matches if the source or audience changes. Saved records
+  already contain structured progress, not progress URLs; no migration is needed.</p>
+</li>
+<li>
+<p><strong>Schedule inspection (2026-12-16).</strong> Project <a href="../0135-wake-sessions-through-schedules/">existing schedules</a>
+  under their owner, not their execution target. Resolve run links from the
+  stored job ID and scheduled time. Those identities already persist, so
+  no stored address or format changes. A roster entry grants neither the
+  right to inspect another root's wake-ups nor a new way to schedule work.</p>
+</li>
+<li>
+<p><strong>Retained results (2026-12-16).</strong> The former <code>agent://root/PATH</code> was
+  caller-relative: a handoff could identify a different worker at the same
+  path. Emit <code>sessions://SID/agents/root/PATH</code> and require that owner at use.
+  Peer activity is a separate observation, not a result or transcript grant.
+  The durable registry already stores paths and payloads under the owning
+  session, not resource URLs. Rebuild links there; do not rewrite historical
+  prose or tool arguments or resolve old aliases at runtime.</p>
+</li>
+<li>
+<p><strong>Note ownership (2026-12-16).</strong> Replace <code>notes://UUID.md</code> with
+  <code>workspace://notes/UUID</code>. Notes belong to the workspace and are not files.
+  Records and bound mentions already carry UUIDs. Derive links from those
+  identities, not display numbers or historical text. Inspect a read-only
+  snapshot because ordinary store observation can install overlays or write.</p>
+</li>
+<li>
+<p><strong>Thread identity (2026-12-17).</strong> Reassembling a connection and opaque ID
+  risks crossing connections or decoding an escape twice. Carry the stored
+  thread link from mail and inspection through actions as <code>thread</code>. This
+  changes neither the connector protocol nor the binding and approval checks.</p>
+</li>
+<li>
+<p><strong>Inbox actions (2026-12-16).</strong> Subscribing to context does not require
+  delegation authority. Separate thread actions from assignments, keep
+  inspection available, and append caller-specific hints only after stored
+  thread lines so search citations remain valid. Recheck the binding generation
+  on hand-back: task identity alone survives a release and rebind. The stored
+  epoch already supplies this generation; no saved format changes.</p>
+</li>
+<li>
+<p><strong>Stored Inbox discovery (2026-12-16).</strong> Owner configuration and live
+  connector fetches expose more than a receipt search needs. Project accepted
+  source identifiers and stored facts instead. Existing bindings store
+  connection, event and thread IDs, not resource addresses; no persisted
+  locator changes meaning.</p>
+</li>
+<li>
+<p><strong>Connector views (2026-12-16).</strong> Fetch flags alone cannot say which
+  receipts have bodies or which threads support verified reviews. Instead
+  of teaching the resolver forge IDs or requiring InboxLookup arguments,
+  derive links from the running connector's declarations and stored facts.
+  No new IDs, grants or fetched bodies enter the Inbox store.</p>
+</li>
+<li>
+<p><strong>Private assignments (2026-12-16).</strong> Workspace discovery alone could not
+  distinguish a coordinator from a participant. Address the existing request
+  ID directly, not the task (which can receive follow-ups). Router and mail
+  records already use that ID, so no stored address needs rewriting.</p>
+</li>
+<li>
+<p><strong>Outbox inspection (2026-12-16).</strong> A send can change status without
+  changing identity or audience. Keep the existing send and publication IDs
+  as flat workspace locators. Receipt mail and publication updates already
+  bind those IDs, so no stored references need rewriting. Project the
+  caller's permitted fields before search: a published chat receipt is not
+  the creator's document. Neither view runs delivery or recovery. Keep
+  staging in one <code>Outbox</code> tool, not in resource writes or per-forge tools:
+  the connector limits the operations, not the address grammar. Recorded
+  calls and nested results may contain the draft, not just receipt metadata,
+  so their history remains private to the original caller.</p>
+</li>
+<li>
+<p><strong>Workspace handoffs (2026-12-16).</strong> Window focus cannot identify the
+  requesting agent's root. Resolve <code>sessions://current</code> from the caller and
+  return a concrete workspace-relative SID. Git and the <a href="../0038-list-the-addressable-agent-roster/">mail roster</a>
+  supply read-only observations, not a second registry or a path into another
+  session's files. Existing mail targets remain unchanged; no stored locator
+  changes meaning.</p>
+</li>
+<li>
+<p><strong>Installed Info navigation (2026-12-16).</strong> <code>info://</code> identifies local
+  manuals and exact nodes, not arbitrary paths opened by the Info reader.
+  Name discovery stays separate from content search: Grep operates only on
+  one selected node, using the same undisplayed text as Read. This preserves
+  the user's editor position and leaves semantic symbol inspection separate.
+  This replaces <code>EmacsManual</code> without changing existing stored locators.</p>
+</li>
+<li>
+<p><strong>Passive model inspection (2026-12-16).</strong> Launch resolution may check
+  credentials or accept an undiscovered model. Instead, catalog operations
+  use the live registry and timestamped startup or login observations.
+  Backend and model names are separate opaque components, not file paths.
+  A session failure cannot label a provider globally unavailable.</p>
+</li>
+<li>
+<p><strong>Explicit subscription quotas (2026-12-16).</strong> Account usage requires network
+  or adapter activity, unlike installed documentation. Reuse the authority,
+  cancellable retrieval and plain quota projection of <code>SubscriptionUsage</code>
+  rather than probing on discovery or exposing <code>/usage</code> display data. The
+  new locators introduce no stored binding or format change.</p>
+</li>
+<li>
+<p><strong>MCP catalog search (2026-12-16).</strong> Previously MCP supported only Read.
+  Searching the visible metadata rather than linked bodies avoids querying
+  every server or treating resource discovery as permission to invoke tools.
+  Server and native URI identity are unchanged; there is no stored link to
+  migrate.</p>
+</li>
+<li>
+<p><strong>Source-qualified memory (2026-12-16).</strong> The former <code>memory://root</code>
+  query reused prompt text, so duplicate relative topic links could lose
+  their source. <code>memory://</code> now groups source indexes in precedence order
+  and qualifies links without rewriting stored <code>MEMORY.md</code> files. Exact
+  root keys and journal addresses keep their meaning. The old union was
+  dynamic, not a persisted binding; historical tool arguments and prose
+  remain evidence, not aliases. Separate journal discovery keeps recall
+  and audience checks out of raw curated searches.</p>
+</li>
+<li>
+<p><strong>Sessionless catalog navigation (2026-12-16).</strong> The original bare Read
+  recursively listed every installed document. Moving documentation under
+  <code>niwa://docs/</code> leaves room for separate catalogs without loading them or
+  implying that a packaged manual describes a live tool. Directory Read and
+  completion now expose immediate entries; Glob retains recursive discovery.
+  Current prompts and manual links move together. Historical tool arguments
+  and prose record the old spelling, not a stored document binding to rewrite.</p>
+</li>
+<li>
+<p><strong>Ordinary note sessions (2026-11-12).</strong> ADR 0132 replaces directive Planning
+  and its blanket patch refusal with ordinary session Plan mode. The resource
+  resolver needs no directive-specific capability branch; the session-owned
+  working-file exception remains bounded by resource ownership.</p>
+</li>
+<li>
+<p><strong>Workspace note reads (2026-11-12).</strong> The notes redesign lets the model
+  inspect what the user marked without automatic prompt inclusion. Neither
+  working files nor conversation history identify workspace instruction records.
+  A closed, read-only <code>notes://</code> branch of the existing resolver provides list,
+  read and search without a new tool, cross-workspace selector or mutation
+  capability. Display-number mapping makes UUID identities usable from chats;
+  source permission checks preserve the existing code-access boundary.</p>
+</li>
+<li>
+<p><strong>Long-line recovery (2026-10-24).</strong> An escaped ERT backtrace occupied one
+  7,849-character artifact line. Both Read and Grep discarded its decisive tail,
+  so repeating either tool could never reach it. A single Read character offset
+  and exact per-line retries replace that dead end without a new tool, resource
+  syntax, shell escape hatch, or larger output budget.</p>
+</li>
+<li>
+<p><strong>Local snapshot authority (2026-10-24).</strong> Clearing the ambient session to
+  select a local search helper also replaced session policy with global policy
+  during initial preparation. The asynchronous authority recheck recovered the
+  caller's session and correctly refused the inconsistent snapshots. Virtual
+  document dispatch now selects the local helper target separately, without
+  clearing the caller's policy context. Execution preparation captures the
+  policy-session identity independently of the execution target and rereads its
+  live mode, confinement preference, rules and grants for authority snapshots.
+  This also preserves session-required confinement when the global preference
+  is off; neither fix relaxes the authority-change guard.</p>
+</li>
+<li>
+<p><strong>Logical execution storage (2026-10).</strong> Retained output dominated the
+  non-publication disk footprint and compressed well, but a filename fallback
+  alone changed directory search semantics. One operation-owned logical-view
+  seam now serves Read, Grep and Glob, including TRAMP consumers, while their
+  existing address projection and containment checks remain authoritative.
+  Native remote helper paths are qualified to their target before containment
+  checks, not trusted or exposed as a substitute for logical addresses.</p>
+</li>
+<li>
+<p><strong>Local discovery and recovery.</strong> Published session evidence showed descendant
+  artifact Glob advertising private execution-spool addresses that Read and
+  Grep correctly refused, outdated Grep guidance, bare-skill search retries,
+  active-agent reads treated as failures, and EOF guesses without line bounds.
+  Logical-family filtering and producer-side source/status/range disclosure
+  replace those blind retries. No new tail operation, catalog-wide skill search,
+  alias fallback, or permission grant is needed.</p>
+</li>
+<li><strong>Mandatory documentation filtering.</strong> A positive caller glob and a positive
+  Markdown glob form a union in ripgrep, exposing non-Markdown content and counts
+  despite a safe file-list projection. The same union returned unrelated manuals
+  for Glob <code>*.never-here</code>. Glob now filters the caller's matches to Markdown
+  before pagination. Directory Grep selects filenames using caller filters,
+  admits only contained Markdown files, and searches that set within one
+  cancellation and timeout budget. Ordinary-path search is unchanged.</li>
+<li><strong>Package search location.</strong> Inheriting the workspace execution target sent
+  client installation paths to a remote helper. Package search now selects a
+  client-local working directory without dropping the session and origin that
+  own diagnostics and teardown.</li>
+<li><strong>Resource search pagination.</strong> Single-root searches applied line limits before
+  projecting ripgrep's NUL-delimited filenames, so a two-entry page could return
+  every file; content offsets could also discard the only source heading. Logical
+  filename projection now precedes pagination, and all resource content matches
+  carry a source address, including explicit-file searches. Delivered helper
+  startup errors use the same private-path-safe settlement as signalled errors,
+  including direct exact-file Grep and Glob helpers. Ordinary filesystem
+  searches retain their native startup diagnostics.</li>
+<li><strong>Compiled installation roots.</strong> Straight's build tree contained regular
+  <code>.elc</code> files but symlinked source and documentation. Deriving the documentation
+  root from the bytecode made valid reads fail containment and discovery return
+  no files. Source-aware owner resolution, shared with prompt loading, replaced
+  bytecode-directory selection without weakening resource containment.</li>
+<li><strong>Saved-history responsiveness.</strong> The synchronous prototype blocked an
+  independent graphical edit for 3.725 seconds at 100 portable sessions.
+  Moving only the final search subprocess off the call stack could not address
+  the preceding blocking work. Cooperative discovery, reads, projection and
+  preparation replaced that path; resource-local validated projection caching
+  avoids repeating classification without weakening authority checks.</li>
+<li><strong>Shared working scope.</strong> A private scratchpad with explicit publication
+  missed two cross-session corrections with Luna. Shared-default working notes
+  recovered all six cases; a freeform follow-up recovered all six per model
+  without prescribed filenames or directories. This supported one <code>work://</code>
+  family and unstructured shared-default notes, with shared storage outside
+  individual session persistence.</li>
+<li><strong>Lazy discovery.</strong> A first-use session returned “unavailable” for
+  <code>Read(work://shared)</code> even though the root was usable. The audit also found
+  failing empty artifact searches, an internal empty-memory descriptor leaking
+  into the result, and a zero-file result rendered as one file. Successful
+  empty discovery replaced those failures; result counts now travel separately
+  from explanatory text in render data. Explicit missing selections still fail.</li>
+<li><strong>Memory writes.</strong> Explicit memory-root descendants gained apply-patch through
+  the same native transaction and filesystem authority policy. They did not
+  gain the session-only Plan exception. No separate measurement explaining the
+  timing of this extension was recorded.</li>
+<li>
+<p><strong>Journal namespace.</strong> On 2026-09-13, <code>memory://journal/</code> replaced the separate
+  journal scheme, which added no capability. The change kept journal storage
+  and internal recovery authority while reserving a read-only namespace inside
+  memory; sharing a scheme did not confer curated-memory write authority. The
+  old scheme has no alias.</p>
+</li>
+<li>
+<p><strong>Live history search.</strong> Dedicated item conversations exposed the need to find
+  earlier room decisions before they have been saved. Live history previously
+  supported only Read. Grep now searches the same projection and line references
+  at concrete root/agent addresses; saved-history search remains the route to
+  archived segments. This extends an existing resource rather than adding a
+  conversation-specific lookup interface.</p>
+</li>
+<li><strong>Lenient address spelling.</strong> The resolver accepted only the canonical
+  spelling. Across 17 sessions from 2026-09-14 to 2026-10-06, models were
+  rejected 27 times for a directory's trailing slash, almost always
+  <code>work://shared/</code>, the spelling niwa's own prompts used, and twice for a
+  library name written as the listing printed it, with spaces. Each rejection cost a
+  round trip and taught nothing, because both spellings have exactly one
+  meaning. The resolver now normalizes literal characters, either hex case, and
+  one trailing slash to the canonical locator. Identity, containment and the
+  rejection of traversal, decoded separators and malformed escapes are
+  unchanged.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.top", "navigation.indexes", "content.code.copy", "content.action.edit", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

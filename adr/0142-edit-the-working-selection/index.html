@@ -1,0 +1,2292 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="User and architecture manual for niwa, for humans and agents.">
+      
+      
+      
+        <link rel="canonical" href="https://frauh0lle.github.io/niwa.el/adr/0142-edit-the-working-selection/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Edit the working selection, not the conversation - niwa docs</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#edit-the-working-selection-not-the-conversation" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="niwa docs" class="md-header__button md-logo" aria-label="niwa docs" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            niwa docs
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Edit the working selection, not the conversation
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/FrauH0lle/niwa.el" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="niwa docs" class="md-nav__button md-logo" aria-label="niwa docs" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    niwa docs
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/FrauH0lle/niwa.el" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using niwa
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using niwa
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conversation and workspace view
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../collaboration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser collaboration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../shared-editing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shared whiteboards and documents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plan-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plans
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../goals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Goals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents and tasks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mentions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mentions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills and plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../buddy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Buddy notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sessions and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_11" id="__nav_2_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and journal
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Memory and journal
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../memory-curated/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Curated memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../memory-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review contract and cockpit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../memory-recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decisions, application and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../memory-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shared working-note lifecycle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../memory-journal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Journal capture and retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../permissions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool execution and access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+          
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    System architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../module-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Module map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../address-to-resource/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resource addressing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compaction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Context compaction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reminders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Context delivery and reminders
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../hooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lifecycle hooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tool reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tools/files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Files and search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tools/applypatch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    apply-patch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tools/execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tools/resources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resource addresses
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tools/eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Eval specialists
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../telemetry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Telemetry and diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Commit conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/domain/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Domain documentation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/issue-tracker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local issues
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/triage-labels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Triage labels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backlog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backlog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#draft-revision-for-review-edit-the-conversation-refresh-the-reminders" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Draft revision for review: edit the conversation, refresh the reminders
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Draft revision for review: edit the conversation, refresh the reminders">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#model-interface-and-trust" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Model interface and trust
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#current-state-is-not-conversation-history" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Current state is not conversation history
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#incremental-delivery-implemented" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Incremental delivery (implemented)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#compact-catalog-discovery-implemented" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compact catalog discovery (implemented)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#applying-and-reporting-the-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Applying and reporting the change
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#current-decision" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Current decision
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Current decision">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#durable-selection-on-both-engines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Durable selection on both engines
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#claude-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Claude Code
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gptel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gptel
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rationale-and-consequences" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rationale and consequences
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-history" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decision history
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/FrauH0lle/niwa.el/edit/master/docs/adr/0142-edit-the-working-selection.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="edit-the-working-selection-not-the-conversation">Edit the working selection, not the conversation<a class="headerlink" href="#edit-the-working-selection-not-the-conversation" title="Permanent link">&para;</a></h1>
+<p>Status: experimental, opt-in. Extends <a href="../0115-retain-delivered-conversation-fragments/">ADR 0115</a>.</p>
+<h2 id="draft-revision-for-review-edit-the-conversation-refresh-the-reminders">Draft revision for review: edit the conversation, refresh the reminders<a class="headerlink" href="#draft-revision-for-review-edit-the-conversation-refresh-the-reminders" title="Permanent link">&para;</a></h2>
+<p><strong>Compact discovery, current-state rebuilds, incremental delivery, durable replay, Claude seeds, full live editing and the request-size edit audit are implemented.</strong>
+The revision keeps the opt-in, admission, cancellation, publication and native stop contracts below.</p>
+<p>A long Claude conversation reportedly restarted near 290k input tokens from
+330k. Selecting tools alone could remove only about 38k. Conversely, making
+workspace instructions editable would let a cut drop current guidance or
+revive an old version. Use three inputs, in this order on every rebuild:</p>
+<div class="highlight"><pre><span></span><code>stable system prompt   unchanged, outside the editor
+current reminders      one fresh copy per selected section for this recipient
+working transcript     edited sequence, then work and deliveries since the cut
+</code></pre></div>
+<p>The middle input uses conversation messages, not new system instructions.
+Only the last input is editable. The user can still inspect the entire
+original conversation, including every delivery, tool outcome and edit audit.
+Editing cannot grant authority, change an agent’s assignment, mark delivered
+mail unread, repeat a tool or change what a history link identifies.</p>
+<h3 id="model-interface-and-trust">Model interface and trust<a class="headerlink" href="#model-interface-and-trust" title="Permanent link">&para;</a></h3>
+<p>In live Eval, <code>(niwa-context-buffer)</code> gives an ordinary temporary Org buffer
+in sent order through the last request. <code>(niwa-context-buffer t)</code> gives
+read-only originals for recovering passages in the active segment.
+Both expire with Eval. No tool exchange is required before editing. Describe
+the boundary once in eligible prompts; the meter reports status, not a
+threshold for pruning. The editor does not confer Eval access or relax Plan,
+isolated-conversation or tool-roster restrictions.</p>
+<p>Include user turns (even the current question), steering, assistant prose,
+available reasoning, summaries, attachments, MAIL, RESULT, EXECUTION, hook
+additions, meter readings and tool calls/results. A retained child can trim
+its own task and the copy it received of inherited dialogue, never the
+parent's history or an omitted ancestor reminder. Its identity and scope
+come from the host, not a surviving heading. The unfinished response and
+parallel batch containing Eval are not yet part of that snapshot; append
+them intact once, followed by newly admitted deliveries.</p>
+<p>Map dispatched parts to their canonical sources, including transformed
+input not reconstructable from authored text. Use stable conversation and
+part identities and role-sensitive digests, not heading text or writable
+properties, as proof. Represent media and opaque reasoning by removable
+references, not raw payloads. Keep native roles only for unique, unchanged
+parts. New or rewritten text is literal assistant commentary, never user
+instructions, signed reasoning, a developer meter, a delivery receipt or a
+new tool call. Replay native groups only when complete and valid in their
+new position for the provider, model and cache policy. Otherwise retain
+selected visible text as commentary without signatures or orphaned results.</p>
+<p>One trusted selection receipt records the covered source boundary, ordered
+references and literal notes. An empty selection differs from no receipt.
+Validate the previous selection, sources and live owner again when applying
+an edit. Report a stale proposal without adopting it. A broken saved reference
+blocks replay with a diagnostic; falling back to full history could restore
+deliberately omitted material. Reopen, follow-ups, engine changes, child
+snapshots and summary input use the same selection. Fork and Rewind take
+the selection at their cutoff. Retire Read proofs for omitted results.</p>
+<h3 id="current-state-is-not-conversation-history">Current state is not conversation history<a class="headerlink" href="#current-state-is-not-conversation-history" title="Permanent link">&para;</a></h3>
+<p>On both engines, keep workspace configuration (including AGENTS.md), path
+guidance, environment, Skills, Memory, Goal policy and facts, and other
+current-state sections out of <strong>both</strong> editor buffers. Classify by trusted
+entry type and recipient, not a wrapper or quoted heading. Split mixed
+deliveries without losing adjacent mail, hook additions or meter samples.
+Do not replay one-shot notices as current state.</p>
+<p>At first delivery and whenever context is shortened or rebuilt, render the
+recipient's current sections once from their owners, before retained dialogue.
+Consolidate the base and all updates into this new snapshot on both engines.
+Exclude old bases and updates from the selection, summary evidence, preserved
+tail and new conversation seed. A child keeps its frozen component selection,
+not its parent's roster or Goal. Rebuilding does not repeat delivery effects.
+An ordinary continuation that retains its base is not a rebuild; neither is
+a <a href="../0119-keep-views-reconstructable-and-rendering-bounded/#seal-source-without-summarizing-it">storage-only seal</a>.</p>
+<p>A live gptel turn replays the admitted prefix bytes plus later updates. Cold gptel restore
+starts a new prefix; native resume on the same ID keeps its receipts. Niwa
+cannot remove state inside a provider-owned opaque summary.</p>
+<h3 id="incremental-delivery-implemented">Incremental delivery (implemented)<a class="headerlink" href="#incremental-delivery-implemented" title="Permanent link">&para;</a></h3>
+<p>Between rebuilds, compare each section with its last acknowledged effective
+value, not just the previous wire fragment:</p>
+<table>
+<thead>
+<tr>
+<th>Change</th>
+<th>Delivery</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Unchanged</td>
+<td>Nothing.</td>
+</tr>
+<tr>
+<td>Next change after eight consecutive patches to a section</td>
+<td>Send that section in full to bound replay.</td>
+</tr>
+<tr>
+<td>List</td>
+<td>Name added and removed entries. A replacement removes the old entry and adds the new one.</td>
+</tr>
+<tr>
+<td>Text</td>
+<td>A short, scoped change note with the actual new value or withdrawn instruction, not just “changed”.</td>
+</tr>
+<tr>
+<td>Update larger than about half the current full section, ambiguous change or missing base</td>
+<td>Replace that section in full. Explicitly clear a removed section.</td>
+</tr>
+</tbody>
+</table>
+<p>Compare rendered lengths including update labels. A failed read is unknown,
+not a removal. Record what was actually sent and the resulting section
+identity. A delta requires a proven base and unbroken updates in the retained
+gptel payload or receipts for that native conversation. Preserve the existing
+delivery commit boundaries; a refused request or unacknowledged hook cannot
+advance the base. On loss, send a full current section rather than guessing.
+No Claude restart solely to remove obsolete state.</p>
+<p>Each native compaction advances that conversation's delivery generation
+once, whichever of its ACP update, SDK boundary or <code>SessionStart(compact)</code>
+hook arrives first, and records a hidden <code>native-state-reset</code> (never a
+reminder row). A signal kind the open compaction already had, a new ACP
+compaction ID or the next delivery preparation starts another. Batches and
+receipts carry the generation they were rendered in. An unsent continuation
+from an older generation is re-rendered as a full rebuild (current sections
+and learned path instructions) against the current base before sending; a
+late receipt from one confirms only its events and never replaces a newer
+base. Only a receipt for a batch carrying that full set ends the rebuild. A
+tool boundary during an unacknowledged restoration renders against it and
+joins a pending restoration continuation.</p>
+<p>Each sparse receipt stores the rendered note, ordered line edits and digests
+of the base and result, not a second snapshot. Reconstruct in delivery order,
+checking both the note and the resulting text. Use full delivery again after
+an unavailable notice; repeated identical notices need not be sent.</p>
+<h3 id="compact-catalog-discovery-implemented">Compact catalog discovery (implemented)<a class="headerlink" href="#compact-catalog-discovery-implemented" title="Permanent link">&para;</a></h3>
+<p>Skills shows canonical name and a trigger of at most 60 characters; keep
+<code>[read to use]</code> where applicable. Memory lists linked titles without summaries in root
+precedence order. Each group gives its readable root address once. Point once to <code>skill://</code> and <code>memory://</code> for full descriptions and exact
+addresses. Keep essential memory-use guidance, visibility rules and explicit
+invocation semantics; do not rewrite authored indexes or skills. In one
+session, roughly 2,630 tokens for 67 skills and 3,415 for 62 memory entries
+including guidance were projected to become about 1,330 and 870 without
+links. Keeping relative memory links changes that estimate. With
+workspace configuration (1,435) and environment (107), these four sections
+cost about 7.5k tokens per full delivery and recurred five or six times each.
+These are session estimates, not a retrieval result. Actionable titles help
+discovery but can miss a cue found only in a description. Compare topic and
+skill discovery, including ambiguous titles, not token counts alone.</p>
+<h3 id="applying-and-reporting-the-change">Applying and reporting the change<a class="headerlink" href="#applying-and-reporting-the-change" title="Permanent link">&para;</a></h3>
+<p><strong>gptel.</strong> Replace the mapped prefix of the realized conversation array
+after recording the current batch, before final size admission. Protect
+system entries even inside that array. Reuse backend serializers and
+validated fragments, including on cold replay. Require role and pairing
+support for each payload shape before advertising editing. Commit only on
+the accepting continuation; cancellation or no redispatch drops the proposal.
+Keep the final emergency summary and input check. Never reinsert discarded
+tasks or tool evidence through a verbatim compaction tail.</p>
+<p><strong>Edit audit.</strong> Show <code>✂ context edited · request ~331k → ~92k tokens</code> and
+identify a fresh Claude conversation when applicable. Compare only this edit,
+not the original segment or just editable characters. For gptel compare
+complete next requests with the same tail, system, tools, media and staged
+deliveries, without firing hooks twice. Include the old reminder chain before
+and the consolidated base after. For Claude anchor the before estimate to
+matching SDK input plus new work, and estimate the replacement from assembled
+parts, images and known fixed overhead. Both engines share one request-size
+estimator. Mark unknowns; separate projected sizes from the successful
+attempt's measured input, cache cost and cumulative usage. Show the row at
+the edit only after its replacement attempt, or that attempt's Retry, is
+acknowledged and succeeds; a failed or unsent replacement leaves the durable
+receipt and its error, and a later seed from that receipt is not measured.
+Distinguish refusal and emergency compaction from successful edits.</p>
+<p><strong>Migration and verification.</strong> Convert legacy tool slots and native
+selections offline to source references, retaining other dialogue and
+historical audit meanings. Start fresh reminder bases rather than inferring
+acknowledgements. Test the serialized continuation and reopened request on
+both engines, including empty selections, identical text under different
+roles, mixed deliveries, failed receipts, changed and removed observations,
+mail during handoff and cancellation after publication. Assert that omitted
+content remains inspectable but never returns on the wire.</p>
+<h2 id="current-decision">Current decision<a class="headerlink" href="#current-decision" title="Permanent link">&para;</a></h2>
+<p><code>niwa-compaction</code> selects <code>t</code> (default) or <code>legacy</code> before opening a root
+session. The experiment couples the editor and meter. On gptel it disables
+threshold summaries, rather than asking users to coordinate three independent
+flags. Otherwise automatic rotation could retire the very evidence the model
+is selecting. Manual summaries and the final estimated input limit remain
+available in either strategy for root gptel chats. A retained gptel agent
+bypasses threshold summaries only when its own request qualifies for the
+editor. The final input limit still applies, including on the first request.
+If the realized request exceeds that limit, the model cannot edit it before
+dispatch. Both roots and agents can get <a href="../../compaction/#user-model">one emergency summary</a>
+before the dispatcher checks the rebuilt request again.</p>
+<h3 id="durable-selection-on-both-engines">Durable selection on both engines<a class="headerlink" href="#durable-selection-on-both-engines" title="Permanent link">&para;</a></h3>
+<p>A hidden receipt names the covered parts of this conversation in order,
+with role-sensitive digests, body-relative positions, selected references
+and literal assistant notes. Positions help locate a part, but do not prove
+its identity. The <a href="#model-interface-and-trust">live editor</a> covers the entire
+dispatched conversation, including the latest question. Keep later work once. An
+explicitly empty selection drops the covered prefix; no receipt leaves it
+intact. Record a changed user input alongside its authored source when Niwa
+observes the transformation at dispatch. Rewrites inside a native provider
+are not observable. Migration does not invent these variants.</p>
+<p>Positions count characters from the start of the segment body, or a child
+epoch's, not from the buffer, so they survive a <a href="../0119-keep-views-reconstructable-and-rendering-bounded/#seal-source-without-summarizing-it">seal</a>.
+A receipt made after a seal names the sealed prefix as one source count and
+the digest of the proof chain at a part boundary, followed by full proofs for
+the remaining parts. A receipt made before the seal keeps its full proof list
+and is checked once against the part indexes. Either form must reach the same
+proofs, or replay is refused as for any broken reference. The check is
+remembered per receipt and chain, so an unchanged send reads no part.</p>
+<p>Reopen, transfer, inherited copies and summary evidence use the same
+projection. Fork and Rewind take the last receipt at the retained cutoff.
+After selection or rotation use retained skill content, not unlinked
+registry entries which could revive omitted instructions. The original
+history, citations and edit-size labels remain available. See the
+<a href="../../sessions/">session format</a> for the offline conversion and range index.</p>
+<h3 id="claude-code">Claude Code<a class="headerlink" href="#claude-code" title="Permanent link">&para;</a></h3>
+<p>Niwa cannot splice Claude's native history. Instead, a successful edit in
+root or retained-agent live Eval can continue the same Niwa turn in a <strong>new</strong> conversation.
+Native automatic compaction stays enabled. The <a href="../../reminders/#context-meter">meter</a>
+uses top-level SDK input counters, not the adapter's <code>used</code> (which includes
+output). Model capacity can exceed the automatic compaction threshold.
+Keep the latest <a href="../../compaction/#working-selection-on-claude-code">resolved threshold</a>
+for each SDK model across queries and sessions. Before validation, use the
+catalog window less the compaction reserve, never the adapter's capacity. A fresh conversation retires the reading, not the usage totals.</p>
+<table>
+<thead>
+<tr>
+<th>Boundary</th>
+<th>Decision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Completed tool batch</td>
+<td>Request a stop only for an eligible staged edit. Outstanding context or compaction takes priority. Queued steering does not: the first prompt of the new conversation delivers it.</td>
+</tr>
+<tr>
+<td>Matching successful hook receipt → SDK <code>hook_stopped</code> → ACP <code>end_turn</code></td>
+<td>Revalidate ownership and source, then publish the selection and native detachment together. An ordinary reply can also end with <code>end_turn</code>; it must never replay the question.</td>
+</tr>
+<tr>
+<td>Stop not confirmed</td>
+<td>Do not adopt, detach or launch a replacement. If the SDK reports <code>hook_stopped</code> after our stop request, <code>end_turn</code> is not an answer: report an incomplete turn (one errored RESULT for a child). Otherwise preserve the ordinary outcome. The next root prompt can carry a missed-edit notice.</td>
+</tr>
+<tr>
+<td>Detachment published, replacement not yet sent</td>
+<td>The saved selection supports recovery. Publish the new ID before dispatch. Neither a deferred save nor a queued batch authorizes a prompt.</td>
+</tr>
+<tr>
+<td>Replacement dispatched</td>
+<td>Keep completed effects. Explicit root Retry of a failed replacement uses its selected input and discards only the failed replacement's prose and reasoning.</td>
+</tr>
+<tr>
+<td>Native compaction publishes a new segment</td>
+<td>Continue natively for the rest of this turn. The original prompt is archived, even if the SDK boundary or compact hook was absent. A later turn can edit again using the new summary and tail.</td>
+</tr>
+</tbody>
+</table>
+<p>Both saves require synchronous commit. Drain prior writes before changing the
+native reference and refuse unrelated pending recovery. Exclude nested sidecar
+writes: a sidecar alone could detach Claude while the saved transcript still
+lacks the selection. A cleanup failure after a known commit
+is diagnostic: rolling back the live selection would disagree with a cold
+reopen. An interruption or unresolved publication stops the turn. Keep the
+selection with its detachment if recovery may still publish them; recovery
+does not send the prompt. Draining saves and assembling context can both run
+cancellation callbacks. Recheck ownership after the drain before installing
+the native ID and after prompt assembly before recording dispatch.</p>
+<p>Native checkpoints bind a transcript epoch to the latest published receipt
+on either engine. Within that epoch the verified receipt must match: losing
+the newest edit cannot revive an earlier selection. Use the source address's
+segment number for the epoch. Any forward root rotation, even a blank Plan
+handoff, retires the old requirement. A seal keeps the segment number, or a
+child's archive number, and therefore the epoch. A child needs both a newer archive
+number and a producer-owned summary. Fork and Rewind keep the boundary at
+the cutoff; a future segment cannot authorize an earlier transcript.</p>
+<p>The 0.13 → 0.14 conversion binds only the newest existing native boundary
+to the verified selection in its active file and invents no earlier proofs.
+The report counts unedited histories separately. It warns if no child file
+can be identified or an applied edit has no receipt. Invalid receipts still
+stop the conversion.</p>
+<p>The replacement receives fresh state followed by the selected sequence,
+subsequent work and a neutral continuation cue. Historical roles are quoted
+JSON text, not live calls or tool image replay. Include retained user text
+and images once. Store submitted image digests with acknowledged transformed
+dispatches and verify their session media on reconstruction. Retry and
+detached recovery use this selection too. Unlike the former excerpt path,
+never prepend a full excerpt or independently resend the original question.
+The transcript and native files are not
+rewritten to match the selection. This is not a segment rotation.</p>
+<p>A retained agent can omit its task text without removing its host identity.
+For both engines the host marks that heading and checkpoints its position;
+text alone, including the correct path in an inherited example, is not proof.
+Publish its private transcript and scoped detachment together. The same
+invocation owns the sample limit, pending mail, cancellation and final RESULT
+across both conversations. An interrupted handoff can resume from the saved
+selection on the next follow-up without resending the original task as new work.
+After a blocked publication recovers, retry pending terminal settlement,
+not the replacement prompt. If a save hook fails before a new publication
+exists, <code>niwa-session-publication-retry</code> can retry the staged settlement
+alone. The terminal checkpoint publishes the restored
+native reference and the single parent RESULT together.</p>
+<h3 id="gptel">gptel<a class="headerlink" href="#gptel" title="Permanent link">&para;</a></h3>
+<p>Root chats and eligible retained agents can use live Eval to edit disposable
+Org copies through the last dispatch, even before a completed batch. The
+stored conversation remains the source for display, recovery and replay. There is no second editable history file. Segments with
+isolated shared-item turns and externally managed history are excluded.</p>
+<p>An <a href="../../reminders/#working-context">eligible agent</a> edits its own
+copy of inherited dialogue as well as its task and subsequent exchanges.
+Its invocation and request must match. The selection and meter belong to that agent, not the parent.</p>
+<table>
+<thead>
+<tr>
+<th>Event</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Successful Eval</td>
+<td>Stage one edit against the dispatched prefix.</td>
+</tr>
+<tr>
+<td>Tool batch recorded</td>
+<td>Recheck the source and realized prefix. Apply before continuation admission; keep the new batch intact.</td>
+</tr>
+<tr>
+<td>Staged edit cannot be applied</td>
+<td>Notify the user and queue a notice for the same model turn, never for a replacement request.</td>
+</tr>
+<tr>
+<td>Next response reaches tool preparation or completion</td>
+<td>Record the selection if the same request and segment still own it.</td>
+</tr>
+<tr>
+<td>Failure, cancellation or loss of ownership before acceptance, or agent tool limit without redispatch</td>
+<td>Discard the provisional selection. No tools are undone.</td>
+</tr>
+<tr>
+<td>Rotation</td>
+<td>Summarize selected evidence, archive canonical history and retire selections whose sources were archived. Rebuild with the agent's frozen system prompt and a fresh state prefix.</td>
+</tr>
+<tr>
+<td>Source no longer matches a saved selection</td>
+<td>Refuse replay without changing the saved selection. Restore the original transcript or clear the conversation.</td>
+</tr>
+</tbody>
+</table>
+<p>Use the full topic without a region: an excluding topic, branch or region
+cannot establish the whole selected sequence.
+A cold agent follow-up cannot recover an unsaved edit or resume the live
+meter counters. Disabling the editor still honors saved selections. Neither action
+undoes a completed compaction. Manual recovery keeps a refused user submission
+in the durable tail, not the live-only pending prompt: otherwise rotation can
+leave the question in the archive but omit it from the next request.</p>
+<h2 id="rationale-and-consequences">Rationale and consequences<a class="headerlink" href="#rationale-and-consequences" title="Permanent link">&para;</a></h2>
+<p>Editing a raw prompt copy split a tool result into duplicate calls and
+turned inserted prose into user text. Editing only the transcript also missed
+the already realized continuation. Instead, only a unique, complete, unchanged
+exchange can keep its native provider identity. Changing one parallel result
+turns the rewritten batch into assistant text, not a new tool exchange.
+On Responses, notes use the <code>commentary</code> phase on continuation and replay.
+The standalone serializer would otherwise label them as final answers.
+Provider-specific replay still requires matching backend, model and cache
+policy. Live edits reject incompatible prefixes rather than inventing a conversion.</p>
+<p>Editing cannot save the first delivery. Later inputs may shrink, but an early
+change can lose cached input, and retained meter lines have a cost even without
+edits. These tradeoffs do not justify enabling the experiment by default.</p>
+<h2 id="decision-history">Decision history<a class="headerlink" href="#decision-history" title="Permanent link">&para;</a></h2>
+<p>The editor initially excluded agents: a shared session does not identify which
+tool batches a child owns. The persisted task path now bounds the child's
+history, and the live invocation identifies the request that can accept an
+edit. This lets retained agents edit their own selection without
+granting Eval or changing inherited history.</p>
+<p>Claude initially received only the meter because it owns its history. The
+adapter exposes a distinct SDK termination reason for intentional hook stops.
+That makes a guarded fresh conversation possible without editing native files
+or enabling slash commands. It does not establish a quality or cost advantage.</p>
+<p>Requiring a fresh policy for every sample made the denominator disappear on
+resumption and between reads. Keep the last validated window until a matching
+sample supplies a replacement, even when the model stays the same.</p>
+<p>The edit row first estimated only the editable exchanges, at characters / 4,
+before and after the edit. That omitted instructions, tool schemas, media,
+the tool tail and reminder deliveries, so it misstated what the next request
+saved. Rows now estimate the complete next request. Older rows keep their
+editor-size meaning.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.top", "navigation.indexes", "content.code.copy", "content.action.edit", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

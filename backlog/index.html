@@ -1,0 +1,2335 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="User and architecture manual for niwa, for humans and agents.">
+      
+      
+      
+        <link rel="canonical" href="https://frauh0lle.github.io/niwa.el/backlog/">
+      
+      
+        <link rel="prev" href="../agents/triage-labels/">
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Backlog - niwa docs</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#project-backlog" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="niwa docs" class="md-header__button md-logo" aria-label="niwa docs" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            niwa docs
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Backlog
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/FrauH0lle/niwa.el" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="niwa docs" class="md-nav__button md-logo" aria-label="niwa docs" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    niwa docs
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/FrauH0lle/niwa.el" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using niwa
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using niwa
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conversation and workspace view
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../collaboration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser collaboration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../shared-editing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shared whiteboards and documents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plan-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plans
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../goals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Goals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents and tasks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mentions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mentions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills and plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../buddy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Buddy notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sessions and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_11" id="__nav_2_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and journal
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Memory and journal
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-curated/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Curated memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review contract and cockpit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decisions, application and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shared working-note lifecycle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-journal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Journal capture and retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../permissions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool execution and access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+          
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../adr/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    System architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../module-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Module map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../address-to-resource/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resource addressing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compaction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Context compaction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reminders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Context delivery and reminders
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lifecycle hooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tool reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Files and search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/applypatch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    apply-patch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/resources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resource addresses
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Eval specialists
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../telemetry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Telemetry and diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../commits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Commit conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/domain/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Domain documentation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/issue-tracker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local issues
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/triage-labels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Triage labels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backlog
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backlog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#inbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Inbox
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#browser-verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Browser verification
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#defects" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Defects
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#harness-guidance-and-work-mode-tool-sets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Harness guidance and work-mode tool sets
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Harness guidance and work-mode tool sets">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#guidance-audit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Guidance audit
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#agent-roles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agent roles
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#model-directed-context" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Model-directed context
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hook-extensions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hook extensions
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Hook extensions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#task-transition-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task transition events
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#deferred-extensions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deferred extensions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#inbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Inbox
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#browser-verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Browser verification
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#defects" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Defects
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#harness-guidance-and-work-mode-tool-sets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Harness guidance and work-mode tool sets
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Harness guidance and work-mode tool sets">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#guidance-audit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Guidance audit
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#agent-roles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agent roles
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#model-directed-context" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Model-directed context
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hook-extensions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hook extensions
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Hook extensions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#task-transition-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task transition events
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#deferred-extensions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deferred extensions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/FrauH0lle/niwa.el/edit/master/docs/backlog.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="project-backlog">Project backlog<a class="headerlink" href="#project-backlog" title="Permanent link">&para;</a></h1>
+<p>Canonical home for concise future-work requests and unresolved defects.
+Detailed plans, investigations, and review reports belong in <code>workspace://work/</code>.
+Read this before planning work in any listed area.</p>
+<p>Use the inbox for ideas that have not been investigated yet. Promote an
+item to a detailed entry when its scope and current status are understood.
+Remove items when they are implemented, obsolete, or no longer valuable.</p>
+<h2 id="inbox">Inbox<a class="headerlink" href="#inbox" title="Permanent link">&para;</a></h2>
+<ul>
+<li>
+<p>Get inspiration for prompts and instructions from deepseek superagent prototype</p>
+</li>
+<li>
+<p><strong>From an annotated screenshot to a draft PR/MR.</strong> Give a vision-capable
+  model the actual issue image, not just its URL. Test “move this button here”
+  with an arrow marking the target. Verify the change in a browser on desktop
+  and mobile. Let the owner preview and approve the exact before/after images
+  and reply text before any upload or post. Respect attachment access controls
+  and verify that the screenshots render for the intended audience.</p>
+</li>
+<li><strong>Browser-first onboarding: live rehearsal.</strong> The host lobby, scoped
+  invitations, owner sign-in, GitHub App onboarding, reviewed replies and
+  draft PRs, and the browser guide (<a href="../browser-start/">Getting started in the
+  browser</a>) were built and tested with local fixtures and
+  offline Podman hosts (2026-12-14). Still to do: on a disposable host run the
+  guide end to end with real sign-in, a real App installation on the playground
+  repository, a reviewed reply, a draft PR and an inline review. Check it on a real iPhone
+  in Safari. Only then invite the colleague, with GitLab after GitHub. The
+  AI can read the GitHub App key and tokens until micro-VMs land (see <a href="../workspace-providers/">provider
+  setup</a>).
+  The rehearsal must also show: two isolated owners with their own accounts,
+  quota and no cross-triggering (the offline kit checks only volumes, links
+  and files); the run from the owner link at desktop width and 375×629
+  through sign-in, connect, reply, share, board and PR update, not the
+  simulated sign-in and connect of the browser tests; a restart between a
+  real issue and an unmentioned follow-up, then logout and repository
+  withdrawal with queued and admitted work; and her chosen engine
+  implementing an edited board, not code reading the revision text.</li>
+<li><strong>Shared GitHub App key: solve before wider use.</strong> The pilot trial hosts
+  share the <code>niwa-playground-bot</code> App private key. That is accepted for
+  trusted pilot testers on disposable repositories, but whoever holds the key
+  can act on every installation of the App. Solve it before more people use
+  it. Recorded alternative: device-flow user tokens can be refreshed without
+  <code>client_secret</code> (GitHub docs, "Refreshing user access tokens": the secret
+  is required unless the token came from the device flow; user token 8 h,
+  refresh token 6 months), so a host may need only the public client ID.</li>
+<li><strong>Move GitHub-specific setup into the GitHub connector plugin.</strong> Core still
+  holds GitHub setup: <code>niwa-github-onboarding.el</code>,
+  <code>relay/viewer/viewer-github.js</code>, and the GitHub parts of
+  <code>niwa-collaboration-lobby.el</code> and <code>viewer.js</code>. Define a generic
+  connector-setup contract (setup steps, status, panel, disconnect) and move
+  those parts behind it, so a GitLab connector reuses it. The Python helpers
+  already live in <code>connectors/github/connector/</code>.
+  Today's onboarding is shaped by the GitHub pilot: one shared App, the
+  playground repository and GitHub-only panels. That is acceptable for the
+  pilot, but generalize it before a production release.</li>
+<li><strong>Browser onboarding: deferred decisions.</strong> Agreed, built partly or not yet.</li>
+<li><em>Installation capabilities.</em> Show the bot, repository, verified user and
+    read, reply and PR capabilities before starting, and offer a recheck for
+    pending or declined grants. Gap: the connector returns the installation
+    permissions and core discards them; organization approval looks the same
+    as a missing installation.</li>
+<li><em>Private checkout sync.</em> After a private clone, fetching must keep
+    working. Gap: nothing refreshes the checkout with the App; only the
+    first clone uses it.</li>
+<li><em>Whose quota.</em> Show which account served a task and its delegated
+    workers, from launch evidence, silent when unknown (no "account unknown"
+    label). Gap: only a general warning; verify an actual worker.</li>
+<li><em>Pre-watch summary.</em> Before Watch, show who can start, how follow-ups work
+    and which model runs. Gap: the panel shows generic text; models are on
+    another page.</li>
+<li><em>Filters.</em> Owners set programmatic and semantic filters themselves.
+    Gap: the panel says "edit matchers in Emacs".</li>
+<li><em>Project setup in chat.</em> Workspace chat sets up an existing project with
+    ordinary Git, instructions and dependencies, but never creates a
+    workspace. Gap: no handoff to the Connect panel, and an earlier file can
+    block the clone.</li>
+<li><em>Host instructions.</em> Sensible host guidance reaches browser-created
+    projects. Gap: the kit copies it only through its CLI; browser-created
+    workspaces start empty.</li>
+<li><em>Issue, reason and model together.</em> A task shows the issue, why it
+    started and the serving model. Gap: they sit on different surfaces.</li>
+<li><em>Board revision.</em> A board-driven task names the revision it read and
+    flags a newer one, without live sync. Gap: review records code and text,
+    not the board revision.</li>
+<li><strong>Link tiers: list them and decide who can do what.</strong> Write down every link
+  kind (host, workspace, session, artifact), each tier (view, full, owner) and
+  named invitations (host and workspace scope only), with what each may open,
+  edit, share, manage and be notified of, from <code>collaboration.md</code> and the
+  code. Decided 2026-12-14: a workspace View link only lists sessions; only
+  Full opens them, and tasks and Workspace chat stay owner-only. Revisit
+  whether View should open ordinary sessions read-only, without broadening
+  the reserved rooms. Also open:</li>
+<li><em>Owner-link replacement as recovery.</em> It should end old inherited access
+    too. Gap: derived grants point to the literal parent <code>host</code>, with no
+    rotation generation, so an old bookmark may survive; the kit test
+    compares only primary hashes.</li>
+<li><em>One host rotation.</em> Rotate the primary owner link from Emacs and the kit
+    alike. Gap: only the kit has it.</li>
+<li><em>Equivalent invitation management in Emacs.</em> Add Replace, list the
+    remaining labels and tiers in the revoke confirmation, and open host
+    management without a running workspace. Gap: the browser does all three.</li>
+<li><strong>Workspace chat and model settings: remaining gaps.</strong> Workspace chat is
+  reachable from an empty workspace, and Inbox task rows name the rule and
+  whether the task started directly or via the Router. Emacs and the browser
+  share launch previews with <code>niwa://presets/</code>. Still open: distinguish what
+  ran from those prospective settings in task views; expose each role's
+  preset, backend, model, effort and sources with matching setters in both
+  interfaces and verify changes in both directions. Record routing facts
+  (rule, reuse of an existing task) at routing time and render only those,
+  never infer reuse from <code>:created</code>.</li>
+<li><strong>GitHub and GitLab webhooks with polling fallback.</strong> On hosted Niwa, use
+  verified issue, comment and PR/MR events to wake the matching connector,
+  not to start tasks directly. Route by GitHub installation and repository
+  or GitLab instance and project. Coalesce bursts and reconcile missed events
+  with slower polling. Keep polling alone for desktops without a public
+  endpoint. Test both forges for duplicate and forged events, recovery after
+  downtime and API budgets shared across repositories.</li>
+<li><strong>Bot mention autocomplete and highlighting on GitHub and GitLab.</strong> In the
+  playground, GitLab suggested the bot when typing <code>@project…</code> and highlighted
+  the submitted mention. GitHub offered no completion for the App and showed
+  <code>@slug[bot]</code> as plain text. Check both behaviors in issue bodies and comments
+  without suggesting or linking an unrelated <code>@slug</code> account. Where native
+  support is missing, let users copy the exact command from Niwa and see when
+  it was recognized. Verify task admission separately.</li>
+<li><strong>Always-on niwa: validate on a real deployment.</strong> The workspace super
+  agent is integrated: GitHub and GitLab connectors feed the durable Inbox,
+  the Router assigns threads, and schedules, the watchdog and the Outbox
+  support unattended work and public replies with receipts; see
+  <a href="../workspace-providers/">Workspace provider connections</a>. Next, run one
+  report-only workflow on a real deployment, such as Dependabot PR triage.
+  The earlier prototype's pilot found model-only filtering unreliable: give
+  the session bounded inputs and base-aware CI results. Recheck the
+  providers' subscription terms before relying on unattended use. Design references:
+  <a href="https://claude.com/resources/articles/building-always-on-agents">Building always-on agents</a>
+  and <a href="https://ghost.p2lab.com/exploring-super-agent-design/">Exploring super agent design</a>.</li>
+<li><strong>Reviewed publication: merge approval and GitLab.</strong> Reviewed draft PRs for
+  GitHub (one approval per publish or update, write tokens minted outside the
+  agent, review feedback routed to the originating task and worktree) are
+  implemented; see <a href="../workspace-providers/">provider setup</a>. Merging stays
+  human-only. If merge approval is added, bind it to the forge, repository,
+  PR/MR, head and target, and reconcile an uncertain write instead of resending
+  it. GitLab's merge <code>sha</code> pins the source head but not the target, so test
+  stale heads, retargeting and replay.</li>
+<li><strong>GitLab connector parity with GitHub wherever supported.</strong> Run the same
+  acceptance tests on a disposable GitLab project, including self-managed
+  instances: issue mentions, follow-ups, screenshots, reviewed replies and
+  draft MR publication, inline feedback, branch updates, merge notices and
+  binding release. Document gaps by server version, API and permissions.
+  Explain unavailable actions without weakening access or approval checks.</li>
+<li><strong><code>ask</code> has no timeout.</strong> A blocked question can strand its agent. Unattended
+  roots and their agents are no longer offered <code>ask</code>; the other causes of
+  stranded agents found in December 2026 are fixed.</li>
+<li><strong>Micro-VM execution for unattended tasks</strong> (needs planning first): run
+  Inbox, Router and scheduled sessions in a local micro-VM such as
+  <a href="https://github.com/earendil-works/gondolin">Gondolin</a> (libkrun/QEMU; see its
+  <a href="https://github.com/earendil-works/gondolin/blob/main/host/examples/pi-gondolin.ts">Pi extension</a>).
+  Main appeal: secrets stay on the host and are injected only into requests to
+  allowlisted hosts, so the guest sees placeholders; egress follows a host policy.
+  This would make "deployment is the boundary" real for forge tokens. Likely
+  shape: a wrapper around tool calls, or the VM as another SSH execution target
+  (<code>vm.enableSsh()</code>). Holes to plan for: live Eval runs in the host Emacs, so
+  VM sessions need Eval off or batch Eval in the guest; unsaved buffers are
+  invisible to the guest; Alpine-only custom images for toolchains (Emacs, Eask,
+  Node); HTTP/1.1-only egress, no HTTP/2/QUIC/UDP; a read-write <code>.git</code> mount
+  lets the agent rewrite history (keep Rewind snapshots outside the mount);
+  no CPU/memory governance. Compare first with the existing Podman target with
+  no network plus a credential proxy.</li>
+<li><strong>Per-message hand-back</strong> (adopted 2026-12-12; needs a design pass and a new
+  ADR): let a task hand back or drop one Inbox message while it keeps the
+  thread binding. Today <code>inbox</code> <code>hand_back</code> releases the whole thread
+  binding. This changes the per-thread epoch and binding routing in the Inbox
+  (see <a href="../workspace-providers/">Workspace provider connections</a>). No ADR
+  covers thread binding today (ADR 0139 covers admission only), so a new ADR
+  records per-message routing. Idea "per-message hand-back" from DeepSeek's
+  dsh-superagent-prototype.</li>
+</ul>
+<h2 id="browser-verification">Browser verification<a class="headerlink" href="#browser-verification" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Run complete browser integration in CI.</strong> The Chromium job runs 12 of the
+  30 browser test files. Add the rest and live local browser, relay and remote
+  artifact scenarios. Exercise HTML <strong>Discuss</strong> under the actual response
+  headers from Emacs and the rebuilt relay. Fail the job on missing prerequisites.</li>
+<li><strong>Consolidate browser checks.</strong> Give local development and CI one browser
+  runner with affected and full modes. Report the suites selected, fall back
+  to the full set for unmapped browser changes, and use the same commands in
+  the development and scoped check instructions.</li>
+</ul>
+<h2 id="defects">Defects<a class="headerlink" href="#defects" title="Permanent link">&para;</a></h2>
+<h2 id="harness-guidance-and-work-mode-tool-sets">Harness guidance and work-mode tool sets<a class="headerlink" href="#harness-guidance-and-work-mode-tool-sets" title="Permanent link">&para;</a></h2>
+<p>Follow-ups from the Freehand paper (<a href="https://arxiv.org/abs/2612.02442v2">arXiv 2612.02442v2</a>,
+Dec 2026). Freehand gives the model a descriptive prompt of about 200 words,
+one <code>bash</code> tool with model-set timeouts, an editable transcript, and a
+per-turn meter of context, tokens, cost and time. With frontier models
+(GPT-6-astra, Claude Opus 5.5, Gemini 4 Carbon at high effort) it beat the
+first-party harnesses by 5.1 points at 45% lower cost. With lower-tier models
+(GPT-6 Sol, Claude Sonnet 5.5, DeepSeek V4.1 Flash) the first-party harnesses
+won by 5.1-6.7 points. In its ablations, restoring Codex's prompt and tools
+raised cost by 52-67%. The fixed-compaction variant cost 18% more on Agents'
+Last Exam; the smaller cost increase on Terminal-Bench 4 was not significant.
+Neither showed a detectable accuracy change. This matches the
+<a href="https://github.com/FrauH0lle/niwa.el/blob/master/CODING_STANDARDS.md#deep-harness">deep harness</a> rule: cut guidance that
+depends on model capability, and keep the mechanics (permissions, execution
+lifecycle, persistence, review). The paper's claim that safety boundaries
+belong in the execution environment rather than in prompts is not tested by
+any of its experiments.</p>
+<h3 id="guidance-audit">Guidance audit<a class="headerlink" href="#guidance-audit" title="Permanent link">&para;</a></h3>
+<p>Compare the revised guidance with the previous version on matched, realistic
+multi-turn tasks. The revisions cover all 29 tool descriptions, system and
+role prompts, reminders and recovery guidance. Check verified outcomes,
+collaboration, specialist discovery and recovery. Count interruptions,
+reminders, extra turns, <code>execution-io</code> polls and total cost. The earlier
+single-turn trials cannot establish how the guidance works interactively.</p>
+<p><strong>Skill removal candidates.</strong> A usefulness review on 2026-12-19 found these
+candidates; the user decides what to remove. Check each candidate's references,
+including other skills, before removing it.</p>
+<ul>
+<li><code>review</code>: the <code>/review</code> command starts the same reviewer directly; removal
+  loses only the <code>$review</code> route.</li>
+<li><code>schedule</code>: nearly all of its guidance already lives in the <code>schedule</code> tool
+  contract; it adds time shorthand and a polling recipe.</li>
+<li><code>software-design-report</code> (project skill): no observed use; overlaps
+  <code>artifact-doc</code>, <code>artifact-diagramming</code> and <code>artifact-explainer</code>.</li>
+<li><code>analyze-log</code>: rarely used nowadays.</li>
+</ul>
+<h3 id="agent-roles">Agent roles<a class="headerlink" href="#agent-roles" title="Permanent link">&para;</a></h3>
+<p>Agent roles will probably be removed. First list what depends on them, such as
+tool restrictions, <code>/review</code> and the verifier's verdict.</p>
+<h3 id="model-directed-context">Model-directed context<a class="headerlink" href="#model-directed-context" title="Permanent link">&para;</a></h3>
+<p>Model-directed context and its meter are the default since 2026-12-23.</p>
+<ul>
+<li><strong>Reminder to edit at about 80% of the limit.</strong> The prompt requires staying
+  below the limit, but nothing prompts the model when it gets close. On 2026-12-23 a Claude session
+  passed its 367,000-token limit without an edit and was compacted; its meter
+  showed the limit as unknown and its prompt only offered editing. Add a
+  one-time reminder if this still happens with the limit shown and the new wording.</li>
+<li><strong>Live Claude Code child acceptance.</strong> Exercise a retained agent's context
+  edit through real ACP. Check that the replacement conversation uses only the
+  child's selected history, queued mail survives and the parent receives one
+  result. Test cancellation and recovery after reopening the session.</li>
+<li><strong>Retire the <code>legacy</code> option.</strong> Wait for one to two weeks of real sessions
+  (from 2026-12-20) without overflows, forced or native compactions, or models
+  losing track after trims, on both engines. On 2026-12-21 gptel requests were
+  refused for size at least 11 times, and once more on 2026-12-23
+  (<code>/root/raw-bytes-fix</code>); first find out why agents were still summarized
+  often. Removing the option must keep the emergency summary, <code>/compact</code> and
+  automatic summaries for agents that cannot edit their context.</li>
+</ul>
+<h2 id="hook-extensions">Hook extensions<a class="headerlink" href="#hook-extensions" title="Permanent link">&para;</a></h2>
+<h3 id="task-transition-events">Task transition events<a class="headerlink" href="#task-transition-events" title="Permanent link">&para;</a></h3>
+<p>Consider a task transition event when notifications or tracker synchronization
+need to observe every completion. A hook matching <code>task-write</code> misses automatic
+completion by <code>niwa-tool-task-finalize-owner</code> in <code>niwa-tool-task.el</code>.
+When that integration is needed, observe one completion transition in
+<code>niwa-tool-task.el</code> covering creation as completed, update to completed, and
+automatic owner finalization.
+Defer until a concrete integration needs that coverage.</p>
+<h3 id="deferred-extensions">Deferred extensions<a class="headerlink" href="#deferred-extensions" title="Permanent link">&para;</a></h3>
+<ul>
+<li>HTTP, prompt, MCP-tool, and agent handlers: revisit when a named workflow
+  cannot be served adequately by command/Elisp handlers. Define permission,
+  cancellation, and recursive-hook behavior before adding a handler type.</li>
+<li>Handler-level predicates: keep conditions inside handlers unless repeated
+  workflows or measured launch cost justify declarative filtering. Prefer an
+  event-specific matcher where sufficient, such as skill-name matching for
+  <code>UserPromptExpansion</code>, rather than a general predicate language.</li>
+<li>Configuration, cwd/files, tool-batch, and shell-environment events: add
+  individually when a caller needs a boundary existing events cannot express;
+  define the event's scope and control effects before implementation.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.top", "navigation.indexes", "content.code.copy", "content.action.edit", "search.suggest"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
